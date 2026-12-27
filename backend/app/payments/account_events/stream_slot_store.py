@@ -21,7 +21,7 @@ outage must not take the activity page down with it.
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from app.infrastructure.redis.keys import redis_key
+from app.infrastructure.redis.keys import RedisKeyBuilder
 from app.payments.account_events.models import AccountEventStreamSlotsUnavailable
 from app.shared import logging as log
 
@@ -48,7 +48,7 @@ return 1
 
 
 def account_session_stream_slots_key(account_session_id: int) -> str:
-    return redis_key("account_events", "v1", "stream_slots", account_session_id)
+    return RedisKeyBuilder().build("account_events", "v1", "stream_slots", account_session_id)
 
 
 class AccountEventStreamSlotStore:

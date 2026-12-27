@@ -10,7 +10,7 @@ container) reads it too, and the watcher container already reaches Redis on the 
 from pydantic import ValidationError
 from redis.asyncio import Redis
 
-from app.infrastructure.redis.keys import redis_key
+from app.infrastructure.redis.keys import RedisKeyBuilder
 from app.payments.chain_watcher.models import OldRescanTierState, WatcherHeartbeat
 
 # Long past the healthcheck's limit, so `reconcile` can still say how long ago the last tick was.
@@ -18,7 +18,7 @@ WATCHER_HEARTBEAT_TTL_SECONDS = 900
 
 
 def watcher_heartbeat_key(chain_key: str) -> str:
-    return redis_key("watcher", "v1", "heartbeat", chain_key)
+    return RedisKeyBuilder().build("watcher", "v1", "heartbeat", chain_key)
 
 
 class WatcherHeartbeatStore:
@@ -36,7 +36,7 @@ class WatcherHeartbeatStore:
 
 
 def old_rescan_tier_state_key(chain_key: str) -> str:
-    return redis_key("watcher", "v1", "old_rescan_tier_state", chain_key)
+    return RedisKeyBuilder().build("watcher", "v1", "old_rescan_tier_state", chain_key)
 
 
 class OldRescanTierStateStore:
