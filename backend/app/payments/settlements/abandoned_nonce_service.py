@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.errors import OperatorKeyHasAbandonedNoncesError
 from app.payments.settlements.models import AbandonedNonceFillBroadcast
@@ -110,8 +111,10 @@ class AbandonedNonceService:
             )
 
         base_fee_per_gas, suggested_priority_fee, gas_limit = await self.rpc_client.call_with_failover(read_fee_inputs)
-        fee_cap = self.chain.maximum_fee_per_gas_wei
-        current_priority_fee = min(max(suggested_priority_fee, self.chain.minimum_priority_fee_per_gas_wei), fee_cap)
+        fee_cap = ChainFactsService().get_maximum_fee_per_gas_wei(self.chain)
+        current_priority_fee = min(
+            max(suggested_priority_fee, ChainFactsService().get_minimum_priority_fee_per_gas_wei(self.chain)), fee_cap
+        )
         current_max_fee = min(2 * base_fee_per_gas + current_priority_fee, fee_cap)
         fills: list[AbandonedNonceFill] = []
         for nonce in abandoned_nonces:

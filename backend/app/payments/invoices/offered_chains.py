@@ -6,6 +6,7 @@ refused; a chain the gateway filled in for them (``defaulted_chains``) that has 
 left out.
 """
 
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.errors import AssetNotSupportedError
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
@@ -80,7 +81,11 @@ def check_offered_chains_combination(
             raise InvalidInputError(f"assets_by_chain: {explicit_chain_key} is not one of the offered chains")
     shared_chains = [chain for chain in chains if chain.key not in explicit_by_chain]
     for symbol in asset_symbols:
-        if len(chains) > 1 and shared_chains and not any(chain.find_asset(symbol) for chain in shared_chains):
+        if (
+            len(chains) > 1
+            and shared_chains
+            and not any(ChainFactsService().find_asset(chain, symbol=symbol) for chain in shared_chains)
+        ):
             raise AssetNotSupportedError(f"asset {symbol!r} is not configured on any of the offered chains")
 
 
@@ -107,7 +112,11 @@ def select_offered_chain_assets(
             asset.symbol: asset
             for asset in (chains_service.get_asset(chain.key, symbol=symbol) for symbol in asset_symbols)
         }
-    return {asset.symbol: asset for symbol in asset_symbols if (asset := chain.find_asset(symbol)) is not None}
+    return {
+        asset.symbol: asset
+        for symbol in asset_symbols
+        if (asset := ChainFactsService().find_asset(chain, symbol=symbol)) is not None
+    }
 
 
 def list_every_asset_symbol(chains_service: ChainsService, *, chain_keys: list[str]) -> list[str]:

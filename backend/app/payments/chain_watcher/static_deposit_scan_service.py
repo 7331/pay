@@ -58,6 +58,8 @@ from app.payments.chain_watcher.models import (
     StaticDepositScanSlowerThanInterval,
     StaticDepositsScanned,
 )
+from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.service import TRANSFER_TOPIC
@@ -313,7 +315,7 @@ class StaticDepositScanService:
 
     def holds_sweepable_money(self, reading: StaticDepositReading) -> bool:
         return any(
-            reading.balances_by_symbol.get(asset.symbol, 0) >= asset.minimum_sweep_base_units
+            reading.balances_by_symbol.get(asset.symbol, 0) >= AssetFactsService().get_minimum_sweep_base_units(asset)
             for asset in self.chain.assets
         )
 
@@ -362,11 +364,12 @@ class StaticDepositScanService:
         token_rises = [rise for rise in rises if rise.token_address is not None]
         if not token_rises:
             return []
-        maximum_blocks = self.chain.blocks_in_seconds(
-            max(
+        maximum_blocks = ChainFactsService().count_blocks_in_seconds(
+            self.chain,
+            seconds=max(
                 STATIC_DEPOSIT_ATTRIBUTION_COLD_INTERVALS * self.chain.static_deposit_cold_scan_interval_seconds,
                 STATIC_DEPOSIT_ATTRIBUTION_MINIMUM_SECONDS,
-            )
+            ),
         )
         earliest_block = max(finalized_block_number - maximum_blocks + 1, 0)
         from_block = max(

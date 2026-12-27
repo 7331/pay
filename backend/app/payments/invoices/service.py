@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.account_events.service import AccountEventService
 from app.payments.accounts.preferences_service import AccountPreferencesService
+from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.creation_limit_repository import InvoiceCreationLimitRepository
 from app.payments.invoices.creation_limits import InvoiceCreationLimits
@@ -457,7 +458,7 @@ class InvoiceService:
         """Sweep a deposit being closed only when its last reading holds at least the minimum sweep: a third party may
         have swept it already (2026-10-09, live: a sweep of an empty deposit paid gas for nothing). Money that comes
         later is the rescan's."""
-        if invoice.latest_balance_base_units >= asset.minimum_sweep_base_units:
+        if invoice.latest_balance_base_units >= AssetFactsService().get_minimum_sweep_base_units(asset):
             await self.request_sweep(invoice)
 
     async def sweep_invoice_by_hand(self, invoice_id: str, *, skipped_asset_symbols: Sequence[str] = ()) -> bool:

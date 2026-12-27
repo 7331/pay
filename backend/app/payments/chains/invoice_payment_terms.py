@@ -17,8 +17,3 @@ DEFAULT_ACCURACY_PERCENT = Decimal("1.0")
 InvoiceLifetimeSeconds = Annotated[int, Field(ge=MINIMUM_INVOICE_LIFETIME_SECONDS, le=MAXIMUM_INVOICE_LIFETIME_SECONDS)]
 # A JSON number or a decimal string, at most two decimals.
 AccuracyPercent = Annotated[Decimal, Field(ge=0, le=5, max_digits=4, decimal_places=2)]
-
-
-def format_accuracy_percent(accuracy_percent: Decimal) -> str:
-    """As the API sends it: `1`, `0.5`, `2.25`."""
-    return format(accuracy_percent.normalize(), "f")

@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.chainlink_api.client import ChainlinkApiClient
 from app.infrastructure.chainlink_api.errors import ChainlinkFeedError
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.price_quotes.errors import PriceUnavailableError
@@ -177,7 +178,7 @@ class PriceQuoteService:
         whose feeds do not answer lists its coins with null prices, and the other chains are unaffected."""
         rates: list[AssetRateResponse] = []
         for chain in self.chains_service.chains:
-            if not chain.takes_invoices:
+            if not ChainFactsService().takes_invoices(chain):
                 continue
             try:
                 prices: ChainPrices | None = await self.read_chain_prices(chain.key)

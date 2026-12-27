@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHead
+from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.accounting_service import CreditPrices, apply_credit
 from app.payments.invoices.enums import ChainTransactionState, InvoiceEventType, InvoiceStatus
@@ -83,7 +85,7 @@ class ChainReadingsService:
             swept_by_deposit_token[key] = swept_by_deposit_token.get(key, 0) + event.amount_base_units
         watched: list[WatchedDeposit] = []
         for invoice in invoices:
-            asset = chain.find_asset(invoice.asset_symbol or "")
+            asset = ChainFactsService().find_asset(chain, symbol=invoice.asset_symbol or "")
             if asset is None:
                 continue
             watched.append(
@@ -141,7 +143,7 @@ class ChainReadingsService:
             sorted(invoices), block_number=up_to_block_number
         ):
             invoice = invoices[payment.invoice_id]
-            asset = chain.find_asset(invoice.asset_symbol or "")
+            asset = ChainFactsService().find_asset(chain, symbol=invoice.asset_symbol or "")
             unfinal.append(
                 UnfinalPayment(
                     payment_id=payment.id,
@@ -342,7 +344,7 @@ class ChainReadingsService:
         for stray_payment, deposit_address in await self.repository.list_unfinal_stray_payments_up_to(
             chain_key, block_number=up_to_block_number
         ):
-            asset = chain.find_asset(stray_payment.asset_symbol)
+            asset = ChainFactsService().find_asset(chain, symbol=stray_payment.asset_symbol)
             unfinal.append(
                 UnfinalPayment(
                     payment_id=stray_payment.id,
@@ -428,7 +430,7 @@ class ChainReadingsService:
             invoice = invoices.get(reading.invoice_id)
             if invoice is None or invoice.closed_at is not None or invoice.asset_symbol is None:
                 continue
-            asset = chain.find_asset(invoice.asset_symbol)
+            asset = ChainFactsService().find_asset(chain, symbol=invoice.asset_symbol)
             if asset is None:
                 continue
             swept = swept_by_deposit_token.get((require_deposit_address(invoice), asset.token_address), 0)
@@ -470,7 +472,7 @@ class ChainReadingsService:
             # again only for more than dust. A third party's sweep does not count (2026-10-09, live: after one, a
             # payer's 0.3 POL top-up, under the 0.5 floor, was left in the deposit).
             if finalized_balance > 0 and (
-                finalized_balance >= asset.minimum_sweep_base_units
+                finalized_balance >= AssetFactsService().get_minimum_sweep_base_units(asset)
                 or not await self.invoice_service.settlement_service.has_final_sweep(invoice.id)
             ):
                 await self.invoice_service.request_sweep(invoice)
@@ -619,7 +621,8 @@ class ChainReadingsService:
             held = {
                 symbol: balance
                 for symbol, balance in balances_by_invoice[invoice.id].items()
-                if (asset := chain.find_asset(symbol)) is not None and balance >= asset.minimum_sweep_base_units
+                if (asset := ChainFactsService().find_asset(chain, symbol=symbol)) is not None
+                and balance >= AssetFactsService().get_minimum_sweep_base_units(asset)
             }
             # A sweep under way (a closing underpaid deposit's, say) is about to move what is held.
             if not held or await self.invoice_service.settlement_service.has_active_sweep(invoice.id):
@@ -666,7 +669,7 @@ class ChainReadingsService:
                 )
         late: dict[str, int] = {}
         for symbol, balance in held_by_symbol.items():
-            asset = chain.find_asset(symbol)
+            asset = ChainFactsService().find_asset(chain, symbol=symbol)
             if asset is None:
                 late[symbol] = balance
                 continue
@@ -675,7 +678,7 @@ class ChainReadingsService:
             )
             ever_reached_deposit = balance + swept_by_token.get(asset.token_address, 0)
             late_base_units = min(balance, ever_reached_deposit - counted_by_invoice)
-            if late_base_units >= asset.minimum_sweep_base_units:
+            if late_base_units >= AssetFactsService().get_minimum_sweep_base_units(asset):
                 late[symbol] = late_base_units
         return late
 

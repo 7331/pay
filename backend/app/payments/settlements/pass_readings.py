@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationStatus, OperatorKeyStatus
 from app.payments.settlements.models import PassBatchReadFailed, PassSingleReadFailed
@@ -95,7 +96,7 @@ async def read_settlement_pass_readings(
             suggested_max_priority_fee_per_gas = await endpoint.read_max_priority_fee_per_gas()
         except EvmRpcUnavailableError:
             logger.emit(PassBatchReadFailed(read_name="priority_fee"))
-            suggested_max_priority_fee_per_gas = chain.minimum_priority_fee_per_gas_wei
+            suggested_max_priority_fee_per_gas = ChainFactsService().get_minimum_priority_fee_per_gas_wei(chain)
     return SettlementPassReadings(
         block_heads=block_heads,
         receipts_by_transaction_hash=receipts_by_transaction_hash,

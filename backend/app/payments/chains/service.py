@@ -1,38 +1,31 @@
-"""ChainsService: the registry of enabled chains, read once per process from backend/chains.toml."""
-
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
-from app.payments.chains.invoice_payment_terms import (
-    DEFAULT_ACCURACY_PERCENT,
-    DEFAULT_INVOICE_LIFETIME_SECONDS,
-    format_accuracy_percent,
-)
 from app.payments.chains.models import (
     AssetConfiguration,
-    ChainAsset,
     ChainConfiguration,
     ChainListResponse,
     EvmChainConfiguration,
-    InvoiceChain,
-    ListedChainResponse,
     MoneroChainConfiguration,
 )
 
 
 class ChainsService:
+    """The registry of enabled chains, read once per process from backend/chains.toml."""
+
     def __init__(self, *, chains: list[ChainConfiguration]) -> None:
+        self.chain_facts_service = ChainFactsService()
+        self.chain_presenter = ChainPresenter()
         self.chains_by_key = {chain.key: chain for chain in chains}
-
-    @property
-    def chains(self) -> list[ChainConfiguration]:
-        return list(self.chains_by_key.values())
-
-    @property
-    def evm_chains(self) -> list[EvmChainConfiguration]:
-        return [chain for chain in self.chains if isinstance(chain, EvmChainConfiguration)]
-
-    @property
-    def monero_chains(self) -> list[MoneroChainConfiguration]:
-        return [chain for chain in self.chains if isinstance(chain, MoneroChainConfiguration)]
+        self.chains = list(self.chains_by_key.values())
+        self.evm_chains: list[EvmChainConfiguration] = []
+        self.monero_chains: list[MoneroChainConfiguration] = []
+        for chain in self.chains:
+            match chain:
+                case EvmChainConfiguration():
+                    self.evm_chains.append(chain)
+                case MoneroChainConfiguration():
+                    self.monero_chains.append(chain)
 
     def get_chain(self, chain_key: str) -> ChainConfiguration:
         chain = self.chains_by_key.get(chain_key)
@@ -64,7 +57,7 @@ class ChainsService:
                 raise ChainKindNotSupportedError(f"{chain_key} is not a Monero chain")
 
     def get_asset(self, chain_key: str, *, symbol: str) -> AssetConfiguration:
-        asset = self.get_chain(chain_key).find_asset(symbol)
+        asset = self.chain_facts_service.find_asset(self.get_chain(chain_key), symbol=symbol)
         if asset is None:
             raise AssetNotSupportedError(f"asset {symbol!r} is not configured on {chain_key}")
         return asset
@@ -73,37 +66,10 @@ class ChainsService:
         """The chains a new invoice can go to (``takes_invoices``: an EVM chain with a deposit factory deployed, and
         every Monero chain, for accounts with a Monero wallet on it), in ``PAY_ENABLED_CHAINS`` order, so the first EVM
         one is the one `/`'s public invoices use (InvoiceService.find_first_invoiceable_chain)."""
-        return ChainListResponse(chains=[present_listed_chain(chain) for chain in self.chains if chain.takes_invoices])
-
-
-def present_asset(asset: AssetConfiguration) -> ChainAsset:
-    return ChainAsset(symbol=asset.symbol, name=asset.name, decimals=asset.decimals, token_address=asset.token_address)
-
-
-def present_chain(chain: ChainConfiguration) -> InvoiceChain:
-    return InvoiceChain(
-        key=chain.key,
-        name=chain.name,
-        kind=chain.kind,
-        chain_id=chain.evm_chain_id_or_none,
-        explorer_url=chain.explorer_url,
-        expected_finality_seconds=chain.payer_finality_seconds,
-        confirmations_final=chain.confirmations_final if isinstance(chain, MoneroChainConfiguration) else None,
-    )
-
-
-def present_listed_chain(chain: ChainConfiguration) -> ListedChainResponse:
-    invoice_chain = present_chain(chain)
-    return ListedChainResponse(
-        key=invoice_chain.key,
-        name=invoice_chain.name,
-        kind=invoice_chain.kind,
-        chain_id=invoice_chain.chain_id,
-        explorer_url=invoice_chain.explorer_url,
-        expected_finality_seconds=invoice_chain.expected_finality_seconds,
-        confirmations_final=invoice_chain.confirmations_final,
-        assets=[present_asset(asset) for asset in chain.assets],
-        default_accepted_assets=chain.default_accepted_asset_symbols,
-        default_invoice_lifetime_seconds=DEFAULT_INVOICE_LIFETIME_SECONDS,
-        default_accuracy_percent=format_accuracy_percent(DEFAULT_ACCURACY_PERCENT),
-    )
+        return ChainListResponse(
+            chains=[
+                self.chain_presenter.present_listed_chain(chain)
+                for chain in self.chains
+                if self.chain_facts_service.takes_invoices(chain)
+            ]
+        )

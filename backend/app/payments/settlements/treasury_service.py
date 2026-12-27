@@ -61,6 +61,8 @@ from app.infrastructure.safe_api.client import (
     predict_safe_proxy_address,
 )
 from app.infrastructure.safe_api.models import SafeCall
+from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration, TopUpRule
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.errors import TreasuryNotConfiguredError, TreasuryOwnerIsOperatorKeyError
@@ -186,7 +188,7 @@ class TreasuryService:
 
     def top_up_rules_of_key(self, address: str) -> list[TopUpRule]:
         role = self.key_addresses.role_of(address)
-        return self.chain.treasury.top_up_rules_of_role(role.value) if role is not None else []
+        return ChainFactsService().list_top_up_rules(self.chain, role=role.value) if role is not None else []
 
     async def refuse_operator_key_owner(self, owner_address: str) -> None:
         async with self.session_factory() as session:
@@ -263,10 +265,10 @@ class TreasuryService:
             or state.operator_address not in self.key_addresses.all_addresses
         ]
         wanted_allowances = [
-            (address, asset, asset.base_units_of(rule.daily_allowance_amount))
+            (address, asset, AssetFactsService().convert_to_base_units(asset, amount=rule.daily_allowance_amount))
             for address in active_addresses
             for rule in self.top_up_rules_of_key(address)
-            if (asset := chain.find_asset(rule.asset_symbol)) is not None
+            if (asset := ChainFactsService().find_asset(chain, symbol=rule.asset_symbol)) is not None
         ]
         delegate_addresses = [*active_addresses, *removed_addresses]
 
@@ -351,8 +353,11 @@ class TreasuryService:
 
         async def send(endpoint: EvmRpcEndpoint) -> str:
             block_heads = await endpoint.read_block_heads()
-            priority_fee = max(await endpoint.read_max_priority_fee_per_gas(), chain.minimum_priority_fee_per_gas_wei)
-            fee_cap = chain.maximum_fee_per_gas_wei
+            priority_fee = max(
+                await endpoint.read_max_priority_fee_per_gas(),
+                ChainFactsService().get_minimum_priority_fee_per_gas_wei(chain),
+            )
+            fee_cap = ChainFactsService().get_maximum_fee_per_gas_wei(chain)
             estimated_gas = await endpoint.estimate_gas(
                 sender_address=owner_account.address, target_address=safe_address, call_data=call_data, value=0
             )

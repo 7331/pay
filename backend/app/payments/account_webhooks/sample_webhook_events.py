@@ -27,8 +27,11 @@ from decimal import Decimal
 from pydantic import JsonValue
 
 from app.payments.account_webhooks.enums import WebhookTestEventType
+from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
-from app.payments.chains.service import ChainsService, present_asset, present_chain
+from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.models import DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS
 from app.payments.invoices.enums import (
     InvoiceEventType,
@@ -78,7 +81,9 @@ SAMPLE_STRAY_STATIC_DEPOSIT_PAYMENT_ID = "sdp_TestSampLe7e57StrayPay"
 
 def choose_sample_chain(chains_service: ChainsService) -> EvmChainConfiguration:
     """The first EVM chain taking invoices, else the first EVM chain."""
-    evm_chains = [chain for chain in chains_service.evm_chains if chain.takes_invoices] or chains_service.evm_chains
+    evm_chains = [
+        chain for chain in chains_service.evm_chains if ChainFactsService().takes_invoices(chain)
+    ] or chains_service.evm_chains
     if not evm_chains:
         raise InvalidInputError("event_type: no EVM chain is enabled here to make a sample on")
     return evm_chains[0]
@@ -108,7 +113,7 @@ def build_sample_invoice(
         raise InvalidInputError(f"event_type: one of {', '.join(SAMPLE_EVENT_TYPES)}")
     chain = choose_sample_chain(chains_service)
     asset = choose_sample_asset(chain)
-    native_asset = next((coin for coin in chain.assets if coin.is_native), chain.assets[0])
+    native_asset = next((coin for coin in chain.assets if AssetFactsService().is_native(coin)), chain.assets[0])
     amount_due = SAMPLE_FIAT_AMOUNT
     received = {
         "invoice.payment_detected": Decimal(0),
@@ -206,8 +211,8 @@ def build_sample_invoice(
         partial=False,
         late_payment=event_type == "invoice.late_payment",
         sweep_blocked=event_type == "invoice.sweep_failed",
-        chain=present_chain(chain),
-        asset=present_asset(asset),
+        chain=ChainPresenter().present_chain(chain),
+        asset=ChainPresenter().present_asset(asset),
         assets=[asset.symbol],
         payment_options=[],
         deposit_address=SAMPLE_DEPOSIT_ADDRESS,
@@ -267,13 +272,13 @@ def build_sample_static_deposit_address_event_data(
     is native coin, which no Transfer log explains, so it has no sender or transaction hash."""
     chain = choose_sample_chain(chains_service)
     asset = choose_sample_asset(chain)
-    native_asset = next((coin for coin in chain.assets if coin.is_native), chain.assets[0])
+    native_asset = next((coin for coin in chain.assets if AssetFactsService().is_native(coin)), chain.assets[0])
     is_stray = event_type == StaticDepositAddressEventType.STRAY_PAYMENT
     paid_at = now - timedelta(minutes=2)
     static_deposit_address_response = StaticDepositAddressResponse(
         id=SAMPLE_STATIC_DEPOSIT_ADDRESS_ID,
         customer_reference=SAMPLE_CUSTOMER_REFERENCE,
-        chain=present_chain(chain),
+        chain=ChainPresenter().present_chain(chain),
         assets=[asset.symbol],
         deposit_address=SAMPLE_DEPOSIT_ADDRESS,
         destination_address=destination_address,

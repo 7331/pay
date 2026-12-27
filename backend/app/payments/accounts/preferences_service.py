@@ -18,8 +18,9 @@ from app.payments.accounts import models
 from app.payments.accounts.models import AccountAccess, SavedInvoicePaymentTerms, SellerSupportContact
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.support_contacts import normalize_support_contact, parse_support_contact
+from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.configuration import read_enabled_chains
-from app.payments.chains.invoice_payment_terms import format_accuracy_percent
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets.service import list_active_monero_wallet_chain_keys
@@ -59,8 +60,12 @@ class AccountPreferencesService:
         for chain in self.chains_service.chains:
             if isinstance(chain, MoneroChainConfiguration) and chain.key not in monero_wallet_chain_keys:
                 continue
-            saved_symbols = chain.order_accepted_asset_symbols(saved_by_chain.get(chain.key, []))
-            resolved_by_chain[chain.key] = saved_symbols or chain.default_accepted_asset_symbols
+            saved_symbols = ChainFactsService().order_accepted_asset_symbols(
+                chain, asset_symbols=saved_by_chain.get(chain.key, [])
+            )
+            resolved_by_chain[chain.key] = saved_symbols or ChainFactsService().list_default_accepted_asset_symbols(
+                chain
+            )
         return resolved_by_chain
 
     async def save_accepted_asset_symbols(
@@ -78,7 +83,7 @@ class AccountPreferencesService:
                 raise InvalidInputError(f"accepted_assets_by_chain.{chain_key}: set a Monero wallet in settings first")
             for asset_symbol in asset_symbols:
                 self.chains_service.get_asset(chain.key, symbol=asset_symbol)
-            normalized_symbols = chain.order_accepted_asset_symbols(asset_symbols)
+            normalized_symbols = ChainFactsService().order_accepted_asset_symbols(chain, asset_symbols=asset_symbols)
             if not normalized_symbols:
                 raise InvalidInputError(f"accepted_assets_by_chain.{chain_key}: tick at least one coin")
             normalized_by_chain[chain.key] = normalized_symbols
@@ -157,7 +162,9 @@ class AccountPreferencesService:
         for chain_key in [*invoice_lifetime_seconds_by_chain, *accuracy_percent_by_chain]:
             self.chains_service.get_chain(chain_key)
         normalized_accuracy_percent_by_chain = {
-            chain_key: format_accuracy_percent(accuracy_percent) if accuracy_percent is not None else None
+            chain_key: AccuracyPercentFormatter().format_percent(accuracy_percent)
+            if accuracy_percent is not None
+            else None
             for chain_key, accuracy_percent in accuracy_percent_by_chain.items()
         }
         if invoice_lifetime_seconds_by_chain or normalized_accuracy_percent_by_chain:

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.errors import DestinationRefusedError
 from app.payments.invoices.repository import InvoiceRepository
@@ -109,6 +110,6 @@ class EvmDepositTargets:
             if with_code:
                 raise DestinationRefusedError(
                     f"destination_address: it is a contract on {chain.name}; set allow_contract_destination if it "
-                    f"accepts {chain.native_asset.symbol}"
+                    f"accepts {ChainFactsService().get_native_asset(chain).symbol}"
                 )
         return address

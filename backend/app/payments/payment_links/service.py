@@ -14,9 +14,9 @@ from typing import Self
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
-from app.payments.chains.invoice_payment_terms import format_accuracy_percent
+from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
+from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
-from app.payments.chains.service import present_chain
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.invoice_asset_choice import find_offered_pair
 from app.payments.invoices.invoice_creation import MINIMUM_FIAT_INVOICE_AMOUNT
@@ -92,7 +92,7 @@ class PaymentLinkService:
             status=status,
             quantity=payment_link.quantity,
             slots_left=0 if status == PaymentLinkStatus.CLOSED else max(payment_link.quantity - counts.slots_held, 0),
-            chain=present_chain(self.chains_service.get_chain(payment_link.chain_key)),
+            chain=ChainPresenter().present_chain(self.chains_service.get_chain(payment_link.chain_key)),
             assets=payment_link.assets,
             payment_options=payment_options,
             fiat=fiat,
@@ -132,7 +132,7 @@ class PaymentLinkService:
             destination_address=await self.find_current_destination_address(payment_link),
             lifetime_seconds=payment_link.lifetime_seconds,
             accuracy_percent=(
-                format_accuracy_percent(payment_link.accuracy_percent)
+                AccuracyPercentFormatter().format_percent(payment_link.accuracy_percent)
                 if payment_link.accuracy_percent is not None
                 else None
             ),

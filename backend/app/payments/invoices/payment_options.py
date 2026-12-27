@@ -7,8 +7,9 @@ options without an amount and the other chains' untouched (``PaymentOptionReader
 import asyncio
 from decimal import Decimal
 
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import ChainConfiguration
-from app.payments.chains.service import present_asset, present_chain
 from app.payments.invoices.models import PaymentOption
 from app.payments.price_quotes.errors import PriceUnavailableError
 from app.payments.price_quotes.models import ChainPrices
@@ -30,7 +31,7 @@ def estimate_fiat_amount_by_asset_symbol(
     fiat_price_usd = prices.fiat_price_usd(fiat_currency)
     amount_text_by_symbol: dict[str, str] = {}
     for asset_symbol in asset_symbols:
-        asset = chain.find_asset(asset_symbol)
+        asset = ChainFactsService().find_asset(chain, symbol=asset_symbol)
         price_usd = prices.asset_prices_usd.get(asset_symbol)
         if asset is None or price_usd is None or price_usd <= 0:
             continue
@@ -71,13 +72,13 @@ def present_payment_options(
             else {}
         )
         for asset_symbol in asset_symbols:
-            asset = chain.find_asset(asset_symbol)
+            asset = ChainFactsService().find_asset(chain, symbol=asset_symbol)
             if asset is None:
                 continue
             options.append(
                 PaymentOption(
-                    chain=present_chain(chain),
-                    asset=present_asset(asset),
+                    chain=ChainPresenter().present_chain(chain),
+                    asset=ChainPresenter().present_asset(asset),
                     amount=amount_text_by_symbol.get(asset.symbol),
                 )
             )

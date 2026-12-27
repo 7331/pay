@@ -2,6 +2,7 @@
 readings, nothing read or written here."""
 
 from app.infrastructure.safe_api.models import TokenAllowance
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration, TopUpRule
 from app.payments.settlements.enums import OperationKind, OperatorKeyStatus
 from app.payments.settlements.models import OperatorKeyFinding, OperatorKeyReadings
@@ -31,7 +32,10 @@ def read_remaining_native_by_sending_address(
     return {
         address: native_balance
         for address in sending_addresses
-        if (native_balance := readings.balances.get(address, {}).get(chain.native_asset.symbol)) is not None
+        if (
+            native_balance := readings.balances.get(address, {}).get(ChainFactsService().get_native_asset(chain).symbol)
+        )
+        is not None
     }
 
 
@@ -103,7 +107,7 @@ def build_top_up_gas_short_finding(
         alert_kind="top_up_gas_short",
         message=f"{label} on {chain.name} holds {balance_text}, below its {rule.low_amount}, and "
         f"neither it nor another active key can pay a top-up's gas: send it "
-        f"{chain.native_asset.symbol} by hand.",
+        f"{ChainFactsService().get_native_asset(chain).symbol} by hand.",
         columns={"key": label, "asset": asset.symbol, "holds": balance_text, "problem": "no gas"},
     )
 

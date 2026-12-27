@@ -21,7 +21,7 @@ from app.infrastructure.monero_sidecar_api.models import (
     MoneroTransactionCheck,
     MoneroWalletCheckResult,
 )
-from app.payments.monero_wallets.enums import MoneroNetwork
+from app.payments.chains.enums import MoneroNetwork
 from app.shared.logging import LogEvent
 
 

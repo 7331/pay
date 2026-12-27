@@ -262,15 +262,12 @@ rules:
         # existing violations at the port (2026-10-21); this list only shrinks
         - app/infrastructure/deposit_factory_api/client.py
         - app/infrastructure/evm_rpc_api/client.py
-        - app/infrastructure/ip_api/client.py
         - app/payments/account_webhooks/discord_delivery.py
         - app/payments/account_webhooks/discord_messages.py
         - app/payments/account_webhooks/service.py
         - app/payments/accounts/service.py
-        - app/payments/chains/configuration.py
         - app/payments/invoices/deposit_recovery_service.py
         - app/payments/settlements/treasury_service.py
-        - app/payments/sign_up_screening/store.py
     patterns:
       - pattern-either:
           - pattern: isinstance($VALUE, $TYPE)
@@ -296,7 +293,6 @@ rules:
         - app/payments/account_events/router.py
         - app/payments/accounts/preferences_service.py
         - app/payments/chain_watcher/reconciliation_service.py
-        - app/payments/chains/service.py
         - app/payments/invoice_schedules/router.py
         - app/payments/invoice_schedules/service.py
         - app/payments/invoices/invoice_creation.py
@@ -350,7 +346,6 @@ rules:
         # existing violations at the port (2026-10-21); this list only shrinks
         - app/config.py
         - app/payments/accounts/models.py
-        - app/payments/chains/models.py
         - app/payments/invoices/models.py
     pattern-either:
       - pattern: typing.Literal[..., "$FIRST", ..., "$SECOND", ...]

@@ -84,6 +84,7 @@ from app.payments.chain_watcher.repository import ChainCursorRepository
 from app.payments.chain_watcher.rescan_service import DepositRescanService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
 from app.payments.chain_watcher.tables import CursorStream
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
@@ -228,7 +229,7 @@ class ChainWatcherService:
         self.log_range_blocks = LOG_RANGE_BLOCKS
         self.log_range_rpc_url: str | None = None
         self.clean_log_reads_since_narrowed = 0
-        self.reread_blocks = chain.blocks_in_seconds(FINALIZED_REREAD_SECONDS)
+        self.reread_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=FINALIZED_REREAD_SECONDS)
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
         return ChainReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
@@ -289,7 +290,10 @@ class ChainWatcherService:
                     last_finalized if last_finalized is not None else token_cursor,
                     block_heads.finalized.number,
                 ),
-                token_cursor - self.chain.blocks_in_seconds(UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS),
+                token_cursor
+                - ChainFactsService().count_blocks_in_seconds(
+                    self.chain, seconds=UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS
+                ),
             ),
             target_block_number=block_heads.latest.number,
             finalized_block_number=block_heads.finalized.number,

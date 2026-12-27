@@ -33,6 +33,7 @@ from app.infrastructure.evm_rpc_api.client import (
 )
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import ChainTransactionState, PaymentCheckOutcome
@@ -107,7 +108,11 @@ class PaymentChecksService:
                 with_transaction_hash=transaction_hash_text is not None,
             ),
         )
-        asset = chain.find_asset(result.asset_symbol) if result.asset_symbol is not None else None
+        asset = (
+            ChainFactsService().find_asset(chain, symbol=result.asset_symbol)
+            if result.asset_symbol is not None
+            else None
+        )
         return PaymentCheckResponse(
             outcome=result.outcome.value,
             asset_symbol=result.asset_symbol,
@@ -244,8 +249,8 @@ class PaymentChecksService:
     ) -> PaymentCheckResult:
         """Counted once the watcher has its final row and a credit; money after the invoice closed is late and never
         counted; anything else counts on the watcher's tick after it is final."""
-        asset: AssetConfiguration | None = self.invoice_service.chains_service.get_chain(invoice.chain_key).find_asset(
-            invoice.asset_symbol or ""
+        asset: AssetConfiguration | None = ChainFactsService().find_asset(
+            self.invoice_service.chains_service.get_chain(invoice.chain_key), symbol=invoice.asset_symbol or ""
         )
         symbol = asset.symbol if asset is not None else invoice.asset_symbol
         payment_rows = [

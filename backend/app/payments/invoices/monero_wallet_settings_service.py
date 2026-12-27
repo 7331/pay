@@ -27,6 +27,7 @@ from app.payments.accounts import models as account_models
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
+from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.errors import ChainNotEnabledError
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.models import (
@@ -36,7 +37,6 @@ from app.payments.invoices.models import (
 )
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.monero_wallets.enums import MoneroNetwork
 from app.payments.monero_wallets.models import MoneroWalletValue
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.shared.errors import AppError
