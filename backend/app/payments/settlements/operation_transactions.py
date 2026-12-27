@@ -11,15 +11,16 @@ Split from ``runner_service.py`` (2026-10-13), which decides when to sign, send,
   signature; or, when it holds too little gas for its own top-up (2026-10-13), by another operator key (the
   operation's ``operator_address``) carrying the delegate's signature over the module's transfer hash at its
   allowance nonce read at ``latest`` when its first attempt is signed. Its replacements resend that first call
-  (``OperationAttemptSigner.read_stored_call``), never a new signature: the signature does not bind who sends it, so one at a newer nonce
-  would let the first attempt's call, executed by anyone, and the replacement both pay the key. The Safe is the one
-  the top-up was made for and must still be the configured one, and the delegate a configured operator key.
+  (``OperationAttemptSigner.read_stored_call``), never a new signature: the signature does not bind who sends it, so
+  one at a newer nonce would let the first attempt's call, executed by anyone, and the replacement both pay the key.
+  The Safe is the one the top-up was made for and must still be the configured one, and the delegate a configured
+  operator key.
 - treasury_return: a retired key's native coin or token ``transfer`` to the treasury Safe. Its recipient must be the
   configured treasury Safe when it is signed, or it is refused: the only path money leaves a key for anywhere but a
   sweep, refund or top-up target. A native return's amount is fixed when it is made, as the key's balance less a gas
-  reserve sized from the node's estimate at that moment (``OperationGasService.compute_treasury_return_gas_reserve``), and never changes: the
-  first attempt is signed only if the balance pays amount and its gas limit at the fee cap, and a replacement (same
-  nonce, same call, a fresh estimate) only if it still does, else the newest attempt is rebroadcast
+  reserve sized from the node's estimate at that moment (``OperationGasService.compute_treasury_return_gas_reserve``),
+  and never changes: the first attempt is signed only if the balance pays amount and its gas limit at the fee cap, and
+  a replacement (same nonce, same call, a fresh estimate) only if it still does, else the newest attempt is rebroadcast
   (``attempt_replacement.py``). So whichever attempt mines moves exactly the recorded amount to the Safe.
 - treasury_safe_creation: the refund key calls SafeProxyFactory ``createProxyWithNonce`` with a SafeL2 ``setup``
   of one owner, threshold 1 and the fallback handler (``treasury create-safe``).

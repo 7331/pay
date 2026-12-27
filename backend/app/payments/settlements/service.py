@@ -71,8 +71,8 @@ class SettlementService:
         self.operator_key_addresses = operator_key_addresses
 
     async def choose_sweep_key_address(self, chain_key: str) -> str:
-        """The sweeper a new sweep goes to (``OperatorKeyFactsService.choose_sweep_key_address``). The zero address when this
-        process has no key for the chain or none is usable: the runner then picks one when it signs."""
+        """The sweeper a new sweep goes to (``OperatorKeyFactsService.choose_sweep_key_address``). The zero address when
+        this process has no key for the chain or none is usable: the runner then picks one when it signs."""
         addresses = self.operator_key_addresses.get(chain_key)
         if addresses is None:
             return ZERO_ADDRESS
