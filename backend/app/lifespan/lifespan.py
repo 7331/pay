@@ -15,20 +15,20 @@ from fastapi import FastAPI
 from app.lifespan.composition import open_api_resources, run_api_loops
 from app.lifespan.resources import ApiLifespanState
 from app.models import ApplicationStarted, ApplicationStopped
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_application: FastAPI) -> AsyncGenerator[ApiLifespanState]:
     async with open_api_resources() as resources:
         api_loops_task = asyncio.create_task(run_api_loops(resources))
-        log.emit(logger, event=ApplicationStarted())
+        logger.emit(ApplicationStarted())
         try:
             yield {"resources": resources}
         finally:
             api_loops_task.cancel()
             with suppress(asyncio.CancelledError):
                 await api_loops_task
-    log.emit(logger, event=ApplicationStopped())
+    logger.emit(ApplicationStopped())

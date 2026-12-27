@@ -1,6 +1,6 @@
 """Webhook secrets at rest (2026-10-12): the API signs every delivery with the account's secret, so it must be
-recoverable, unlike a token's hash. It is sealed with AES-256-GCM through ``app.shared.sealed_bytes`` (a random 96-bit
-nonce per seal, the account id as associated data so a sealed secret cannot be moved to another account's row) under
+recoverable, unlike a token's hash. It is sealed with AES-256-GCM through ``app.shared.sealed_bytes_cipher`` (a random
+96-bit nonce per seal, the account id as associated data so a sealed secret cannot be moved to another account's row) under
 a key derived with HKDF-SHA256 from ``PAY_INVOICE_SALT_SEED`` (RFC 5869 section 3.2: distinct ``info`` gives
 independent keys from one secret). No new setting: that seed is already required, never rotated and kept off the
 machine, and a database dump alone opens no secret. The wire format (nonce, then ciphertext and tag) is the one rows
@@ -15,7 +15,7 @@ import secrets
 
 from pydantic import SecretStr
 
-from app.shared.sealed_bytes import derive_sealing_key, open_sealed_bytes, seal_bytes
+from app.shared.sealed_bytes_cipher import SealedBytesCipher
 
 WEBHOOK_SECRET_PREFIX = "whsec_"  # noqa: S105  # the format prefix, not a secret
 # Standard Webhooks: symmetric secrets of 24 to 64 bytes, base64 after `whsec_`
@@ -30,16 +30,16 @@ def generate_webhook_secret() -> SecretStr:
 
 
 def derive_webhook_secret_encryption_key(invoice_salt_seed: SecretStr) -> bytes:
-    return derive_sealing_key(invoice_salt_seed, info=ENCRYPTION_KEY_INFO)
+    return SealedBytesCipher().derive_sealing_key(invoice_salt_seed, info=ENCRYPTION_KEY_INFO)
 
 
 def derive_discord_webhook_token_encryption_key(invoice_salt_seed: SecretStr) -> bytes:
     """The key ``seal_webhook_secret`` and ``open_webhook_secret`` take for a Discord webhook token."""
-    return derive_sealing_key(invoice_salt_seed, info=DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO)
+    return SealedBytesCipher().derive_sealing_key(invoice_salt_seed, info=DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO)
 
 
 def seal_webhook_secret(webhook_secret: SecretStr, *, account_id: int, encryption_key: bytes) -> bytes:
-    return seal_bytes(
+    return SealedBytesCipher().seal_bytes(
         webhook_secret.get_secret_value().encode(),
         associated_data=str(account_id).encode(),
         encryption_key=encryption_key,
@@ -49,7 +49,7 @@ def seal_webhook_secret(webhook_secret: SecretStr, *, account_id: int, encryptio
 def open_webhook_secret(sealed_secret: bytes, *, account_id: int, encryption_key: bytes) -> SecretStr:
     """Raises ``SealedBytesUnreadableError`` when the secret does not open under this seed."""
     return SecretStr(
-        open_sealed_bytes(
-            sealed_secret, associated_data=str(account_id).encode(), encryption_key=encryption_key
-        ).decode()
+        SealedBytesCipher()
+        .open_sealed_bytes(sealed_secret, associated_data=str(account_id).encode(), encryption_key=encryption_key)
+        .decode()
     )

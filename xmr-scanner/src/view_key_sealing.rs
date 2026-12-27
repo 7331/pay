@@ -1,4 +1,4 @@
-//! Opens `account_monero_wallets.sealed_private_view_key`, byte for byte as `backend/app/shared/sealed_bytes.py` and
+//! Opens `account_monero_wallets.sealed_private_view_key`, byte for byte as `backend/app/shared/sealed_bytes_cipher.py` and
 //! `backend/app/payments/monero_wallets/secret_sealing.py` seal it:
 //!
 //! - key: HKDF-SHA256 (RFC 5869), no salt, `info` = `pay-7331 account monero private view key encryption v1`, 32 bytes,

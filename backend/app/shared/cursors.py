@@ -1,5 +1,3 @@
-"""The base64url text inside the list cursors this API hands out (the invoice list's and the account events')."""
-
 import base64
 import re
 
@@ -8,8 +6,11 @@ import re
 URL_SAFE_BASE64_TEXT_PATTERN = re.compile(r"[A-Za-z0-9_-]+=*")
 
 
-def decode_url_safe_base64_cursor(cursor: str) -> str:
-    """The cursor's text; ``ValueError`` (``binascii.Error`` is one) for anything this API did not return."""
-    if URL_SAFE_BASE64_TEXT_PATTERN.fullmatch(cursor) is None:
-        raise ValueError("not base64url")
-    return base64.urlsafe_b64decode(cursor.encode()).decode()
+class UrlSafeBase64CursorDecoder:
+    """The base64url text inside the list cursors this API hands out (the invoice list's and the account events')."""
+
+    def decode_url_safe_base64_cursor(self, cursor: str) -> str:
+        """The cursor's text; ``ValueError`` (``binascii.Error`` is one) for anything this API did not return."""
+        if URL_SAFE_BASE64_TEXT_PATTERN.fullmatch(cursor) is None:
+            raise ValueError("not base64url")
+        return base64.urlsafe_b64decode(cursor.encode()).decode()

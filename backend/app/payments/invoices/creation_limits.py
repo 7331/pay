@@ -23,13 +23,13 @@ from app.payments.invoices.creation_limit_repository import InvoiceCreationLimit
 from app.payments.invoices.enums import InvoiceCreationChannel
 from app.payments.invoices.errors import PublicInvoiceCapacityReachedError, TooManyOpenInvoicesError
 from app.payments.invoices.models import NewInvoice, PublicInvoiceCapacityRefused
-from app.shared import logging as log
-from app.shared.client_network import hash_client_ipv6_48_network, hash_client_network
+from app.shared.client_network import ClientNetworkHasher
 from app.shared.errors import InvalidInputError
+from app.shared.logging import EventLogger
 
 # The watcher closes a lapsed invoice on its next tick (chains.toml `poll_interval_seconds`, 1-2 s): a little room.
 WATCHER_CLOSE_MARGIN_SECONDS = 5
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # A full chain frees up as public invoices are paid or run out of time; no one invoice's clock says when.
 PUBLIC_INVOICE_CAPACITY_RETRY_AFTER_SECONDS = 300
@@ -92,7 +92,7 @@ class InvoiceCreationLimits:
         if client_ip_address is None:
             raise InvalidInputError("a web invoice is counted against the network that made it")
         ip_hash_salt = self.ip_hash_salt.get_secret_value()
-        client_ip_hash = hash_client_network(client_ip_address, salt=ip_hash_salt)
+        client_ip_hash = ClientNetworkHasher().hash_client_network(client_ip_address, salt=ip_hash_salt)
         await self.repository.lock_client_ip_hash(client_ip_hash)
         maximum_open_invoices = self.invoice_settings.maximum_open_invoices_per_ip
         if await self.repository.count_open_invoices_for_ip_hash(client_ip_hash) >= maximum_open_invoices:
@@ -100,7 +100,7 @@ class InvoiceCreationLimits:
                 await self.repository.find_soonest_clock_close_for_ip_hash(client_ip_hash),
                 maximum_open_invoices=maximum_open_invoices,
             )
-        client_ipv6_48_hash = hash_client_ipv6_48_network(client_ip_address, salt=ip_hash_salt)
+        client_ipv6_48_hash = ClientNetworkHasher().hash_client_ipv6_48_network(client_ip_address, salt=ip_hash_salt)
         if client_ipv6_48_hash is not None:
             await self.repository.lock_client_ip_hash(client_ipv6_48_hash)
             maximum_open_invoices = self.invoice_settings.maximum_open_invoices_per_ipv6_48
@@ -124,9 +124,8 @@ class InvoiceCreationLimits:
         for chain_key, waiting_public_invoice_count in open_public_invoices_by_chain.items():
             if waiting_public_invoice_count < maximum_open_public_invoices:
                 continue
-            log.emit(
-                logger,
-                event=PublicInvoiceCapacityRefused(
+            logger.emit(
+                PublicInvoiceCapacityRefused(
                     chain_key=chain_key, waiting_public_invoice_count=waiting_public_invoice_count
                 ),
             )

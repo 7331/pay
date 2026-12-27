@@ -21,7 +21,7 @@ from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.operator_key_assets import balance_call_of
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.amounts import format_base_units
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 # Addresses per page of the balance read (each page is one aggregate3 per 500 calls), as for invoice deposits.
 STATIC_DEPOSITS_PER_BALANCE_PAGE = 1_000
@@ -29,7 +29,7 @@ STATIC_DEPOSITS_PER_BALANCE_PAGE = 1_000
 
 def describe_holdings(chain: EvmChainConfiguration, *, held_by_symbol: dict[str, int]) -> str:
     parts: Sequence[str] = [
-        f"{format_base_units(amount, decimals=asset.decimals)} {asset.symbol}"
+        f"{DecimalAmountFormatter().format_base_units(amount, decimals=asset.decimals)} {asset.symbol}"
         for asset in chain.assets
         if (amount := held_by_symbol.get(asset.symbol))
     ]

@@ -27,9 +27,9 @@ from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.discord_service import find_operator_alert_repeat_hours_on_session
 from app.payments.accounts.service import AccountService
 from app.payments.chain_watcher.models import OperatorAlertRaised, OperatorAlertRecording, ReconciliationFinding
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # The watcher's and the API's checks run once a minute and write a lasting problem every 5 minutes; a deploy or a slow
 # tick may skip a few.
@@ -167,9 +167,8 @@ class OperatorAlertRecorder:
 
 
 def log_operator_alert(finding: ReconciliationFinding, *, chain_key: str | None, recorded_on_account: bool) -> None:
-    log.emit(
-        logger,
-        event=OperatorAlertRaised(
+    logger.emit(
+        OperatorAlertRaised(
             chain_key=chain_key,
             alert_kind=finding.alert_kind or "",
             problem_key=finding.problem_key,

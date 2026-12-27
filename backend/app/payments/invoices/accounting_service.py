@@ -18,7 +18,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from pydantic import BaseModel, ConfigDict
 
 from app.payments.invoices.enums import InvoiceStatus
-from app.shared.amounts import ceil_to_base_units
+from app.shared.base_unit_converter import BaseUnitConverter
 
 HUNDRED = Decimal(100)
 
@@ -144,7 +144,7 @@ def remaining_base_units(
         remaining_fiat = terms.fiat_amount - state.credited_fiat_amount
         if remaining_fiat <= 0:
             return 0
-        return ceil_to_base_units(
+        return BaseUnitConverter().ceil_to_base_units(
             remaining_fiat / asset_price_in_fiat, decimals=terms.decimals, quote_decimals=terms.quote_decimals
         )
     return max(0, (terms.crypto_amount_base_units or 0) - state.received_base_units)

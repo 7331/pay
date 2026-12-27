@@ -38,10 +38,10 @@ from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.service import AccountService, hash_secret_token
 from app.payments.accounts.tables import AccountApiToken
-from app.shared import logging as log
 from app.shared.errors import AppError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 API_TOKEN_PREFIX = "pay_tok_"  # noqa: S105  # the format prefix, not a secret
 API_TOKEN_RANDOM_BYTES = 32
@@ -118,15 +118,14 @@ class AccountApiTokenService:
             # Under the account row lock the check took, so two creations cannot both pass the limit.
             await self.refuse_past_token_limit(account.id)
         except AppError as refusal:
-            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="create_api_token", reason=refusal.code))
+            logger.emit(models.PasskeyCeremonyRefused(ceremony="create_api_token", reason=refusal.code))
             raise
         token = API_TOKEN_PREFIX + secrets.token_urlsafe(API_TOKEN_RANDOM_BYTES)
         account_api_token = await self.repository.insert_api_token(
             AccountApiToken(account_id=account.id, name=name.strip(), token_hash=hash_secret_token(token))
         )
-        log.emit(
-            logger,
-            event=models.AccountApiTokenCreated(
+        logger.emit(
+            models.AccountApiTokenCreated(
                 account_id=account.id,
                 account_api_token_id=account_api_token.id,
                 account_passkey_id=account_passkey.id,
@@ -146,9 +145,8 @@ class AccountApiTokenService:
         )
         if account_api_token_id is None:
             raise AccountApiTokenNotFoundError(f"no API token {account_api_token_public_id} on this account")
-        log.emit(
-            logger,
-            event=models.AccountApiTokenRevoked(
+        logger.emit(
+            models.AccountApiTokenRevoked(
                 account_id=account_access.account_id, account_api_token_id=account_api_token_id
             ),
         )
@@ -157,11 +155,11 @@ class AccountApiTokenService:
         """The account a bearer token stands for; 401 ``api_token_invalid`` when malformed, unknown or revoked."""
         token_text = api_token.get_secret_value()
         if not API_TOKEN_PATTERN.fullmatch(token_text):
-            log.emit(logger, event=models.AccountApiTokenRefused(reason="malformed"))
+            logger.emit(models.AccountApiTokenRefused(reason="malformed"))
             raise ApiTokenInvalidError("the API token is malformed; it starts with pay_tok_")
         found = await self.repository.find_api_token_with_account(hash_secret_token(token_text))
         if found is None:
-            log.emit(logger, event=models.AccountApiTokenRefused(reason="unknown"))
+            logger.emit(models.AccountApiTokenRefused(reason="unknown"))
             raise ApiTokenInvalidError("the API token is unknown or was revoked")
         account_api_token, account = found
         account_preferences_service = self.account_preferences_service

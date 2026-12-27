@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.postgres.models import WalArchiverStatus
 from app.infrastructure.postgres.wal_archiver import WalArchiverStatusReader
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
-from app.shared.durations import describe_seconds
+from app.shared.durations import DurationDescriber
 
 WAL_ARCHIVING_FAILING_AFTER = timedelta(minutes=5)
 # Fifteen archive_timeout periods: about 15 segments (240 MB) waiting.
@@ -38,7 +38,7 @@ BYTES_PER_MEGABYTE = 1024 * 1024
 
 
 def describe_age(moment: datetime | None, *, now: datetime) -> str:
-    return "never" if moment is None else f"{describe_seconds((now - moment).total_seconds())} ago"
+    return "never" if moment is None else f"{DurationDescriber().describe_seconds((now - moment).total_seconds())} ago"
 
 
 class WalArchivingCheckService:

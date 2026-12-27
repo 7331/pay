@@ -119,10 +119,9 @@ from app.payments.settlements.refund_float import float_covers_refund
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.service import moved_by_refund, operation_value_of
 from app.payments.settlements.tables import OperatorNonce, OutgoingAttempt, OutgoingOperation
-from app.shared import logging as log
-from app.shared.logging import LogContext, bound_log_context
+from app.shared.logging import EventLogger, LogContext
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # No receipt for any attempt while the key's nonce at `latest` moved past ours: something else used the nonce.
 NONCE_TAKEN_ELSEWHERE_AFTER = timedelta(minutes=5)
@@ -197,7 +196,7 @@ class SettlementRunner:
         )
         for pass_operation in operations_to_step:
             operation_id = pass_operation.id
-            with bound_log_context(LogContext(operation_id=operation_id)):
+            with logger.bound_log_context(LogContext(operation_id=operation_id)):
                 try:
                     await self.advance_operation(
                         pass_operation,
@@ -209,7 +208,7 @@ class SettlementRunner:
                 except Exception:
                     # One operation failing (an endpoint error, a bug, applying its outcome) must not stall the ones
                     # after it (2026-10-09); its transaction rolled back whole, so it is retried next pass.
-                    log.exception(logger, event=OperationStepFailed(operation_id=operation_id))
+                    logger.exception(OperationStepFailed(operation_id=operation_id))
                     _, failures = self.consecutive_step_failures_by_operation.get(operation_id, (chain_key, 0))
                     self.consecutive_step_failures_by_operation[operation_id] = (chain_key, failures + 1)
                     continue
@@ -273,9 +272,8 @@ class SettlementRunner:
                     active_operation_counts=counts,
                 )
                 if chosen is not None and chosen != operation.operator_address:
-                    log.emit(
-                        logger,
-                        event=OperationReassignedToKey(
+                    logger.emit(
+                        OperationReassignedToKey(
                             operation_id=operation.id,
                             previous_operator_address=operation.operator_address,
                             operator_address=chosen,
@@ -292,9 +290,8 @@ class SettlementRunner:
                     await self.resolve(operation, status=OperationStatus.FAILED, failure_reason=failure_reason)
                     return None
                 return ring.find_account(operation.operator_address)
-        log.emit(
-            logger,
-            event=OperationWaitingForUsableKey(
+        logger.emit(
+            OperationWaitingForUsableKey(
                 operation_id=operation.id, kind=operation.kind.value, operator_address=operation.operator_address
             ),
         )
@@ -344,11 +341,8 @@ class SettlementRunner:
                 )
                 return
             # The key cannot pay a sweep's gas: it waits, it does not fail (the money is safe in the deposit).
-            log.emit(
-                logger,
-                event=OperatorGasShort(
-                    operation_id=operation.id, chain_key=chain.key, operator_address=operator.address
-                ),
+            logger.emit(
+                OperatorGasShort(operation_id=operation.id, chain_key=chain.key, operator_address=operator.address),
             )
             return
         except EvmExecutionRevertedError:
@@ -432,9 +426,8 @@ class SettlementRunner:
             locked.nonce = nonce
             locked.status = OperationStatus.BROADCAST
             locked.operator_address = operator.address
-        log.emit(
-            logger,
-            event=OperationBroadcast(
+        logger.emit(
+            OperationBroadcast(
                 operation_id=operation.id,
                 kind=operation.kind.value,
                 nonce=nonce,
@@ -454,9 +447,8 @@ class SettlementRunner:
         chain_nonce: int,
         allocator_next_nonce: int,
     ) -> None:
-        log.emit(
-            logger,
-            event=OperatorKeyNonceUsedElsewhere(
+        logger.emit(
+            OperatorKeyNonceUsedElsewhere(
                 chain_key=chain.key,
                 operator_address=operator_address,
                 chain_nonce=chain_nonce,
@@ -480,9 +472,8 @@ class SettlementRunner:
         except EvmInsufficientFundsError:
             # A node's estimate does not check the balance for gas, so a short key is found here; one line a pass,
             # no traceback, until the key has gas (2026-10-09, fork).
-            log.emit(
-                logger,
-                event=OperatorGasShort(
+            logger.emit(
+                OperatorGasShort(
                     operation_id=operation.id,
                     chain_key=operation.chain_key,
                     operator_address=operation.operator_address,
@@ -490,9 +481,8 @@ class SettlementRunner:
             )
             return
         except Exception:  # a refused or lost send leaves the stored attempt for the next pass
-            log.exception(
-                logger,
-                event=OperationBroadcastFailed(operation_id=operation.id, transaction_hash=attempt.transaction_hash),
+            logger.exception(
+                OperationBroadcastFailed(operation_id=operation.id, transaction_hash=attempt.transaction_hash),
             )
             return
         async with self.session_factory() as session, session.begin():
@@ -573,7 +563,7 @@ class SettlementRunner:
                     [attempt.transaction_hash for attempt in attempts]
                 )
             except EvmRpcUnavailableError:
-                log.emit(logger, event=ReceiptEndpointSkipped(operation_id=operation.id))
+                logger.emit(ReceiptEndpointSkipped(operation_id=operation.id))
                 continue
             for attempt, receipt in zip(attempts, endpoint_receipts, strict=True):
                 if receipt is not None:
@@ -658,9 +648,8 @@ class SettlementRunner:
         )
         async with self.session_factory() as session, session.begin():
             await SettlementRepository(session=session).insert_attempt(attempt)
-        log.emit(
-            logger,
-            event=OperationFeeBumped(
+        logger.emit(
+            OperationFeeBumped(
                 operation_id=operation.id,
                 nonce=operation.nonce,
                 transaction_hash=attempt.transaction_hash,
@@ -672,7 +661,7 @@ class SettlementRunner:
     async def rebroadcast_instead_of_bump(
         self, newest_attempt: OutgoingAttempt, *, operation: OutgoingOperation, endpoint: EvmRpcEndpoint, reason: str
     ) -> None:
-        log.emit(logger, event=FeeBumpSkippedForRebroadcast(operation_id=operation.id, reason=reason))
+        logger.emit(FeeBumpSkippedForRebroadcast(operation_id=operation.id, reason=reason))
         await self.broadcast_attempt(newest_attempt, operation=operation, endpoint=endpoint)
 
     async def record_mined(self, operation_id: int, *, attempt_id: int, receipt: TransactionReceipt) -> None:
@@ -690,9 +679,8 @@ class SettlementRunner:
             operation.transaction_hash = receipt.transaction_hash
             operation.block_number = receipt.block_number
             operation.block_hash = receipt.block_hash
-        log.emit(
-            logger,
-            event=OperationMined(
+        logger.emit(
+            OperationMined(
                 operation_id=operation_id,
                 transaction_hash=receipt.transaction_hash,
                 block_number=receipt.block_number,
@@ -739,9 +727,7 @@ class SettlementRunner:
         """``waiting_for_float``; an outcome only on the transition, so the owner is told once."""
         if operation.status == OperationStatus.WAITING_FOR_FLOAT:
             return
-        log.emit(
-            logger, event=OperationWaitingForFloat(operation_id=operation.id, asset_symbol=operation.asset_symbol or "")
-        )
+        logger.emit(OperationWaitingForFloat(operation_id=operation.id, asset_symbol=operation.asset_symbol or ""))
         await self.resolve(operation, status=OperationStatus.WAITING_FOR_FLOAT)
 
     async def resolve(
@@ -773,9 +759,8 @@ class SettlementRunner:
             elif (static_deposit_outcome := static_deposit_sweep_outcome_of(locked, status=status)) is not None:
                 await self.apply_static_deposit_sweep_outcome(session, outcome=static_deposit_outcome)
             kind = locked.kind
-        log.emit(
-            logger,
-            event=OperationResolved(
+        logger.emit(
+            OperationResolved(
                 operation_id=operation.id, kind=kind.value, status=status.value, failure_reason=failure_reason
             ),
         )

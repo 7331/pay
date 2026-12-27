@@ -51,10 +51,10 @@ from app.payments.static_deposit_addresses.models import (
 from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
 from app.payments.static_deposit_addresses.service import StaticDepositAddressService
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
-from app.shared import logging as log
 from app.shared.errors import InvalidInputError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # A payment row no Transfer log explains.
 UNATTRIBUTED_LOG_INDEX = -1
@@ -328,9 +328,8 @@ class StaticDepositReadingsService:
                 )
             )
             await self.repository.session.refresh(payment)
-            log.emit(
-                logger,
-                event=StaticDepositPaymentRecorded(
+            logger.emit(
+                StaticDepositPaymentRecorded(
                     static_deposit_address_id=row.id,
                     asset_symbol=asset.symbol,
                     credited=payment.credited,
@@ -421,9 +420,8 @@ class StaticDepositReadingsService:
         await self.record_event(
             row, event_type=event_type, detail={"sweep": static_deposit_address_sweep.model_dump(mode="json")}
         )
-        log.emit(
-            logger,
-            event=StaticDepositSweepOutcomeApplied(
+        logger.emit(
+            StaticDepositSweepOutcomeApplied(
                 static_deposit_address_id=row.id, operation_id=outcome.operation_id, status=outcome.status.value
             ),
         )
@@ -463,5 +461,5 @@ class StaticDepositReadingsService:
                 if asset.symbol in skipped_symbols and asset.token_address is not None
             ],
         )
-        log.emit(logger, event=StaticDepositSweepRequestedByHand(static_deposit_address_id=row.id, recorded=recorded))
+        logger.emit(StaticDepositSweepRequestedByHand(static_deposit_address_id=row.id, recorded=recorded))
         return recorded

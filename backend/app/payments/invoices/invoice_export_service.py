@@ -46,8 +46,8 @@ from app.payments.price_quotes.service import PriceQuoteService
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
 from app.payments.settlements.service import SettlementService
-from app.shared.amounts import format_base_units, format_decimal_text
-from app.shared.timestamps import format_utc_timestamp
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.timestamps import UtcTimestampFormatter
 
 EXPORT_BATCH_SIZE = 200
 
@@ -93,7 +93,7 @@ type CsvRow = dict[str, str]
 
 
 def format_csv_time(moment: datetime | None) -> str:
-    return format_utc_timestamp(moment) if moment is not None else ""
+    return UtcTimestampFormatter().format_utc_timestamp(moment) if moment is not None else ""
 
 
 def format_block_time(block_timestamp: int | None) -> str:
@@ -296,10 +296,12 @@ def build_invoice_columns(invoice: Invoice, *, asset: AssetConfiguration | None)
         "fiat_amount": format(invoice.fiat_amount, "f") if invoice.fiat_amount is not None else "",
         "chain": invoice.chain_key,
         "asset": asset.symbol if asset is not None else "",
-        "amount_due": format_base_units(invoice.amount_due_base_units, decimals=asset.decimals)
+        "amount_due": DecimalAmountFormatter().format_base_units(invoice.amount_due_base_units, decimals=asset.decimals)
         if asset is not None and invoice.amount_due_base_units is not None
         else "",
-        "amount_received": format_base_units(invoice.received_base_units, decimals=asset.decimals)
+        "amount_received": DecimalAmountFormatter().format_base_units(
+            invoice.received_base_units, decimals=asset.decimals
+        )
         if asset is not None
         else "",
         "destination_address": invoice.destination_address,
@@ -324,8 +326,10 @@ def build_payment_row(
         "occurred_at": format_block_time(payment.block_timestamp),
         "row_status": "final" if payment.final else "confirming",
         "row_asset": asset.symbol,
-        "row_amount": format_base_units(payment.amount_base_units, decimals=asset.decimals),
-        "asset_price_usd": format_decimal_text(quote.asset_price_usd) if quote is not None else "",
+        "row_amount": DecimalAmountFormatter().format_base_units(payment.amount_base_units, decimals=asset.decimals),
+        "asset_price_usd": DecimalAmountFormatter().format_decimal_text(quote.asset_price_usd)
+        if quote is not None
+        else "",
         "transaction_hash": payment.transaction_hash or "",
         "block_number": str(payment.block_number),
         "from_address": payment.sender or "",
@@ -358,7 +362,9 @@ def build_monero_payment_rows(
             )
             else "confirming",
             "row_asset": asset.symbol,
-            "row_amount": format_base_units(monero_payment.amount_piconero, decimals=asset.decimals),
+            "row_amount": DecimalAmountFormatter().format_base_units(
+                monero_payment.amount_piconero, decimals=asset.decimals
+            ),
             "transaction_hash": monero_payment.txid,
             "block_number": str(monero_payment.block_height) if monero_payment.block_height is not None else "",
             "to_address": invoice.deposit_address or "",
@@ -378,7 +384,9 @@ def build_stray_payment_row(
         "occurred_at": format_block_time(stray_payment.block_timestamp),
         "row_status": "final" if stray_payment.final else "confirming",
         "row_asset": stray_payment.asset_symbol,
-        "row_amount": format_base_units(stray_payment.amount_base_units, decimals=stray_asset.decimals)
+        "row_amount": DecimalAmountFormatter().format_base_units(
+            stray_payment.amount_base_units, decimals=stray_asset.decimals
+        )
         if stray_asset is not None
         else "",
         "transaction_hash": stray_payment.transaction_hash or "",
@@ -410,7 +418,9 @@ def build_sweep_rows(
                 "occurred_at": format_csv_time(event.created_at),
                 "row_status": "final",
                 "row_asset": sweep_asset.symbol,
-                "row_amount": format_base_units(event.amount_base_units, decimals=sweep_asset.decimals),
+                "row_amount": DecimalAmountFormatter().format_base_units(
+                    event.amount_base_units, decimals=sweep_asset.decimals
+                ),
                 "transaction_hash": event.transaction_hash,
                 "block_number": str(event.block_number),
                 "from_address": event.deposit_address,
@@ -452,7 +462,9 @@ def build_refund_rows(
                 "occurred_at": format_csv_time(operation.created_at),
                 "row_status": operation.status.value,
                 "row_asset": refund_asset.symbol if refund_asset is not None else (operation.asset_symbol or ""),
-                "row_amount": format_base_units(operation.amount_base_units or 0, decimals=refund_asset.decimals)
+                "row_amount": DecimalAmountFormatter().format_base_units(
+                    operation.amount_base_units or 0, decimals=refund_asset.decimals
+                )
                 if refund_asset is not None
                 else "",
                 "transaction_hash": operation.transaction_hash or "",

@@ -87,9 +87,9 @@ from app.payments.invoices.models import DepositRecoveryRequest, RecoveredDeposi
 from app.payments.invoices.service import InvoiceService
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.amounts import format_base_units
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.errors import AppError
-from app.shared.logging import configure_logging
+from app.shared.logging_configurator import LoggingConfigurator
 
 cli_application = typer.Typer(no_args_is_help=True, add_completion=False)
 refunds_application = typer.Typer(no_args_is_help=True, help="Refunds that wait for the owner (needs_owner).")
@@ -171,7 +171,7 @@ async def list_refunds_needing_owner() -> None:
         )
         for refund in await settlement_service.list_refunds_needing_owner():
             asset = chains_service.get_asset(refund.chain_key, symbol=refund.asset_symbol)
-            amount = format_base_units(refund.amount_base_units, decimals=asset.decimals)
+            amount = DecimalAmountFormatter().format_base_units(refund.amount_base_units, decimals=asset.decimals)
             typer.echo(
                 f"{refund.operation_id}\t{refund.status}\t{refund.invoice_id}\t{amount} {refund.asset_symbol} to "
                 f"{refund.recipient_address}"
@@ -246,7 +246,7 @@ def echo_recovered_deposit(recovered_deposit: RecoveredDeposit) -> bool:
         amount = (
             "unreadable"
             if balance.balance_base_units is None
-            else format_base_units(balance.balance_base_units, decimals=balance.decimals)
+            else DecimalAmountFormatter().format_base_units(balance.balance_base_units, decimals=balance.decimals)
         )
         typer.echo(f"\tbalance\t{balance.asset_symbol}\t{amount}")
     if not any(balance.balance_base_units for balance in recovered_deposit.balances):
@@ -608,5 +608,5 @@ def record_operator_alert_command(
 
 
 if __name__ == "__main__":
-    configure_logging(read_logging_settings().log_level)
+    LoggingConfigurator().configure_logging(read_logging_settings().log_level)
     cli_application()

@@ -23,10 +23,10 @@ from app.payments.chains.invoice_payment_terms import format_accuracy_percent
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets.service import list_active_monero_wallet_chain_keys
-from app.shared import logging as log
 from app.shared.errors import InvalidInputError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 class AccountPreferencesService:
@@ -86,9 +86,8 @@ class AccountPreferencesService:
             await self.repository.merge_accepted_asset_symbols(
                 account_access.account_id, accepted_asset_symbols_by_chain=normalized_by_chain
             )
-            log.emit(
-                logger,
-                event=models.AccountAcceptedAssetsSaved(
+            logger.emit(
+                models.AccountAcceptedAssetsSaved(
                     account_id=account_access.account_id, chain_keys=sorted(normalized_by_chain)
                 ),
             )
@@ -122,9 +121,8 @@ class AccountPreferencesService:
             await self.repository.merge_confirmations_final_by_chain(
                 account_access.account_id, confirmations_final_by_chain=normalized_by_chain
             )
-            log.emit(
-                logger,
-                event=models.AccountConfirmationsFinalSaved(
+            logger.emit(
+                models.AccountConfirmationsFinalSaved(
                     account_id=account_access.account_id, chain_keys=sorted(normalized_by_chain)
                 ),
             )
@@ -168,9 +166,8 @@ class AccountPreferencesService:
                 invoice_lifetime_seconds_by_chain=invoice_lifetime_seconds_by_chain,
                 accuracy_percent_by_chain=normalized_accuracy_percent_by_chain,
             )
-            log.emit(
-                logger,
-                event=models.AccountInvoicePaymentTermsSaved(
+            logger.emit(
+                models.AccountInvoicePaymentTermsSaved(
                     account_id=account_access.account_id,
                     chain_keys=sorted({*invoice_lifetime_seconds_by_chain, *normalized_accuracy_percent_by_chain}),
                 ),
@@ -207,9 +204,8 @@ class AccountPreferencesService:
         await self.repository.update_support_contact(
             account_access.account_id, support_contact=normalized_support_contact
         )
-        log.emit(
-            logger,
-            event=models.AccountSupportContactSaved(
+        logger.emit(
+            models.AccountSupportContactSaved(
                 account_id=account_access.account_id, support_contact_set=normalized_support_contact is not None
             ),
         )

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import Scope
 
 from app.lifespan.resources import ApiResources
-from app.shared.request import read_client_ip_address
+from app.shared.request import RequestReader
 
 
 def resources_of(connection_scope: Scope) -> ApiResources:
@@ -30,7 +30,7 @@ ResourcesDependency = Annotated[ApiResources, Depends(get_resources)]
 
 
 def get_client_ip_address(request: Request, *, resources: ResourcesDependency) -> str:
-    return read_client_ip_address(request, trusted_proxy_addresses=resources.trusted_proxy_addresses)
+    return RequestReader().read_client_ip_address(request, trusted_proxy_addresses=resources.trusted_proxy_addresses)
 
 
 ClientIpAddressDependency = Annotated[str, Depends(get_client_ip_address)]

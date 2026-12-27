@@ -14,7 +14,7 @@ from app.payments.invoices.invoice_payment_terms import (
 )
 from app.payments.invoices.models import InvoicePaymentTerms, NewInvoice
 from app.payments.invoices.tables import Invoice
-from app.shared.amounts import to_base_units
+from app.shared.base_unit_converter import BaseUnitConverter
 
 
 class InvoicePaymentTarget(BaseModel):
@@ -56,7 +56,9 @@ def build_new_invoice_row(
     chain_key, assets = next(iter(offered_assets.items()))
     single_asset = assets[0] if len(offered_assets) == 1 and len(assets) == 1 else None
     crypto_amount_base_units = (
-        None if is_fiat else to_base_units(new_invoice.amount, decimals=assets[0].decimals, field_name="amount")
+        None
+        if is_fiat
+        else BaseUnitConverter().to_base_units(new_invoice.amount, decimals=assets[0].decimals, field_name="amount")
     )
     return Invoice(
         id=invoice_id,

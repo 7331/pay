@@ -36,12 +36,12 @@ from app.payments.static_deposit_addresses.models import (
 )
 from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
-from app.shared import logging as log
-from app.shared.amounts import format_base_units
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.errors import InvalidInputError
-from app.shared.identifiers import generate_public_id
+from app.shared.identifiers import PublicIdGenerator
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 STATIC_DEPOSIT_ADDRESSES_PER_PAGE = 50
 PAYMENTS_PER_STATIC_DEPOSIT_ADDRESS = 100
@@ -84,7 +84,7 @@ class StaticDepositAddressService:
         return StaticDepositAddressPayment(
             id=payment.public_id,
             asset_symbol=payment.asset_symbol,
-            amount=format_base_units(payment.amount_base_units, decimals=asset.decimals),
+            amount=DecimalAmountFormatter().format_base_units(payment.amount_base_units, decimals=asset.decimals),
             amount_usd=payment.amount_usd,
             asset_price_usd=payment.asset_price_usd,
             credited=payment.credited,
@@ -183,7 +183,7 @@ class StaticDepositAddressService:
             destination_address, chain=chain, invoice_salt=deposit_salt
         )
         static_deposit_address = StaticDepositAddress(
-            id=generate_public_id("sda_"),
+            id=PublicIdGenerator().generate_public_id("sda_"),
             account_id=account_id,
             chain_key=chain.key,
             customer_reference=creation_request.customer_reference,
@@ -194,9 +194,8 @@ class StaticDepositAddressService:
         )
         await self.repository.insert_static_deposit_address(static_deposit_address)
         await self.repository.session.refresh(static_deposit_address)
-        log.emit(
-            logger,
-            event=StaticDepositAddressCreated(
+        logger.emit(
+            StaticDepositAddressCreated(
                 static_deposit_address_id=static_deposit_address.id,
                 account_id=account_id,
                 chain_key=chain.key,

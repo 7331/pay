@@ -1,6 +1,10 @@
-"""Typed log records of the composition root: the process lifespans, the process loops and the request log."""
+"""Typed log records of the composition root (the process lifespans, the process loops and the request log) and the parts
+of the generated OpenAPI document its contract edits."""
 
 import logging
+from typing import TypedDict
+
+from pydantic import Field
 
 from app.shared.logging import LogEvent
 
@@ -86,4 +90,24 @@ class RequestHandled(LogEvent):
     method: str
     route: str
     status: int
-    duration_ms: float
+    duration_milliseconds: float = Field(serialization_alias="duration_ms")
+
+
+# Functional syntax: ``$ref`` is not an identifier. A response is either a reference or the other keys.
+OpenApiResponse = TypedDict(
+    "OpenApiResponse",
+    {
+        "$ref": str,
+        "description": str,
+        "headers": dict[str, dict[str, object]],
+        "content": dict[str, dict[str, dict[str, object]]],
+    },
+    total=False,
+)
+
+
+class OpenApiOperation(TypedDict, total=False):
+    """The parts of an operation the error contract reads and edits."""
+
+    responses: dict[str, OpenApiResponse]
+    security: list[dict[str, list[str]]]

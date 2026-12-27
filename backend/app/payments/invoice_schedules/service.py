@@ -59,12 +59,12 @@ from app.payments.invoices.offered_chains import (
     resolve_offered_assets,
 )
 from app.payments.invoices.service import InvoiceService
-from app.shared import logging as log
-from app.shared.amounts import parse_decimal_amount, to_base_units
+from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.errors import InvalidInputError
-from app.shared.identifiers import generate_public_id
+from app.shared.identifiers import PublicIdGenerator
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 INVOICE_SCHEDULES_PER_ACCOUNT_PAGE = 100
 INVOICES_PER_INVOICE_SCHEDULE_PAGE = 200
@@ -169,7 +169,9 @@ def refuse_invalid_schedule_amount(
         ):
             raise InvalidInputError("currency: a crypto amount needs exactly one chain and that one asset")
         asset = only_chain_assets[0]
-        refuse_below_minimum_sweep(to_base_units(amount, decimals=asset.decimals, field_name="amount"), asset=asset)
+        refuse_below_minimum_sweep(
+            BaseUnitConverter().to_base_units(amount, decimals=asset.decimals, field_name="amount"), asset=asset
+        )
 
 
 def resolve_schedule_window(schedule_request: CreateInvoiceScheduleRequest) -> tuple[datetime, datetime | None]:
@@ -244,7 +246,7 @@ class InvoiceScheduleService:
             defaulted_chains=offer.defaulted_chains,
         )
         offered_chains = self.list_schedule_offered_evm_chains(list(offered))
-        amount = parse_decimal_amount(schedule_request.amount, field_name="amount")
+        amount = BaseUnitConverter().parse_decimal_amount(schedule_request.amount, field_name="amount")
         refuse_invalid_schedule_amount(amount, currency=currency, offered=offered)
         starts_at, ends_at = resolve_schedule_window(schedule_request)
         destination_address, _ = await self.invoice_service.evm_deposit_targets.check_destination_on_offered_chains(
@@ -266,7 +268,7 @@ class InvoiceScheduleService:
         await self.refuse_taken_order_id_prefix(schedule_request, account_id=account_id, starts_at=starts_at)
         invoice_schedule = await self.repository.insert_invoice_schedule(
             InvoiceSchedule(
-                id=generate_public_id("sch_"),
+                id=PublicIdGenerator().generate_public_id("sch_"),
                 account_id=account_id,
                 status=InvoiceScheduleStatus.ACTIVE.value,
                 amount=format(amount, "f"),
@@ -294,11 +296,8 @@ class InvoiceScheduleService:
                 consecutive_failure_count=0,
             )
         )
-        log.emit(
-            logger,
-            event=InvoiceScheduleCreated(
-                invoice_schedule_id=invoice_schedule.id, interval=schedule_request.interval.value
-            ),
+        logger.emit(
+            InvoiceScheduleCreated(invoice_schedule_id=invoice_schedule.id, interval=schedule_request.interval.value),
         )
         offered_asset_symbols_by_chain = {
             chain_key: [asset.symbol for asset in chain_assets] for chain_key, chain_assets in offered.items()
@@ -372,9 +371,8 @@ class InvoiceScheduleService:
         )
 
     def change_status(self, invoice_schedule: InvoiceSchedule, *, status: InvoiceScheduleStatus) -> None:
-        log.emit(
-            logger,
-            event=InvoiceScheduleStatusChanged(
+        logger.emit(
+            InvoiceScheduleStatusChanged(
                 invoice_schedule_id=invoice_schedule.id, previous_status=invoice_schedule.status, status=status.value
             ),
         )
@@ -471,7 +469,7 @@ class InvoiceScheduleService:
             NewInvoice(
                 chain_keys=invoice_schedule.chain_keys,
                 defaulted_chains=invoice_schedule.defaulted_chains,
-                amount=parse_decimal_amount(invoice_schedule.amount, field_name="amount"),
+                amount=BaseUnitConverter().parse_decimal_amount(invoice_schedule.amount, field_name="amount"),
                 currency=invoice_schedule.currency,
                 assets=invoice_schedule.assets,
                 assets_by_chain=invoice_schedule.assets_by_chain,
@@ -512,9 +510,8 @@ class InvoiceScheduleService:
         invoice_schedule.consecutive_failure_count = 0
         skipped_period_count = latest_started - invoice_schedule.next_period_index
         invoice_schedule.next_period_index = latest_started + 1
-        log.emit(
-            logger,
-            event=ScheduledInvoiceCreated(
+        logger.emit(
+            ScheduledInvoiceCreated(
                 invoice_schedule_id=invoice_schedule.id,
                 invoice_id=invoice.id,
                 period_index=latest_started,
@@ -531,9 +528,8 @@ class InvoiceScheduleService:
     def complete_invoice_schedule(self, invoice_schedule: InvoiceSchedule, *, now: datetime) -> None:
         invoice_schedule.status = InvoiceScheduleStatus.COMPLETED.value
         invoice_schedule.ended_at = now
-        log.emit(
-            logger,
-            event=InvoiceScheduleCompleted(
+        logger.emit(
+            InvoiceScheduleCompleted(
                 invoice_schedule_id=invoice_schedule.id,
                 created_invoice_count=invoice_schedule.created_invoice_count,
             ),

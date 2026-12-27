@@ -32,9 +32,9 @@ from app.infrastructure.chainlink_api.models import ChainlinkEndpointStale, Chai
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 LATEST_ROUND_DATA_SELECTOR = function_signature_to_4byte_selector("latestRoundData()")
 DECIMALS_SELECTOR = function_signature_to_4byte_selector("decimals()")
@@ -140,9 +140,7 @@ class ChainlinkApiClient:
             if sequencer_uptime_feed is not None:
                 endpoint_refusal = find_sequencer_refusal(results[-1], now_timestamp=read_started_at)
                 if endpoint_refusal is not None:
-                    log.emit(
-                        logger, event=ChainlinkSequencerRefused(endpoint_index=endpoint_index, reason=endpoint_refusal)
-                    )
+                    logger.emit(ChainlinkSequencerRefused(endpoint_index=endpoint_index, reason=endpoint_refusal))
                     raise ChainlinkSequencerUnavailableError(endpoint_refusal)
             readings = [
                 parse_feed_reading(
@@ -159,7 +157,7 @@ class ChainlinkApiClient:
             if overdue_seconds <= 0:
                 self.rpc_client.current_endpoint_index = endpoint_index
                 return readings
-            log.emit(logger, event=ChainlinkEndpointStale(endpoint_index=endpoint_index, age_seconds=age_seconds))
+            logger.emit(ChainlinkEndpointStale(endpoint_index=endpoint_index, age_seconds=age_seconds))
             if least_overdue_readings is None or overdue_seconds < least_overdue_seconds:
                 least_overdue_readings = readings
                 least_overdue_seconds = overdue_seconds

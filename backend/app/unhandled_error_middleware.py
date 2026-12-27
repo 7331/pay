@@ -9,13 +9,13 @@ request with its correlation id. An error after the response started still goes 
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.shared import logging as log
+from app.shared.error_responder import ErrorResponder
 from app.shared.errors import AppError
-from app.shared.exception_handlers import app_error_response
+from app.shared.logging import EventLogger
 from app.shared.models import UnhandledError
-from app.shared.request import route_template
+from app.shared.request import RequestReader
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 class UnhandledErrorMiddleware:
@@ -39,5 +39,5 @@ class UnhandledErrorMiddleware:
         except Exception:
             if response_started:
                 raise
-            log.exception(logger, event=UnhandledError(route=route_template(Request(scope))))
-            await app_error_response(AppError("internal server error"))(scope, receive, send)
+            logger.exception(UnhandledError(route=RequestReader().route_template(Request(scope))))
+            await ErrorResponder().app_error_response(AppError("internal server error"))(scope, receive, send)

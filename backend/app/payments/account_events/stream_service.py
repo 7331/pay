@@ -46,9 +46,9 @@ from app.payments.account_events.repository import AccountEventRepository
 from app.payments.account_events.service import ACCOUNT_EVENT_PUBLIC_ID_PATTERN, present_account_event
 from app.payments.account_events.tables import AccountEvent
 from app.payments.accounts.service import AccountService
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # About one watcher tick (chains.toml `poll_interval_seconds`).
 POLL_INTERVAL_SECONDS = 2.0
@@ -187,9 +187,8 @@ class AccountEventStreamService:
         for subscription in list(self.subscriptions_by_account_id.get(account_id, ())):
             if not subscription.queue_account_event(account_event):
                 self.unsubscribe(subscription)
-                log.emit(
-                    logger,
-                    event=AccountEventStreamSubscriberDropped(
+                logger.emit(
+                    AccountEventStreamSubscriberDropped(
                         account_id=account_id, queued_event_count=subscription.queue.qsize()
                     ),
                 )

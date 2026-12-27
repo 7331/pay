@@ -37,7 +37,7 @@ from app.payments.payment_links.models import (
 )
 from app.payments.price_quotes.errors import PriceUnavailableError
 from app.shared.errors import InvalidInputError, ServiceUnavailableError
-from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX
 
 payment_links_router = APIRouter(prefix=API_PREFIX, tags=["payment links"])
@@ -51,7 +51,7 @@ PAYMENT_LINK_READ_ERRORS = (InvalidInputError, PaymentLinkNotFoundError)
 @payment_links_router.post(
     "/payment-links",
     status_code=201,
-    responses=describe_error_responses(
+    responses=ErrorResponseDescriber().describe_error_responses(
         InvalidInputError,
         DestinationRefusedError,
         ChainNotEnabledError,
@@ -91,7 +91,8 @@ async def list_payment_links(
 
 
 @payment_links_router.get(
-    "/payment-links/{payment_link_id}", responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS)
+    "/payment-links/{payment_link_id}",
+    responses=ErrorResponseDescriber().describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
 )
 async def read_payment_link(
     payment_link_id: PaymentLinkIdPath,
@@ -104,7 +105,7 @@ async def read_payment_link(
 
 @payment_links_router.post(
     "/payment-links/{payment_link_id}/close",
-    responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS, OriginMismatchError),
+    responses=ErrorResponseDescriber().describe_error_responses(*PAYMENT_LINK_READ_ERRORS, OriginMismatchError),
 )
 async def close_payment_link(
     payment_link_id: PaymentLinkIdPath,
@@ -117,7 +118,8 @@ async def close_payment_link(
 
 
 @payment_links_router.get(
-    "/public/payment-links/{payment_link_id}", responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS)
+    "/public/payment-links/{payment_link_id}",
+    responses=ErrorResponseDescriber().describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
 )
 async def read_public_payment_link(
     payment_link_id: PaymentLinkIdPath, *, response: Response, payment_link_service: PaymentLinkServiceDependency
@@ -129,7 +131,7 @@ async def read_public_payment_link(
 @payment_links_router.post(
     "/public/payment-links/{payment_link_id}/invoices",
     status_code=201,
-    responses=describe_error_responses(
+    responses=ErrorResponseDescriber().describe_error_responses(
         *PAYMENT_LINK_READ_ERRORS,
         TooManyOpenInvoicesError,
         PaymentLinkSoldOutError,

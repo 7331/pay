@@ -30,9 +30,9 @@ from app.infrastructure.monero_sidecar_api.models import (
     MoneroTransactionCheck,
     MoneroWalletCheckResult,
 )
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 SIDECAR_REQUEST_TIMEOUT = httpx.Timeout(5.0, connect=2.0)
 # The sidecar bounds its own check at 20 s (``xmr-scanner/src/transaction_checks.rs``); this leaves it room to answer.
@@ -57,11 +57,8 @@ class MoneroSidecarApiClient:
         self, description: str, *, route: str, failure_kind: MoneroSidecarFailureKind, http_status: int | None = None
     ) -> MoneroSidecarError:
         """Logs the failure (route and kind only) and returns the error to raise."""
-        log.emit(
-            logger,
-            event=models.MoneroSidecarRequestFailed(
-                route=route, failure_kind=failure_kind.value, http_status=http_status
-            ),
+        logger.emit(
+            models.MoneroSidecarRequestFailed(route=route, failure_kind=failure_kind.value, http_status=http_status),
         )
         return MoneroSidecarError(description, failure_kind=failure_kind)
 

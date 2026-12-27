@@ -30,9 +30,9 @@ from app.payments.settlements.operator_keys import (
 )
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OperatorKeyState, OperatorNonce
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 NEW_KEY_REASON = "configured key first seen"
 
@@ -179,9 +179,8 @@ class OperatorKeyService:
         key_state.reason = reason[:200]
         key_state.changed_at = datetime.now(UTC)
         await self.repository.session.flush()
-        log.emit(
-            logger,
-            event=OperatorKeyStatusChanged(
+        logger.emit(
+            OperatorKeyStatusChanged(
                 chain_key=key_state.chain_key,
                 key_id=key_state.id,
                 operator_address=key_state.operator_address,

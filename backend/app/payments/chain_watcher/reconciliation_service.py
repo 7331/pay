@@ -70,8 +70,8 @@ from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.amounts import format_base_units
-from app.shared.durations import describe_seconds
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.durations import DurationDescriber
 
 # Past it the watcher is not keeping up (catching up after a stall, or failing): 5 minutes of Polygon blocks (150), or
 # twice the chain's expected finality where that is longer, since `finalized` moves in jumps (Arbitrum's, of minutes of
@@ -181,14 +181,14 @@ def find_underpaid_refunded_in_full_finding(
         alert_kind=None,
         invoice_id=invoice_id,
         message=f"{invoice_id} is still underpaid, but its final refunds moved "
-        f"{format_base_units(refunded_base_units, decimals=decimals)} of the "
-        f"{format_base_units(state.received_base_units, decimals=decimals)} {state.asset_symbol} it "
+        f"{DecimalAmountFormatter().format_base_units(refunded_base_units, decimals=decimals)} of the "
+        f"{DecimalAmountFormatter().format_base_units(state.received_base_units, decimals=decimals)} {state.asset_symbol} it "
         "received: the refund's cancel looks missed.",
         columns={
             "invoice": invoice_id,
             "problem": "underpaid, refunded in full",
-            "detail": f"{format_base_units(refunded_base_units, decimals=decimals)} of "
-            f"{format_base_units(state.received_base_units, decimals=decimals)} {state.asset_symbol}",
+            "detail": f"{DecimalAmountFormatter().format_base_units(refunded_base_units, decimals=decimals)} of "
+            f"{DecimalAmountFormatter().format_base_units(state.received_base_units, decimals=decimals)} {state.asset_symbol}",
         },
     )
 
@@ -315,7 +315,7 @@ class ReconciliationService:
             summary_parts.append(
                 "no completed tick in the heartbeat"
                 if seconds_since_tick is None
-                else f"last completed tick {describe_seconds(seconds_since_tick)} ago"
+                else f"last completed tick {DurationDescriber().describe_seconds(seconds_since_tick)} ago"
             )
             if seconds_since_tick is None or seconds_since_tick > WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS:
                 findings.append(
@@ -329,7 +329,7 @@ class ReconciliationService:
                             "chain": chain.key,
                             "last tick": "none"
                             if seconds_since_tick is None
-                            else f"{describe_seconds(seconds_since_tick)} ago",
+                            else f"{DurationDescriber().describe_seconds(seconds_since_tick)} ago",
                         },
                     )
                 )
@@ -398,7 +398,9 @@ class ReconciliationService:
             )
         for refund in refunds_needing_owner:
             asset = chain.find_asset(refund.asset_symbol)
-            amount_text = format_base_units(refund.amount_base_units, decimals=asset.decimals if asset else 0)
+            amount_text = DecimalAmountFormatter().format_base_units(
+                refund.amount_base_units, decimals=asset.decimals if asset else 0
+            )
             waiting = refund.status == OperationStatus.WAITING_FOR_FLOAT.value
             findings.append(
                 ReconciliationFinding(
@@ -498,8 +500,12 @@ class ReconciliationService:
             held = held_by_symbol.get(symbol)
             if held is not None and held >= needed:
                 continue
-            needed_text = f"{format_base_units(needed, decimals=decimals)} {symbol}"
-            held_text = "unreadable" if held is None else f"{format_base_units(held, decimals=decimals)} {symbol}"
+            needed_text = f"{DecimalAmountFormatter().format_base_units(needed, decimals=decimals)} {symbol}"
+            held_text = (
+                "unreadable"
+                if held is None
+                else f"{DecimalAmountFormatter().format_base_units(held, decimals=decimals)} {symbol}"
+            )
             findings.append(
                 ReconciliationFinding(
                     problem_key=f"float_low:{chain.key}:{symbol}",
@@ -518,7 +524,7 @@ class ReconciliationService:
         native_text = (
             "unreadable"
             if native_held is None
-            else f"{format_base_units(native_held, decimals=native.decimals)} {native.symbol}"
+            else f"{DecimalAmountFormatter().format_base_units(native_held, decimals=native.decimals)} {native.symbol}"
         )
         return ReconciliationCheckResult(
             check_name="operator_float",
@@ -648,7 +654,7 @@ class ReconciliationService:
         findings: list[ReconciliationFinding] = []
         for row in rows:
             asset = chain.find_asset(row.asset_symbol)
-            amount_text = f"{format_base_units(row.amount_base_units, decimals=asset.decimals if asset else 0)} "
+            amount_text = f"{DecimalAmountFormatter().format_base_units(row.amount_base_units, decimals=asset.decimals if asset else 0)} "
             amount_text += row.asset_symbol
             findings.append(
                 ReconciliationFinding(
@@ -683,11 +689,11 @@ class ReconciliationService:
                 alert_kind=None,
                 invoice_id=refund.invoice_id,
                 message=f"{refund.invoice_id}'s automatic refund has waited for a price for "
-                f"{describe_seconds((now - refund.deferred_since).total_seconds())}.",
+                f"{DurationDescriber().describe_seconds((now - refund.deferred_since).total_seconds())}.",
                 columns={
                     "invoice": refund.invoice_id,
                     "deferred since": refund.deferred_since.isoformat(),
-                    "waited": describe_seconds((now - refund.deferred_since).total_seconds()),
+                    "waited": DurationDescriber().describe_seconds((now - refund.deferred_since).total_seconds()),
                 },
             )
             for refund in deferred

@@ -34,7 +34,7 @@ from app.payments.accounts.models import (
 )
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.accounts.service import AccountService
-from app.shared.cursors import decode_url_safe_base64_cursor
+from app.shared.cursors import UrlSafeBase64CursorDecoder
 from app.shared.errors import InvalidInputError
 
 # An event's public id: the SSE id, `Last-Event-ID` and the page cursor (the last event of the page).
@@ -48,7 +48,7 @@ INVALID_CURSOR_MESSAGE = "cursor: not a cursor this API returned"
 
 def decode_legacy_account_event_cursor(cursor: str) -> int:
     try:
-        cursor_text = decode_url_safe_base64_cursor(cursor)
+        cursor_text = UrlSafeBase64CursorDecoder().decode_url_safe_base64_cursor(cursor)
     except (ValueError, binascii.Error) as exc:
         raise InvalidInputError(INVALID_CURSOR_MESSAGE) from exc
     event_id_text = cursor_text.removeprefix(LEGACY_ACCOUNT_EVENT_CURSOR_PREFIX)

@@ -54,9 +54,9 @@ from app.payments.invoices.models import (
     RescannedDeposit,
 )
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # A tier spreads one pass over this share of its interval worth of ticks: a tick takes longer than
 # `poll_interval_seconds`, so pacing for the whole interval would overrun it (2026-10-09).
@@ -168,7 +168,7 @@ class DepositRescanService:
         try:
             state = await self.old_rescan_tier_state_store.find_old_rescan_tier_state(self.chain.key)
         except RedisError:
-            log.emit(logger, event=OldRescanTierStateUnavailable(chain_key=self.chain.key, redis_operation="read"))
+            logger.emit(OldRescanTierStateUnavailable(chain_key=self.chain.key, redis_operation="read"))
             return
         if state is None:
             return
@@ -195,7 +195,7 @@ class DepositRescanService:
                 ),
             )
         except RedisError:
-            log.emit(logger, event=OldRescanTierStateUnavailable(chain_key=self.chain.key, redis_operation="write"))
+            logger.emit(OldRescanTierStateUnavailable(chain_key=self.chain.key, redis_operation="write"))
 
     def creation_ranges_of(self, tier: RescanTier) -> list[DepositCreationRange]:
         """The tier's deposits as creation ranges, each served by an index (``ix_invoices_chain_key_open``,
@@ -238,9 +238,8 @@ class DepositRescanService:
             return len(deposits)
         pass_seconds = now - rescan_pass.started_at_timestamp
         interval_seconds = self.interval_seconds_of(rescan_pass.tier)
-        log.emit(
-            logger,
-            event=DepositsRescanned(
+        logger.emit(
+            DepositsRescanned(
                 chain_key=self.chain.key,
                 rescan_tier=rescan_pass.tier.value,
                 deposit_count=rescan_pass.deposits_read,
@@ -250,9 +249,8 @@ class DepositRescanService:
             ),
         )
         if pass_seconds > interval_seconds:
-            log.emit(
-                logger,
-                event=RescanSlowerThanInterval(
+            logger.emit(
+                RescanSlowerThanInterval(
                     chain_key=self.chain.key,
                     rescan_tier=rescan_pass.tier.value,
                     pass_seconds=round(pass_seconds, 1),

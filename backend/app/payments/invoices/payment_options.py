@@ -13,7 +13,8 @@ from app.payments.invoices.models import PaymentOption
 from app.payments.price_quotes.errors import PriceUnavailableError
 from app.payments.price_quotes.models import ChainPrices
 from app.payments.price_quotes.service import PriceQuoteService
-from app.shared.amounts import ceil_to_base_units, format_base_units
+from app.shared.base_unit_converter import BaseUnitConverter
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 
 def estimate_fiat_amount_by_asset_symbol(
@@ -33,12 +34,14 @@ def estimate_fiat_amount_by_asset_symbol(
         price_usd = prices.asset_prices_usd.get(asset_symbol)
         if asset is None or price_usd is None or price_usd <= 0:
             continue
-        amount_base_units = ceil_to_base_units(
+        amount_base_units = BaseUnitConverter().ceil_to_base_units(
             fiat_amount * fiat_price_usd / price_usd,
             decimals=asset.decimals,
             quote_decimals=asset.quote_decimals,
         )
-        amount_text_by_symbol[asset_symbol] = format_base_units(amount_base_units, decimals=asset.decimals)
+        amount_text_by_symbol[asset_symbol] = DecimalAmountFormatter().format_base_units(
+            amount_base_units, decimals=asset.decimals
+        )
     return amount_text_by_symbol
 
 

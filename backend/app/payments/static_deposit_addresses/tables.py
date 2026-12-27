@@ -26,7 +26,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, BaseUnits
-from app.shared.identifiers import generate_public_id
+from app.shared.identifiers import PublicIdGenerator
 
 ADDRESS_LENGTH = 42
 HASH_LENGTH = 66
@@ -112,7 +112,7 @@ class StaticDepositPayment(Base):
     # The payment's id on the wire (`sdp_...`, migration 0038); the integer key stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: generate_public_id(STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX),
+        default=lambda: PublicIdGenerator().generate_public_id(STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX),
         server_default=text(f"generate_public_id('{STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX}')"),
     )
     static_deposit_address_id: Mapped[str] = mapped_column(ForeignKey("static_deposit_addresses.id"))

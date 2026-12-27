@@ -8,7 +8,7 @@ from app.infrastructure.chainlink_api.client import ChainlinkApiClient
 from app.infrastructure.chainlink_api.errors import ChainlinkFeedError, ChainlinkSequencerUnavailableError
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chains.models import ChainConfiguration
-from app.shared.durations import describe_seconds
+from app.shared.durations import DurationDescriber
 
 # Public endpoints trail the head by a few seconds and the feeds update on their heartbeat or a deviation.
 PRICE_FEED_STALE_GRACE_SECONDS = 60
@@ -79,19 +79,19 @@ async def check_price_feeds(
                 problem_key=f"price_feed_stale:{chain.key}:{reading.feed_address}",
                 alert_kind="price_feed_stale",
                 invoice_id=None,
-                message=f"The {pair_names} price feed on {chain.name} last updated {describe_seconds(age_seconds)} "
+                message=f"The {pair_names} price feed on {chain.name} last updated {DurationDescriber().describe_seconds(age_seconds)} "
                 f"ago (heartbeat {heartbeat_seconds} s); quotes refuse it past "
-                f"{describe_seconds(maximum_price_age_seconds_by_feed[reading.feed_address])}.",
+                f"{DurationDescriber().describe_seconds(maximum_price_age_seconds_by_feed[reading.feed_address])}.",
                 columns={
                     "feed": pair_names,
                     "address": reading.feed_address,
-                    "updated": f"{describe_seconds(age_seconds)} ago",
+                    "updated": f"{DurationDescriber().describe_seconds(age_seconds)} ago",
                 },
             )
         )
     return ReconciliationCheckResult(
         check_name="price_feeds",
-        summary=f"{len(readings)} feeds, oldest answer {describe_seconds(max(ages))} old "
+        summary=f"{len(readings)} feeds, oldest answer {DurationDescriber().describe_seconds(max(ages))} old "
         f"(each stale past its heartbeat plus {PRICE_FEED_STALE_GRACE_SECONDS} s)",
         findings=findings,
     )

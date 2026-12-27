@@ -23,6 +23,8 @@ dependencies = [
     "httpx>=0.28.1",
     "psycopg[binary]>=3.3.6",
     "pydantic>=2.14.0",
+    # JSON writing and the core schemas behind the annotated text types; pydantic pins its exact version.
+    "pydantic-core>=2.50.0",
     "pydantic-settings>=2.15.0",
     "redis>=8.1.0",
     # The invoice QR codes as SVG.
@@ -70,8 +72,6 @@ target-version = "py313"
 extend-exclude = ["semgrep/tests"]
 
 [tool.ruff.lint]
-# The typed exception emitter preserves tracebacks; BLE001 is kept at its callers.
-logger-objects = ["app.shared.logging"]
 select = [
     "E", "F", "W", "I", "N", "UP", "YTT", "ASYNC", "S", "BLE", "FBT", "B", "A",
     "COM", "C4", "DTZ", "T10", "EM", "EXE", "FA", "ISC", "ICN", "G", "INP", "PIE",

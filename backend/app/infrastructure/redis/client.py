@@ -10,9 +10,9 @@ from redis.backoff import EqualJitterBackoff
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.infrastructure.redis.models import RedisClosed, RedisInitialized
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 class RedisClient:
@@ -39,8 +39,8 @@ class RedisClient:
 
     async def initialize(self) -> None:
         await self.client.ping()
-        log.emit(logger, event=RedisInitialized())
+        logger.emit(RedisInitialized())
 
     async def close(self) -> None:
         await self.client.aclose()
-        log.emit(logger, event=RedisClosed())
+        logger.emit(RedisClosed())

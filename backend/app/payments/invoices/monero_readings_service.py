@@ -56,9 +56,9 @@ from app.payments.invoices.monero_payment_rules import (
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 class MoneroReadingsService:
@@ -118,14 +118,10 @@ class MoneroReadingsService:
         for monero_payment in invoice_rows:
             if monero_payment.credited_at is None and is_creditable(monero_payment):
                 monero_payment.credited_at = now
-                log.emit(
-                    logger, event=MoneroPaymentCredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id)
-                )
+                logger.emit(MoneroPaymentCredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id))
             elif monero_payment.credited_at is not None and not is_creditable(monero_payment):
                 monero_payment.credited_at = None
-                log.emit(
-                    logger, event=MoneroPaymentUncredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id)
-                )
+                logger.emit(MoneroPaymentUncredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id))
 
     async def apply_invoice_reading(
         self,
@@ -210,7 +206,7 @@ class MoneroReadingsService:
             )
         ).get((invoice.id, InvoiceEventType.PAYMENT_HELD.value), 0)
         if held_event_count == 0:
-            log.emit(logger, event=MoneroPaymentHeld(invoice_id=invoice.id))
+            logger.emit(MoneroPaymentHeld(invoice_id=invoice.id))
             await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.PAYMENT_HELD)
 
     # Late payments
@@ -237,9 +233,8 @@ class MoneroReadingsService:
             for monero_payment in rows_by_invoice[invoice.id]:
                 if monero_payment.credited_at is not None and not is_creditable(monero_payment):
                     monero_payment.credited_at = None
-                    log.emit(
-                        logger,
-                        event=MoneroPaymentUncredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id),
+                    logger.emit(
+                        MoneroPaymentUncredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id),
                     )
             late_rows = [
                 monero_payment
@@ -250,9 +245,8 @@ class MoneroReadingsService:
                 continue
             for monero_payment in late_rows:
                 monero_payment.credited_at = now
-                log.emit(
-                    logger,
-                    event=MoneroLatePaymentCredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id),
+                logger.emit(
+                    MoneroLatePaymentCredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id),
                 )
             invoice.late_payment = True
             await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.LATE_PAYMENT)

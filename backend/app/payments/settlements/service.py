@@ -45,10 +45,10 @@ from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation, RefundOffer
-from app.shared import logging as log
-from app.shared.amounts import format_base_units
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 REFUND_OFFER_LIFETIME = timedelta(minutes=15)
 # The refunds the owner may end by hand: an unproven end, and one waiting for float that may never be sendable (a
@@ -142,7 +142,7 @@ def build_refund_message(
             f"Invoice: {invoice_id}",
             f"Deposit address: {deposit_address}",
             f"Token: {token_line}",
-            f"Amount: {amount_base_units} base units ({format_base_units(amount_base_units, decimals=asset.decimals)} {asset.symbol})",
+            f"Amount: {amount_base_units} base units ({DecimalAmountFormatter().format_base_units(amount_base_units, decimals=asset.decimals)} {asset.symbol})",
             f"Recipient: {recipient_address}",
             f"Nonce: {nonce}",
             f"Expires: {expires_at.isoformat().replace('+00:00', 'Z')}",
@@ -483,9 +483,8 @@ class SettlementService:
         operation.block_hash = receipt.block_hash
         operation.moved_base_units = moved
         await self.repository.session.flush()
-        log.emit(
-            logger,
-            event=RefundSettledByOwner(
+        logger.emit(
+            RefundSettledByOwner(
                 operation_id=operation.id,
                 status=operation.status.value,
                 transaction_hash=receipt.transaction_hash,
@@ -557,9 +556,8 @@ class SettlementService:
         operation.status = OperationStatus.FAILED
         operation.failure_reason = "owner_marked_unpaid"
         await self.repository.session.flush()
-        log.emit(
-            logger,
-            event=RefundSettledByOwner(
+        logger.emit(
+            RefundSettledByOwner(
                 operation_id=operation.id,
                 status=operation.status.value,
                 transaction_hash=None,

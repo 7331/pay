@@ -8,9 +8,9 @@ from app.lifespan.resources import WatcherResources
 from app.models import WatcherProcessStarted, WatcherProcessStopped
 from app.payments.chain_watcher.models import WatcherLockHeldElsewhere
 from app.payments.invoice_schedules.runner_service import SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # pg_try_advisory_lock key: "pay-7331 watcher".
 WATCHER_ADVISORY_LOCK_KEY = 7331_0001
@@ -62,16 +62,13 @@ async def run_watcher_process() -> None:
         while True:
             async with resources.database.hold_advisory_lock(WATCHER_ADVISORY_LOCK_KEY) as lock_taken:
                 if lock_taken:
-                    log.emit(
-                        logger,
-                        event=WatcherProcessStarted(
-                            chain_keys=[watcher.chain.key for watcher in resources.chain_watchers]
-                        ),
+                    logger.emit(
+                        WatcherProcessStarted(chain_keys=[watcher.chain.key for watcher in resources.chain_watchers]),
                     )
                     try:
                         await run_watcher_loops(resources)
                     finally:
-                        log.emit(logger, event=WatcherProcessStopped())
+                        logger.emit(WatcherProcessStopped())
                     return
-            log.emit(logger, event=WatcherLockHeldElsewhere())
+            logger.emit(WatcherLockHeldElsewhere())
             await asyncio.sleep(LOCK_RETRY_SECONDS)

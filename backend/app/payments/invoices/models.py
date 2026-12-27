@@ -31,6 +31,7 @@ from app.payments.invoices.enums import (
 )
 from app.payments.monero_wallets.enums import MoneroNetwork
 from app.payments.settlements.enums import OperationStatus
+from app.shared.control_character_refusal import ControlCharacterRefusal
 from app.shared.logging import LogEvent
 from app.shared.models import (
     ApiRequest,
@@ -38,7 +39,6 @@ from app.shared.models import (
     IdentifierText,
     MultilineText,
     WebPageUrl,
-    refuse_control_characters,
 )
 
 
@@ -466,9 +466,7 @@ def require_bounded_metadata(metadata: dict[str, JsonValue]) -> dict[str, JsonVa
     return metadata
 
 
-MetadataKey = Annotated[
-    str, Field(min_length=1, max_length=MAXIMUM_METADATA_KEY_LENGTH), AfterValidator(refuse_control_characters)
-]
+MetadataKey = Annotated[str, Field(min_length=1, max_length=MAXIMUM_METADATA_KEY_LENGTH), ControlCharacterRefusal()]
 # The account's own keys and values, sent back on its reads and webhooks only; never shown to the payer.
 InvoiceMetadata = Annotated[
     dict[MetadataKey, JsonValue],

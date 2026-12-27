@@ -77,11 +77,12 @@ from app.payments.price_quotes.service import PriceQuoteService
 from app.payments.settlements.enums import OperationStatus
 from app.payments.settlements.models import RefundOfferDraft
 from app.payments.settlements.service import SettlementService
-from app.shared import logging as log
-from app.shared.amounts import format_base_units, parse_decimal_amount, to_base_units
+from app.shared.base_unit_converter import BaseUnitConverter
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.errors import InvalidInputError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 INVOICES_PER_PAGE = 50
 
@@ -386,11 +387,8 @@ class InvoiceService:
     # Account actions
 
     async def change_status(self, invoice: Invoice, *, status: InvoiceStatus, event_type: InvoiceEventType) -> None:
-        log.emit(
-            logger,
-            event=InvoiceStatusChanged(
-                invoice_id=invoice.id, previous_status=invoice.status.value, status=status.value
-            ),
+        logger.emit(
+            InvoiceStatusChanged(invoice_id=invoice.id, previous_status=invoice.status.value, status=status.value),
         )
         invoice.status = status
         await self.record_invoice_event(invoice, event_type=event_type)
@@ -569,7 +567,7 @@ class InvoiceService:
             offers=[
                 RefundOfferItemResponse(
                     sender=offer.sender_address,
-                    amount=format_base_units(offer.amount_base_units, decimals=asset.decimals),
+                    amount=DecimalAmountFormatter().format_base_units(offer.amount_base_units, decimals=asset.decimals),
                     asset=offer.asset_symbol,
                     nonce=offer.nonce,
                     message=offer.message,
@@ -621,7 +619,7 @@ class InvoiceService:
                 recipient_address=sender.sender,
                 amount_base_units=sender.refundable_base_units,
             )
-            log.emit(logger, event=OverpayRefundRecorded(invoice_id=invoice.id, operation_id=operation.operation_id))
+            logger.emit(OverpayRefundRecorded(invoice_id=invoice.id, operation_id=operation.operation_id))
         return set()
 
     async def refund_stray_payments_automatically(self, invoice: Invoice) -> set[str]:
@@ -667,9 +665,8 @@ class InvoiceService:
                 recipient_address=sender,
                 amount_base_units=stray_refundable.refundable_base_units,
             )
-            log.emit(
-                logger,
-                event=StrayRefundRecorded(
+            logger.emit(
+                StrayRefundRecorded(
                     invoice_id=invoice.id,
                     operation_id=operation.operation_id,
                     asset_symbol=stray_refundable.asset.symbol,
@@ -694,8 +691,10 @@ class InvoiceService:
         if invoice.asset_symbol is None:
             raise RefundNotAllowedError("the invoice has no asset yet")
         asset = self.chains_service.get_asset(invoice.chain_key, symbol=invoice.asset_symbol)
-        amount_base_units = to_base_units(
-            parse_decimal_amount(amount_text, field_name="amount"), decimals=asset.decimals, field_name="amount"
+        amount_base_units = BaseUnitConverter().to_base_units(
+            BaseUnitConverter().parse_decimal_amount(amount_text, field_name="amount"),
+            decimals=asset.decimals,
+            field_name="amount",
         )
         await self.record_refund(invoice, sender=to_checksum_address(sender), amount_base_units=amount_base_units)
         return await self.read_account_invoice(invoice_id, account_id=account_id)
@@ -719,7 +718,7 @@ class InvoiceService:
             0,
         )
         if amount_base_units <= 0 or amount_base_units > refundable:
-            available = format_base_units(refundable, decimals=asset.decimals)
+            available = DecimalAmountFormatter().format_base_units(refundable, decimals=asset.decimals)
             raise RefundNotAllowedError(f"at most {available} {asset.symbol} can be refunded to that sender")
         await self.settlement_service.record_refund(
             invoice.id,
