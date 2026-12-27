@@ -4,14 +4,12 @@ version = "0.1.0"
 description = "pay-7331: invoice API, chain watcher and CLI of a self-hosted crypto payment gateway on Polygon"
 requires-python = ">=3.15,<3.16"
 dependencies = [
-    # web3's HTTP transport: the RPC client reads a 429's status and Retry-After off its ClientResponseError.
-    "aiohttp>=3.14",
     "alembic>=1.20.0",
     # Request correlation ids: its contextvar carries the id app/shared/correlation.py mints to every log line.
     "asgi-correlation-id>=5.0.1",
     # Account webhooks: the signing secrets sealed at rest with AES-256-GCM (payments/account_webhooks).
     "cryptography>=50.0.2",
-    # ABI encoding and decoding of Multicall3, Chainlink and factory calls (web3's own codec).
+    # ABI encoding and decoding of Multicall3, Chainlink and factory calls.
     "eth-abi>=6.0.0",
     # EIP-1559 signing and EIP-191 (personal_sign) recovery (PLAN.md sections 5 and 6).
     "eth-account>=0.14.0",
@@ -23,6 +21,8 @@ dependencies = [
     "httpx>=0.28.1",
     "psycopg[binary]>=3.3.6",
     "pydantic>=2.14.0",
+    # JSON writing and the core schemas behind the annotated text types; pydantic pins its exact version.
+    "pydantic-core>=2.50.0",
     "pydantic-settings>=2.15.0",
     "redis>=8.1.0",
     # The invoice QR codes as SVG.
@@ -35,8 +35,6 @@ dependencies = [
     "structlog>=26.1.0",
     "typer>=0.27.3",
     "uvicorn[standard]>=0.54.0",
-    # AsyncWeb3 over AsyncHTTPProvider with batch requests (PLAN.md section 1).
-    "web3>=8.0.0",
     # Account passkeys: WebAuthn options and response checks. Pinned exactly: it guards every sign-in.
     "webauthn==3.0.1",
 ]
