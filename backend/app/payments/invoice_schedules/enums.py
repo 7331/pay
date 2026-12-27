@@ -19,7 +19,3 @@ class InvoiceScheduleStatus(StrEnum):
     CANCELLED = "cancelled"
     # Ended by its own end: its invoice count or end date was reached.
     COMPLETED = "completed"
-
-    @property
-    def is_ended(self) -> bool:
-        return self in {InvoiceScheduleStatus.CANCELLED, InvoiceScheduleStatus.COMPLETED}

@@ -67,10 +67,13 @@ async def create_invoice_schedule(
     invoice_schedule, offered_asset_symbols_by_chain = await invoice_schedule_service.create_invoice_schedule(
         schedule_request, account_access=account_access
     )
-    if isinstance(account_access, AccountAccess) and invoice_schedule.currency in FIAT_CURRENCIES:
-        await account_preferences_service.save_accepted_asset_symbols(
-            account_access, accepted_asset_symbols_by_chain=offered_asset_symbols_by_chain
-        )
+    match account_access:
+        case AccountAccess() if invoice_schedule.currency in FIAT_CURRENCIES:
+            await account_preferences_service.save_accepted_asset_symbols(
+                account_access, accepted_asset_symbols_by_chain=offered_asset_symbols_by_chain
+            )
+        case _:
+            pass
     return invoice_schedule
 
 

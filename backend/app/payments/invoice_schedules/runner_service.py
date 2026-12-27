@@ -39,6 +39,8 @@ SCHEDULED_INVOICE_UNIQUE_INDEX = "ux_invoices_invoice_schedule_id_period_start"
 
 
 class ScheduledInvoiceRunner:
+    """Makes every due schedule's invoice, each in a transaction of its own, and records what refused one."""
+
     def __init__(
         self, *, session_factory: async_sessionmaker[AsyncSession], redis: Redis, wiring: InvoiceWiring
     ) -> None:
@@ -47,7 +49,7 @@ class ScheduledInvoiceRunner:
         self.wiring = wiring
 
     def build_invoice_schedule_service(self, session: AsyncSession) -> InvoiceScheduleService:
-        return InvoiceScheduleService.on_session(
+        return InvoiceScheduleService(
             session, invoice_service=InvoiceService.on_session(session, redis=self.redis, wiring=self.wiring)
         )
 
