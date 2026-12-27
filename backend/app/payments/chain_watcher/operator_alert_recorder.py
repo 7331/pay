@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
-from app.payments.account_webhooks.discord_service import find_operator_alert_repeat_hours_on_session
+from app.payments.account_webhooks.operator_alert_repeat_reader import OperatorAlertRepeatReader
 from app.payments.accounts.service import AccountService
 from app.payments.chain_watcher.models import OperatorAlertRaised, OperatorAlertRecording, ReconciliationFinding
 from app.shared.logging import EventLogger
@@ -101,7 +101,7 @@ class OperatorAlertRecorder:
             await account_event_service.delete_operator_alert_problems_last_seen_before(
                 now - OPERATOR_ALERT_PROBLEM_FORGOTTEN_AFTER
             )
-            repeat_hours = await find_operator_alert_repeat_hours_on_session(session, account_id=account_id) or 0
+            repeat_hours = await OperatorAlertRepeatReader(session).find_operator_alert_repeat_hours(account_id) or 0
             reminder_due_after = max(timedelta(hours=repeat_hours) - OPERATOR_ALERT_REMINDER_SLACK, timedelta(0))
             problems_by_key = await account_event_service.list_operator_alert_problems(
                 [finding.problem_key for finding in due_findings]

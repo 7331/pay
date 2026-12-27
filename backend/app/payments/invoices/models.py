@@ -8,13 +8,13 @@ one). Times are ISO 8601 UTC.
 Typed log records of the invoices domain. Ids and public amounts only; never metadata or a client IP.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 import json
 import logging
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -114,11 +114,17 @@ class AccountInvoiceOffer(BaseModel):
     assets_by_chain: dict[str, list[str]] | None
 
 
-# Called with (session, account id, callback URL): refuses a ``callback_url`` the account's webhooks could not send
-# to, by the account webhook URL's rules (https, a public host) and with no account webhook, whose secret signs the
-# callbacks. Wired by app/lifespan from payments/account_webhooks, which sits above this domain (2026-10-21). A plain
-# Callable, not a Protocol: ``InvoiceWiring`` is a pydantic model, which can check only that it is callable.
-InvoiceCallbackUrlCheck = Callable[[AsyncSession, int, str], Awaitable[None]]
+class InvoiceCallbackUrlChecker(Protocol):
+    """Refuses a ``callback_url`` the account's webhooks could not send to, by the account webhook URL's rules (https, a
+    public host) and with no account webhook, whose secret signs the callbacks."""
+
+    async def check_invoice_callback_url(self, account_id: int, *, callback_url: str) -> None: ...
+
+
+# Makes the checker on a session. Wired by app/lifespan from payments/account_webhooks, which sits above this domain
+# (2026-10-21). A plain Callable, not a Protocol: ``InvoiceWiring`` is a pydantic model, which can check only that it is
+# callable.
+InvoiceCallbackUrlCheck = Callable[[AsyncSession], InvoiceCallbackUrlChecker]
 
 
 class PaymentLinkInvoiceCounts(BaseModel):

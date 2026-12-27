@@ -25,31 +25,35 @@ ENCRYPTION_KEY_INFO = b"pay-7331 account webhook secret encryption v1"
 DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO = b"pay-7331 account discord webhook token encryption v1"
 
 
-def generate_webhook_secret() -> SecretStr:
-    return SecretStr(WEBHOOK_SECRET_PREFIX + base64.b64encode(secrets.token_bytes(WEBHOOK_SECRET_BYTES)).decode())
+class AccountWebhookSecretCipher:
+    """Makes webhook secrets, and seals and opens them and Discord webhook tokens under the key given."""
 
+    def __init__(self) -> None:
+        self.sealed_bytes_cipher = SealedBytesCipher()
 
-def derive_webhook_secret_encryption_key(invoice_salt_seed: SecretStr) -> bytes:
-    return SealedBytesCipher().derive_sealing_key(invoice_salt_seed, info=ENCRYPTION_KEY_INFO)
+    def generate_webhook_secret(self) -> SecretStr:
+        return SecretStr(WEBHOOK_SECRET_PREFIX + base64.b64encode(secrets.token_bytes(WEBHOOK_SECRET_BYTES)).decode())
 
+    def derive_webhook_secret_encryption_key(self, invoice_salt_seed: SecretStr) -> bytes:
+        return self.sealed_bytes_cipher.derive_sealing_key(invoice_salt_seed, info=ENCRYPTION_KEY_INFO)
 
-def derive_discord_webhook_token_encryption_key(invoice_salt_seed: SecretStr) -> bytes:
-    """The key ``seal_webhook_secret`` and ``open_webhook_secret`` take for a Discord webhook token."""
-    return SealedBytesCipher().derive_sealing_key(invoice_salt_seed, info=DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO)
+    def derive_discord_webhook_token_encryption_key(self, invoice_salt_seed: SecretStr) -> bytes:
+        """The key ``seal_webhook_secret`` and ``open_webhook_secret`` take for a Discord webhook token."""
+        return self.sealed_bytes_cipher.derive_sealing_key(
+            invoice_salt_seed, info=DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO
+        )
 
+    def seal_webhook_secret(self, webhook_secret: SecretStr, *, account_id: int, encryption_key: bytes) -> bytes:
+        return self.sealed_bytes_cipher.seal_bytes(
+            webhook_secret.get_secret_value().encode(),
+            associated_data=str(account_id).encode(),
+            encryption_key=encryption_key,
+        )
 
-def seal_webhook_secret(webhook_secret: SecretStr, *, account_id: int, encryption_key: bytes) -> bytes:
-    return SealedBytesCipher().seal_bytes(
-        webhook_secret.get_secret_value().encode(),
-        associated_data=str(account_id).encode(),
-        encryption_key=encryption_key,
-    )
-
-
-def open_webhook_secret(sealed_secret: bytes, *, account_id: int, encryption_key: bytes) -> SecretStr:
-    """Raises ``SealedBytesUnreadableError`` when the secret does not open under this seed."""
-    return SecretStr(
-        SealedBytesCipher()
-        .open_sealed_bytes(sealed_secret, associated_data=str(account_id).encode(), encryption_key=encryption_key)
-        .decode()
-    )
+    def open_webhook_secret(self, sealed_secret: bytes, *, account_id: int, encryption_key: bytes) -> SecretStr:
+        """Raises ``SealedBytesUnreadableError`` when the secret does not open under this seed."""
+        return SecretStr(
+            self.sealed_bytes_cipher.open_sealed_bytes(
+                sealed_secret, associated_data=str(account_id).encode(), encryption_key=encryption_key
+            ).decode()
+        )

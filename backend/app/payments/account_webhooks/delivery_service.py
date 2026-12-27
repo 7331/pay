@@ -42,7 +42,7 @@ unix seconds) and ``webhook-signature: v1,<base64 HMAC-SHA256 of "{id}.{timestam
 bytes>``, signed with the spec's own Python library (``standardwebhooks``,
 https://pypi.org/project/standardwebhooks/). Any 2xx is delivered; anything else, a 3xx included (redirects are never
 followed, as the spec says), a timeout (``ATTEMPT_TIMEOUT_SECONDS``, inside the spec's 15-30 s) or a refused or
-unreachable address is a failure, retried after ``RETRY_DELAYS`` (the spec's example schedule: 5 s, 5 min, 30 min,
+unreachable address is a failure, retried after ``RETRY_DELAYS`` (delivery_retry_schedule.py; the spec's example schedule: 5 s, 5 min, 30 min,
 2 h, 5 h, 10 h, 14 h, 20 h, 24 h, about 3 days in all) plus up to ``RETRY_JITTER_FRACTION`` of jitter, then failed.
 A failure answer's ``Retry-After`` (delay-seconds or an HTTP-date, RFC 9110 section 10.2.3,
 https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3; the spec: "should be taken into consideration when scheduling
@@ -50,7 +50,7 @@ the next attempt", e.g. on a 429 or 503) puts the next attempt no earlier than i
 ``MAXIMUM_RETRY_AFTER`` away; the attempt still counts on the schedule, so the attempts stay ten and the whole span
 grows by at most nine of those. A 410 Gone ("Sender should disable the webhook endpoint, and stop sending it messages")
 fails the delivery at once and disables the account's webhook (service.py) until the URL is set again.
-The host is resolved and checked before every attempt (receiver_addresses.py). Nothing logs the URL's path or query,
+The host is resolved and checked before every attempt (receiver_address_resolver.py). Nothing logs the URL's path or query,
 the body or the secret.
 """
 
@@ -58,8 +58,6 @@ import asyncio
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from email.utils import parsedate_to_datetime
-import random
 
 import httpx
 from redis.asyncio import Redis
@@ -68,7 +66,8 @@ from standardwebhooks.webhooks import Webhook
 
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.configuration import read_e2e_discord_api_base_url
-from app.payments.account_webhooks.discord_delivery import send_account_discord_messages
+from app.payments.account_webhooks.delivery_retry_schedule import RETRY_SCHEDULE_SPAN, DeliveryRetrySchedule
+from app.payments.account_webhooks.discord_delivery import AccountDiscordMessageSender
 from app.payments.account_webhooks.discord_service import AccountDiscordWebhookService
 from app.payments.account_webhooks.discord_webhook_urls import DISCORD_API_BASE_URL
 from app.payments.account_webhooks.enums import (
@@ -84,13 +83,11 @@ from app.payments.account_webhooks.models import (
     DiscordDeliveryTarget,
     StandardWebhookDeliveryTarget,
 )
-from app.payments.account_webhooks.receiver_addresses import ReceiverAddressRefusedError, resolve_receiver_address
+from app.payments.account_webhooks.receiver_address_resolver import ReceiverAddressResolver
+from app.payments.account_webhooks.receiver_addresses import ReceiverAddressRefusedError
 from app.payments.account_webhooks.repository import AccountWebhookRepository
-from app.payments.account_webhooks.secret_encryption import (
-    derive_discord_webhook_token_encryption_key,
-    open_webhook_secret,
-)
-from app.payments.account_webhooks.service import AccountWebhookService, read_sent_webhook_id
+from app.payments.account_webhooks.secret_encryption import AccountWebhookSecretCipher
+from app.payments.account_webhooks.service import INVOICE_CALLBACK_MESSAGE_ID_PREFIX, AccountWebhookService
 from app.payments.account_webhooks.store import DiscordSendPauseStore
 from app.payments.account_webhooks.tables import AccountDiscordWebhook, AccountWebhookDelivery
 from app.payments.invoices.configuration import read_invoice_settings
@@ -111,24 +108,8 @@ ATTEMPT_DEADLINE_SECONDS = 60.0
 # Twice the longest a pass keeps a delivery out (60 s), so a lease never ends while its attempt is still out or before
 # its outcome is recorded.
 DELIVERY_LEASE = timedelta(minutes=2)
-RETRY_DELAYS = (
-    timedelta(seconds=5),
-    timedelta(minutes=5),
-    timedelta(minutes=30),
-    timedelta(hours=2),
-    timedelta(hours=5),
-    timedelta(hours=10),
-    timedelta(hours=14),
-    timedelta(hours=20),
-    timedelta(hours=24),
-)
-RETRY_JITTER_FRACTION = 0.1
-# About 3 days: a Discord message still answered 429 this long after it was queued fails.
-RETRY_SCHEDULE_SPAN = sum(RETRY_DELAYS, timedelta())
 USER_AGENT = "pay-7331-webhooks/1"
 GONE_STATUS = 410
-# The longest a receiver's Retry-After holds one delivery: a far date is honoured for an hour, then asked again.
-MAXIMUM_RETRY_AFTER = timedelta(hours=1)
 
 type SessionFactory = Callable[[], AsyncSession]
 
@@ -148,36 +129,6 @@ NO_TARGET_OUTCOME = AttemptOutcome(
 )
 
 
-def schedule_next_attempt(scheduled_failure_count: int, *, failed_at: datetime) -> datetime | None:
-    """When to try again after the ``scheduled_failure_count``-th failure (1-based); None once the schedule is out."""
-    if scheduled_failure_count > len(RETRY_DELAYS):
-        return None
-    delay = RETRY_DELAYS[scheduled_failure_count - 1]
-    jitter = delay * random.uniform(0, RETRY_JITTER_FRACTION)  # noqa: S311  # spreads retries, not a secret
-    return failed_at + delay + jitter
-
-
-def read_retry_after_until(retry_after_text: str | None, *, answered_at: datetime) -> datetime | None:
-    """When a ``Retry-After`` (delay-seconds or an HTTP-date) lets the next attempt go, at most
-    ``MAXIMUM_RETRY_AFTER`` after ``answered_at``; None when absent, unreadable or already past."""
-    if not retry_after_text:
-        return None
-    retry_after_text = retry_after_text.strip()
-    if retry_after_text.isdecimal():
-        wait = timedelta(seconds=min(int(retry_after_text), MAXIMUM_RETRY_AFTER.total_seconds()))
-    else:
-        try:
-            retry_after_moment = parsedate_to_datetime(retry_after_text)
-        except (TypeError, ValueError):
-            return None
-        if retry_after_moment.tzinfo is None:
-            retry_after_moment = retry_after_moment.replace(tzinfo=UTC)
-        wait = retry_after_moment - answered_at
-    if wait <= timedelta():
-        return None
-    return answered_at + min(wait, MAXIMUM_RETRY_AFTER)
-
-
 class AccountWebhookDeliveryService:
     def __init__(
         self,
@@ -193,16 +144,21 @@ class AccountWebhookDeliveryService:
         self.discord_send_pause_store = DiscordSendPauseStore(client=redis)
         # No kept-alive connections for webhooks (lifespan/composition.py): a pooled connection is reused by IP alone.
         self.webhook_http_client = webhook_http_client
-        self.discord_http_client = discord_http_client
         self.encryption_key = encryption_key
-        self.allow_private_hosts = allow_private_hosts
-        self.discord_token_encryption_key = derive_discord_webhook_token_encryption_key(
+        self.receiver_address_resolver = ReceiverAddressResolver(allow_private_hosts=allow_private_hosts)
+        self.delivery_retry_schedule = DeliveryRetrySchedule()
+        self.webhook_secret_cipher = AccountWebhookSecretCipher()
+        self.discord_token_encryption_key = self.webhook_secret_cipher.derive_discord_webhook_token_encryption_key(
             read_invoice_settings().invoice_salt_seed
         )
         # The fork e2e's stand-in (local_fork only, configuration.py), a container on the stack's network; else Discord.
         e2e_discord_api_base_url = read_e2e_discord_api_base_url()
-        self.discord_api_base_url = e2e_discord_api_base_url or DISCORD_API_BASE_URL
-        self.allow_private_discord_hosts = bool(e2e_discord_api_base_url)
+        self.account_discord_message_sender = AccountDiscordMessageSender(
+            http_client=discord_http_client,
+            api_base_url=e2e_discord_api_base_url or DISCORD_API_BASE_URL,
+            allow_private_hosts=bool(e2e_discord_api_base_url),
+            discord_send_pause_store=self.discord_send_pause_store,
+        )
 
     async def deliver_account_webhooks(self) -> bool:
         """One webhook pass. False when it took a full batch, so the loop runs the next at once."""
@@ -212,8 +168,8 @@ class AccountWebhookDeliveryService:
                 limit=EVENTS_PER_CLAIM
             )
             if account_events:
-                await AccountWebhookService.on_session(session).queue_claimed_account_events(account_events)
-                await AccountDiscordWebhookService.on_session(session).queue_claimed_account_events(account_events)
+                await AccountWebhookService(session).queue_claimed_account_events(account_events)
+                await AccountDiscordWebhookService(session).queue_claimed_account_events(account_events)
         async with self.session_factory() as session, session.begin():
             repository = AccountWebhookRepository(session=session)
             webhook_deliveries = await repository.claim_due_webhook_deliveries(
@@ -263,10 +219,10 @@ class AccountWebhookDeliveryService:
         async with self.session_factory() as session, session.begin():
             repository = AccountWebhookRepository(session=session)
             for delivery, outcome in zip(deliveries, outcomes, strict=True):
-                status, _next_attempt_at = await record_attempt(
+                status, _next_attempt_at = await self.record_attempt(
                     delivery, repository=repository, outcome=outcome, now=now
                 )
-                emit_delivery_attempted(delivery, outcome=outcome, status=status)
+                self.emit_delivery_attempted(delivery, outcome=outcome, status=status)
         # A 410 disables the webhook, each account in its own transaction after the outcomes commit: it locks the
         # endpoint and then every pending delivery of the account, which another pass may be recording.
         # An invoice callback's 410 fails that delivery alone (FINAL_FAILURE_REASONS): its URL is not the webhook's.
@@ -279,7 +235,7 @@ class AccountWebhookDeliveryService:
         }
         for account_id, gone_url in sorted(gone_urls_by_account_id.items()):
             async with self.session_factory() as session, session.begin():
-                await AccountWebhookService.on_session(session).disable_after_receiver_gone(
+                await AccountWebhookService(session).disable_after_receiver_gone(
                     account_id, url=gone_url, disabled_at=now
                 )
 
@@ -306,14 +262,14 @@ class AccountWebhookDeliveryService:
         now = datetime.now(UTC)
         async with self.session_factory() as session, session.begin():
             repository = AccountWebhookRepository(session=session)
-            discord_webhook_service = AccountDiscordWebhookService.on_session(session)
+            discord_webhook_service = AccountDiscordWebhookService(session)
             # Webhook rows first, in account_id order, then the messages (the order every writer takes).
             current_discord_webhooks_by_account_id = {
                 discord_webhook.account_id: discord_webhook
                 for discord_webhook in await repository.lock_discord_webhooks_for_recording(account_ids)
             }
             for account_id, send_result in zip(account_ids, send_results, strict=True):
-                await record_account_discord_send_result(
+                await self.record_account_discord_send_result(
                     deliveries_by_account_id[account_id],
                     send_result=send_result,
                     target=targets.get(account_id),
@@ -331,14 +287,7 @@ class AccountWebhookDeliveryService:
             return AccountDiscordSendResult(
                 attempted_outcomes=[NO_TARGET_OUTCOME for _delivery in deliveries], rate_limit_hold_until=None
             )
-        return await send_account_discord_messages(
-            deliveries,
-            http_client=self.discord_http_client,
-            target=target,
-            api_base_url=self.discord_api_base_url,
-            allow_private_hosts=self.allow_private_discord_hosts,
-            discord_send_pause_store=self.discord_send_pause_store,
-        )
+        return await self.account_discord_message_sender.send_account_discord_messages(deliveries, target=target)
 
     async def read_delivery_targets(
         self, repository: AccountWebhookRepository, *, deliveries: list[AccountWebhookDelivery]
@@ -355,7 +304,7 @@ class AccountWebhookDeliveryService:
             sorted({delivery.account_id for delivery in deliveries})
         ):
             try:
-                secret = open_webhook_secret(
+                secret = self.webhook_secret_cipher.open_webhook_secret(
                     endpoint.encrypted_secret, account_id=endpoint.account_id, encryption_key=self.encryption_key
                 )
             except SealedBytesUnreadableError:
@@ -388,7 +337,7 @@ class AccountWebhookDeliveryService:
             if discord_webhook.deleted_in_discord_at is not None:
                 continue
             try:
-                discord_webhook_token = open_webhook_secret(
+                discord_webhook_token = self.webhook_secret_cipher.open_webhook_secret(
                     discord_webhook.encrypted_discord_webhook_token,
                     account_id=discord_webhook.account_id,
                     encryption_key=self.discord_token_encryption_key,
@@ -419,17 +368,25 @@ class AccountWebhookDeliveryService:
                 receiver_host="",
             )
 
+    def read_sent_webhook_id(self, delivery: AccountWebhookDelivery) -> str:
+        """The ``webhook-id`` header: the stored message id, except an invoice callback's, which is sent with the account
+        event's public id like the account webhook's delivery of the same event (the stored one only keeps the rows
+        unique). A delivery queued before migration 0036 keeps the integer event id it was first sent with."""
+        if delivery.receiver_kind == AccountWebhookReceiverKind.INVOICE_CALLBACK.value:
+            return delivery.webhook_message_id.removeprefix(INVOICE_CALLBACK_MESSAGE_ID_PREFIX)
+        return delivery.webhook_message_id
+
     async def post_webhook_delivery(
         self, delivery: AccountWebhookDelivery, *, target: StandardWebhookDeliveryTarget
     ) -> AttemptOutcome:
         try:
-            checked_address = await resolve_receiver_address(target.url, allow_private_hosts=self.allow_private_hosts)
+            checked_address = await self.receiver_address_resolver.resolve_receiver_address(target.url)
         except ReceiverAddressRefusedError as refusal:
             return AttemptOutcome(
                 delivered=False, response_status=None, failure_reason=refusal.reason, receiver_host=""
             )
         attempted_at = datetime.now(UTC)
-        sent_webhook_id = read_sent_webhook_id(delivery)
+        sent_webhook_id = self.read_sent_webhook_id(delivery)
         signature = Webhook(target.secret).sign(msg_id=sent_webhook_id, timestamp=attempted_at, data=delivery.body)
         headers = {
             "Host": checked_address.host_header,
@@ -479,134 +436,140 @@ class AccountWebhookDeliveryService:
                 else AccountWebhookFailureReason.HTTP_STATUS
             ),
             receiver_host=receiver_host,
-            retry_not_before=read_retry_after_until(retry_after_text, answered_at=datetime.now(UTC)),
+            retry_not_before=self.delivery_retry_schedule.read_retry_after_until(
+                retry_after_text, answered_at=datetime.now(UTC)
+            ),
         )
 
+    def emit_delivery_attempted(
+        self, delivery: AccountWebhookDelivery, *, outcome: AttemptOutcome, status: AccountWebhookDeliveryStatus
+    ) -> None:
+        logger.emit(
+            AccountWebhookDeliveryAttempted(
+                account_id=delivery.account_id,
+                delivery_id=delivery.id,
+                receiver_kind=delivery.receiver_kind,
+                event_type=delivery.event_type,
+                attempt_count=delivery.attempt_count,
+                receiver_host=outcome.receiver_host,
+                delivered=outcome.delivered,
+                response_status=outcome.response_status,
+                failure_reason=outcome.failure_reason.value if outcome.failure_reason else None,
+                status=status.value,
+            ),
+        )
 
-def emit_delivery_attempted(
-    delivery: AccountWebhookDelivery, *, outcome: AttemptOutcome, status: AccountWebhookDeliveryStatus
-) -> None:
-    logger.emit(
-        AccountWebhookDeliveryAttempted(
-            account_id=delivery.account_id,
-            delivery_id=delivery.id,
-            receiver_kind=delivery.receiver_kind,
-            event_type=delivery.event_type,
-            attempt_count=delivery.attempt_count,
-            receiver_host=outcome.receiver_host,
-            delivered=outcome.delivered,
-            response_status=outcome.response_status,
-            failure_reason=outcome.failure_reason.value if outcome.failure_reason else None,
-            status=status.value,
-        ),
-    )
+    async def record_account_discord_send_result(
+        self,
+        deliveries: list[AccountWebhookDelivery],
+        *,
+        send_result: AccountDiscordSendResult,
+        target: DiscordDeliveryTarget | None,
+        current_discord_webhook: AccountDiscordWebhook | None,
+        account_lease_ends_at: datetime | None,
+        repository: AccountWebhookRepository,
+        discord_webhook_service: AccountDiscordWebhookService,
+        now: datetime,
+    ) -> None:
+        """Writes one account's sent messages, releases the ones held back unsent and ends the account's lease: its next
+        messages may go once the rate limit allows and the failed one (if any) is due again, so none overtakes it. When the
+        account set another webhook (or thread) while the messages were out, the old one's hold does not apply: they are
+        all due now, to the new one."""
+        account_id = deliveries[0].account_id
+        discord_webhook_replaced = (
+            target is not None
+            and current_discord_webhook is not None
+            and (current_discord_webhook.discord_webhook_id, current_discord_webhook.discord_thread_id)
+            != (target.discord_webhook_id, target.discord_thread_id)
+        )
+        account_next_send_at = send_result.rate_limit_hold_until or now
+        for delivery, outcome in zip(deliveries, send_result.attempted_outcomes, strict=False):
+            lease_ends_at = self.read_lease_end(delivery)
+            discord_webhook_deleted = outcome.failure_reason is AccountWebhookFailureReason.DISCORD_WEBHOOK_DELETED
+            if discord_webhook_deleted and discord_webhook_replaced:
+                await repository.release_attempted_delivery(
+                    delivery.id,
+                    lease_ends_at=lease_ends_at,
+                    next_attempt_at=now,
+                    response_status=outcome.response_status or 0,
+                )
+                self.emit_delivery_attempted(delivery, outcome=outcome, status=AccountWebhookDeliveryStatus.PENDING)
+                continue
+            status, next_attempt_at = await self.record_attempt(
+                delivery, repository=repository, outcome=outcome, now=now
+            )
+            if discord_webhook_deleted and target is not None:
+                await discord_webhook_service.mark_deleted_in_discord(
+                    account_id,
+                    discord_webhook_id=target.discord_webhook_id,
+                    discord_thread_id=target.discord_thread_id,
+                    response_status=outcome.response_status or 0,
+                    deleted_at=now,
+                )
+            if status is AccountWebhookDeliveryStatus.PENDING and next_attempt_at is not None:
+                account_next_send_at = max(account_next_send_at, next_attempt_at)
+            self.emit_delivery_attempted(delivery, outcome=outcome, status=status)
+        for delivery in deliveries[len(send_result.attempted_outcomes) :]:
+            await repository.release_unattempted_delivery(
+                delivery.id, lease_ends_at=self.read_lease_end(delivery), next_attempt_at=account_next_send_at
+            )
+        if account_lease_ends_at is not None:
+            await repository.end_account_discord_send_lease(
+                account_id,
+                lease_ends_at=account_lease_ends_at,
+                next_discord_send_at=now if discord_webhook_replaced else account_next_send_at,
+            )
+        if discord_webhook_replaced:
+            await repository.make_held_discord_deliveries_due_now(account_id)
 
+    def read_lease_end(self, delivery: AccountWebhookDelivery) -> datetime:
+        """The lease end the claim set on a delivery: its outcome is recorded only while the row still carries it."""
+        if delivery.next_attempt_at is None:
+            raise RuntimeError("a claimed delivery has no lease end")
+        return delivery.next_attempt_at
 
-async def record_account_discord_send_result(
-    deliveries: list[AccountWebhookDelivery],
-    *,
-    send_result: AccountDiscordSendResult,
-    target: DiscordDeliveryTarget | None,
-    current_discord_webhook: AccountDiscordWebhook | None,
-    account_lease_ends_at: datetime | None,
-    repository: AccountWebhookRepository,
-    discord_webhook_service: AccountDiscordWebhookService,
-    now: datetime,
-) -> None:
-    """Writes one account's sent messages, releases the ones held back unsent and ends the account's lease: its next
-    messages may go once the rate limit allows and the failed one (if any) is due again, so none overtakes it. When the
-    account set another webhook (or thread) while the messages were out, the old one's hold does not apply: they are
-    all due now, to the new one."""
-    account_id = deliveries[0].account_id
-    discord_webhook_replaced = (
-        target is not None
-        and current_discord_webhook is not None
-        and (current_discord_webhook.discord_webhook_id, current_discord_webhook.discord_thread_id)
-        != (target.discord_webhook_id, target.discord_thread_id)
-    )
-    account_next_send_at = send_result.rate_limit_hold_until or now
-    for delivery, outcome in zip(deliveries, send_result.attempted_outcomes, strict=False):
-        lease_ends_at = read_lease_end(delivery)
-        discord_webhook_deleted = outcome.failure_reason is AccountWebhookFailureReason.DISCORD_WEBHOOK_DELETED
-        if discord_webhook_deleted and discord_webhook_replaced:
-            await repository.release_attempted_delivery(
+    async def record_attempt(
+        self,
+        delivery: AccountWebhookDelivery,
+        *,
+        repository: AccountWebhookRepository,
+        outcome: AttemptOutcome,
+        now: datetime,
+    ) -> tuple[AccountWebhookDeliveryStatus, datetime | None]:
+        """Writes one sent delivery's outcome and answers its status now and, while pending, when it is due again (as
+        sent: nothing is written once the delivery no longer carries this pass's lease)."""
+        lease_ends_at = self.read_lease_end(delivery)
+        if outcome.delivered and outcome.response_status is not None:
+            await repository.record_delivery_success(
+                delivery.id, lease_ends_at=lease_ends_at, response_status=outcome.response_status, delivered_at=now
+            )
+            return AccountWebhookDeliveryStatus.DELIVERED, None
+        if (
+            outcome.retry_at is not None
+            and outcome.response_status is not None
+            and now - delivery.queued_at < RETRY_SCHEDULE_SPAN
+        ):
+            await repository.record_delivery_rate_limited(
                 delivery.id,
                 lease_ends_at=lease_ends_at,
-                next_attempt_at=now,
-                response_status=outcome.response_status or 0,
+                response_status=outcome.response_status,
+                next_attempt_at=outcome.retry_at,
             )
-            emit_delivery_attempted(delivery, outcome=outcome, status=AccountWebhookDeliveryStatus.PENDING)
-            continue
-        status, next_attempt_at = await record_attempt(delivery, repository=repository, outcome=outcome, now=now)
-        if discord_webhook_deleted and target is not None:
-            await discord_webhook_service.mark_deleted_in_discord(
-                account_id,
-                discord_webhook_id=target.discord_webhook_id,
-                discord_thread_id=target.discord_thread_id,
-                response_status=outcome.response_status or 0,
-                deleted_at=now,
-            )
-        if status is AccountWebhookDeliveryStatus.PENDING and next_attempt_at is not None:
-            account_next_send_at = max(account_next_send_at, next_attempt_at)
-        emit_delivery_attempted(delivery, outcome=outcome, status=status)
-    for delivery in deliveries[len(send_result.attempted_outcomes) :]:
-        await repository.release_unattempted_delivery(
-            delivery.id, lease_ends_at=read_lease_end(delivery), next_attempt_at=account_next_send_at
+            return AccountWebhookDeliveryStatus.PENDING, outcome.retry_at
+        failure_reason = outcome.failure_reason or AccountWebhookFailureReason.CONNECTION_FAILED
+        next_attempt_at = (
+            None
+            if failure_reason in FINAL_FAILURE_REASONS or outcome.retry_at is not None
+            else self.delivery_retry_schedule.schedule_next_attempt(delivery.scheduled_failure_count + 1, failed_at=now)
         )
-    if account_lease_ends_at is not None:
-        await repository.end_account_discord_send_lease(
-            account_id,
-            lease_ends_at=account_lease_ends_at,
-            next_discord_send_at=now if discord_webhook_replaced else account_next_send_at,
-        )
-    if discord_webhook_replaced:
-        await repository.make_held_discord_deliveries_due_now(account_id)
-
-
-def read_lease_end(delivery: AccountWebhookDelivery) -> datetime:
-    """The lease end the claim set on a delivery: its outcome is recorded only while the row still carries it."""
-    if delivery.next_attempt_at is None:
-        raise RuntimeError("a claimed delivery has no lease end")
-    return delivery.next_attempt_at
-
-
-async def record_attempt(
-    delivery: AccountWebhookDelivery, *, repository: AccountWebhookRepository, outcome: AttemptOutcome, now: datetime
-) -> tuple[AccountWebhookDeliveryStatus, datetime | None]:
-    """Writes one sent delivery's outcome and answers its status now and, while pending, when it is due again (as
-    sent: nothing is written once the delivery no longer carries this pass's lease)."""
-    lease_ends_at = read_lease_end(delivery)
-    if outcome.delivered and outcome.response_status is not None:
-        await repository.record_delivery_success(
-            delivery.id, lease_ends_at=lease_ends_at, response_status=outcome.response_status, delivered_at=now
-        )
-        return AccountWebhookDeliveryStatus.DELIVERED, None
-    if (
-        outcome.retry_at is not None
-        and outcome.response_status is not None
-        and now - delivery.queued_at < RETRY_SCHEDULE_SPAN
-    ):
-        await repository.record_delivery_rate_limited(
+        if next_attempt_at is not None and outcome.retry_not_before is not None:
+            next_attempt_at = max(next_attempt_at, outcome.retry_not_before)
+        await repository.record_delivery_failure(
             delivery.id,
             lease_ends_at=lease_ends_at,
             response_status=outcome.response_status,
-            next_attempt_at=outcome.retry_at,
+            failure_reason=failure_reason,
+            next_attempt_at=next_attempt_at,
         )
-        return AccountWebhookDeliveryStatus.PENDING, outcome.retry_at
-    failure_reason = outcome.failure_reason or AccountWebhookFailureReason.CONNECTION_FAILED
-    next_attempt_at = (
-        None
-        if failure_reason in FINAL_FAILURE_REASONS or outcome.retry_at is not None
-        else schedule_next_attempt(delivery.scheduled_failure_count + 1, failed_at=now)
-    )
-    if next_attempt_at is not None and outcome.retry_not_before is not None:
-        next_attempt_at = max(next_attempt_at, outcome.retry_not_before)
-    await repository.record_delivery_failure(
-        delivery.id,
-        lease_ends_at=lease_ends_at,
-        response_status=outcome.response_status,
-        failure_reason=failure_reason,
-        next_attempt_at=next_attempt_at,
-    )
-    status = AccountWebhookDeliveryStatus.PENDING if next_attempt_at else AccountWebhookDeliveryStatus.FAILED
-    return status, next_attempt_at
+        status = AccountWebhookDeliveryStatus.PENDING if next_attempt_at else AccountWebhookDeliveryStatus.FAILED
+        return status, next_attempt_at

@@ -25,10 +25,10 @@ nickname rules of user.mdx "Usernames and Nicknames", up to 80 characters, never
 """
 
 from datetime import datetime
-import json
 import re
 
 from pydantic import JsonValue
+from pydantic_core import to_json
 
 from app.payments.account_events.models import AccountEventResponse
 
@@ -73,142 +73,147 @@ INVOICE_EVENT_TITLES = {
 PAID_INVOICE_STATUSES = {"paid", "overpaid"}
 
 
-def read_data_text(data: JsonValue, *path: str) -> str:
-    """The string at that path of an event's data, else ""."""
-    value = data
-    for key in path:
-        if not isinstance(value, dict):
+class DiscordMessageBuilder:
+    """Writes the content and the JSON body of an account's Discord messages."""
+
+    def read_data_text(self, data: JsonValue, *path: str) -> str:
+        """The string at that path of an event's data, else ""."""
+        value = data
+        for key in path:
+            match value:
+                case dict():
+                    value = value.get(key)
+                case _:
+                    return ""
+        match value:
+            case str():
+                return value
+            case _:
+                return ""
+
+    def escape_discord_markdown(self, text: str) -> str:
+        """Plain text as Discord shows it: each markdown character backslash-escaped, line breaks as spaces."""
+        return DISCORD_MARKDOWN_CHARACTER_PATTERN.sub(r"\\\1", " ".join(text.split()))
+
+    def escape_discord_operator_alert_text(self, text: str) -> str:
+        return DISCORD_OPERATOR_ALERT_CHARACTER_PATTERN.sub(r"\\\1", " ".join(text.split()))
+
+    def format_decimal_for_display(self, decimal_text: str) -> str:
+        """At most 6 decimals, at least 2 (frontend formatDecimalForDisplay's rule), cut, never rounded up."""
+        whole_part, _, fraction_part = decimal_text.partition(".")
+        fraction_part = fraction_part[:6].rstrip("0").ljust(2, "0")
+        return f"{whole_part}.{fraction_part}"
+
+    def describe_invoice_amount(self, invoice_data: JsonValue) -> str:
+        """``5.00 USD (5.00 USDC)``, ``30.00 POL`` for a crypto invoice, ``5.00 USD`` before a coin is picked."""
+        asset_symbol = self.read_data_text(invoice_data, "asset", "symbol")
+        amount_due = self.read_data_text(invoice_data, "amount_due")
+        crypto_amount = (
+            f"{self.format_decimal_for_display(amount_due)} {asset_symbol}" if amount_due and asset_symbol else ""
+        )
+        fiat_amount = self.read_data_text(invoice_data, "fiat", "amount")
+        fiat_currency = self.read_data_text(invoice_data, "fiat", "currency")
+        if fiat_amount and fiat_currency:
+            fiat_text = f"{fiat_amount} {fiat_currency}"
+            return f"{fiat_text} ({crypto_amount})" if crypto_amount else fiat_text
+        return crypto_amount or "Invoice"
+
+    def describe_received_amount(self, invoice_data: JsonValue) -> str:
+        """``2.00 of 5.00 USDC received`` while money is arriving or short; "" once paid or before any arrived."""
+        if self.read_data_text(invoice_data, "status") in PAID_INVOICE_STATUSES:
             return ""
-        value = value.get(key)
-    return value if isinstance(value, str) else ""
+        amount_received = self.read_data_text(invoice_data, "amount_received")
+        amount_due = self.read_data_text(invoice_data, "amount_due")
+        asset_symbol = self.read_data_text(invoice_data, "asset", "symbol")
+        if not (amount_received and amount_due and asset_symbol) or not amount_received.strip("0."):
+            return ""
+        return (
+            f"{self.format_decimal_for_display(amount_received)} of {self.format_decimal_for_display(amount_due)} "
+            f"{asset_symbol} received"
+        )
 
+    def describe_stray_payments(self, invoice_data: JsonValue) -> str:
+        """``48.2346 POL`` for each coin the invoice did not ask for, no sender."""
+        match invoice_data:
+            case {"stray_payments": list() as stray_payments}:
+                return ", ".join(
+                    f"{self.format_decimal_for_display(self.read_data_text(stray_payment, 'amount'))} "
+                    f"{self.read_data_text(stray_payment, 'asset_symbol')}"
+                    for stray_payment in stray_payments
+                    if self.read_data_text(stray_payment, "amount")
+                    and self.read_data_text(stray_payment, "asset_symbol")
+                )
+            case _:
+                return ""
 
-def escape_discord_markdown(text: str) -> str:
-    """Plain text as Discord shows it: each markdown character backslash-escaped, line breaks as spaces."""
-    return DISCORD_MARKDOWN_CHARACTER_PATTERN.sub(r"\\\1", " ".join(text.split()))
+    def build_discord_invoice_event_content(self, account_event: AccountEventResponse) -> str:
+        title = INVOICE_EVENT_TITLES.get(account_event.type, account_event.type)
+        line_parts = [f"**{title}**: {self.describe_invoice_amount(account_event.data)}"]
+        if account_event.type == "invoice.stray_payment":
+            line_parts.append(self.describe_stray_payments(account_event.data))
+        line_parts.append(self.describe_received_amount(account_event.data))
+        note = self.read_data_text(account_event.data, "note")
+        if len(note) > NOTE_MAXIMUM_LENGTH:
+            note = note[: NOTE_MAXIMUM_LENGTH - 1] + "…"
+        line_parts.append(self.escape_discord_markdown(note))
+        line_parts.append(self.read_data_text(account_event.data, "url"))
+        return " · ".join(line_part for line_part in line_parts if line_part)[:DISCORD_CONTENT_MAXIMUM_LENGTH]
 
+    def describe_operator_alert_reminders(self, repeat_hours: int) -> str:
+        if repeat_hours == 0:
+            return "No reminders (Settings, Discord)"
+        return f"Reminder every {repeat_hours} h while it lasts (Settings, Discord)"
 
-def escape_discord_operator_alert_text(text: str) -> str:
-    return DISCORD_OPERATOR_ALERT_CHARACTER_PATTERN.sub(r"\\\1", " ".join(text.split()))
+    def describe_operator_alert_open_since(self, first_seen_at_text: str) -> str:
+        """``Open since <t:1760800000:f> (<t:1760800000:R>)``: Discord shows the reader's own time and how long ago."""
+        try:
+            unix_seconds = int(datetime.fromisoformat(first_seen_at_text).timestamp())
+        except ValueError:
+            return ""
+        return f"Open since <t:{unix_seconds}:f> (<t:{unix_seconds}:R>)"
 
+    def build_discord_operator_alert_content(
+        self, account_event: AccountEventResponse, *, repeat_hours: int, activity_url: str
+    ) -> str:
+        chain_text = self.read_data_text(account_event.data, "chain_key") or OPERATOR_ALERT_HOST_CHAIN_TEXT
+        alert_kind_text = self.read_data_text(account_event.data, "kind").replace("_", " ")
+        context_text = ", ".join(
+            self.escape_discord_operator_alert_text(part) for part in (chain_text, alert_kind_text) if part
+        )
+        # Cut once escaped, so the reminder line, the link and a timestamp tag after it always fit in the 2000.
+        message_text = self.escape_discord_operator_alert_text(self.read_data_text(account_event.data, "message"))
+        if len(message_text) > OPERATOR_ALERT_MESSAGE_MAXIMUM_LENGTH:
+            message_text = message_text[: OPERATOR_ALERT_MESSAGE_MAXIMUM_LENGTH - 1]
+            # A cut between a backslash and the character it escapes would escape the ellipsis instead.
+            if (len(message_text) - len(message_text.rstrip("\\"))) % 2:
+                message_text = message_text[:-1]
+            message_text += "…"
+        match account_event.data:
+            case {"is_reminder": True}:
+                is_reminder = True
+            case _:
+                is_reminder = False
+        title = OPERATOR_ALERT_REMINDER_TITLE if is_reminder else OPERATOR_ALERT_TITLE
+        line_parts = [f"**{title}** ({context_text}): {message_text}"]
+        first_seen_at_text = self.read_data_text(account_event.data, "first_seen_at")
+        if is_reminder and first_seen_at_text:
+            line_parts.append(self.describe_operator_alert_open_since(first_seen_at_text))
+        line_parts.append(self.describe_operator_alert_reminders(repeat_hours))
+        line_parts.append(activity_url)
+        return " · ".join(line_part for line_part in line_parts if line_part)[:DISCORD_CONTENT_MAXIMUM_LENGTH]
 
-def format_decimal_for_display(decimal_text: str) -> str:
-    """At most 6 decimals, at least 2 (frontend formatDecimalForDisplay's rule), cut, never rounded up."""
-    whole_part, _, fraction_part = decimal_text.partition(".")
-    fraction_part = fraction_part[:6].rstrip("0").ljust(2, "0")
-    return f"{whole_part}.{fraction_part}"
+    def build_discord_message_body(self, content: str) -> str:
+        """The Execute Webhook JSON body: the content, sent as pay-7331, no mentions parsed, no link previews."""
+        return to_json(
+            {
+                "content": content[:DISCORD_CONTENT_MAXIMUM_LENGTH],
+                "username": DISCORD_MESSAGE_USERNAME,
+                "allowed_mentions": {"parse": []},
+                "flags": SUPPRESS_EMBEDS_MESSAGE_FLAG,
+            }
+        ).decode()
 
-
-def describe_invoice_amount(invoice_data: JsonValue) -> str:
-    """``5.00 USD (5.00 USDC)``, ``30.00 POL`` for a crypto invoice, ``5.00 USD`` before a coin is picked."""
-    asset_symbol = read_data_text(invoice_data, "asset", "symbol")
-    amount_due = read_data_text(invoice_data, "amount_due")
-    crypto_amount = f"{format_decimal_for_display(amount_due)} {asset_symbol}" if amount_due and asset_symbol else ""
-    fiat_amount = read_data_text(invoice_data, "fiat", "amount")
-    fiat_currency = read_data_text(invoice_data, "fiat", "currency")
-    if fiat_amount and fiat_currency:
-        fiat_text = f"{fiat_amount} {fiat_currency}"
-        return f"{fiat_text} ({crypto_amount})" if crypto_amount else fiat_text
-    return crypto_amount or "Invoice"
-
-
-def describe_received_amount(invoice_data: JsonValue) -> str:
-    """``2.00 of 5.00 USDC received`` while money is arriving or short; "" once paid or before any arrived."""
-    if read_data_text(invoice_data, "status") in PAID_INVOICE_STATUSES:
-        return ""
-    amount_received = read_data_text(invoice_data, "amount_received")
-    amount_due = read_data_text(invoice_data, "amount_due")
-    asset_symbol = read_data_text(invoice_data, "asset", "symbol")
-    if not (amount_received and amount_due and asset_symbol) or not amount_received.strip("0."):
-        return ""
-    return (
-        f"{format_decimal_for_display(amount_received)} of {format_decimal_for_display(amount_due)} "
-        f"{asset_symbol} received"
-    )
-
-
-def describe_stray_payments(invoice_data: JsonValue) -> str:
-    """``48.2346 POL`` for each coin the invoice did not ask for, no sender."""
-    stray_payments = invoice_data.get("stray_payments") if isinstance(invoice_data, dict) else None
-    if not isinstance(stray_payments, list):
-        return ""
-    return ", ".join(
-        f"{format_decimal_for_display(read_data_text(stray_payment, 'amount'))} "
-        f"{read_data_text(stray_payment, 'asset_symbol')}"
-        for stray_payment in stray_payments
-        if read_data_text(stray_payment, "amount") and read_data_text(stray_payment, "asset_symbol")
-    )
-
-
-def build_discord_invoice_event_content(account_event: AccountEventResponse) -> str:
-    title = INVOICE_EVENT_TITLES.get(account_event.type, account_event.type)
-    line_parts = [f"**{title}**: {describe_invoice_amount(account_event.data)}"]
-    if account_event.type == "invoice.stray_payment":
-        line_parts.append(describe_stray_payments(account_event.data))
-    line_parts.append(describe_received_amount(account_event.data))
-    note = read_data_text(account_event.data, "note")
-    if len(note) > NOTE_MAXIMUM_LENGTH:
-        note = note[: NOTE_MAXIMUM_LENGTH - 1] + "…"
-    line_parts.append(escape_discord_markdown(note))
-    line_parts.append(read_data_text(account_event.data, "url"))
-    return " · ".join(line_part for line_part in line_parts if line_part)[:DISCORD_CONTENT_MAXIMUM_LENGTH]
-
-
-def describe_operator_alert_reminders(repeat_hours: int) -> str:
-    if repeat_hours == 0:
-        return "No reminders (Settings, Discord)"
-    return f"Reminder every {repeat_hours} h while it lasts (Settings, Discord)"
-
-
-def describe_operator_alert_open_since(first_seen_at_text: str) -> str:
-    """``Open since <t:1760800000:f> (<t:1760800000:R>)``: Discord shows the reader's own time and how long ago."""
-    try:
-        unix_seconds = int(datetime.fromisoformat(first_seen_at_text).timestamp())
-    except ValueError:
-        return ""
-    return f"Open since <t:{unix_seconds}:f> (<t:{unix_seconds}:R>)"
-
-
-def build_discord_operator_alert_content(
-    account_event: AccountEventResponse, *, repeat_hours: int, activity_url: str
-) -> str:
-    chain_text = read_data_text(account_event.data, "chain_key") or OPERATOR_ALERT_HOST_CHAIN_TEXT
-    alert_kind_text = read_data_text(account_event.data, "kind").replace("_", " ")
-    context_text = ", ".join(escape_discord_operator_alert_text(part) for part in (chain_text, alert_kind_text) if part)
-    # Cut once escaped, so the reminder line, the link and a timestamp tag after it always fit in the 2000.
-    message_text = escape_discord_operator_alert_text(read_data_text(account_event.data, "message"))
-    if len(message_text) > OPERATOR_ALERT_MESSAGE_MAXIMUM_LENGTH:
-        message_text = message_text[: OPERATOR_ALERT_MESSAGE_MAXIMUM_LENGTH - 1]
-        # A cut between a backslash and the character it escapes would escape the ellipsis instead.
-        if (len(message_text) - len(message_text.rstrip("\\"))) % 2:
-            message_text = message_text[:-1]
-        message_text += "…"
-    is_reminder = isinstance(account_event.data, dict) and account_event.data.get("is_reminder") is True
-    title = OPERATOR_ALERT_REMINDER_TITLE if is_reminder else OPERATOR_ALERT_TITLE
-    line_parts = [f"**{title}** ({context_text}): {message_text}"]
-    first_seen_at_text = read_data_text(account_event.data, "first_seen_at")
-    if is_reminder and first_seen_at_text:
-        line_parts.append(describe_operator_alert_open_since(first_seen_at_text))
-    line_parts.append(describe_operator_alert_reminders(repeat_hours))
-    line_parts.append(activity_url)
-    return " · ".join(line_part for line_part in line_parts if line_part)[:DISCORD_CONTENT_MAXIMUM_LENGTH]
-
-
-def build_discord_message_body(content: str) -> str:
-    """The Execute Webhook JSON body: the content, sent as pay-7331, no mentions parsed, no link previews."""
-    return json.dumps(
-        {
-            "content": content[:DISCORD_CONTENT_MAXIMUM_LENGTH],
-            "username": DISCORD_MESSAGE_USERNAME,
-            "allowed_mentions": {"parse": []},
-            "flags": SUPPRESS_EMBEDS_MESSAGE_FLAG,
-        },
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
-
-
-def build_discord_test_message_body() -> str:
-    return build_discord_message_body(
-        "**Test message** from pay-7331: news about this account's invoices shows up here."
-    )
+    def build_discord_test_message_body(self) -> str:
+        return self.build_discord_message_body(
+            "**Test message** from pay-7331: news about this account's invoices shows up here."
+        )

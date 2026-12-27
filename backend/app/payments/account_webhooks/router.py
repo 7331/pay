@@ -61,7 +61,7 @@ SECONDS_PER_DAY = 86400
 
 
 def get_account_webhook_service(session: DatabaseSession) -> AccountWebhookService:
-    return AccountWebhookService.on_session(session)
+    return AccountWebhookService(session)
 
 
 AccountWebhookServiceDependency = Annotated[AccountWebhookService, Depends(get_account_webhook_service)]
@@ -70,7 +70,7 @@ AccountWebhookDeliveryIdPath = Annotated[str, Path(pattern=r"^whd_[1-9A-HJ-NP-Za
 
 
 def get_account_discord_webhook_service(session: DatabaseSession) -> AccountDiscordWebhookService:
-    return AccountDiscordWebhookService.on_session(session)
+    return AccountDiscordWebhookService(session)
 
 
 AccountDiscordWebhookServiceDependency = Annotated[

@@ -279,7 +279,9 @@ class InvoiceCreation:
         callback_url_check = self.wiring.invoice_callback_url_check
         if account_id is None or callback_url_check is None:
             raise InvalidInputError("callback_url: only an account's invoice takes one")
-        await callback_url_check(self.repository.session, account_id, callback_url)
+        await callback_url_check(self.repository.session).check_invoice_callback_url(
+            account_id, callback_url=callback_url
+        )
 
     async def find_payment_target(
         self,
