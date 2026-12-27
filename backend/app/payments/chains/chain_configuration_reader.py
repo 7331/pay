@@ -2,7 +2,7 @@ from decimal import Decimal
 from urllib.parse import urlparse
 
 from eth_utils import is_address, to_checksum_address
-from pydantic import Field, create_model
+from pydantic import Field, TypeAdapter, ValidationError, create_model
 
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_environment_overrides import ChainEnvironmentOverrides
@@ -109,11 +109,10 @@ class ChainConfigurationReader:
         return chain
 
     def read_treasury(self, chain_key: str, *, table: object, safe_override: str) -> TreasuryConfiguration:
-        match table:
-            case dict():
-                pass
-            case _:
-                raise TypeError(f"chains.{chain_key}.treasury is not a table")
+        try:
+            treasury_table = TypeAdapter(dict[str, object]).validate_python(table, strict=True)
+        except ValidationError as error:
+            raise TypeError(f"chains.{chain_key}.treasury is not a table") from error
         address_fields = [
             "safe_singleton_address",
             "safe_proxy_factory_address",
@@ -122,11 +121,13 @@ class ChainConfigurationReader:
         ]
         treasury = TreasuryConfiguration.model_validate(
             {
-                **{key: value for key, value in table.items() if key != "top_ups"},
-                "treasury_safe_address": self.checksum_or_none(safe_override or str(table["treasury_safe_address"])),
-                "allowance_module_address": self.checksum_or_none(str(table["allowance_module_address"])),
-                **{field: to_checksum_address(str(table[field])) for field in address_fields},
-                "top_up_rules": table.get("top_ups", []),
+                **{key: value for key, value in treasury_table.items() if key != "top_ups"},
+                "treasury_safe_address": self.checksum_or_none(
+                    safe_override or str(treasury_table["treasury_safe_address"])
+                ),
+                "allowance_module_address": self.checksum_or_none(str(treasury_table["allowance_module_address"])),
+                **{field: to_checksum_address(str(treasury_table[field])) for field in address_fields},
+                "top_up_rules": treasury_table.get("top_ups", []),
             }
         )
         if treasury.treasury_safe_address is not None and treasury.allowance_module_address is None:
@@ -136,12 +137,10 @@ class ChainConfigurationReader:
         return treasury
 
     def read_assets(self, chain_key: str, *, table: dict[str, object]) -> list[AssetConfiguration]:
-        raw_assets = table.pop("assets")
-        match raw_assets:
-            case list():
-                pass
-            case _:
-                raise TypeError(f"chains.{chain_key}.assets is not a list")
+        try:
+            asset_tables = TypeAdapter(list).validate_python(table.pop("assets"), strict=True)
+        except ValidationError as error:
+            raise TypeError(f"chains.{chain_key}.assets is not a list") from error
         # An asset without its own feed limits takes the chain's (``AssetConfiguration``).
         chain_feed_limits = {
             "price_feed_heartbeat_seconds": table["price_feed_heartbeat_seconds"],
@@ -156,7 +155,7 @@ class ChainConfigurationReader:
                     "usd_feed": to_checksum_address(str(asset["usd_feed"])),
                 }
             )
-            for asset in raw_assets
+            for asset in asset_tables
         ]
 
     def read_monero_nodes_override(self, chain_key: str, *, network: object) -> list[MoneroNodeConfiguration]:
