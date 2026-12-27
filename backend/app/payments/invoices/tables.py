@@ -137,7 +137,7 @@ class Invoice(Base):
     # The confirmations an XMR invoice's outputs count final at, taken from the receiver's setting or the chain
     # default when the deposit was allocated, and read by the watcher and the scanner sidecar after that
     # (migration 0028). Null on EVM invoices, on Monero invoices of the previous release (they stand at the
-    # chain default) and while the pick is open; read it through ``monero_payment_rules.invoice_confirmations_final``.
+    # chain default) and while the pick is open; read it through ``MoneroPaymentRules.get_invoice_confirmations_final``.
     confirmations_final: Mapped[int | None] = mapped_column(Integer)
     # A fiat invoice has currency and amount; a crypto one has crypto_amount_base_units instead.
     fiat_currency: Mapped[str | None] = mapped_column(String(3))
