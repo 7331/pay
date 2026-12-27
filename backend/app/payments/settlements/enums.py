@@ -16,21 +16,6 @@ class OperationKind(StrEnum):
     # in ``static_deposit_address_id``.
     STATIC_DEPOSIT_SWEEP = "static_deposit_sweep"
 
-    @property
-    def has_invoice(self) -> bool:
-        """Sweeps and refunds belong to an invoice; the key operations have none and no invoice effect."""
-        return self in {OperationKind.SWEEP, OperationKind.REFUND}
-
-    @property
-    def is_deposit_sweep(self) -> bool:
-        """The factory's ``sweepToDestination``, for an invoice's deposit or a static deposit address."""
-        return self in {OperationKind.SWEEP, OperationKind.STATIC_DEPOSIT_SWEEP}
-
-    @property
-    def is_key_operation(self) -> bool:
-        """The operator keys' own operations: no invoice, no static deposit address, no effect elsewhere."""
-        return self in {OperationKind.TOP_UP, OperationKind.TREASURY_RETURN, OperationKind.TREASURY_SAFE_CREATION}
-
 
 class OperationStatus(StrEnum):
     PENDING = "pending"
@@ -42,20 +27,6 @@ class OperationStatus(StrEnum):
     # An unproven end (our nonce mined, no receipt of ours found on any endpoint): never retried, a refund keeps
     # its amount reserved until the owner settles it by hand.
     NEEDS_OWNER = "needs_owner"
-
-    @property
-    def is_active(self) -> bool:
-        """Not yet resolved: it may still move money."""
-        match self:
-            case (
-                OperationStatus.PENDING
-                | OperationStatus.WAITING_FOR_FLOAT
-                | OperationStatus.BROADCAST
-                | OperationStatus.MINED
-            ):
-                return True
-            case OperationStatus.FINAL | OperationStatus.FAILED | OperationStatus.NEEDS_OWNER:
-                return False
 
 
 class OperatorKeyRole(StrEnum):

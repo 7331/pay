@@ -48,6 +48,7 @@ from app.payments.invoices.transaction_readings import read_chain_transaction
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue, SettlementOutcome
+from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -728,7 +729,9 @@ class ChainReadingsService:
         for invoice in await self.repository.lock_invoices(sorted(operations)):
             for operation in operations[invoice.id]:
                 match (operation.kind, operation.status):
-                    case (OperationKind.SWEEP, OperationStatus.FAILED) if operation.is_sweep_for_another_key:
+                    case (OperationKind.SWEEP, OperationStatus.FAILED) if (
+                        OperationFactsService().is_sweep_for_another_key(operation)
+                    ):
                         # Its key was frozen: a new sweep for another key, in this transaction. Left to the next
                         # reading, a closed invoice's would wait for the rescan's pass (2026-10-13). It leaves out
                         # what the ended one did (``sweep-invoice --skip-token``).

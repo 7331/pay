@@ -32,13 +32,13 @@ Decisions:
   its sender's balance for the rest of the look, so one key is not handed more top-ups than it can pay for. A top-up's
   ``recipient_address`` is the key it fills, its ``operator_address`` the key that sends it; "a key's top-ups" always
   means its recipient's. A failure of the sender's own (``SENDER_FAILURE_REASONS``,
-  ``operator_key_maintenance_types.py``) backs off that sender, not the key it fills.
+  ``models.py``) backs off that sender, not the key it fills.
 - Treasury low: the Safe holds less of an asset than one day of every active key's allowance in it
   (``treasury_low``).
 - Retired key (treasury on), once it has no active operation: a ``treasury_return`` of each top-up token it holds,
   then, with no token left, one of its native coin less a gas reserve sized from the node's estimate of that transfer
-  (``treasury_return_gas_reserve_of``: twice the gas limit it asks for, at the fee cap; a rollup's estimate includes the
-  parent chain's posting fee and moves with it). The amount is fixed when the return is made.
+  (``compute_treasury_return_gas_reserve``: twice the gas limit it asks for, at the fee cap; a rollup's estimate includes
+  the parent chain's posting fee and moves with it). The amount is fixed when the return is made.
   A return that failed before or at signing waits ``TOP_UP_RETRY_AFTER_FAILURE`` for that key and asset, and alerts
   ``treasury_return_failed`` (at most hourly per key and asset, the alert recorder's rule).
 - Key operations unresolved for ``KEY_OPERATION_STUCK_AGE`` alert ``operation_stuck``; a failed top-up alerts
@@ -73,24 +73,16 @@ from app.payments.settlements.models import (
     OperatorKeyPlan,
     OperatorKeyReadings,
     OperatorKeyReport,
-    OperatorKeyRow,
     TopUpDecision,
     TreasuryReturnDecision,
 )
-from app.payments.settlements.operation_transactions import (
-    read_native_return_gas_estimates,
-    treasury_return_gas_reserve_of,
-)
-from app.payments.settlements.operator_key_assets import balance_call_of, top_up_assets_of
-from app.payments.settlements.operator_key_maintenance_decisions import (
-    build_allowance_exhausted_finding,
-    build_key_used_elsewhere_finding,
-    build_top_up_gas_short_finding,
-    choose_top_up_sender_address,
-    find_busy_top_up_asset_symbols,
-    list_top_up_sending_addresses,
-    read_remaining_native_by_sending_address,
-)
+from app.payments.settlements.operation_facts_service import OperationFactsService
+from app.payments.settlements.operation_gas_service import OperationGasService
+from app.payments.settlements.operation_value_builder import OperationValueBuilder
+from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
+from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
+from app.payments.settlements.operator_key_maintenance_decisions import OperatorKeyMaintenanceDecisions
+from app.payments.settlements.operator_key_report_builder import OperatorKeyReportBuilder
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
@@ -110,25 +102,6 @@ TOP_UP_SETTLE_WINDOW = timedelta(minutes=5)
 type SessionFactory = Callable[[], AsyncSession]
 
 
-def decode_uint256_result_or_none(result: Multicall3Result) -> int | None:
-    """A uint256 an aggregate3 call returned; None when that call failed."""
-    return Multicall3Codec().decode_uint256(result.return_data) if result.succeeded else None
-
-
-def key_operation_value_of(operation: OutgoingOperation) -> KeyOperationValue:
-    return KeyOperationValue(
-        operation_id=operation.id,
-        kind=operation.kind,
-        status=operation.status,
-        operator_address=operation.operator_address,
-        recipient_address=operation.recipient_address,
-        asset_symbol=operation.asset_symbol,
-        failure_reason=operation.failure_reason,
-        block_number=operation.block_number,
-        created_at=operation.created_at,
-    )
-
-
 class OperatorKeyMaintenanceService:
     def __init__(
         self,
@@ -146,6 +119,13 @@ class OperatorKeyMaintenanceService:
         self.last_run_monotonic: float | None = None
         self.multicall3_codec = Multicall3Codec()
         self.safe_api_client = SafeApiClient()
+        self.report_builder = OperatorKeyReportBuilder(chain=chain, key_addresses=key_addresses)
+        self.decisions = OperatorKeyMaintenanceDecisions()
+        self.operation_facts_service = OperationFactsService()
+        self.operation_gas_service = OperationGasService()
+        self.operation_value_builder = OperationValueBuilder()
+        self.operator_key_assets_service = OperatorKeyAssetsService()
+        self.operator_key_facts_service = OperatorKeyFactsService()
 
     async def run_when_due(self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads) -> list[OperatorKeyFinding]:
         """At most once per ``MAINTENANCE_INTERVAL_SECONDS``: read, decide, record; the findings to alert."""
@@ -161,15 +141,19 @@ class OperatorKeyMaintenanceService:
     async def build_report(self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads) -> OperatorKeyReport:
         """``reconcile``: the same reads and decisions, nothing written."""
         readings = await self.read_readings(endpoint, block_heads=block_heads, record_new_keys=False)
-        return self.report_of(readings, plan=self.decide(readings))
+        return self.report_builder.build_report(readings, plan=self.decide(readings))
 
     # Reads
+
+    def decode_uint256_result_or_none(self, result: Multicall3Result) -> int | None:
+        """A uint256 an aggregate3 call returned; None when that call failed."""
+        return self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else None
 
     async def read_readings(
         self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads, record_new_keys: bool
     ) -> OperatorKeyReadings:
         chain = self.chain
-        configured_addresses = self.key_addresses.all_addresses
+        configured_addresses = self.operator_key_facts_service.list_all_addresses(self.key_addresses)
         # The chain's nonces first, Postgres's after (module docstring).
         latest_nonces = await endpoint.read_transaction_counts(configured_addresses, block_tag="latest")
         latest_nonce_by_address = dict(zip(configured_addresses, latest_nonces, strict=True))
@@ -177,12 +161,12 @@ class OperatorKeyMaintenanceService:
         if record_new_keys:
             latest_nonce_by_address = await self.raise_new_keys_to_highest_latest_nonce(latest_nonce_by_address)
             async with self.session_factory() as session, session.begin():
-                await OperatorKeyService.on_session(session).ensure_key_states(
+                await OperatorKeyService(session).ensure_key_states(
                     chain.key, addresses=self.key_addresses, latest_nonce_by_address=latest_nonce_by_address
                 )
         async with self.session_factory() as session:
             repository = SettlementRepository(session=session)
-            key_states = await OperatorKeyService(repository=repository).list_key_states(chain.key)
+            key_states = await OperatorKeyService(session).list_key_states(chain.key)
             next_nonce_by_address = await repository.read_next_nonces(
                 chain.key, operator_addresses=configured_addresses
             )
@@ -206,7 +190,7 @@ class OperatorKeyMaintenanceService:
         )
         balances_block_number, balances, treasury_balances, allowances = await self.read_treasury_balances(endpoint)
         native_symbol = ChainFactsService().get_native_asset(chain).symbol
-        native_return_estimated_gas_by_address = await read_native_return_gas_estimates(
+        native_return_estimated_gas_by_address = await self.operation_gas_service.read_native_return_gas_estimates(
             endpoint,
             chain=chain,
             key_addresses=[
@@ -224,20 +208,25 @@ class OperatorKeyMaintenanceService:
             latest_nonce_by_address=latest_nonce_by_address,
             next_nonce_by_address=next_nonce_by_address,
             active_operation_counts=active_operation_counts,
-            active_key_operations=[key_operation_value_of(operation) for operation in active_key_operations],
+            active_key_operations=[
+                self.operation_value_builder.build_key_operation_value(operation) for operation in active_key_operations
+            ],
             stuck_key_operations=[
-                key_operation_value_of(operation)
+                self.operation_value_builder.build_key_operation_value(operation)
                 for operation in active_key_operations
                 if operation.created_at < now - KEY_OPERATION_STUCK_AGE
             ],
             recently_failed_top_ups=[
-                key_operation_value_of(operation)
+                self.operation_value_builder.build_key_operation_value(operation)
                 for operation in recently_failed_key_operations
                 if operation.kind == OperationKind.TOP_UP
             ],
-            recently_final_top_ups=[key_operation_value_of(operation) for operation in recently_final_top_ups],
+            recently_final_top_ups=[
+                self.operation_value_builder.build_key_operation_value(operation)
+                for operation in recently_final_top_ups
+            ],
             recently_failed_treasury_returns=[
-                key_operation_value_of(operation)
+                self.operation_value_builder.build_key_operation_value(operation)
                 for operation in recently_failed_key_operations
                 if operation.kind == OperationKind.TREASURY_RETURN
             ],
@@ -257,7 +246,11 @@ class OperatorKeyMaintenanceService:
                 key_state.operator_address
                 for key_state in await SettlementRepository(session=session).list_operator_key_states(self.chain.key)
             }
-        new_addresses = [address for address in self.key_addresses.all_addresses if address not in recorded_addresses]
+        new_addresses = [
+            address
+            for address in self.operator_key_facts_service.list_all_addresses(self.key_addresses)
+            if address not in recorded_addresses
+        ]
         if not new_addresses:
             return latest_nonce_by_address
         highest_counts = await self.rpc_client.read_highest_transaction_counts(new_addresses, block_tag="latest")
@@ -278,21 +271,28 @@ class OperatorKeyMaintenanceService:
         allowances. Without a treasury only the keys' native balances (their gas)."""
         chain = self.chain
         treasury = chain.treasury
-        addresses = self.key_addresses.all_addresses
+        addresses = self.operator_key_facts_service.list_all_addresses(self.key_addresses)
         assets = (
-            top_up_assets_of(chain)
+            self.operator_key_assets_service.list_top_up_assets(chain)
             if ChainFactsService().has_enabled_treasury(chain)
             else [ChainFactsService().get_native_asset(chain)]
         )
         calls = [
             self.multicall3_codec.encode_block_number_call(),
-            *(balance_call_of(asset, holder_address=address) for address in addresses for asset in assets),
+            *(
+                self.operator_key_assets_service.build_balance_call(asset, holder_address=address)
+                for address in addresses
+                for asset in assets
+            ),
         ]
         allowance_keys: list[tuple[str, AssetConfiguration]] = []
         safe_address = treasury.treasury_safe_address
         module_address = treasury.allowance_module_address
         if safe_address is not None and module_address is not None:
-            calls += [balance_call_of(asset, holder_address=safe_address) for asset in assets]
+            calls += [
+                self.operator_key_assets_service.build_balance_call(asset, holder_address=safe_address)
+                for asset in assets
+            ]
             allowance_keys = self.list_top_up_allowance_keys()
             calls += [
                 self.safe_api_client.encode_get_token_allowance_call(
@@ -304,18 +304,18 @@ class OperatorKeyMaintenanceService:
                 for address, asset in allowance_keys
             ]
         results = await endpoint.aggregate3(calls, block_hash=None)
-        balances_block_number = decode_uint256_result_or_none(results[0])
+        balances_block_number = self.decode_uint256_result_or_none(results[0])
         balances: dict[str, dict[str, int | None]] = {}
         position = 1
         for address in addresses:
             for asset in assets:
-                balances.setdefault(address, {})[asset.symbol] = decode_uint256_result_or_none(results[position])
+                balances.setdefault(address, {})[asset.symbol] = self.decode_uint256_result_or_none(results[position])
                 position += 1
         treasury_balances: dict[str, int | None] = {}
         allowances: dict[str, dict[str, TokenAllowance | None]] = {}
         if safe_address is not None and module_address is not None:
             for asset in assets:
-                treasury_balances[asset.symbol] = decode_uint256_result_or_none(results[position])
+                treasury_balances[asset.symbol] = self.decode_uint256_result_or_none(results[position])
                 position += 1
             for address, asset in allowance_keys:
                 allowances.setdefault(address, {})[asset.symbol] = self.safe_api_client.decode_token_allowance(
@@ -328,8 +328,8 @@ class OperatorKeyMaintenanceService:
         """Each configured key and each asset of its role's top-up rules: the allowances the look reads."""
         chain = self.chain
         allowance_keys: list[tuple[str, AssetConfiguration]] = []
-        for address in self.key_addresses.all_addresses:
-            role = self.key_addresses.role_of(address)
+        for address in self.operator_key_facts_service.list_all_addresses(self.key_addresses):
+            role = self.operator_key_facts_service.find_role(self.key_addresses, address=address)
             for rule in ChainFactsService().list_top_up_rules(chain, role=role.value if role is not None else ""):
                 asset = ChainFactsService().find_asset(chain, symbol=rule.asset_symbol)
                 if asset is not None:
@@ -341,7 +341,9 @@ class OperatorKeyMaintenanceService:
     def label_of(self, address: str, *, readings: OperatorKeyReadings) -> str:
         """How alerts name a key: its row id, role and address, so the operator can send to it."""
         state = next((state for state in readings.key_states if state.operator_address == address), None)
-        role = self.key_addresses.role_of(address) or (state.role if state is not None else None)
+        role = self.operator_key_facts_service.find_role(self.key_addresses, address=address) or (
+            state.role if state is not None else None
+        )
         role_text = role.value if role is not None else "unconfigured"
         return (
             f"Operator key {state.key_id} ({role_text}, {address})"
@@ -358,14 +360,17 @@ class OperatorKeyMaintenanceService:
         findings: list[OperatorKeyFinding] = []
         # Keys that may send a top-up this look, for themselves or for a key with no gas (module docstring), and the
         # native coin each has left once the top-ups already decided this look paid their gas.
-        sending_addresses = list_top_up_sending_addresses(self.key_addresses, readings=readings)
-        remaining_native_by_address = read_remaining_native_by_sending_address(
+        sending_addresses = self.decisions.list_top_up_sending_addresses(self.key_addresses, readings=readings)
+        remaining_native_by_address = self.decisions.read_remaining_native_by_sending_address(
             chain, readings=readings, sending_addresses=sending_addresses
         )
-        for address in self.key_addresses.all_addresses:
+        for address in self.operator_key_facts_service.list_all_addresses(self.key_addresses):
             state = state_by_address.get(address)
-            status = readings.key_status_of(address)
-            role = self.key_addresses.role_of(address) or OperatorKeyRole.SWEEPER
+            status = self.operator_key_facts_service.get_key_status(readings, address=address)
+            role = (
+                self.operator_key_facts_service.find_role(self.key_addresses, address=address)
+                or OperatorKeyRole.SWEEPER
+            )
             label = self.label_of(address, readings=readings)
             if status == OperatorKeyStatus.RETIRED:
                 # Never frozen: its owner may empty it by hand; only its returns to the Safe still sign (runner).
@@ -374,7 +379,7 @@ class OperatorKeyMaintenanceService:
                 continue
             latest_nonce = readings.latest_nonce_by_address.get(address)
             next_nonce = readings.next_nonce_by_address.get(address)
-            used_elsewhere = readings.is_used_elsewhere(address)
+            used_elsewhere = self.operator_key_facts_service.is_used_elsewhere(readings, address=address)
             if status == OperatorKeyStatus.FROZEN or used_elsewhere:
                 if status != OperatorKeyStatus.FROZEN:
                     freezes.append(
@@ -385,7 +390,7 @@ class OperatorKeyMaintenanceService:
                         )
                     )
                 findings.append(
-                    build_key_used_elsewhere_finding(
+                    self.decisions.build_key_used_elsewhere_finding(
                         chain,
                         address=address,
                         state=state,
@@ -435,7 +440,7 @@ class OperatorKeyMaintenanceService:
     ) -> None:
         chain = self.chain
         balances = readings.balances.get(address, {})
-        busy_symbols = find_busy_top_up_asset_symbols(address, readings=readings)
+        busy_symbols = self.decisions.find_busy_top_up_asset_symbols(address, readings=readings)
         for rule in ChainFactsService().list_top_up_rules(chain, role=role.value):
             asset = ChainFactsService().find_asset(chain, symbol=rule.asset_symbol)
             balance = balances.get(rule.asset_symbol)
@@ -454,7 +459,7 @@ class OperatorKeyMaintenanceService:
                 f"{DecimalAmountFormatter().format_base_units(balance, decimals=asset.decimals)} {asset.symbol}"
             )
             gas_cost = TOP_UP_GAS_ESTIMATE * readings.gas_price
-            sender_address = choose_top_up_sender_address(
+            sender_address = self.decisions.choose_top_up_sender_address(
                 address,
                 gas_cost=gas_cost,
                 sending_addresses=sending_addresses,
@@ -462,7 +467,7 @@ class OperatorKeyMaintenanceService:
             )
             if sender_address is None:
                 findings.append(
-                    build_top_up_gas_short_finding(
+                    self.decisions.build_top_up_gas_short_finding(
                         chain,
                         label=label,
                         rule=rule,
@@ -481,7 +486,7 @@ class OperatorKeyMaintenanceService:
             treasury_balance = readings.treasury_balances.get(asset.symbol) or 0
             if available <= 0:
                 findings.append(
-                    build_allowance_exhausted_finding(
+                    self.decisions.build_allowance_exhausted_finding(
                         chain,
                         label=label,
                         rule=rule,
@@ -527,15 +532,17 @@ class OperatorKeyMaintenanceService:
         balances = readings.balances.get(address, {})
         returns = [
             TreasuryReturnDecision(operator_address=address, asset=asset, amount_base_units=balance)
-            for asset in top_up_assets_of(chain)
+            for asset in self.operator_key_assets_service.list_top_up_assets(chain)
             if asset.token_address is not None and (balance := balances.get(asset.symbol))
         ]
-        if returns or any(balances.get(asset.symbol) is None for asset in top_up_assets_of(chain)):
+        if returns or any(
+            balances.get(asset.symbol) is None for asset in self.operator_key_assets_service.list_top_up_assets(chain)
+        ):
             return returns
         if address in readings.final_native_return_addresses:
             return []
         native_balance = balances.get(ChainFactsService().get_native_asset(chain).symbol) or 0
-        reserve = treasury_return_gas_reserve_of(
+        reserve = self.operation_gas_service.compute_treasury_return_gas_reserve(
             chain, estimated_gas=readings.native_return_estimated_gas_by_address.get(address)
         )
         if native_balance <= reserve:
@@ -554,7 +561,7 @@ class OperatorKeyMaintenanceService:
             return []
         active_addresses = [
             address
-            for address in self.key_addresses.all_addresses
+            for address in self.operator_key_facts_service.list_all_addresses(self.key_addresses)
             if all(
                 state.status == OperatorKeyStatus.ACTIVE
                 for state in readings.key_states
@@ -562,12 +569,16 @@ class OperatorKeyMaintenanceService:
             )
         ]
         findings: list[OperatorKeyFinding] = []
-        for asset in top_up_assets_of(chain):
+        for asset in self.operator_key_assets_service.list_top_up_assets(chain):
             needed = sum(
                 AssetFactsService().convert_to_base_units(asset, amount=rule.daily_allowance_amount)
                 for address in active_addresses
                 for rule in ChainFactsService().list_top_up_rules(
-                    chain, role=(self.key_addresses.role_of(address) or OperatorKeyRole.SWEEPER).value
+                    chain,
+                    role=(
+                        self.operator_key_facts_service.find_role(self.key_addresses, address=address)
+                        or OperatorKeyRole.SWEEPER
+                    ).value,
                 )
                 if rule.asset_symbol == asset.symbol
             )
@@ -636,7 +647,7 @@ class OperatorKeyMaintenanceService:
                 + (
                     f"its sender sends no top-up for {retry_minutes} minutes, another key may send it now. "
                     "Check that key's gas and status with `operator list-keys`."
-                    if operation.is_sender_failure
+                    if self.operation_facts_service.is_sender_failure(operation)
                     else f"the next try waits {retry_minutes} minutes. Check the treasury setup with `treasury status`."
                 ),
                 columns={
@@ -680,7 +691,7 @@ class OperatorKeyMaintenanceService:
         duplicate into a skipped insert, not a failed look."""
         chain = self.chain
         async with self.session_factory() as session, session.begin():
-            key_service = OperatorKeyService.on_session(session)
+            key_service = OperatorKeyService(session)
             for freeze in plan.freezes:
                 await key_service.freeze_key(
                     chain.key, operator_address=freeze.operator_address, role=freeze.role, reason=freeze.reason
@@ -734,80 +745,4 @@ class OperatorKeyMaintenanceService:
                 asset_symbol=operation.asset_symbol,
                 amount_base_units=operation.amount_base_units,
             ),
-        )
-
-    # Report
-
-    def report_of(self, readings: OperatorKeyReadings, *, plan: OperatorKeyPlan) -> OperatorKeyReport:
-        chain = self.chain
-        assets = (
-            top_up_assets_of(chain)
-            if ChainFactsService().has_enabled_treasury(chain)
-            else [ChainFactsService().get_native_asset(chain)]
-        )
-        state_by_address = {state.operator_address: state for state in readings.key_states}
-        addresses = list(dict.fromkeys([*self.key_addresses.all_addresses, *state_by_address]))
-
-        def amount_text(amount: int | None, *, asset: AssetConfiguration) -> str:
-            return (
-                "unreadable"
-                if amount is None
-                else DecimalAmountFormatter().format_base_units(amount, decimals=asset.decimals)
-            )
-
-        rows: list[OperatorKeyRow] = []
-        for address in addresses:
-            state = state_by_address.get(address)
-            role = self.key_addresses.role_of(address) or (state.role if state is not None else None)
-            allowances = readings.allowances.get(address, {})
-            rows.append(
-                OperatorKeyRow(
-                    key_id=state.key_id if state is not None else None,
-                    operator_address=address,
-                    role=role.value if role is not None else "",
-                    status=state.status.value if state is not None else "not recorded yet",
-                    reason=state.reason if state is not None else "",
-                    configured=address in self.key_addresses.all_addresses,
-                    latest_nonce=readings.latest_nonce_by_address.get(address),
-                    allocator_next_nonce=readings.next_nonce_by_address.get(address),
-                    active_operations=readings.active_operation_counts.get(address, 0),
-                    balances={
-                        asset.symbol: amount_text(readings.balances[address].get(asset.symbol), asset=asset)
-                        for asset in assets
-                        if address in readings.balances
-                    },
-                    allowances={
-                        symbol: "unreadable"
-                        if allowance is None
-                        else amount_text(
-                            self.safe_api_client.available_allowance_of(
-                                allowance, block_timestamp=readings.block_timestamp
-                            ),
-                            asset=asset,
-                        )
-                        + f" of {amount_text(allowance.amount, asset=asset)} left"
-                        for symbol, allowance in allowances.items()
-                        if (asset := ChainFactsService().find_asset(chain, symbol=symbol)) is not None
-                    },
-                )
-            )
-        treasury_balances = {
-            asset.symbol: amount_text(readings.treasury_balances.get(asset.symbol), asset=asset)
-            for asset in assets
-            if asset.symbol in readings.treasury_balances
-        }
-        treasury_text = (
-            f"treasury Safe {chain.treasury.treasury_safe_address}"
-            if ChainFactsService().has_enabled_treasury(chain)
-            else "no treasury Safe (top-ups off)"
-        )
-        counts: dict[str, int] = {}
-        for row in rows:
-            counts[row.status] = counts.get(row.status, 0) + 1
-        return OperatorKeyReport(
-            summary=f"{len(rows)} keys ({', '.join(f'{count} {status}' for status, count in sorted(counts.items()))}); "
-            f"{treasury_text}; {len(plan.top_ups)} top-ups and {len(plan.treasury_returns)} returns due",
-            rows=rows,
-            treasury_balances=treasury_balances,
-            findings=plan.findings,
         )

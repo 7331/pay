@@ -36,6 +36,7 @@ from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.price_quotes.models import ChainPrices
 from app.payments.settlements.enums import OperationStatus
 from app.payments.settlements.models import StaticDepositSweepOutcome
+from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType, UncreditedReason
 from app.payments.static_deposit_addresses.errors import StaticDepositAddressNotFoundError
 from app.payments.static_deposit_addresses.models import (
@@ -404,7 +405,7 @@ class StaticDepositReadingsService:
         """On the runner's resolving transaction: ``final`` tells the account it was swept;
         a failure that was not only a frozen key's blocks further sweeps and tells the account."""
         row = await self.repository.get_static_deposit_address(outcome.static_deposit_address_id, lock=True)
-        if row is None or outcome.is_sweep_for_another_key:
+        if row is None or OperationFactsService().is_static_deposit_sweep_for_another_key(outcome):
             return
         static_deposit_address_sweep = StaticDepositAddressSweep(
             tx_hash=outcome.transaction_hash, status=outcome.status.value

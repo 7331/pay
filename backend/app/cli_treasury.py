@@ -26,7 +26,8 @@ from app.cli_operator_keys import check_enabled_chain, format_operator_key_repor
 from app.lifespan.composition import open_cli_invoice_resources
 from app.lifespan.resources import CliInvoiceResources
 from app.payments.settlements.configuration import OPERATOR_KEY_VARIABLE_PREFIXES
-from app.payments.settlements.treasury_service import TreasuryService, transaction_builder_batch_of
+from app.payments.settlements.safe_batch_file_builder import SafeBatchFileBuilder
+from app.payments.settlements.treasury_service import TreasuryService
 from app.shared.errors import AppError
 
 treasury_application = typer.Typer(no_args_is_help=True, help="The treasury Safe that tops up the operator keys.")
@@ -92,7 +93,8 @@ async def print_setup_transactions(chain_key: str) -> None:
         return
     for call in calls:
         typer.echo(f"- {call.description}", err=True)
-    typer.echo(json.dumps(transaction_builder_batch_of(calls, chain=chain, safe_address=safe_address), indent=2))
+    batch = SafeBatchFileBuilder().build_batch(calls, chain=chain, safe_address=safe_address)
+    typer.echo(json.dumps(batch, indent=2))
 
 
 @treasury_application.command("setup-transactions")

@@ -70,10 +70,10 @@ from app.payments.invoices.configuration import read_invoice_settings
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.models import MoneroSidecar, UnavailableMoneroSidecar
 from app.payments.monero_wallets.secret_sealing import derive_private_view_key_encryption_key
-from app.payments.settlements.configuration import find_set_operator_key_variable_names
+from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.settlements.models import SettlementOutcome, StaticDepositSweepOutcome
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
-from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyRing, read_operator_key_ring
+from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyRing
 from app.payments.settlements.runner_service import SettlementRunner
 from app.payments.sign_up_screening.configuration import read_screening_settings
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
@@ -113,7 +113,8 @@ def read_operator_key_rings() -> dict[str, OperatorKeyRing]:
     return {
         chain.key: key_ring
         for chain in read_enabled_chains()
-        if isinstance(chain, EvmChainConfiguration) and (key_ring := read_operator_key_ring(chain.key)) is not None
+        if isinstance(chain, EvmChainConfiguration)
+        and (key_ring := SettlementConfigurationReader().read_operator_key_ring(chain.key)) is not None
     }
 
 
@@ -136,7 +137,7 @@ def addresses_of(operator_key_rings: dict[str, OperatorKeyRing]) -> dict[str, Op
 
 
 def refuse_operator_keys_in_api_process() -> None:
-    names = find_set_operator_key_variable_names()
+    names = SettlementConfigurationReader().find_set_operator_key_variable_names()
     if names:
         raise RuntimeError(
             f"the API process must not hold operator keys, but {', '.join(names)} is set: blank it for the api "

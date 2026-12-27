@@ -10,7 +10,7 @@ PLAN.md section 5, "Treasury").
   (daily, ``resetTimeMin`` 1440), and ``removeDelegate`` (allowances included) for frozen or retired keys and for
   keys no longer configured (a key's state row outlives its environment variable). Each is
   left out when the chain already shows it, so a second run lists only what changed. As a Safe Transaction Builder
-  batch file (``transaction_builder_batch_of``) the owner loads it in the Safe app and signs it there.
+  batch file (``SafeBatchFileBuilder``) the owner loads it in the Safe app and signs it there.
 - ``execute_setup``: the same calls as one ``execTransaction`` delegatecall to MultiSendCallOnly, sent by the owner
   with its pre-validated signature (``v`` 1). It needs the owner's key in this process: only for fork e2e and test
   Safes, never a Safe holding real money.
@@ -22,19 +22,16 @@ Sources (checked 2026-10-13): Safe v1.4.1 ``Safe.sol`` (``setup``, ``execTransac
 ``SafeProxyFactory.sol``, ``MultiSendCallOnly.sol`` (https://github.com/safe-global/safe-smart-account/tree/v1.4.1),
 AllowanceModule.sol at tag ``allowance/v0.1.1``
 (https://github.com/safe-global/safe-modules/blob/allowance/v0.1.1/modules/allowances/contracts/AllowanceModule.sol),
-the Transaction Builder's batch file and checksum (https://github.com/safe-global/safe-react-apps/tree/development/apps/tx-builder,
-``src/lib/checksum.ts``, ``src/typings/models.ts``).
+the Transaction Builder's batch file (``safe_batch_file_builder.py``).
 """
 
 import asyncio
 from collections.abc import Callable
-from datetime import UTC, datetime
-import json
 
 from eth_account import Account
 from eth_typing import HexStr
 from eth_utils import keccak, to_checksum_address
-from pydantic import BaseModel, ConfigDict, JsonValue, SecretStr
+from pydantic import BaseModel, ConfigDict, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
@@ -49,7 +46,8 @@ from app.payments.chains.models import EvmChainConfiguration, TopUpRule
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.errors import TreasuryNotConfiguredError, TreasuryOwnerIsOperatorKeyError
 from app.payments.settlements.models import OperatorKeyReport
-from app.payments.settlements.operation_transactions import GAS_LIMIT_MARGIN_FLAT
+from app.payments.settlements.operation_gas_service import GAS_LIMIT_MARGIN_FLAT
+from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
@@ -59,7 +57,6 @@ from app.payments.settlements.tables import OutgoingOperation
 type SessionFactory = Callable[[], AsyncSession]
 
 SALT_NONCE_DOMAIN = b"pay-7331 treasury"
-TRANSACTION_BUILDER_VERSION = "1.18.0"
 SETUP_RECEIPT_WAIT_SECONDS = 120
 SETUP_RECEIPT_POLL_SECONDS = 2
 
@@ -94,57 +91,6 @@ class SetupExecution(BaseModel):
     call_count: int
 
 
-def treasury_salt_nonce_of(chain: EvmChainConfiguration, *, owner_address: str) -> int:
-    """Deterministic per chain and owner, so ``create-safe`` finds its own Safe again."""
-    return int.from_bytes(
-        keccak(
-            SALT_NONCE_DOMAIN
-            + chain.chain_id.to_bytes(32, "big")
-            + bytes.fromhex(to_checksum_address(owner_address).removeprefix("0x"))
-        ),
-        "big",
-    )
-
-
-def serialize_for_checksum(value: JsonValue) -> str:
-    """The Transaction Builder's ``serializeJSONObject``: an object as its sorted key list then each value followed
-    by a comma, an array element by element, anything else as ``JSON.stringify``."""
-    if isinstance(value, list):
-        return "[" + ",".join(serialize_for_checksum(element) for element in value) + "]"
-    if isinstance(value, dict):
-        keys = sorted(value)
-        return (
-            "{"
-            + json.dumps(keys, separators=(",", ":"), ensure_ascii=False)
-            + "".join(serialize_for_checksum(value[key]) + "," for key in keys)
-            + "}"
-        )
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
-
-
-def transaction_builder_batch_of(
-    calls: list[SafeCall], *, chain: EvmChainConfiguration, safe_address: str
-) -> dict[str, JsonValue]:
-    """A batch file the Safe app's Transaction Builder loads, its ``meta.checksum`` as ``calculateChecksum`` makes it
-    (keccak of the batch serialized with ``meta.name`` null)."""
-    meta: dict[str, JsonValue] = {
-        "name": f"pay-7331 treasury setup ({chain.name})",
-        "description": "; ".join(call.description for call in calls),
-        "txBuilderVersion": TRANSACTION_BUILDER_VERSION,
-        "createdFromSafeAddress": safe_address,
-        "createdFromOwnerAddress": "",
-    }
-    batch: dict[str, JsonValue] = {
-        "version": "1.0",
-        "chainId": str(chain.chain_id),
-        "createdAt": int(datetime.now(UTC).timestamp() * 1000),
-        "meta": meta,
-        "transactions": [{"to": call.to, "value": str(call.value), "data": "0x" + call.data.hex()} for call in calls],
-    }
-    checksum = "0x" + keccak(text=serialize_for_checksum({**batch, "meta": {**meta, "name": None}})).hex()
-    return {**batch, "meta": {**meta, "checksum": checksum}}
-
-
 class TreasuryService:
     def __init__(
         self,
@@ -160,6 +106,7 @@ class TreasuryService:
         self.session_factory = session_factory
         self.multicall3_codec = Multicall3Codec()
         self.safe_api_client = SafeApiClient()
+        self.operator_key_facts_service = OperatorKeyFactsService()
 
     def configured_safe_and_module(self) -> tuple[str, str]:
         treasury = self.chain.treasury
@@ -171,13 +118,16 @@ class TreasuryService:
         return treasury.treasury_safe_address, treasury.allowance_module_address
 
     def top_up_rules_of_key(self, address: str) -> list[TopUpRule]:
-        role = self.key_addresses.role_of(address)
+        role = self.operator_key_facts_service.find_role(self.key_addresses, address=address)
         return ChainFactsService().list_top_up_rules(self.chain, role=role.value) if role is not None else []
 
     async def refuse_operator_key_owner(self, owner_address: str) -> None:
         async with self.session_factory() as session:
-            key_states = await OperatorKeyService.on_session(session).list_key_states(self.chain.key)
-        operator_addresses = {*self.key_addresses.all_addresses, *(state.operator_address for state in key_states)}
+            key_states = await OperatorKeyService(session).list_key_states(self.chain.key)
+        operator_addresses = {
+            *self.operator_key_facts_service.list_all_addresses(self.key_addresses),
+            *(state.operator_address for state in key_states),
+        }
         if to_checksum_address(owner_address) in operator_addresses:
             raise TreasuryOwnerIsOperatorKeyError(
                 "that address is an operator key: the treasury Safe's owner must be the owner's own wallet"
@@ -185,11 +135,22 @@ class TreasuryService:
 
     # create-safe
 
+    def compute_salt_nonce(self, owner_address: str) -> int:
+        """Deterministic per chain and owner, so ``create-safe`` finds its own Safe again."""
+        return int.from_bytes(
+            keccak(
+                SALT_NONCE_DOMAIN
+                + self.chain.chain_id.to_bytes(32, "big")
+                + bytes.fromhex(to_checksum_address(owner_address).removeprefix("0x"))
+            ),
+            "big",
+        )
+
     async def create_safe(self, *, owner_address: str) -> TreasurySafeCreation:
         chain = self.chain
         owner_address = to_checksum_address(owner_address)
         await self.refuse_operator_key_owner(owner_address)
-        salt_nonce = treasury_salt_nonce_of(chain, owner_address=owner_address)
+        salt_nonce = self.compute_salt_nonce(owner_address)
 
         async def predict(endpoint: EvmRpcEndpoint) -> tuple[str, bool]:
             safe_address = await self.safe_api_client.predict_safe_proxy_address(
@@ -235,18 +196,18 @@ class TreasuryService:
         chain = self.chain
         safe_address, module_address = self.configured_safe_and_module()
         async with self.session_factory() as session:
-            key_states = await OperatorKeyService.on_session(session).list_key_states(chain.key)
+            key_states = await OperatorKeyService(session).list_key_states(chain.key)
         status_by_address = {state.operator_address: state.status for state in key_states}
         active_addresses = [
             address
-            for address in self.key_addresses.all_addresses
+            for address in self.operator_key_facts_service.list_all_addresses(self.key_addresses)
             if status_by_address.get(address, OperatorKeyStatus.ACTIVE) == OperatorKeyStatus.ACTIVE
         ]
         removed_addresses = [
             state.operator_address
             for state in key_states
             if state.status != OperatorKeyStatus.ACTIVE
-            or state.operator_address not in self.key_addresses.all_addresses
+            or state.operator_address not in self.operator_key_facts_service.list_all_addresses(self.key_addresses)
         ]
         wanted_allowances = [
             (address, asset, AssetFactsService().convert_to_base_units(asset, amount=rule.daily_allowance_amount))
@@ -394,7 +355,7 @@ class TreasuryService:
 
     async def read_status(self) -> TreasuryStatus:
         safe_address, module_address = self.configured_safe_and_module()
-        addresses = self.key_addresses.all_addresses
+        addresses = self.operator_key_facts_service.list_all_addresses(self.key_addresses)
 
         async def read(endpoint: EvmRpcEndpoint) -> tuple[list[Multicall3Result], OperatorKeyReport]:
             results = await endpoint.aggregate3(

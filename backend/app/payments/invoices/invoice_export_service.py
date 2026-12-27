@@ -46,6 +46,7 @@ from app.payments.price_quotes.models import QuoteValue
 from app.payments.price_quotes.service import PriceQuoteService
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
+from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.settlements.service import SettlementService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.timestamps import UtcTimestampFormatter
@@ -233,9 +234,7 @@ class InvoiceExportService:
             chains_service=self.chains_service,
             chainlink_clients=self.wiring.chainlink_clients,
         )
-        settlement_service = SettlementService.on_session(
-            session, operator_key_addresses=self.wiring.operator_key_addresses
-        )
+        settlement_service = SettlementService(session, operator_key_addresses=self.wiring.operator_key_addresses)
         return InvoiceExportBatch(
             invoices=invoices,
             payments=await repository.list_payments(invoice_ids),
@@ -433,9 +432,9 @@ def build_sweep_rows(
             }
         )
     for operation in operations:
-        if operation.kind != OperationKind.SWEEP or operation.is_sweep_for_another_key:
+        if operation.kind != OperationKind.SWEEP or OperationFactsService().is_sweep_for_another_key(operation):
             continue
-        if not (operation.status.is_active or operation.status == OperationStatus.FAILED):
+        if not (OperationFactsService().is_active(operation.status) or operation.status == OperationStatus.FAILED):
             continue
         rows.append(
             {

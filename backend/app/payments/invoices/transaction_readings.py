@@ -20,7 +20,7 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.enums import ChainTransactionState
 from app.payments.invoices.models import ChainTransactionReading, TransactionTransfer
-from app.payments.settlements.service import TRANSFER_TOPIC
+from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
 
 # An EVM transaction hash: 0x and 32 bytes in hex. A Tron txid is the same 64 hex digits without 0x; Solana's are
 # base58 and Bitcoin's 64 hex without 0x, so none of them pass.

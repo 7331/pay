@@ -57,7 +57,7 @@ from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.settlements.service import TRANSFER_TOPIC
+from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
 from app.payments.static_deposit_addresses.models import (
     ScannedStaticDeposit,
     StaticDepositCreditDeferred,

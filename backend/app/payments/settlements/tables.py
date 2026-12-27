@@ -64,7 +64,7 @@ class OutgoingOperation(Base):
     status: Mapped[OperationStatus] = mapped_column(
         PostgresEnumTypeBuilder().build(OperationStatus, name="operation_status")
     )
-    # None for the key operations and static deposit sweeps (OperationKind.has_invoice).
+    # None for the key operations and static deposit sweeps (OperationFactsService.has_invoice).
     invoice_id: Mapped[str | None] = mapped_column(String(26), index=True)
     # A static deposit sweep's address (PLAN.md section 17; migration 0033); None for every other operation. No ORM
     # foreign key: settlements sits below static_deposit_addresses.

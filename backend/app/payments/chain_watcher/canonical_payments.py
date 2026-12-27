@@ -5,7 +5,7 @@ from eth_utils import to_checksum_address
 
 from app.infrastructure.evm_rpc_api.models import TransactionReceipt
 from app.payments.invoices.models import AttributedPayment, UnfinalPayment
-from app.payments.settlements.service import TRANSFER_TOPIC
+from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
 
 
 def address_topic(address: str) -> str:

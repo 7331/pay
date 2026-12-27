@@ -21,7 +21,7 @@ from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.models import EvmChainConfiguration
-from app.payments.settlements.operator_key_assets import balance_call_of
+from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -117,7 +117,7 @@ async def check_static_deposit_balances(
             break
         after_static_deposit_address_id = page[-1].static_deposit_address_id
     calls = [
-        balance_call_of(asset, holder_address=static_deposit.deposit_address)
+        OperatorKeyAssetsService().build_balance_call(asset, holder_address=static_deposit.deposit_address)
         for static_deposit in static_deposits
         for asset in chain.assets
     ]

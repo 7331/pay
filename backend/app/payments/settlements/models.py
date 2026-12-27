@@ -1,5 +1,7 @@
 """What settlements hands to invoices: operations as read types and the outcomes of a watcher pass.
 
+The reads a settlement pass's steps share (``pass_readings.py``).
+
 The operator key look's values (``operator_key_maintenance_service.py``): what one look reads and the plan it
 decides.
 
@@ -11,6 +13,7 @@ import logging
 
 from pydantic import BaseModel, ConfigDict
 
+from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.models import AssetConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
@@ -44,15 +47,6 @@ class OperationValue(BaseModel):
     # A sweep's tokens left out by hand (``sweep-invoice --skip-token``); empty for every other operation.
     skipped_token_addresses: tuple[str, ...]
 
-    @property
-    def is_sweep_for_another_key(self) -> bool:
-        """A failed sweep that only its frozen key ended: the deposit is swept again by another key, not blocked."""
-        return (
-            self.kind == OperationKind.SWEEP
-            and self.status == OperationStatus.FAILED
-            and self.failure_reason == OPERATOR_KEY_FROZEN_FAILURE_REASON
-        )
-
 
 class SettlementOutcome(BaseModel):
     """An operation that just reached ``final``, ``failed``, ``needs_owner`` or ``waiting_for_float``; applied to its
@@ -74,11 +68,6 @@ class StaticDepositSweepOutcome(BaseModel):
     status: OperationStatus
     transaction_hash: str | None
     failure_reason: str | None
-
-    @property
-    def is_sweep_for_another_key(self) -> bool:
-        """Ended only because its key froze: the address is swept again by another key, not blocked."""
-        return self.status == OperationStatus.FAILED and self.failure_reason == OPERATOR_KEY_FROZEN_FAILURE_REASON
 
 
 class UnresolvedStaticDepositSweep(BaseModel):
@@ -188,6 +177,25 @@ class OperationCount(BaseModel):
     count: int
 
 
+class SettlementPassReadings(BaseModel):
+    """The reads a pass's steps share (runner_service.py's docstring), read once before the first step."""
+
+    model_config = ConfigDict(frozen=True)
+
+    block_heads: BlockHeads
+    # Every attempt of a ``broadcast`` operation and the transaction of a ``mined`` one whose block is final; None is
+    # a transaction this endpoint has not mined (or does not know), as one receipt read says. A hash whose read failed
+    # is absent: ``SettlementPassReader.get_receipt`` raises for it, so only its operation's step fails.
+    receipts_by_transaction_hash: dict[str, TransactionReceipt | None]
+    # Read only for the keys of ``broadcast`` operations with no receipt, one batch; a key whose read failed is absent.
+    latest_nonce_by_address: dict[str, int]
+    # Read only when a step may sign: a ``pending`` or ``waiting_for_float`` operation, or a possible fee bump. The
+    # chain's minimum tip when the node's suggestion could not be read.
+    suggested_max_priority_fee_per_gas: int | None
+    # The chain's key states (``operator_key_states``); a key with no row yet is active.
+    key_status_by_address: dict[str, OperatorKeyStatus]
+
+
 # A failed top-up whose sender was at fault (unusable, retired, short of gas, or frozen while it was in flight) backs off that key as a top-up sender
 # for ``TOP_UP_RETRY_AFTER_FAILURE``, not the key it fills: another key can send it on the next look (2026-10-14).
 SENDER_FAILURE_REASONS = frozenset(
@@ -213,10 +221,6 @@ class KeyOperationValue(BaseModel):
     failure_reason: str | None
     block_number: int | None
     created_at: datetime
-
-    @property
-    def is_sender_failure(self) -> bool:
-        return self.failure_reason in SENDER_FAILURE_REASONS
 
 
 class OperatorKeyReadings(BaseModel):
@@ -246,23 +250,6 @@ class OperatorKeyReadings(BaseModel):
     balances: dict[str, dict[str, int | None]]
     treasury_balances: dict[str, int | None]
     allowances: dict[str, dict[str, TokenAllowance | None]]
-
-    def key_status_of(self, address: str) -> OperatorKeyStatus:
-        """A key with no state row yet is active: it is adopted on sight."""
-        state = next((state for state in self.key_states if state.operator_address == address), None)
-        return state.status if state is not None else OperatorKeyStatus.ACTIVE
-
-    def is_used_elsewhere(self, address: str) -> bool:
-        """Its ``latest`` nonce is past the allocator's. A key with no state row yet (``reconcile`` before the watcher
-        saw it) is adopted, not frozen, on sight."""
-        latest_nonce = self.latest_nonce_by_address.get(address)
-        next_nonce = self.next_nonce_by_address.get(address)
-        return (
-            any(state.operator_address == address for state in self.key_states)
-            and latest_nonce is not None
-            and next_nonce is not None
-            and latest_nonce > next_nonce
-        )
 
 
 class TopUpDecision(BaseModel):

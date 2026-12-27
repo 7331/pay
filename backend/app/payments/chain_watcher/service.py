@@ -93,8 +93,8 @@ from app.payments.invoices.models import (
     WatchedDeposit,
 )
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
 from app.payments.settlements.runner_service import SettlementRunner
-from app.payments.settlements.service import TRANSFER_TOPIC
 from app.shared.logging import EventLogger, LogContext
 
 logger = EventLogger(__name__)
