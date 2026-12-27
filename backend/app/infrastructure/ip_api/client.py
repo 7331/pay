@@ -12,7 +12,7 @@ supplied, ...`` for none). The body is read before the status, so that reason re
 import re
 
 import httpx
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr, TypeAdapter, ValidationError
 
 from app.infrastructure.ip_api.errors import IpApiError, IpApiFailureKind
 from app.infrastructure.ip_api.models import IpAddressReputation, IpApiRecord
@@ -44,15 +44,17 @@ class IpApiClient:
     def read_redacted_message(self, record: IpApiRecord, *, ip_address: str) -> str | None:
         """The ``message`` of ip-api's ``fail`` record, safe to log: the key and the looked-up address replaced (neither
         is in ip-api's fixed texts, but a body is not ours to trust), control characters dropped, length capped."""
-        match record.message:
-            case str() as message if message.strip():
-                for secret_text in (self.api_key.get_secret_value(), ip_address):
-                    if secret_text:
-                        message = message.replace(secret_text, IP_API_MESSAGE_REDACTION)
-                message = re.sub(r"[\x00-\x1f\x7f]", " ", message).strip()
-                return message[:IP_API_MESSAGE_MAXIMUM_LENGTH]
-            case _:
-                return None
+        try:
+            message = TypeAdapter(str).validate_python(record.message, strict=True)
+        except ValidationError:
+            return None
+        if not message.strip():
+            return None
+        for secret_text in (self.api_key.get_secret_value(), ip_address):
+            if secret_text:
+                message = message.replace(secret_text, IP_API_MESSAGE_REDACTION)
+        message = re.sub(r"[\x00-\x1f\x7f]", " ", message).strip()
+        return message[:IP_API_MESSAGE_MAXIMUM_LENGTH]
 
     async def read_ip_address_reputation(self, ip_address: str) -> IpAddressReputation:
         """``ip_address``'s proxy and hosting flags and country.
