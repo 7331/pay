@@ -311,7 +311,7 @@ top_ups = [
 # first come, first served, so a tip buys nothing (https://docs.arbitrum.io/learn-more/faq). `maximum_fee_per_gas_gwei`
 # 1 is 50 times that base fee: a refund (about 40,000 gas, its estimate including the L1 data fee as gas) costs at most
 # 0.00004 ETH at the cap. `eth_estimateGas` of a plain transfer answered 24,296 gas (21,000 plus the L1 component), so a
-# native transfer never gets the fixed 21,000 limit here (`gas_limit_of`).
+# native transfer never gets the fixed 21,000 limit here (`compute_gas_limit`).
 #
 # `finalized`: the batch carrying the block was posted to Ethereum and reached Ethereum's `finalized` block, "approximate
 # hard-finality latency: time to post the batch, plus Ethereum finality" (https://docs.arbitrum.io/how-arbitrum-works/

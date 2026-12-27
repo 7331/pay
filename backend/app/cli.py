@@ -166,7 +166,7 @@ async def sweep_static_deposit_address(
 async def list_refunds_needing_owner() -> None:
     async with open_cli_invoice_resources() as resources, resources.database.session_factory() as session:
         chains_service = resources.invoice_wiring.chains_service
-        settlement_service = SettlementService.on_session(
+        settlement_service = SettlementService(
             session, operator_key_addresses=resources.invoice_wiring.operator_key_addresses
         )
         for refund in await settlement_service.list_refunds_needing_owner():

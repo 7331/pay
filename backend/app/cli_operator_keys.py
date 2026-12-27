@@ -29,11 +29,11 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.configuration import read_enabled_chains
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.abandoned_nonce_service import AbandonedNonceService
+from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.settlements.enums import OperatorKeyStatus
 from app.payments.settlements.models import OperatorKeyReport
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.operator_key_service import OperatorKeyService
-from app.payments.settlements.operator_keys import read_operator_key_ring
 from app.shared.errors import AppError
 
 operator_keys_application = typer.Typer(
@@ -143,7 +143,7 @@ async def refuse_frozen_key_with_abandoned_nonces(
 ) -> None:
     """A frozen key signs again (unfrozen, or retired for its returns) only with no nonce gap before its next one."""
     async with resources.database.session_factory() as session:
-        key_states = await OperatorKeyService.on_session(session).list_key_states(chain.key)
+        key_states = await OperatorKeyService(session).list_key_states(chain.key)
     if any(
         key_state.operator_address == operator_address and key_state.status == OperatorKeyStatus.FROZEN
         for key_state in key_states
@@ -156,9 +156,7 @@ async def retire_operator_key(chain_key: str, *, operator_address: str) -> None:
         chain = resources.invoice_wiring.chains_service.get_evm_chain(chain_key)
         await refuse_frozen_key_with_abandoned_nonces(resources, chain=chain, operator_address=operator_address)
         async with resources.database.session_factory() as session, session.begin():
-            key_state = await OperatorKeyService.on_session(session).retire_key(
-                chain_key, operator_address=operator_address
-            )
+            key_state = await OperatorKeyService(session).retire_key(chain_key, operator_address=operator_address)
     returns = (
         "the watcher returns what it holds to the treasury Safe once its operations end"
         if ChainFactsService().has_enabled_treasury(chain)
@@ -193,7 +191,7 @@ async def unfreeze_operator_key(chain_key: str, *, operator_address: str, reason
             read_pending_count
         )
         async with resources.database.session_factory() as session, session.begin():
-            key_state = await OperatorKeyService.on_session(session).unfreeze_key(
+            key_state = await OperatorKeyService(session).unfreeze_key(
                 chain_key,
                 operator_address=operator_address,
                 reason=reason,
@@ -224,7 +222,7 @@ def unfreeze_key_command(
 
 async def fill_abandoned_operator_nonces(chain_key: str, *, operator_address: str) -> bool:
     """True once every abandoned nonce is used (the key's ``latest`` count passed the last one)."""
-    key_ring = read_operator_key_ring(chain_key)
+    key_ring = SettlementConfigurationReader().read_operator_key_ring(chain_key)
     account = key_ring.find_account(operator_address) if key_ring is not None else None
     if account is None:
         raise typer.BadParameter(

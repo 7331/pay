@@ -34,7 +34,8 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.errors import OperatorKeyHasAbandonedNoncesError
 from app.payments.settlements.models import AbandonedNonceFillBroadcast
-from app.payments.settlements.operation_transactions import native_transfer_gas_limit_of, raised_fee
+from app.payments.settlements.operation_fee_service import OperationFeeService
+from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.repository import SettlementRepository
 from app.shared.logging import EventLogger
 
@@ -58,6 +59,8 @@ class AbandonedNonceService:
         self.chain = chain
         self.session_factory = session_factory
         self.rpc_client = rpc_client
+        self.operation_fee_service = OperationFeeService()
+        self.operation_gas_service = OperationGasService()
 
     async def read_latest_transaction_count(self, operator_address: str) -> int:
         (latest_transaction_count,) = await self.rpc_client.read_highest_transaction_counts(
@@ -101,14 +104,14 @@ class AbandonedNonceService:
 
         async def read_fee_inputs(endpoint: EvmRpcEndpoint) -> tuple[int, int, int]:
             block_heads = await endpoint.read_block_heads()
-            # The node's estimate, since a rollup's includes the L1 data fee (``native_transfer_gas_limit_of``).
+            # The node's estimate, since a rollup's includes the L1 data fee (``OperationGasService``).
             estimated_gas = await endpoint.estimate_gas(
                 sender_address=account.address, target_address=account.address, call_data=b"", value=0
             )
             return (
                 block_heads.latest.base_fee_per_gas,
                 await endpoint.read_max_priority_fee_per_gas(),
-                native_transfer_gas_limit_of(estimated_gas),
+                self.operation_gas_service.compute_native_transfer_gas_limit(estimated_gas),
             )
 
         base_fee_per_gas, suggested_priority_fee, gas_limit = await self.rpc_client.call_with_failover(read_fee_inputs)
@@ -126,8 +129,13 @@ class AbandonedNonceService:
             max_fee, priority_fee = current_max_fee, current_priority_fee
             if previous_fees is not None:
                 previous_max_fee, previous_priority_fee = previous_fees
-                priority_fee = min(raised_fee(previous_priority_fee, current=current_priority_fee), fee_cap)
-                max_fee = min(max(raised_fee(previous_max_fee, current=current_max_fee), priority_fee), fee_cap)
+                priority_fee = min(
+                    self.operation_fee_service.raise_fee(previous_priority_fee, current=current_priority_fee), fee_cap
+                )
+                max_fee = min(
+                    max(self.operation_fee_service.raise_fee(previous_max_fee, current=current_max_fee), priority_fee),
+                    fee_cap,
+                )
             signed = account.sign_transaction(
                 {
                     "type": 2,

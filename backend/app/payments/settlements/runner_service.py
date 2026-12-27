@@ -43,12 +43,13 @@ one transaction with their effect on the invoice and its events, through the inj
 (``ChainReadingsService.apply_settlement_outcomes``, a domain above this one): ``session.begin()`` commits both or
 rolls both back (https://docs.sqlalchemy.org/en/20/orm/session_transaction.html), so a crash or an error between them
 leaves the operation as it was and the next pass resolves it again; no outcome is lost or applied twice (2026-10-12).
-A static deposit sweep's end does the same with its address (``outcome_appliers.py``). A key operation has no invoice
-and no effect. Lock order: the operation row, then its invoice row, as the owner's CLI settles a refund; nothing
-locks an invoice and then an operation, so the two cannot deadlock
+A static deposit sweep's end does the same with its address (``static_deposit_sweep_outcome_applier.py``). A key
+operation has no invoice and no effect. Lock order: the operation row, then its invoice row, as the owner's CLI settles
+a refund; nothing locks an invoice and then an operation, so the two cannot deadlock
 (https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS).
 
-Transactions, fees and gas limits per kind: ``operation_transactions.py``.
+Transactions per kind: ``operation_transactions.py``; fees: ``operation_fee_service.py``; gas limits:
+``operation_gas_service.py``.
 """
 
 from collections.abc import Callable
@@ -69,8 +70,8 @@ from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.settlements.attempt_replacement import estimate_replacement_gas_limit
-from app.payments.settlements.configuration import read_e2e_fail_after_operation_resolve
+from app.payments.settlements.attempt_replacement import AttemptReplacementService
+from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
 from app.payments.settlements.errors import (
     E2eInjectedResolveFailureError,
@@ -95,31 +96,23 @@ from app.payments.settlements.models import (
     OperatorKeyNonceUsedElsewhere,
     ReceiptEndpointSkipped,
     SettlementOutcome,
-)
-from app.payments.settlements.operation_transactions import (
-    NATIVE_TRANSFER_GAS,
-    OperationTransactionBuilder,
     SettlementPassReadings,
-    fee_caps_of,
-    gas_limit_of,
-    key_covers_value_and_gas,
-    key_operation_refusal_of,
-    replacement_fee_caps_of,
-    sign_operation_attempt,
-    stored_call_of,
-    waits_for_finality,
 )
+from app.payments.settlements.moved_amount_reader import MovedAmountReader
+from app.payments.settlements.operation_attempt_signer import OperationAttemptSigner
+from app.payments.settlements.operation_facts_service import OperationFactsService
+from app.payments.settlements.operation_fee_service import OperationFeeService
+from app.payments.settlements.operation_gas_service import NATIVE_TRANSFER_GAS, OperationGasService
+from app.payments.settlements.operation_transactions import OperationTransactionBuilder
+from app.payments.settlements.operation_value_builder import OperationValueBuilder
+from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
 from app.payments.settlements.operator_key_service import OperatorKeyService
-from app.payments.settlements.operator_keys import OperatorKeyRing, choose_sweep_key_address
-from app.payments.settlements.outcome_appliers import (
-    SettlementOutcomeApplier,
-    StaticDepositSweepOutcomeApplier,
-    static_deposit_sweep_outcome_of,
-)
-from app.payments.settlements.pass_readings import SIGNING_STATUSES, read_settlement_pass_readings
-from app.payments.settlements.refund_float import float_covers_refund
+from app.payments.settlements.operator_keys import OperatorKeyRing
+from app.payments.settlements.pass_readings import SIGNING_STATUSES, SettlementPassReader
+from app.payments.settlements.refund_float import RefundFloatService
 from app.payments.settlements.repository import SettlementRepository
-from app.payments.settlements.service import moved_by_refund, operation_value_of
+from app.payments.settlements.settlement_outcome_applier import SettlementOutcomeApplier
+from app.payments.settlements.static_deposit_sweep_outcome_applier import StaticDepositSweepOutcomeApplier
 from app.payments.settlements.tables import OperatorNonce, OutgoingAttempt, OutgoingOperation
 from app.shared.logging import EventLogger, LogContext
 
@@ -147,13 +140,24 @@ class SettlementRunner:
         self.apply_settlement_outcome = apply_settlement_outcome
         self.apply_static_deposit_sweep_outcome = apply_static_deposit_sweep_outcome
         self.e2e_failing_resolutions = {
-            chain.key: read_e2e_fail_after_operation_resolve(chain.key) for chain in chains_service.evm_chains
+            chain.key: SettlementConfigurationReader().read_e2e_failing_resolutions(chain.key)
+            for chain in chains_service.evm_chains
         }
         self.chains_service = chains_service
         self.operator_key_rings = operator_key_rings
         self.transaction_builder = OperationTransactionBuilder(
             factory_clients=factory_clients, operator_key_rings=operator_key_rings
         )
+        self.pass_reader = SettlementPassReader()
+        self.operation_facts_service = OperationFactsService()
+        self.operation_value_builder = OperationValueBuilder()
+        self.operation_fee_service = OperationFeeService()
+        self.operation_gas_service = OperationGasService()
+        self.operation_attempt_signer = OperationAttemptSigner()
+        self.moved_amount_reader = MovedAmountReader()
+        self.operator_key_facts_service = OperatorKeyFactsService()
+        self.refund_float_service = RefundFloatService(session_factory=session_factory)
+        self.attempt_replacement_service = AttemptReplacementService(session_factory=session_factory)
         # Every endpoint per chain: an unproven end is decided only after each one is asked for the receipts.
         self.rpc_clients = rpc_clients
         # Passes in a row whose step failed, per active operation (in memory: a restart starts the count again). Since
@@ -171,7 +175,7 @@ class SettlementRunner:
                 operation.id for operation in operations if operation.status == OperationStatus.BROADCAST
             ]
             attempts = await repository.list_attempts_of_operations(broadcast_operation_ids)
-            key_states = await OperatorKeyService(repository=repository).list_key_states(chain_key)
+            key_states = await OperatorKeyService(session).list_key_states(chain_key)
         attempts_by_operation_id: dict[int, list[OutgoingAttempt]] = {}
         for attempt in attempts:
             attempts_by_operation_id.setdefault(attempt.operation_id, []).append(attempt)
@@ -184,11 +188,11 @@ class SettlementRunner:
         }
         operations_to_step: list[OutgoingOperation] = []
         for operation in operations:
-            if waits_for_finality(operation, finalized_block_number=block_heads.finalized.number):
+            if self.pass_reader.waits_for_finality(operation, finalized_block_number=block_heads.finalized.number):
                 self.consecutive_step_failures_by_operation.pop(operation.id, None)
             else:
                 operations_to_step.append(operation)
-        readings = await read_settlement_pass_readings(
+        readings = await self.pass_reader.read_pass(
             operations_to_step,
             chain=chain,
             endpoint=endpoint,
@@ -258,19 +262,24 @@ class SettlementRunner:
         ring = self.operator_key_rings[chain.key]
 
         def usable(address: str) -> bool:
-            return ring.find_account(address) is not None and readings.is_recorded_active_key(address)
+            return ring.find_account(address) is not None and self.pass_reader.is_recorded_active_key(
+                readings, address=address
+            )
 
         match operation.kind:
             case OperationKind.SWEEP | OperationKind.STATIC_DEPOSIT_SWEEP:
-                if usable(operation.operator_address) and (
-                    operation.operator_address in ring.addresses.sweep_candidate_addresses
-                ):
+                sweep_candidates = self.operator_key_facts_service.list_sweep_candidate_addresses(ring.addresses)
+                if usable(operation.operator_address) and operation.operator_address in sweep_candidates:
                     return ring.find_account(operation.operator_address)
                 async with self.session_factory() as session:
                     counts = await SettlementRepository(session=session).count_active_operations_by_operator(chain.key)
-                chosen = choose_sweep_key_address(
+                chosen = self.operator_key_facts_service.choose_sweep_key_address(
                     ring.addresses,
-                    unusable_addresses={address for address in ring.addresses.all_addresses if not usable(address)},
+                    unusable_addresses={
+                        address
+                        for address in self.operator_key_facts_service.list_all_addresses(ring.addresses)
+                        if not usable(address)
+                    },
                     active_operation_counts=counts,
                 )
                 if chosen is not None and chosen != operation.operator_address:
@@ -287,7 +296,9 @@ class SettlementRunner:
                 if usable(ring.addresses.refund_key_address):
                     return ring.refund_account
             case OperationKind.TOP_UP | OperationKind.TREASURY_RETURN:
-                failure_reason = key_operation_refusal_of(operation, ring=ring, readings=readings)
+                failure_reason = self.transaction_builder.find_key_operation_refusal(
+                    operation, ring=ring, readings=readings
+                )
                 if failure_reason is not None:
                     await self.resolve(operation, status=OperationStatus.FAILED, failure_reason=failure_reason)
                     return None
@@ -317,11 +328,12 @@ class SettlementRunner:
         except TreasuryNotConfiguredError:
             await self.resolve(operation, status=OperationStatus.FAILED, failure_reason="treasury_not_configured")
             return
-        max_fee_per_gas, max_priority_fee_per_gas = fee_caps_of(chain, readings=readings)
+        max_fee_per_gas, max_priority_fee_per_gas = self.operation_fee_service.compute_fee_caps(
+            chain, readings=readings
+        )
         # Before the estimate: a node estimates a native transfer beyond the balance as an error, not a revert.
-        if operation.kind == OperationKind.REFUND and not await float_covers_refund(
-            session_factory=self.session_factory,
-            operation=operation,
+        if operation.kind == OperationKind.REFUND and not await self.refund_float_service.covers_refund(
+            operation,
             endpoint=endpoint,
             operator_address=operator.address,
             gas_cost=NATIVE_TRANSFER_GAS * max_fee_per_gas,
@@ -357,11 +369,13 @@ class SettlementRunner:
                 operation, status=OperationStatus.FAILED, failure_reason=f"{operation.kind.value}_reverts"
             )
             return
-        gas_limit = gas_limit_of(operation, chain=chain, call_data=call_data, estimated_gas=estimated_gas)
+        gas_limit = self.operation_gas_service.compute_gas_limit(
+            operation, chain=chain, call_data=call_data, estimated_gas=estimated_gas
+        )
         if (
             operation.kind == OperationKind.TREASURY_RETURN
             and operation.token_address is None
-            and not await key_covers_value_and_gas(
+            and not await self.operation_gas_service.key_covers_value_and_gas(
                 endpoint,
                 operator_address=operator.address,
                 value=value,
@@ -374,9 +388,8 @@ class SettlementRunner:
                 operation, status=OperationStatus.FAILED, failure_reason="treasury_return_gas_above_reserve"
             )
             return
-        if operation.kind == OperationKind.REFUND and not await float_covers_refund(
-            session_factory=self.session_factory,
-            operation=operation,
+        if operation.kind == OperationKind.REFUND and not await self.refund_float_service.covers_refund(
+            operation,
             endpoint=endpoint,
             operator_address=operator.address,
             gas_cost=gas_limit * max_fee_per_gas,
@@ -395,15 +408,15 @@ class SettlementRunner:
                 nonce_row = await repository.insert_operator_nonce(
                     OperatorNonce(chain_key=chain.key, operator_address=operator.address, next_nonce=chain_nonce)
                 )
-            if chain_nonce > nonce_row.next_nonce and readings.key_status_of(operator.address) == (
-                OperatorKeyStatus.RETIRED
+            if chain_nonce > nonce_row.next_nonce and (
+                self.pass_reader.get_key_status(readings, address=operator.address) == OperatorKeyStatus.RETIRED
             ):
                 # A retired key the owner emptied by hand: adopted, since all it still signs is a return to the Safe.
                 nonce_row.next_nonce = chain_nonce
             if chain_nonce > nonce_row.next_nonce:
                 # The key signed nonces this allocator never handed out: used outside this system (2026-10-13).
                 await self.freeze_key_used_elsewhere(
-                    repository,
+                    session,
                     chain=chain,
                     operator_address=operator.address,
                     chain_nonce=chain_nonce,
@@ -412,7 +425,7 @@ class SettlementRunner:
                 return
             nonce = nonce_row.next_nonce
             nonce_row.next_nonce = nonce + 1
-            attempt = sign_operation_attempt(
+            attempt = self.operation_attempt_signer.sign_attempt(
                 locked,
                 account=operator,
                 chain=chain,
@@ -442,7 +455,7 @@ class SettlementRunner:
 
     async def freeze_key_used_elsewhere(
         self,
-        repository: SettlementRepository,
+        session: AsyncSession,
         *,
         chain: EvmChainConfiguration,
         operator_address: str,
@@ -458,10 +471,11 @@ class SettlementRunner:
             ),
         )
         ring = self.operator_key_rings[chain.key]
-        await OperatorKeyService(repository=repository).freeze_key(
+        await OperatorKeyService(session).freeze_key(
             chain.key,
             operator_address=operator_address,
-            role=ring.addresses.role_of(operator_address) or OperatorKeyRole.SWEEPER,
+            role=self.operator_key_facts_service.find_role(ring.addresses, address=operator_address)
+            or OperatorKeyRole.SWEEPER,
             reason=f"used elsewhere: pending nonce {chain_nonce}, allocator next {allocator_next_nonce}",
         )
 
@@ -504,7 +518,7 @@ class SettlementRunner:
         """``attempts`` are the operation's attempts as the pass read them; only this step adds one, so they are all
         of them, and the pass read every one's receipt."""
         for attempt in attempts:
-            receipt = readings.receipt_of(attempt.transaction_hash)
+            receipt = self.pass_reader.get_receipt(readings, transaction_hash=attempt.transaction_hash)
             if receipt is not None:
                 await self.record_mined(operation.id, attempt_id=attempt.id, receipt=receipt)
                 return
@@ -513,8 +527,12 @@ class SettlementRunner:
         if latest_nonce is None:
             raise PassReadUnavailableError(f"the pass read no nonce of the key of broadcast operation {operation.id}")
         newest_attempt_aged = newest_attempt.created_at < datetime.now(UTC) - NONCE_TAKEN_ELSEWHERE_AFTER
-        key_frozen = readings.key_status_of(operation.operator_address) == OperatorKeyStatus.FROZEN
-        if key_frozen and (operation.kind.is_deposit_sweep or operation.kind == OperationKind.TOP_UP):
+        key_frozen = (
+            self.pass_reader.get_key_status(readings, address=operation.operator_address) == OperatorKeyStatus.FROZEN
+        )
+        if key_frozen and (
+            self.operation_facts_service.is_deposit_sweep(operation.kind) or operation.kind == OperationKind.TOP_UP
+        ):
             # A sweep is asked for again on another key, whether or not its nonce was used; a top-up its frozen key
             # sends is never sent again (its recipient may be that key), and another key may send it next look.
             if newest_attempt_aged:
@@ -597,7 +615,9 @@ class SettlementRunner:
                 newest_attempt, operation=operation, endpoint=endpoint, reason="operator_key_not_configured"
             )
             return
-        replacement_fee_caps = replacement_fee_caps_of(chain, newest_attempt=newest_attempt, readings=readings)
+        replacement_fee_caps = self.operation_fee_service.compute_replacement_fee_caps(
+            chain, newest_attempt=newest_attempt, readings=readings
+        )
         if replacement_fee_caps is None:
             await self.broadcast_attempt(newest_attempt, operation=operation, endpoint=endpoint)
             return
@@ -605,7 +625,7 @@ class SettlementRunner:
         try:
             # A top-up sent for another key resends its first call, never a new signature (operation_transactions.py).
             target_address, call_data, value = (
-                stored_call_of(newest_attempt)
+                self.operation_attempt_signer.read_stored_call(newest_attempt)
                 if operation.kind == OperationKind.TOP_UP and operation.recipient_address != operation.operator_address
                 else await self.transaction_builder.transaction_call_of(operation, chain=chain, endpoint=endpoint)
             )
@@ -615,9 +635,8 @@ class SettlementRunner:
             )
             return
         try:
-            gas_limit = await estimate_replacement_gas_limit(
-                session_factory=self.session_factory,
-                operation=operation,
+            gas_limit = await self.attempt_replacement_service.estimate_gas_limit(
+                operation,
                 newest_attempt=newest_attempt,
                 chain=chain,
                 endpoint=endpoint,
@@ -636,7 +655,7 @@ class SettlementRunner:
         # The pass's ``latest`` nonce is older than this step: a replacement at a nonce used since cannot mine.
         if await endpoint.read_transaction_count(operation.operator_address, block_tag="latest") > operation.nonce:
             return
-        attempt = sign_operation_attempt(
+        attempt = self.operation_attempt_signer.sign_attempt(
             operation,
             account=account,
             chain=chain,
@@ -695,7 +714,7 @@ class SettlementRunner:
             return
         if readings.block_heads.finalized.number < operation.block_number:
             return
-        receipt = readings.receipt_of(operation.transaction_hash)
+        receipt = self.pass_reader.get_receipt(readings, transaction_hash=operation.transaction_hash)
         if receipt is None:
             # Reorged out before finality: back to reconciling every attempt.
             await self.set_status(operation.id, status=OperationStatus.BROADCAST)
@@ -714,7 +733,7 @@ class SettlementRunner:
         # A refund, top-up or treasury return moved what its receipt's Transfer logs to the recipient say (a native
         # one its value); a sweep's moves are its DepositSwept events, a Safe creation moves nothing.
         moved = (
-            moved_by_refund(operation, receipt=receipt)
+            self.moved_amount_reader.read_moved_by_own_transaction(operation, receipt=receipt)
             if operation.kind in {OperationKind.REFUND, OperationKind.TOP_UP, OperationKind.TREASURY_RETURN}
             else None
         )
@@ -751,14 +770,18 @@ class SettlementRunner:
             if moved_base_units is not None:
                 locked.moved_base_units = moved_base_units
             await session.flush()
-            if locked.kind.has_invoice:
-                outcome = SettlementOutcome(operation=operation_value_of(locked))
+            if self.operation_facts_service.has_invoice(locked.kind):
+                outcome = SettlementOutcome(operation=self.operation_value_builder.build_operation_value(locked))
                 if (locked.kind.value, status.value) in self.e2e_failing_resolutions[locked.chain_key]:
                     raise E2eInjectedResolveFailureError(
                         f"PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE: {locked.kind.value} {operation.id} -> {status.value}"
                     )
                 await self.apply_settlement_outcome(session, outcome=outcome)
-            elif (static_deposit_outcome := static_deposit_sweep_outcome_of(locked, status=status)) is not None:
+            elif (
+                static_deposit_outcome := self.operation_value_builder.build_static_deposit_sweep_outcome(
+                    locked, status=status
+                )
+            ) is not None:
                 await self.apply_static_deposit_sweep_outcome(session, outcome=static_deposit_outcome)
             kind = locked.kind
         logger.emit(

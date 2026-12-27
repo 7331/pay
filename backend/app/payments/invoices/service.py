@@ -77,6 +77,7 @@ from app.payments.price_quotes.models import ChainPrices
 from app.payments.price_quotes.service import PriceQuoteService
 from app.payments.settlements.enums import OperationStatus
 from app.payments.settlements.models import RefundOfferDraft
+from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.settlements.service import SettlementService
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -139,9 +140,7 @@ class InvoiceService:
             price_quote_service=PriceQuoteService.on_session(
                 session, redis=redis, chains_service=wiring.chains_service, chainlink_clients=wiring.chainlink_clients
             ),
-            settlement_service=SettlementService.on_session(
-                session, operator_key_addresses=wiring.operator_key_addresses
-            ),
+            settlement_service=SettlementService(session, operator_key_addresses=wiring.operator_key_addresses),
             account_event_service=AccountEventService.on_session(session),
             account_preferences_service=AccountPreferencesService.on_session(session),
             monero_wallet_service=MoneroWalletService.on_session(
@@ -501,7 +500,7 @@ class InvoiceService:
         # page hides "Refresh price" then, UX-019; this holds for any caller, 2026-10-12).
         snapshot = await self.load_snapshot(invoice)
         if any(
-            operation.status.is_active
+            OperationFactsService().is_active(operation.status)
             for operation in list_refunds_in_asset(snapshot.operations, asset_symbol=invoice.asset_symbol)
         ):
             raise InvoiceStateError("a refund for this invoice is under way, so it takes no more payments")
@@ -537,7 +536,7 @@ class InvoiceService:
         if is_underpaid_within_payment_window(invoice, now=datetime.now(UTC)):
             raise RefundNotAllowedError("an underpaid amount can be asked back once the payment window has passed")
         if any(
-            operation.status.is_active
+            OperationFactsService().is_active(operation.status)
             for operation in list_refunds_in_asset(snapshot.operations, asset_symbol=invoice.asset_symbol)
         ):
             raise RefundNotAllowedError("a refund for this invoice is already under way")

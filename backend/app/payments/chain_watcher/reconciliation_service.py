@@ -66,6 +66,7 @@ from app.payments.invoices.reconciliation_service import InvoiceReconciliationSe
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
+from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -117,7 +118,7 @@ def find_unapplied_failed_sweep_finding(
             for operation in operations
             if operation.kind == OperationKind.SWEEP
             and operation.status == OperationStatus.FAILED
-            and not operation.is_sweep_for_another_key
+            and not OperationFactsService().is_sweep_for_another_key(operation)
         ),
         key=lambda operation: operation.operation_id,
     )
@@ -220,9 +221,7 @@ class ReconciliationService:
             heartbeat_service=WatcherHeartbeatService.on_redis(redis),
             cursor_repository=ChainCursorRepository(session=session),
             invoice_reconciliation_service=InvoiceReconciliationService.on_session(session),
-            settlement_service=SettlementService.on_session(
-                session, operator_key_addresses=wiring.operator_key_addresses
-            ),
+            settlement_service=SettlementService(session, operator_key_addresses=wiring.operator_key_addresses),
             account_event_service=AccountEventService.on_session(session),
             wal_archiving_check_service=WalArchivingCheckService.on_session(session),
             static_deposit_readings_service=StaticDepositReadingsService.on_session(

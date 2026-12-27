@@ -69,6 +69,7 @@ from app.payments.invoices.tables import (
 from app.payments.price_quotes.models import ChainPrices, QuoteValue
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
+from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.shared.cursors import UrlSafeBase64CursorDecoder
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.errors import InvalidInputError
@@ -290,7 +291,7 @@ def find_refund_offer_blocking_reason(
         return RefundUnavailableReason.RECEIVER_SETTLES
     if is_underpaid_within_payment_window(invoice, now=datetime.now(UTC)):
         return RefundUnavailableReason.PAYMENT_WINDOW_OPEN
-    if any(operation.status.is_active for operation in refunds):
+    if any(OperationFactsService().is_active(operation.status) for operation in refunds):
         return RefundUnavailableReason.REFUND_IN_PROGRESS
     if invoice.status == InvoiceStatus.OVERPAID and invoice.automatic_refund_deferred_since is not None:
         # The excess goes back by itself once a price is readable (2026-10-12).
@@ -381,7 +382,7 @@ def present_sweeps(snapshot: InvoiceSnapshot) -> list[InvoiceSweep]:
             status=InvoiceSweepStatus(operation.status.value),
         )
         for operation in snapshot.operations
-        if operation.kind == OperationKind.SWEEP and operation.status.is_active
+        if operation.kind == OperationKind.SWEEP and OperationFactsService().is_active(operation.status)
     )
     views.extend(
         InvoiceSweep(
@@ -391,7 +392,7 @@ def present_sweeps(snapshot: InvoiceSnapshot) -> list[InvoiceSweep]:
         # A frozen key's sweep, ended so another key sweeps (2026-10-13), failed nothing the payer or account should see.
         if operation.kind == OperationKind.SWEEP
         and operation.status == OperationStatus.FAILED
-        and not operation.is_sweep_for_another_key
+        and not OperationFactsService().is_sweep_for_another_key(operation)
     )
     return views
 
@@ -399,7 +400,7 @@ def present_sweeps(snapshot: InvoiceSnapshot) -> list[InvoiceSweep]:
 def is_superseded_refund_failure(operation: OperationValue, *, later_refunds: list[OperationValue]) -> bool:
     """A failed refund followed by an attempt to the same sender in the same coin that was sent or is under way."""
     return operation.status == OperationStatus.FAILED and any(
-        later_refund.status == OperationStatus.FINAL or later_refund.status.is_active
+        later_refund.status == OperationStatus.FINAL or OperationFactsService().is_active(later_refund.status)
         for later_refund in later_refunds
         if (later_refund.recipient_address or "").casefold() == (operation.recipient_address or "").casefold()
         and later_refund.asset_symbol == operation.asset_symbol
