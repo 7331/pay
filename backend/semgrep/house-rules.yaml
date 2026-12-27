@@ -152,7 +152,7 @@ rules:
   - id: no-staticmethod
     languages: [python]
     severity: ERROR
-    message: A @staticmethod is a module-level function wearing a class as a namespace. Move it out of the class.
+    message: No @staticmethod. Write an instance method on the service or client that owns the behaviour.
     pattern: |
       @staticmethod
       def $F(...): ...
@@ -277,8 +277,8 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      No type dispatch on our own classes: put the behaviour on the class as a method or property, or let a
-      Pydantic discriminator pick the class (https://refactoring.com/catalog/replaceConditionalWithPolymorphism.html).
+      No isinstance dispatch on our own classes: `match` on the class or on its enum discriminator in the service that
+      owns the behaviour, or let a Pydantic discriminator pick the class. Models hold data only.
       Exception chains are a boundary we do not own, so *Error and *Exception classes are not matched.
     paths:
       exclude:
