@@ -25,33 +25,12 @@ class SettlementConsistencyFinder:
         since: the failure looks unapplied. None for a blocked or a since swept one."""
         if state is None or state.sweep_blocked:
             return None  # A blocked sweep is the outgoing operations check's.
-        last_failed_sweep = max(
-            (
-                operation
-                for operation in operations
-                if operation.kind == OperationKind.SWEEP
-                and operation.status == OperationStatus.FAILED
-                and not OperationFactsService().is_sweep_for_another_key(operation)
-            ),
-            key=lambda operation: operation.operation_id,
-        )
-        later_sweeps = [
-            operation
-            for operation in operations
-            if operation.kind == OperationKind.SWEEP and operation.operation_id > last_failed_sweep.operation_id
-        ]
-        # A DepositSwept from a transaction that is not an earlier sweep's: someone swept after the failure.
-        earlier_sweep_transactions = {
-            operation.transaction_hash
-            for operation in operations
-            if operation.kind == OperationKind.SWEEP
-            and operation.operation_id <= last_failed_sweep.operation_id
-            and operation.transaction_hash is not None
-        }
-        later_sweep_events = sweep_transactions_by_deposit.get(state.deposit_address, set()) - (
-            earlier_sweep_transactions
-        )
-        if later_sweeps or later_sweep_events:
+        last_failed_sweep = self.get_last_failed_sweep(operations)
+        if self.is_swept_after(
+            last_failed_sweep,
+            operations=operations,
+            sweep_transactions=sweep_transactions_by_deposit.get(state.deposit_address, set()),
+        ):
             return None
         return ReconciliationFinding(
             problem_key=f"sweep_failed_unblocked:{invoice_id}",
@@ -66,6 +45,28 @@ class SettlementConsistencyFinder:
                 "detail": f"sweep {last_failed_sweep.operation_id} failed",
             },
         )
+
+    def get_last_failed_sweep(self, operations: list[OperationValue]) -> OperationValue:
+        return max(
+            (
+                operation
+                for operation in operations
+                if operation.kind == OperationKind.SWEEP
+                and operation.status == OperationStatus.FAILED
+                and not OperationFactsService().is_sweep_for_another_key(operation)
+            ),
+            key=lambda operation: operation.operation_id,
+        )
+
+    def is_swept_after(
+        self, failed_sweep: OperationValue, *, operations: list[OperationValue], sweep_transactions: set[str]
+    ) -> bool:
+        """Whether a later sweep was made, or a ``DepositSwept`` came from a transaction that is not an earlier sweep's:
+        someone swept after the failure."""
+        sweeps = [operation for operation in operations if operation.kind == OperationKind.SWEEP]
+        if any(sweep.operation_id > failed_sweep.operation_id for sweep in sweeps):
+            return True
+        return bool(sweep_transactions - {sweep.transaction_hash for sweep in sweeps})
 
     def find_underpaid_refunded_in_full_finding(
         self,
