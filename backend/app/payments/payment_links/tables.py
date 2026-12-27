@@ -15,10 +15,6 @@ from app.infrastructure.postgres.base import Base
 MONERO_ADDRESS_COLUMN_LENGTH = 106
 
 
-def offered_assets_by_chain_of(payment_link: "PaymentLink") -> dict[str, list[str]]:
-    return payment_link.offered_assets_by_chain or {payment_link.chain_key: list(payment_link.assets)}
-
-
 class PaymentLink(Base):
     __tablename__ = "payment_links"
     __table_args__ = (
@@ -34,7 +30,7 @@ class PaymentLink(Base):
     chain_key: Mapped[str] = mapped_column(String(32))
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
     # Every offered chain and the coins it accepts, in the maker's order; fixed when the link is made. ``{}`` on a row
-    # from before migration 0027: read it through ``offered_assets_by_chain_of``.
+    # from before migration 0027: read it through ``PaymentLinkService.get_offered_assets_by_chain``.
     offered_assets_by_chain: Mapped[dict[str, list[str]]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     # USD or EUR only: every payer is asked the same money.
     fiat_currency: Mapped[str] = mapped_column(String(3))

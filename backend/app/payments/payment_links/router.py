@@ -11,7 +11,7 @@ from app.payments.accounts.dependencies import (
     AccountPreferencesServiceDependency,
 )
 from app.payments.accounts.errors import OriginMismatchError
-from app.payments.accounts.models import AccountAccess
+from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
 from app.payments.invoices.errors import (
     DestinationRefusedError,
@@ -76,10 +76,13 @@ async def create_payment_link(
     payment_link, offered_assets_by_chain = await payment_link_service.create_payment_link(
         link_request, account_id=account_access.account_id, payout_address=account_access.payout_address
     )
-    if isinstance(account_access, AccountAccess):
-        await account_preferences_service.save_accepted_asset_symbols(
-            account_access, accepted_asset_symbols_by_chain=offered_assets_by_chain
-        )
+    match account_access:
+        case AccountAccess():
+            await account_preferences_service.save_accepted_asset_symbols(
+                account_access, accepted_asset_symbols_by_chain=offered_assets_by_chain
+            )
+        case AccountApiTokenAccess():
+            pass
     return payment_link
 
 
