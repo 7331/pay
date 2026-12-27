@@ -41,15 +41,10 @@ from pydantic import JsonValue
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import (
-    MULTICALL3_CHUNK_SIZE,
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmLogRangeRefusedError, EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
+from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
 from app.payments.chain_watcher.canonical_payments import address_topic
 from app.payments.chain_watcher.models import (
     ReconciliationFinding,
@@ -124,6 +119,7 @@ class StaticDepositScanService:
         # Per tier: (pass seconds, interval seconds) of its last pass when that ran over its interval; cleared by one
         # in time.
         self.slow_pass_by_tier: dict[bool, tuple[float, float]] = {}
+        self.multicall3_codec = Multicall3Codec()
 
     def readings_on(self, session: AsyncSession) -> StaticDepositReadingsService:
         return StaticDepositReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
@@ -334,9 +330,11 @@ class StaticDepositScanService:
         self, endpoint: EvmRpcEndpoint, *, page: list[ScannedStaticDeposit], block_heads: BlockHeads
     ) -> list[StaticDepositReading]:
         calls = [
-            encode_native_balance_call(scanned.deposit_address)
+            self.multicall3_codec.encode_native_balance_call(scanned.deposit_address)
             if asset.token_address is None
-            else encode_token_balance_call(asset.token_address, holder_address=scanned.deposit_address)
+            else self.multicall3_codec.encode_token_balance_call(
+                asset.token_address, holder_address=scanned.deposit_address
+            )
             for scanned in page
             for asset in self.chain.assets
         ]
@@ -347,7 +345,7 @@ class StaticDepositScanService:
                 static_deposit_address_id=scanned.static_deposit_address_id,
                 # A failed call is left out: that coin waits for the next pass.
                 balances_by_symbol={
-                    asset.symbol: decode_uint256(result.return_data)
+                    asset.symbol: self.multicall3_codec.decode_uint256(result.return_data)
                     for asset, result in zip(
                         self.chain.assets, results[index * asset_count : (index + 1) * asset_count], strict=True
                     )

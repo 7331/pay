@@ -55,14 +55,11 @@ import time
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import (
-    EvmRpcClient,
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_block_number_call,
-)
+from app.infrastructure.evm_rpc_api.client import EvmRpcClient
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
-from app.infrastructure.safe_api.client import decode_token_allowance, encode_get_token_allowance_call
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
+from app.infrastructure.safe_api.client import SafeApiClient
 from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
@@ -115,7 +112,7 @@ type SessionFactory = Callable[[], AsyncSession]
 
 def decode_uint256_result_or_none(result: Multicall3Result) -> int | None:
     """A uint256 an aggregate3 call returned; None when that call failed."""
-    return decode_uint256(result.return_data) if result.succeeded else None
+    return Multicall3Codec().decode_uint256(result.return_data) if result.succeeded else None
 
 
 def key_operation_value_of(operation: OutgoingOperation) -> KeyOperationValue:
@@ -147,6 +144,8 @@ class OperatorKeyMaintenanceService:
         # Every endpoint of the chain: a new key is adopted at the highest ``latest`` count any of them answers.
         self.rpc_client = rpc_client
         self.last_run_monotonic: float | None = None
+        self.multicall3_codec = Multicall3Codec()
+        self.safe_api_client = SafeApiClient()
 
     async def run_when_due(self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads) -> list[OperatorKeyFinding]:
         """At most once per ``MAINTENANCE_INTERVAL_SECONDS``: read, decide, record; the findings to alert."""
@@ -286,7 +285,7 @@ class OperatorKeyMaintenanceService:
             else [ChainFactsService().get_native_asset(chain)]
         )
         calls = [
-            encode_block_number_call(),
+            self.multicall3_codec.encode_block_number_call(),
             *(balance_call_of(asset, holder_address=address) for address in addresses for asset in assets),
         ]
         allowance_keys: list[tuple[str, AssetConfiguration]] = []
@@ -296,7 +295,7 @@ class OperatorKeyMaintenanceService:
             calls += [balance_call_of(asset, holder_address=safe_address) for asset in assets]
             allowance_keys = self.list_top_up_allowance_keys()
             calls += [
-                encode_get_token_allowance_call(
+                self.safe_api_client.encode_get_token_allowance_call(
                     allowance_module_address=module_address,
                     safe_address=safe_address,
                     delegate_address=address,
@@ -319,7 +318,9 @@ class OperatorKeyMaintenanceService:
                 treasury_balances[asset.symbol] = decode_uint256_result_or_none(results[position])
                 position += 1
             for address, asset in allowance_keys:
-                allowances.setdefault(address, {})[asset.symbol] = decode_token_allowance(results[position])
+                allowances.setdefault(address, {})[asset.symbol] = self.safe_api_client.decode_token_allowance(
+                    results[position]
+                )
                 position += 1
         return balances_block_number, balances, treasury_balances, allowances
 
@@ -472,7 +473,11 @@ class OperatorKeyMaintenanceService:
                 )
                 continue
             allowance = readings.allowances.get(address, {}).get(asset.symbol)
-            available = allowance.available_at(block_timestamp=readings.block_timestamp) if allowance else 0
+            available = (
+                self.safe_api_client.available_allowance_of(allowance, block_timestamp=readings.block_timestamp)
+                if allowance
+                else 0
+            )
             treasury_balance = readings.treasury_balances.get(asset.symbol) or 0
             if available <= 0:
                 findings.append(
@@ -774,8 +779,13 @@ class OperatorKeyMaintenanceService:
                     allowances={
                         symbol: "unreadable"
                         if allowance is None
-                        else f"{amount_text(allowance.available_at(block_timestamp=readings.block_timestamp), asset=asset)}"
-                        f" of {amount_text(allowance.amount, asset=asset)} left"
+                        else amount_text(
+                            self.safe_api_client.available_allowance_of(
+                                allowance, block_timestamp=readings.block_timestamp
+                            ),
+                            asset=asset,
+                        )
+                        + f" of {amount_text(allowance.amount, asset=asset)} left"
                         for symbol, allowance in allowances.items()
                         if (asset := ChainFactsService().find_asset(chain, symbol=symbol)) is not None
                     },

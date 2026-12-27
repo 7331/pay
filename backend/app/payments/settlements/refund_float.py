@@ -4,7 +4,8 @@ from collections.abc import Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint, decode_uint256, encode_token_balance_call
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
@@ -28,7 +29,10 @@ async def float_covers_refund(
     if operation.token_address is None:
         return native_balance >= amount + in_flight + gas_cost
     (token_balance_result,) = await endpoint.aggregate3(
-        [encode_token_balance_call(operation.token_address, holder_address=operator_address)], block_hash=None
+        [Multicall3Codec().encode_token_balance_call(operation.token_address, holder_address=operator_address)],
+        block_hash=None,
     )
-    token_balance = decode_uint256(token_balance_result.return_data) if token_balance_result.succeeded else 0
+    token_balance = (
+        Multicall3Codec().decode_uint256(token_balance_result.return_data) if token_balance_result.succeeded else 0
+    )
     return token_balance >= amount + in_flight and native_balance >= gas_cost

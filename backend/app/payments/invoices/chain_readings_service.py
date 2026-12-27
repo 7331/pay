@@ -12,7 +12,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
-from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHead
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService

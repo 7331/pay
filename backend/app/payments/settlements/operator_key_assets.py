@@ -1,18 +1,15 @@
 """The assets an operator key look reads and the top-up sender it picks (``operator_key_maintenance_service.py``)."""
 
-from app.infrastructure.evm_rpc_api.client import (
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
 from app.infrastructure.evm_rpc_api.models import Multicall3Call
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 
 
 def balance_call_of(asset: AssetConfiguration, *, holder_address: str) -> Multicall3Call:
     if asset.token_address is None:
-        return encode_native_balance_call(holder_address)
-    return encode_token_balance_call(asset.token_address, holder_address=holder_address)
+        return Multicall3Codec().encode_native_balance_call(holder_address)
+    return Multicall3Codec().encode_token_balance_call(asset.token_address, holder_address=holder_address)
 
 
 def top_up_assets_of(chain: EvmChainConfiguration) -> list[AssetConfiguration]:

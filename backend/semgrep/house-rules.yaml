@@ -100,12 +100,6 @@ rules:
     languages: [python]
     severity: ERROR
     message: httpx is the one HTTP client - it covers sync and async with a single API. Do not add requests or aiohttp.
-    paths:
-      exclude:
-        # web3's AsyncHTTPProvider is aiohttp underneath, and the client catches the aiohttp.ClientResponseError it
-        # raises on a non-2xx status to read a 429's Retry-After. Moving to httpx means replacing web3's transport
-        # (single and batch requests, session handling) with our own, not swapping an import (2026-10-21).
-        - app/infrastructure/evm_rpc_api/client.py
     pattern-either:
       - pattern: import requests
       - pattern: import aiohttp
@@ -260,8 +254,6 @@ rules:
     paths:
       exclude:
         # existing violations at the port (2026-10-21); this list only shrinks
-        - app/infrastructure/deposit_factory_api/client.py
-        - app/infrastructure/evm_rpc_api/client.py
         - app/payments/account_webhooks/discord_delivery.py
         - app/payments/account_webhooks/discord_messages.py
         - app/payments/account_webhooks/service.py
@@ -288,7 +280,6 @@ rules:
         # existing violations at the port (2026-10-21); this list only shrinks
         - app/cli.py
         - app/cli_operator_keys.py
-        - app/infrastructure/evm_rpc_api/client.py
         - app/lifespan/composition.py
         - app/payments/account_events/router.py
         - app/payments/accounts/preferences_service.py

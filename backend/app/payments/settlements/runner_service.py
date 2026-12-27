@@ -58,7 +58,8 @@ from eth_account.signers.local import LocalAccount
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.client import EvmRpcClient
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import (
     EvmExecutionRevertedError,
     EvmInsufficientFundsError,

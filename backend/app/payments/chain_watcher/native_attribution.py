@@ -1,7 +1,7 @@
 """Native attribution: which transaction sent the native coin that raised a watched deposit's balance (PLAN.md section 5,
 step 4). Split from ``service.py`` (2026-10-14) to keep it under 800 lines."""
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, BlockTransactions
 from app.payments.chain_watcher.models import NativeAttribution, NativeRiseSelection

@@ -96,8 +96,8 @@ finalize, the events recorded, swept to the destination, underpay plus top-up, o
 - Fees, measured 2026-10-09: base fee about 245 gwei, `eth_maxPriorityFeePerGas` 30 gwei, Polygon's documented minimum
   tip 25 gwei (https://docs.polygon.technology/tools/gas/polygon-gas-station.md). A 100k-gas sweep costs about 0.03 POL
   (well under $0.01).
-- Backend: Python 3.15, uv, FastAPI, SQLAlchemy 2 async + psycopg 3, Alembic, Postgres 18, Redis 8, web3.py 8
-  (`AsyncWeb3`, batch requests), eth-account (EIP-1559 signing, EIP-191 recovery), segno (QR as SVG),
+- Backend: Python 3.15, uv, FastAPI, SQLAlchemy 2 async + psycopg 3, Alembic, Postgres 18, Redis 8, eth-abi
+  and eth-utils over raw JSON-RPC (httpx, batch requests), eth-account (EIP-1559 signing, EIP-191 recovery), segno (QR as SVG),
   py_webauthn (passkeys), httpx, structlog, typer. Layout and tooling follow a house backend template (domains under
   `app/payments/`, typed log events, import-linter contracts).
 - Contracts: Foundry (forge 1.8.5), Solidity 0.8.x, OpenZeppelin Contracts 5.7.0 (`Clones` with immutable args since
@@ -1402,7 +1402,7 @@ pay-7331/
                       monero_wallets (an account's Monero wallet and its subaddress minors, section 14)
                       settlements (sweeps, refunds, nonces) | price_quotes | sign_up_screening
                       chains (the registry read from chains.toml)
-      infrastructure/ deposit_factory_api | chainlink_api -> evm_rpc_api (AsyncWeb3 with failover, Multicall3)
+      infrastructure/ deposit_factory_api | chainlink_api -> evm_rpc_api (JSON-RPC over httpx with failover, Multicall3)
                       monero_sidecar_api (the xmr-scanner sidecar's HTTP API, section 14)
                       ip_api | rate_limit -> redis | postgres
       shared/         logging, errors, request helpers

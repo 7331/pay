@@ -15,13 +15,9 @@ import re
 from eth_utils import is_address, to_checksum_address
 from pydantic import ValidationError
 
-from app.infrastructure.evm_rpc_api.client import (
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.invoices.deposit_salts import derive_invoice_salt
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.models import (
@@ -66,7 +62,11 @@ def read_logged_invoice_creations(log_lines: Iterable[str]) -> list[DepositRecov
 
 
 def decode_balance(result: Multicall3Result) -> int | None:
-    return decode_uint256(result.return_data) if result.succeeded and len(result.return_data) == 32 else None
+    return (
+        Multicall3Codec().decode_uint256(result.return_data)
+        if result.succeeded and len(result.return_data) == 32
+        else None
+    )
 
 
 class DepositRecoveryService:
@@ -74,6 +74,7 @@ class DepositRecoveryService:
 
     def __init__(self, wiring: InvoiceWiring) -> None:
         self.wiring = wiring
+        self.multicall3_codec = Multicall3Codec()
 
     async def recover_deposit(
         self, invoice_id: str, *, destination_address: str, chain_key: str, logged_deposit_address: str | None = None
@@ -94,9 +95,11 @@ class DepositRecoveryService:
                 endpoint, invoice_salt=invoice_salt, destination_address=destination_address
             )
             balance_calls = [
-                encode_native_balance_call(deposit_address)
+                self.multicall3_codec.encode_native_balance_call(deposit_address)
                 if asset.token_address is None
-                else encode_token_balance_call(asset.token_address, holder_address=deposit_address)
+                else self.multicall3_codec.encode_token_balance_call(
+                    asset.token_address, holder_address=deposit_address
+                )
                 for asset in chain.assets
             ]
             return deposit_address, await endpoint.aggregate3(balance_calls, block_hash=None)

@@ -37,29 +37,11 @@ from eth_utils import keccak, to_checksum_address
 from pydantic import BaseModel, ConfigDict, JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint, decode_uint256
+from app.infrastructure.evm_rpc_api.client import EvmRpcClient
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.models import Multicall3Result, TransactionReceipt
-from app.infrastructure.safe_api.client import (
-    DAILY_RESET_MINUTES,
-    OPERATION_DELEGATE_CALL,
-    build_add_delegate_call,
-    build_enable_module_call,
-    build_remove_delegate_call,
-    build_set_allowance_call,
-    decode_bool,
-    decode_delegate_slot,
-    decode_owners,
-    decode_token_allowance,
-    encode_delegate_slot_call,
-    encode_exec_transaction_by_sole_owner,
-    encode_get_owners_call,
-    encode_get_threshold_call,
-    encode_get_token_allowance_call,
-    encode_is_module_enabled_call,
-    encode_multi_send,
-    encode_safe_setup_initializer,
-    predict_safe_proxy_address,
-)
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
+from app.infrastructure.safe_api.client import DAILY_RESET_MINUTES, OPERATION_DELEGATE_CALL, SafeApiClient
 from app.infrastructure.safe_api.models import SafeCall
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
@@ -176,6 +158,8 @@ class TreasuryService:
         self.key_addresses = key_addresses
         self.rpc_client = rpc_client
         self.session_factory = session_factory
+        self.multicall3_codec = Multicall3Codec()
+        self.safe_api_client = SafeApiClient()
 
     def configured_safe_and_module(self) -> tuple[str, str]:
         treasury = self.chain.treasury
@@ -208,11 +192,11 @@ class TreasuryService:
         salt_nonce = treasury_salt_nonce_of(chain, owner_address=owner_address)
 
         async def predict(endpoint: EvmRpcEndpoint) -> tuple[str, bool]:
-            safe_address = await predict_safe_proxy_address(
+            safe_address = await self.safe_api_client.predict_safe_proxy_address(
                 endpoint,
                 proxy_factory_address=chain.treasury.safe_proxy_factory_address,
                 singleton_address=chain.treasury.safe_singleton_address,
-                initializer=encode_safe_setup_initializer(
+                initializer=self.safe_api_client.encode_safe_setup_initializer(
                     owner_address=owner_address,
                     fallback_handler_address=chain.treasury.safe_fallback_handler_address,
                 ),
@@ -275,9 +259,11 @@ class TreasuryService:
         async def read(endpoint: EvmRpcEndpoint) -> list[Multicall3Result]:
             return await endpoint.aggregate3(
                 [
-                    encode_is_module_enabled_call(safe_address=safe_address, module_address=module_address),
+                    self.safe_api_client.encode_is_module_enabled_call(
+                        safe_address=safe_address, module_address=module_address
+                    ),
                     *(
-                        encode_delegate_slot_call(
+                        self.safe_api_client.encode_delegate_slot_call(
                             allowance_module_address=module_address,
                             safe_address=safe_address,
                             delegate_address=address,
@@ -285,7 +271,7 @@ class TreasuryService:
                         for address in delegate_addresses
                     ),
                     *(
-                        encode_get_token_allowance_call(
+                        self.safe_api_client.encode_get_token_allowance_call(
                             allowance_module_address=module_address,
                             safe_address=safe_address,
                             delegate_address=address,
@@ -298,29 +284,33 @@ class TreasuryService:
             )
 
         results = await self.rpc_client.call_with_failover(read)
-        module_enabled = decode_bool(results[0])
+        module_enabled = self.safe_api_client.decode_bool(results[0])
         delegate_slots = {
-            address: decode_delegate_slot(result)
+            address: self.safe_api_client.decode_delegate_slot(result)
             for address, result in zip(delegate_addresses, results[1 : 1 + len(delegate_addresses)], strict=True)
         }
         allowance_results = results[1 + len(delegate_addresses) :]
         calls: list[SafeCall] = []
         if module_enabled is not True:
-            calls.append(build_enable_module_call(safe_address=safe_address, module_address=module_address))
+            calls.append(
+                self.safe_api_client.build_enable_module_call(safe_address=safe_address, module_address=module_address)
+            )
         calls.extend(
-            build_add_delegate_call(allowance_module_address=module_address, delegate_address=address)
+            self.safe_api_client.build_add_delegate_call(
+                allowance_module_address=module_address, delegate_address=address
+            )
             for address in active_addresses
             if delegate_slots.get(address) != address
         )
         for (address, asset, allowance_base_units), result in zip(wanted_allowances, allowance_results, strict=True):
-            allowance = decode_token_allowance(result)
+            allowance = self.safe_api_client.decode_token_allowance(result)
             if (
                 allowance is None
                 or allowance.amount != allowance_base_units
                 or allowance.reset_time_minutes != DAILY_RESET_MINUTES
             ):
                 calls.append(
-                    build_set_allowance_call(
+                    self.safe_api_client.build_set_allowance_call(
                         allowance_module_address=module_address,
                         delegate_address=address,
                         token_address=asset.token_address,
@@ -328,7 +318,9 @@ class TreasuryService:
                     )
                 )
         calls.extend(
-            build_remove_delegate_call(allowance_module_address=module_address, delegate_address=address)
+            self.safe_api_client.build_remove_delegate_call(
+                allowance_module_address=module_address, delegate_address=address
+            )
             for address in removed_addresses
             if delegate_slots.get(address) == address
         )
@@ -343,10 +335,10 @@ class TreasuryService:
         calls = await self.build_setup_calls()
         if not calls:
             return SetupExecution(transaction_hash=None, succeeded=True, call_count=0)
-        call_data = encode_exec_transaction_by_sole_owner(
+        call_data = self.safe_api_client.encode_exec_transaction_by_sole_owner(
             to=chain.treasury.safe_multi_send_call_only_address,
             value=0,
-            data=encode_multi_send(calls),
+            data=self.safe_api_client.encode_multi_send(calls),
             operation=OPERATION_DELEGATE_CALL,
             owner_address=owner_account.address,
         )
@@ -407,11 +399,13 @@ class TreasuryService:
         async def read(endpoint: EvmRpcEndpoint) -> tuple[list[Multicall3Result], OperatorKeyReport]:
             results = await endpoint.aggregate3(
                 [
-                    encode_get_owners_call(safe_address),
-                    encode_get_threshold_call(safe_address),
-                    encode_is_module_enabled_call(safe_address=safe_address, module_address=module_address),
+                    self.safe_api_client.encode_get_owners_call(safe_address),
+                    self.safe_api_client.encode_get_threshold_call(safe_address),
+                    self.safe_api_client.encode_is_module_enabled_call(
+                        safe_address=safe_address, module_address=module_address
+                    ),
                     *(
-                        encode_delegate_slot_call(
+                        self.safe_api_client.encode_delegate_slot_call(
                             allowance_module_address=module_address,
                             safe_address=safe_address,
                             delegate_address=address,
@@ -433,11 +427,15 @@ class TreasuryService:
         threshold_result = results[1]
         return TreasuryStatus(
             safe_address=safe_address,
-            owners=decode_owners(results[0]),
-            threshold=decode_uint256(threshold_result.return_data) if threshold_result.succeeded else None,
-            module_enabled=decode_bool(results[2]),
+            owners=self.safe_api_client.decode_owners(results[0]),
+            threshold=self.multicall3_codec.decode_uint256(threshold_result.return_data)
+            if threshold_result.succeeded
+            else None,
+            module_enabled=self.safe_api_client.decode_bool(results[2]),
             delegates={
-                address: None if (slot := decode_delegate_slot(result)) is None else slot == address
+                address: None
+                if (slot := self.safe_api_client.decode_delegate_slot(result)) is None
+                else slot == address
                 for address, result in zip(addresses, results[3:], strict=True)
             },
             pending_setup_calls=[call.description for call in await self.build_setup_calls()],

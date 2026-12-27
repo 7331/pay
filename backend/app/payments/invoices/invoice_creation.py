@@ -11,14 +11,10 @@ other waits in ``awaiting_asset`` until the payer picks.
 
 from decimal import Decimal
 
-from app.infrastructure.evm_rpc_api.client import (
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.errors import ChainKindNotSupportedError
@@ -101,6 +97,7 @@ class InvoiceCreation:
         self.creation_limits = creation_limits
         self.evm_deposit_targets = evm_deposit_targets
         self.account_preferences_service = account_preferences_service
+        self.multicall3_codec = Multicall3Codec()
 
     async def create_invoice(
         self, new_invoice: NewInvoice, *, client_ip_address: str | None, creation_channel: InvoiceCreationChannel
@@ -256,9 +253,9 @@ class InvoiceCreation:
             return False
         deposit_address = invoice.deposit_address
         balance_calls = [
-            encode_native_balance_call(deposit_address)
+            self.multicall3_codec.encode_native_balance_call(deposit_address)
             if asset.token_address is None
-            else encode_token_balance_call(asset.token_address, holder_address=deposit_address)
+            else self.multicall3_codec.encode_token_balance_call(asset.token_address, holder_address=deposit_address)
             for asset in chain.assets
         ]
 
@@ -271,7 +268,8 @@ class InvoiceCreation:
             raise ServiceUnavailableError("the chain could not be reached; try again shortly") from exc
         return any(
             result.succeeded
-            and decode_uint256(result.return_data) >= AssetFactsService().get_minimum_sweep_base_units(asset)
+            and self.multicall3_codec.decode_uint256(result.return_data)
+            >= AssetFactsService().get_minimum_sweep_base_units(asset)
             for asset, result in zip(chain.assets, results, strict=True)
         )
 

@@ -52,13 +52,8 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
-from app.infrastructure.evm_rpc_api.client import (
-    EvmRpcClient,
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
+from app.infrastructure.evm_rpc_api.client import EvmRpcClient
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import (
     EvmLogBeyondHeadRefusedError,
     EvmLogRangeRefusedError,
@@ -70,6 +65,7 @@ from app.infrastructure.evm_rpc_api.models import (
     Multicall3Call,
     TransactionReceipt,
 )
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chain_watcher.canonical_payments import address_topic, find_canonical_payments
 from app.payments.chain_watcher.models import (
     FinalizedHeadWentBack,
@@ -230,6 +226,7 @@ class ChainWatcherService:
         self.log_range_rpc_url: str | None = None
         self.clean_log_reads_since_narrowed = 0
         self.reread_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=FINALIZED_REREAD_SECONDS)
+        self.multicall3_codec = Multicall3Codec()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
         return ChainReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
@@ -603,22 +600,26 @@ class ChainWatcherService:
         balance at ``latest`` (stray native money, INC-001). At most two calls a deposit at ``latest`` whatever the
         asset count: stray tokens are seen in the Transfer logs, which already name every token."""
         own_asset_calls: list[Multicall3Call] = [
-            encode_native_balance_call(deposit.deposit_address)
+            self.multicall3_codec.encode_native_balance_call(deposit.deposit_address)
             if deposit.token_address is None
-            else encode_token_balance_call(deposit.token_address, holder_address=deposit.deposit_address)
+            else self.multicall3_codec.encode_token_balance_call(
+                deposit.token_address, holder_address=deposit.deposit_address
+            )
             for deposit in watched
         ]
         if not own_asset_calls:
             return []
         token_deposits = [deposit for deposit in watched if deposit.token_address is not None]
-        native_calls = [encode_native_balance_call(deposit.deposit_address) for deposit in token_deposits]
+        native_calls = [
+            self.multicall3_codec.encode_native_balance_call(deposit.deposit_address) for deposit in token_deposits
+        ]
         finalized_results = await endpoint.aggregate3(own_asset_calls, block_hash=block_heads.finalized.hash)
         latest_all_results = await endpoint.aggregate3(
             own_asset_calls + native_calls, block_hash=block_heads.latest.hash
         )
         latest_results = latest_all_results[: len(own_asset_calls)]
         latest_native_balance_by_invoice = {
-            deposit.invoice_id: decode_uint256(result.return_data)
+            deposit.invoice_id: self.multicall3_codec.decode_uint256(result.return_data)
             for deposit, result in zip(token_deposits, latest_all_results[len(own_asset_calls) :], strict=True)
             if result.succeeded
         }
@@ -633,8 +634,8 @@ class ChainWatcherService:
             balances.append(
                 DepositBalances(
                     invoice_id=deposit.invoice_id,
-                    finalized_balance_base_units=decode_uint256(finalized_result.return_data),
-                    latest_balance_base_units=decode_uint256(latest_result.return_data),
+                    finalized_balance_base_units=self.multicall3_codec.decode_uint256(finalized_result.return_data),
+                    latest_balance_base_units=self.multicall3_codec.decode_uint256(latest_result.return_data),
                     latest_native_balance_base_units=latest_native_balance_by_invoice.get(deposit.invoice_id),
                 )
             )

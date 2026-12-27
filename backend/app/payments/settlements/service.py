@@ -17,7 +17,8 @@ from eth_account.messages import encode_defunct
 from eth_utils import keccak, to_checksum_address
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.client import EvmRpcClient
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, MinedTransaction, NativeTransfer, TransactionReceipt
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
