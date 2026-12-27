@@ -122,7 +122,7 @@ class StaticDepositScanService:
         self.multicall3_codec = Multicall3Codec()
 
     def readings_on(self, session: AsyncSession) -> StaticDepositReadingsService:
-        return StaticDepositReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
+        return StaticDepositReadingsService(session, redis=self.redis, wiring=self.wiring)
 
     def addresses_per_aggregate3_chunk(self) -> int:
         return max(1, MULTICALL3_CHUNK_SIZE // len(self.chain.assets))

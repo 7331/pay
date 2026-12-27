@@ -104,6 +104,9 @@ class CreateStaticDepositAddressRequest(ApiRequest):
 
 
 class StaticDepositAddressPayment(ApiResponse):
+    # Every dump, the webhook events' included, writes the wire name ``tx_hash``.
+    model_config = ConfigDict(serialize_by_alias=True)
+
     # `sdp_` and 22 random characters.
     id: str
     asset_symbol: str
@@ -113,7 +116,7 @@ class StaticDepositAddressPayment(ApiResponse):
     asset_price_usd: Decimal | None
     credited: bool
     uncredited_reason: Literal["wrong_coin"] | None
-    tx_hash: str | None
+    transaction_hash: str | None = Field(serialization_alias="tx_hash")
     sender: str | None
     block_number: int
     created_at: datetime
@@ -142,7 +145,10 @@ class StaticDepositAddressListResponse(ApiResponse):
 
 
 class StaticDepositAddressSweep(ApiResponse):
-    tx_hash: str | None
+    # Every dump, the webhook events' included, writes the wire name ``tx_hash``.
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    transaction_hash: str | None = Field(serialization_alias="tx_hash")
     status: str
 
 

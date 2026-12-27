@@ -23,5 +23,5 @@ class PayoutAddressChecker:
         self, payout_address: str, *, gateway_deposit_address_check: GatewayDepositAddressCheck
     ) -> None:
         """A payout address is never one of this gateway's deposits (it would be swept back into itself)."""
-        if await gateway_deposit_address_check(self.session, payout_address):
+        if await gateway_deposit_address_check(self.session).is_gateway_deposit_address(payout_address):
             raise InvalidInputError("payout_address: that is a deposit address of this gateway")

@@ -10,7 +10,7 @@ read is scoped to the account: another account's id is 404.
 
 import base64
 from decimal import Decimal
-from typing import Literal, Self
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,9 +19,9 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.presenters import decode_cursor
-from app.payments.invoices.service import InvoiceService, is_invoice_deposit_address
+from app.payments.invoices.service import InvoiceService
 from app.payments.static_deposit_addresses.configuration import read_static_deposit_address_settings
-from app.payments.static_deposit_addresses.deposit_salts import derive_static_deposit_salt
+from app.payments.static_deposit_addresses.deposit_salts import StaticDepositSaltDeriver
 from app.payments.static_deposit_addresses.enums import UncreditedReason
 from app.payments.static_deposit_addresses.errors import (
     StaticDepositAddressLimitReachedError,
@@ -49,36 +49,25 @@ PAYMENTS_PER_STATIC_DEPOSIT_ADDRESS = 100
 NO_TOTALS = StaticDepositAddressTotals(received_usd=Decimal("0.00"), payment_count=0, last_payment_at=None)
 
 
-def encode_static_deposit_address_cursor(static_deposit_address: StaticDepositAddress) -> str:
-    """The same opaque (created_at, id) cursor as the invoice list's (``decode_cursor`` reads both)."""
-    return base64.urlsafe_b64encode(
-        f"{static_deposit_address.created_at.isoformat()}|{static_deposit_address.id}".encode()
-    ).decode()
-
-
-async def is_gateway_deposit_address(session: AsyncSession, address: str) -> bool:  # noqa: PLR0917  # GatewayDepositAddressCheck's positional signature
-    """The gateway's deposit address check (``GatewayDepositAddressCheck``): an invoice's deposit or a static one."""
-    return await is_invoice_deposit_address(session, address=address) or await StaticDepositAddressRepository(
-        session=session
-    ).exists_deposit_address(address)
-
-
-def present_uncredited_reason(payment: StaticDepositPayment) -> Literal["wrong_coin"] | None:
-    return "wrong_coin" if payment.uncredited_reason == UncreditedReason.WRONG_COIN.value else None
-
-
 class StaticDepositAddressService:
-    def __init__(self, *, repository: StaticDepositAddressRepository, invoice_service: InvoiceService) -> None:
-        self.repository = repository
+    """An account's static deposit addresses and how the API shows them and their payments, on one session."""
+
+    def __init__(self, session: AsyncSession, *, invoice_service: InvoiceService) -> None:
+        self.repository = StaticDepositAddressRepository(session=session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
         self.settings = read_static_deposit_address_settings()
 
-    @classmethod
-    def on_session(cls, session: AsyncSession, *, invoice_service: InvoiceService) -> Self:
-        return cls(repository=StaticDepositAddressRepository(session=session), invoice_service=invoice_service)
-
     # Presenting
+
+    def encode_cursor(self, static_deposit_address: StaticDepositAddress) -> str:
+        """The same opaque (created_at, id) cursor as the invoice list's (``decode_cursor`` reads both)."""
+        return base64.urlsafe_b64encode(
+            f"{static_deposit_address.created_at.isoformat()}|{static_deposit_address.id}".encode()
+        ).decode()
+
+    def present_uncredited_reason(self, payment: StaticDepositPayment) -> Literal["wrong_coin"] | None:
+        return "wrong_coin" if payment.uncredited_reason == UncreditedReason.WRONG_COIN.value else None
 
     def present_payment(self, payment: StaticDepositPayment, *, chain_key: str) -> StaticDepositAddressPayment:
         asset = self.chains_service.get_asset(chain_key, symbol=payment.asset_symbol)
@@ -89,8 +78,8 @@ class StaticDepositAddressService:
             amount_usd=payment.amount_usd,
             asset_price_usd=payment.asset_price_usd,
             credited=payment.credited,
-            uncredited_reason=present_uncredited_reason(payment),
-            tx_hash=payment.transaction_hash,
+            uncredited_reason=self.present_uncredited_reason(payment),
+            transaction_hash=payment.transaction_hash,
             sender=payment.sender,
             block_number=payment.block_number,
             created_at=payment.created_at,
@@ -176,7 +165,7 @@ class StaticDepositAddressService:
             chain=chain,
             allow_contract_destination=creation_request.allow_contract_destination,
         )
-        deposit_salt = derive_static_deposit_salt(
+        deposit_salt = StaticDepositSaltDeriver().derive_static_deposit_salt(
             account_id=account_id,
             chain_key=chain.key,
             customer_reference=creation_request.customer_reference,
@@ -250,7 +239,7 @@ class StaticDepositAddressService:
         return StaticDepositAddressListResponse(
             static_deposit_addresses=[self.present(row, totals=totals_by_id.get(row.id, NO_TOTALS)) for row in page],
             next_cursor=(
-                encode_static_deposit_address_cursor(page[-1])
+                self.encode_cursor(page[-1])
                 if len(static_deposit_addresses) > STATIC_DEPOSIT_ADDRESSES_PER_PAGE
                 else None
             ),

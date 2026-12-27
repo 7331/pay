@@ -9,18 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.payments.static_deposit_addresses.models import StaticDepositAddressTotals
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
 
-
-def scan_tier_condition(*, hot: bool, hot_since: datetime) -> ColumnElement[bool]:
-    """The scan's hot tier: made or paid since ``hot_since``; the cold tier is every other address."""
-    is_hot = or_(StaticDepositAddress.created_at >= hot_since, StaticDepositAddress.last_received_at >= hot_since)
-    if hot:
-        return is_hot
-    return and_(
-        StaticDepositAddress.created_at < hot_since,
-        or_(StaticDepositAddress.last_received_at.is_(None), StaticDepositAddress.last_received_at < hot_since),
-    )
-
-
 # pg_advisory_xact_lock's key space is shared by every caller: this one hashes its own prefix and the account id.
 ADVISORY_LOCK_PREFIX = "static_deposit_address_creation:"
 
@@ -28,6 +16,16 @@ ADVISORY_LOCK_PREFIX = "static_deposit_address_creation:"
 class StaticDepositAddressRepository:
     def __init__(self, *, session: AsyncSession) -> None:
         self.session = session
+
+    def build_scan_tier_condition(self, *, hot: bool, hot_since: datetime) -> ColumnElement[bool]:
+        """The scan's hot tier: made or paid since ``hot_since``; the cold tier is every other address."""
+        is_hot = or_(StaticDepositAddress.created_at >= hot_since, StaticDepositAddress.last_received_at >= hot_since)
+        if hot:
+            return is_hot
+        return and_(
+            StaticDepositAddress.created_at < hot_since,
+            or_(StaticDepositAddress.last_received_at.is_(None), StaticDepositAddress.last_received_at < hot_since),
+        )
 
     async def lock_account_creations(self, account_id: int) -> None:
         """Serialises one account's creations until the transaction ends, so a repeated customer reference makes one
@@ -141,7 +139,7 @@ class StaticDepositAddressRepository:
             select(StaticDepositAddress)
             .where(
                 StaticDepositAddress.chain_key == chain_key,
-                scan_tier_condition(hot=hot, hot_since=hot_since),
+                self.build_scan_tier_condition(hot=hot, hot_since=hot_since),
             )
             .order_by(StaticDepositAddress.created_at, StaticDepositAddress.id)
             .limit(limit)
@@ -160,7 +158,7 @@ class StaticDepositAddressRepository:
                 .select_from(StaticDepositAddress)
                 .where(
                     StaticDepositAddress.chain_key == chain_key,
-                    scan_tier_condition(hot=hot, hot_since=hot_since),
+                    self.build_scan_tier_condition(hot=hot, hot_since=hot_since),
                 )
             )
             or 0

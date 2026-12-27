@@ -224,9 +224,7 @@ class ReconciliationService:
             settlement_service=SettlementService(session, operator_key_addresses=wiring.operator_key_addresses),
             account_event_service=AccountEventService(session),
             wal_archiving_check_service=WalArchivingCheckService.on_session(session),
-            static_deposit_readings_service=StaticDepositReadingsService.on_session(
-                session, redis=redis, wiring=wiring
-            ),
+            static_deposit_readings_service=StaticDepositReadingsService(session, redis=redis, wiring=wiring),
         )
 
     async def run_every_check(self, chain: ChainConfiguration) -> list[ReconciliationCheckResult]:

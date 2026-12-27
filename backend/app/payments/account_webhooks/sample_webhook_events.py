@@ -306,7 +306,7 @@ class SampleWebhookEventBuilder:
                     asset_price_usd=None if is_stray else Decimal(1),
                     credited=not is_stray,
                     uncredited_reason="wrong_coin" if is_stray else None,
-                    tx_hash=None if is_stray else SAMPLE_PAYMENT_HASH,
+                    transaction_hash=None if is_stray else SAMPLE_PAYMENT_HASH,
                     sender=None if is_stray else SAMPLE_PAYER_ADDRESS,
                     block_number=SAMPLE_BLOCK_NUMBER,
                     created_at=paid_at,
@@ -314,13 +314,13 @@ class SampleWebhookEventBuilder:
                 detail = {"payment": payment.model_dump(mode="json")}
             case StaticDepositAddressEventType.SWEPT:
                 detail = {
-                    "sweep": StaticDepositAddressSweep(tx_hash=SAMPLE_SWEEP_HASH, status="final").model_dump(
+                    "sweep": StaticDepositAddressSweep(transaction_hash=SAMPLE_SWEEP_HASH, status="final").model_dump(
                         mode="json"
                     )
                 }
             case StaticDepositAddressEventType.SWEEP_FAILED:
                 detail = {
-                    "sweep": StaticDepositAddressSweep(tx_hash=SAMPLE_SWEEP_HASH, status="failed").model_dump(
+                    "sweep": StaticDepositAddressSweep(transaction_hash=SAMPLE_SWEEP_HASH, status="failed").model_dump(
                         mode="json"
                     )
                 }

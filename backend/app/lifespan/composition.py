@@ -76,8 +76,8 @@ from app.payments.settlements.operator_key_maintenance_service import OperatorKe
 from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyRing
 from app.payments.settlements.runner_service import SettlementRunner
 from app.payments.sign_up_screening.configuration import read_screening_settings
+from app.payments.static_deposit_addresses.gateway_deposit_address_service import GatewayDepositAddressService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.payments.static_deposit_addresses.service import is_gateway_deposit_address
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -214,7 +214,7 @@ async def open_invoice_wiring(
         screening_settings=read_screening_settings(),
         public_base_url=read_application_settings().public_base_url.rstrip("/"),
         invoice_callback_url_check=AccountWebhookService,
-        gateway_deposit_address_check=is_gateway_deposit_address,
+        gateway_deposit_address_check=GatewayDepositAddressService,
     )
 
 
@@ -341,9 +341,7 @@ async def open_watcher_resources() -> AsyncGenerator[WatcherResources]:
         async def apply_static_deposit_sweep_outcome(
             session: AsyncSession, *, outcome: StaticDepositSweepOutcome
         ) -> None:
-            readings_service = StaticDepositReadingsService.on_session(
-                session, redis=redis_client.client, wiring=invoice_wiring
-            )
+            readings_service = StaticDepositReadingsService(session, redis=redis_client.client, wiring=invoice_wiring)
             await readings_service.apply_sweep_outcome(outcome)
 
         settlement_runner = SettlementRunner(

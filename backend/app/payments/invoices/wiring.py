@@ -36,6 +36,6 @@ class InvoiceWiring(BaseModel):
     public_base_url: str
     # None in a process that makes no account invoice with a callback; then a ``callback_url`` is refused.
     invoice_callback_url_check: InvoiceCallbackUrlCheck | None = None
-    # Invoice and static deposit addresses (static_deposit_addresses/service.py): refused as an invoice destination
-    # and as a payout address.
+    # Invoice and static deposit addresses (static_deposit_addresses/gateway_deposit_address_service.py): refused as an
+    # invoice destination and as a payout address.
     gateway_deposit_address_check: GatewayDepositAddressCheck

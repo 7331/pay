@@ -16,20 +16,22 @@ STATIC_DEPOSIT_SALT_DOMAIN = b"pay-7331 static deposit address v1\x00"
 FIELD_LENGTH_BYTES = 2
 
 
-def encode_salt_field(text: str) -> bytes:
-    encoded = text.encode("utf-8")
-    return len(encoded).to_bytes(FIELD_LENGTH_BYTES, "big") + encoded
+class StaticDepositSaltDeriver:
+    """Derives the CREATE2 salt of a static deposit address from its account, chain and customer reference."""
 
+    def encode_salt_field(self, text: str) -> bytes:
+        encoded = text.encode("utf-8")
+        return len(encoded).to_bytes(FIELD_LENGTH_BYTES, "big") + encoded
 
-def derive_static_deposit_salt(
-    *, account_id: int, chain_key: str, customer_reference: str, invoice_salt_seed: SecretStr
-) -> bytes:
-    """The 32-byte salt of one account's customer on one chain; the seed is the 64 hex digits ``InvoiceSettings``
-    checked."""
-    message = (
-        STATIC_DEPOSIT_SALT_DOMAIN
-        + encode_salt_field(str(account_id))
-        + encode_salt_field(chain_key)
-        + encode_salt_field(customer_reference)
-    )
-    return hmac.digest(bytes.fromhex(invoice_salt_seed.get_secret_value()), message, "sha256")
+    def derive_static_deposit_salt(
+        self, *, account_id: int, chain_key: str, customer_reference: str, invoice_salt_seed: SecretStr
+    ) -> bytes:
+        """The 32-byte salt of one account's customer on one chain; the seed is the 64 hex digits ``InvoiceSettings``
+        checked."""
+        message = (
+            STATIC_DEPOSIT_SALT_DOMAIN
+            + self.encode_salt_field(str(account_id))
+            + self.encode_salt_field(chain_key)
+            + self.encode_salt_field(customer_reference)
+        )
+        return hmac.digest(bytes.fromhex(invoice_salt_seed.get_secret_value()), message, "sha256")

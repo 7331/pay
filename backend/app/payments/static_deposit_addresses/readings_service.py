@@ -23,7 +23,6 @@ The chain watcher's ``StaticDepositScanService`` reads balances and Transfer log
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Self
 
 from pydantic import JsonValue
 from redis.asyncio import Redis
@@ -50,7 +49,6 @@ from app.payments.static_deposit_addresses.models import (
     StaticDepositSweepRequestedByHand,
     StaticDepositTransfer,
 )
-from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
 from app.payments.static_deposit_addresses.service import StaticDepositAddressService
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
 from app.shared.errors import InvalidInputError
@@ -63,25 +61,17 @@ UNATTRIBUTED_LOG_INDEX = -1
 CENT = Decimal("0.01")
 
 
-def usd_value_of(amount_base_units: int, *, asset: AssetConfiguration, asset_price_usd: Decimal) -> Decimal:
-    return (Decimal(amount_base_units).scaleb(-asset.decimals) * asset_price_usd).quantize(CENT, rounding=ROUND_HALF_UP)
-
-
 class StaticDepositReadingsService:
-    def __init__(self, *, repository: StaticDepositAddressRepository, invoice_service: InvoiceService) -> None:
-        self.repository = repository
-        self.invoice_service = invoice_service
-        self.chains_service = invoice_service.chains_service
-        self.settlement_service = invoice_service.settlement_service
-        self.account_event_service = invoice_service.account_event_service
-        self.presenter = StaticDepositAddressService(repository=repository, invoice_service=invoice_service)
+    """Applies the watcher's readings of static deposit addresses: records and credits new money, asks for sweeps and
+    applies their outcomes, on one session."""
 
-    @classmethod
-    def on_session(cls, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> Self:
-        return cls(
-            repository=StaticDepositAddressRepository(session=session),
-            invoice_service=InvoiceService.on_session(session, redis=redis, wiring=wiring),
-        )
+    def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
+        self.invoice_service = InvoiceService.on_session(session, redis=redis, wiring=wiring)
+        self.chains_service = self.invoice_service.chains_service
+        self.settlement_service = self.invoice_service.settlement_service
+        self.account_event_service = self.invoice_service.account_event_service
+        self.presenter = StaticDepositAddressService(session, invoice_service=self.invoice_service)
+        self.repository = self.presenter.repository
 
     # The scan's pages
 
@@ -287,6 +277,13 @@ class StaticDepositReadingsService:
             if rise.asset_symbol in row.assets and (prices is None or rise.asset_symbol not in prices.asset_prices_usd)
         ]
 
+    def compute_usd_value(
+        self, amount_base_units: int, *, asset: AssetConfiguration, asset_price_usd: Decimal
+    ) -> Decimal:
+        return (Decimal(amount_base_units).scaleb(-asset.decimals) * asset_price_usd).quantize(
+            CENT, rounding=ROUND_HALF_UP
+        )
+
     async def record_rise(
         self,
         row: StaticDepositAddress,
@@ -317,7 +314,7 @@ class StaticDepositReadingsService:
                     amount_base_units=amount_base_units,
                     asset_price_usd=asset_price_usd,
                     amount_usd=(
-                        usd_value_of(amount_base_units, asset=asset, asset_price_usd=asset_price_usd)
+                        self.compute_usd_value(amount_base_units, asset=asset, asset_price_usd=asset_price_usd)
                         if asset_price_usd is not None
                         else None
                     ),
@@ -408,7 +405,7 @@ class StaticDepositReadingsService:
         if row is None or OperationFactsService().is_static_deposit_sweep_for_another_key(outcome):
             return
         static_deposit_address_sweep = StaticDepositAddressSweep(
-            tx_hash=outcome.transaction_hash, status=outcome.status.value
+            transaction_hash=outcome.transaction_hash, status=outcome.status.value
         )
         match outcome.status:
             case OperationStatus.FINAL:
