@@ -67,6 +67,7 @@ from app.payments.invoices.tables import (
     require_deposit_address,
 )
 from app.payments.price_quotes.models import ChainPrices, QuoteValue
+from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
 from app.payments.settlements.operation_facts_service import OperationFactsService
@@ -318,7 +319,7 @@ def current_price_in_fiat(snapshot: InvoiceSnapshot) -> Decimal | None:
     """Fiat units per asset unit for the remainder: the live quote's, else the last quote's (a lapsed quote still
     shows what was asked; the payer asks for a fresh one)."""
     if snapshot.latest_quote is not None:
-        return snapshot.latest_quote.asset_price_in_fiat
+        return QuoteFactsService().get_asset_price_in_fiat(snapshot.latest_quote)
     return None
 
 

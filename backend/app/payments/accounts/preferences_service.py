@@ -22,7 +22,7 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.configuration import read_enabled_chains
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.monero_wallets.service import list_active_monero_wallet_chain_keys
+from app.payments.monero_wallets.active_wallet_chains_service import ActiveMoneroWalletChainsService
 from app.shared.errors import InvalidInputError
 from app.shared.logging import EventLogger
 
@@ -44,8 +44,8 @@ class AccountPreferencesService:
         it. The wallet read runs only while a Monero chain is enabled."""
         monero_wallet_chain_keys: frozenset[str] = frozenset()
         if self.chains_service.monero_chains:
-            monero_wallet_chain_keys = await list_active_monero_wallet_chain_keys(
-                self.repository.session, account_id=account_id
+            monero_wallet_chain_keys = await ActiveMoneroWalletChainsService(self.repository.session).list_chain_keys(
+                account_id
             )
         resolved_by_chain: dict[str, list[str]] = {}
         for chain in self.chains_service.chains:

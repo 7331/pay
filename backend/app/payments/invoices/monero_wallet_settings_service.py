@@ -37,6 +37,7 @@ from app.payments.invoices.models import (
 )
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.monero_wallets.lookahead_service import MoneroLookaheadService
 from app.payments.monero_wallets.models import MoneroWalletValue
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.shared.errors import AppError
@@ -71,7 +72,7 @@ class MoneroWalletSettingsService:
         return cls(
             invoice_repository=InvoiceRepository(session=session),
             chains_service=wiring.chains_service,
-            monero_wallet_service=MoneroWalletService.on_session(
+            monero_wallet_service=MoneroWalletService(
                 session,
                 chains_service=wiring.chains_service,
                 monero_sidecar=wiring.monero_sidecar,
@@ -100,8 +101,12 @@ class MoneroWalletSettingsService:
                 primary_address=wallet.primary_address,
                 network=wallet.network,
                 confirmed_lookahead_minor_count=wallet.confirmed_lookahead_minor_count,
-                unreceived_minor_gap=wallet.unreceived_minor_gap(last_received_minor),
-                lookahead_warning=wallet.is_past_lookahead_warning(last_received_minor),
+                unreceived_minor_gap=MoneroLookaheadService().count_unreceived_minors(
+                    wallet, last_received_minor=last_received_minor
+                ),
+                lookahead_warning=MoneroLookaheadService().is_past_warning(
+                    wallet, last_received_minor=last_received_minor
+                ),
                 created_at=wallet.created_at,
             )
         return MoneroWalletSettingsResponse(monero_chains=self.list_monero_chain_summaries(), wallet=monero_wallet)

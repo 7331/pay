@@ -74,6 +74,7 @@ from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.payments.price_quotes.errors import PriceUnavailableError
 from app.payments.price_quotes.models import ChainPrices
+from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.price_quotes.service import PriceQuoteService
 from app.payments.settlements.enums import OperationStatus
 from app.payments.settlements.models import RefundOfferDraft
@@ -137,13 +138,13 @@ class InvoiceService:
         return cls(
             repository=InvoiceRepository(session=session),
             wiring=wiring,
-            price_quote_service=PriceQuoteService.on_session(
+            price_quote_service=PriceQuoteService(
                 session, redis=redis, chains_service=wiring.chains_service, chainlink_clients=wiring.chainlink_clients
             ),
             settlement_service=SettlementService(session, operator_key_addresses=wiring.operator_key_addresses),
             account_event_service=AccountEventService(session),
             account_preferences_service=AccountPreferencesService(session),
-            monero_wallet_service=MoneroWalletService.on_session(
+            monero_wallet_service=MoneroWalletService(
                 session,
                 chains_service=wiring.chains_service,
                 monero_sidecar=wiring.monero_sidecar,
@@ -506,7 +507,7 @@ class InvoiceService:
             raise InvoiceStateError("a refund for this invoice is under way, so it takes no more payments")
         latest_quote = await self.price_quote_service.find_latest_quote(invoice.id)
         now = datetime.now(UTC)
-        if latest_quote is not None and latest_quote.is_live_at(now):
+        if latest_quote is not None and QuoteFactsService().is_live_at(latest_quote, moment=now):
             return await self.read_public_invoice(invoice_id)
         asset = self.chains_service.get_asset(invoice.chain_key, symbol=invoice.asset_symbol)
         quote = await self.price_quote_service.create_quote(

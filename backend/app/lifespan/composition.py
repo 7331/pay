@@ -69,7 +69,7 @@ from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.configuration import read_invoice_settings
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.models import MoneroSidecar, UnavailableMoneroSidecar
-from app.payments.monero_wallets.secret_sealing import derive_private_view_key_encryption_key
+from app.payments.monero_wallets.view_key_cipher import MoneroViewKeyCipher
 from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.settlements.models import SettlementOutcome, StaticDepositSweepOutcome
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
@@ -206,7 +206,7 @@ async def open_invoice_wiring(
         chainlink_clients=chainlink_clients,
         ip_api_client=ip_api_client,
         monero_sidecar=monero_sidecar,
-        monero_private_view_key_encryption_key=derive_private_view_key_encryption_key(
+        monero_private_view_key_encryption_key=MoneroViewKeyCipher().derive_encryption_key(
             invoice_settings.invoice_salt_seed
         ),
         operator_key_addresses=operator_key_addresses,

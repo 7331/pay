@@ -13,6 +13,7 @@ from app.payments.chains.models import ChainConfiguration
 from app.payments.invoices.models import PaymentOption
 from app.payments.price_quotes.errors import PriceUnavailableError
 from app.payments.price_quotes.models import ChainPrices
+from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.price_quotes.service import PriceQuoteService
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -28,7 +29,7 @@ def estimate_fiat_amount_by_asset_symbol(
 ) -> dict[str, str]:
     """Each priced asset's amount for ``fiat_amount`` at the live feed price, rounded as a quote is, as the API's
     decimal text."""
-    fiat_price_usd = prices.fiat_price_usd(fiat_currency)
+    fiat_price_usd = QuoteFactsService().get_fiat_price_usd(prices, fiat_currency=fiat_currency)
     amount_text_by_symbol: dict[str, str] = {}
     for asset_symbol in asset_symbols:
         asset = ChainFactsService().find_asset(chain, symbol=asset_symbol)
