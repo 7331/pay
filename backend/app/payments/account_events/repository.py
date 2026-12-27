@@ -6,7 +6,7 @@ from pydantic import JsonValue
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.account_events.models import AccountEvent, OperatorAlertProblem
+from app.payments.account_events.tables import AccountEvent, OperatorAlertProblem
 from app.payments.account_events.webhook_event_scope import webhook_event_condition
 
 

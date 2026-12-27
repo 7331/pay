@@ -6,11 +6,11 @@ from app.infrastructure.chainlink_api.client import ChainlinkApiClient
 from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
 from app.infrastructure.ip_api.client import IpApiClient
-from app.payments.accounts.types import GatewayDepositAddressCheck
+from app.payments.accounts.models import GatewayDepositAddressCheck
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceSettings
-from app.payments.invoices.types import InvoiceCallbackUrlCheck
-from app.payments.monero_wallets.types import MoneroSidecar
+from app.payments.invoices.models import InvoiceCallbackUrlCheck
+from app.payments.monero_wallets.models import MoneroSidecar
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 

@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.shared import logging as log
 from app.shared.errors import AppError, InvalidInputError, ServiceUnavailableError
-from app.shared.log_events import RedisUnavailable
+from app.shared.models import RedisUnavailable
 from app.shared.request import route_template
 
 logger = log.get_logger(__name__)

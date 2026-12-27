@@ -38,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint, decode_uint256
-from app.infrastructure.evm_rpc_api.schemas import Multicall3Result, TransactionReceipt
+from app.infrastructure.evm_rpc_api.models import Multicall3Result, TransactionReceipt
 from app.infrastructure.safe_api.client import (
     DAILY_RESET_MINUTES,
     OPERATION_DELEGATE_CALL,
@@ -60,17 +60,17 @@ from app.infrastructure.safe_api.client import (
     encode_safe_setup_initializer,
     predict_safe_proxy_address,
 )
-from app.infrastructure.safe_api.schemas import SafeCall
-from app.payments.chains.types import EvmChainConfiguration, TopUpRule
+from app.infrastructure.safe_api.models import SafeCall
+from app.payments.chains.models import EvmChainConfiguration, TopUpRule
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.errors import TreasuryNotConfiguredError, TreasuryOwnerIsOperatorKeyError
-from app.payments.settlements.models import OutgoingOperation
+from app.payments.settlements.models import OperatorKeyReport
 from app.payments.settlements.operation_transactions import GAS_LIMIT_MARGIN_FLAT
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
-from app.payments.settlements.types import OperatorKeyReport
+from app.payments.settlements.tables import OutgoingOperation
 
 type SessionFactory = Callable[[], AsyncSession]
 

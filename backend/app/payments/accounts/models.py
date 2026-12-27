@@ -1,143 +1,512 @@
-"""Accounts, their passkeys, the sessions those open, the single-use WebAuthn challenges and the API tokens an
-account's own server uses (PLAN.md section 7)."""
+"""What the account service takes and returns.
 
+Wire bodies of the account, passkey and session routes (PLAN.md section 7.1).
+
+Typed log records of accounts, passkeys and sessions. Ids only: never a username, an address, a token, a
+credential or a client IP.
+"""
+
+from collections.abc import Awaitable, Callable
 from datetime import datetime
+from decimal import Decimal
+import logging
+from typing import Annotated, Literal
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, LargeBinary, String, text
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.postgres.base import Base
-from app.shared.identifiers import generate_public_id
+from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
+from app.shared.logging import LogEvent
+from app.shared.models import ApiRequest, ApiResponse, SingleLineText
 
-ADDRESS_LENGTH = 42
-USERNAME_MAXIMUM_LENGTH = 20
-SUPPORT_CONTACT_MAXIMUM_LENGTH = 200
-ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX = "pk_"
-ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX = "tok_"  # noqa: S105  # an id prefix, not a secret
+# `__Host-`: the browser takes it only with Secure, Path=/ and no Domain, so no subdomain can set or shadow it
+# (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes).
+ACCOUNT_SESSION_COOKIE_NAME = "__Host-pay_account_session"
 
 
-class Account(Base):
-    __tablename__ = "accounts"
-    __table_args__ = (CheckConstraint("username ~ '^[a-z0-9_]{3,20}$'", name="ck_accounts_username_format"),)
+# (session, checksummed address): True when it is one of this gateway's deposit addresses, an invoice's or a static
+# one; never a payout address or an invoice destination, since money sent there would only be swept back to it
+# (2026-10-21). Built in the static deposit addresses domain and handed down by app/lifespan, as the domains below it
+# cannot import it. A plain Callable, as ``InvoiceCallbackUrlCheck``: InvoiceWiring (a pydantic model) holds it.
+GatewayDepositAddressCheck = Callable[[AsyncSession, str], Awaitable[bool]]
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # Stored lowercased, so unique is unique case-insensitively. The payout address's alias; never on payer pages.
-    username: Mapped[str] = mapped_column(String(USERNAME_MAXIMUM_LENGTH), unique=True)
-    # Checksummed; `/` prefills it as the receiver. Not verified.
-    payout_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
-    # The WebAuthn user.id of this account's passkeys: random, so one authenticator can hold passkeys of two accounts.
-    passkey_user_handle: Mapped[bytes] = mapped_column(LargeBinary(32), unique=True)
-    # The coins this account's invoices start with ticked, per chain key: {"polygon": ["POL", "USDC"]}. A chain with no
-    # entry starts from the chain's defaults (migration 0009).
-    accepted_asset_symbols_by_chain: Mapped[dict[str, list[str]]] = mapped_column(
-        JSONB, server_default=text("'{}'::jsonb")
+
+class AccountAccess(BaseModel):
+    """The signed-in account a request came with."""
+
+    model_config = ConfigDict(frozen=True)
+
+    account_id: int
+    username: str
+    payout_address: str
+    account_session_id: int
+    account_passkey_id: int
+    # Every enabled chain's starting coins: the account's saved ones, else the chain's defaults.
+    accepted_asset_symbols_by_chain: dict[str, list[str]]
+    # The confirmations an XMR invoice counts final at, per enabled Monero chain key; a chain left out stands at the
+    # chain's default.
+    confirmations_final_by_chain: dict[str, int]
+    # The payment window (seconds) and accepted shortfall (percent, a decimal string) the account's invoices take per
+    # enabled chain key when their maker sets none; a chain left out stands at the server's default.
+    invoice_lifetime_seconds_by_chain: dict[str, int]
+    accuracy_percent_by_chain: dict[str, str]
+    # As saved: an email address, a Telegram handle or an https link; None when unset.
+    support_contact: str | None
+
+    # Keyword constructors, not model_copy(update=...), which neither ty nor Pydantic checks (semgrep
+    # no-model-copy-update).
+    def with_payout_address(self, payout_address: str) -> "AccountAccess":
+        """The same access after a payout address change."""
+        return AccountAccess(
+            account_id=self.account_id,
+            username=self.username,
+            payout_address=payout_address,
+            account_session_id=self.account_session_id,
+            account_passkey_id=self.account_passkey_id,
+            accepted_asset_symbols_by_chain=self.accepted_asset_symbols_by_chain,
+            confirmations_final_by_chain=self.confirmations_final_by_chain,
+            invoice_lifetime_seconds_by_chain=self.invoice_lifetime_seconds_by_chain,
+            accuracy_percent_by_chain=self.accuracy_percent_by_chain,
+            support_contact=self.support_contact,
+        )
+
+    def with_accepted_asset_symbols_by_chain(
+        self, accepted_asset_symbols_by_chain: dict[str, list[str]]
+    ) -> "AccountAccess":
+        """The same access after the accepted coins were saved."""
+        return AccountAccess(
+            account_id=self.account_id,
+            username=self.username,
+            payout_address=self.payout_address,
+            account_session_id=self.account_session_id,
+            account_passkey_id=self.account_passkey_id,
+            accepted_asset_symbols_by_chain=accepted_asset_symbols_by_chain,
+            confirmations_final_by_chain=self.confirmations_final_by_chain,
+            invoice_lifetime_seconds_by_chain=self.invoice_lifetime_seconds_by_chain,
+            accuracy_percent_by_chain=self.accuracy_percent_by_chain,
+            support_contact=self.support_contact,
+        )
+
+    def with_confirmations_final_by_chain(self, confirmations_final_by_chain: dict[str, int]) -> "AccountAccess":
+        """The same access after the XMR confirmations were saved."""
+        return AccountAccess(
+            account_id=self.account_id,
+            username=self.username,
+            payout_address=self.payout_address,
+            account_session_id=self.account_session_id,
+            account_passkey_id=self.account_passkey_id,
+            accepted_asset_symbols_by_chain=self.accepted_asset_symbols_by_chain,
+            confirmations_final_by_chain=confirmations_final_by_chain,
+            invoice_lifetime_seconds_by_chain=self.invoice_lifetime_seconds_by_chain,
+            accuracy_percent_by_chain=self.accuracy_percent_by_chain,
+            support_contact=self.support_contact,
+        )
+
+    def with_invoice_payment_terms_by_chain(
+        self, *, invoice_lifetime_seconds_by_chain: dict[str, int], accuracy_percent_by_chain: dict[str, str]
+    ) -> "AccountAccess":
+        """The same access after the per-chain payment windows and shortfalls were saved."""
+        return AccountAccess(
+            account_id=self.account_id,
+            username=self.username,
+            payout_address=self.payout_address,
+            account_session_id=self.account_session_id,
+            account_passkey_id=self.account_passkey_id,
+            accepted_asset_symbols_by_chain=self.accepted_asset_symbols_by_chain,
+            confirmations_final_by_chain=self.confirmations_final_by_chain,
+            invoice_lifetime_seconds_by_chain=invoice_lifetime_seconds_by_chain,
+            accuracy_percent_by_chain=accuracy_percent_by_chain,
+            support_contact=self.support_contact,
+        )
+
+    def with_support_contact(self, support_contact: str | None) -> "AccountAccess":
+        """The same access after the support contact was saved."""
+        return AccountAccess(
+            account_id=self.account_id,
+            username=self.username,
+            payout_address=self.payout_address,
+            account_session_id=self.account_session_id,
+            account_passkey_id=self.account_passkey_id,
+            accepted_asset_symbols_by_chain=self.accepted_asset_symbols_by_chain,
+            confirmations_final_by_chain=self.confirmations_final_by_chain,
+            invoice_lifetime_seconds_by_chain=self.invoice_lifetime_seconds_by_chain,
+            accuracy_percent_by_chain=self.accuracy_percent_by_chain,
+            support_contact=support_contact,
+        )
+
+
+class AccountApiTokenAccess(BaseModel):
+    """The account a bearer API token stands for. Only the routes an account's server calls take
+    it: its invoices, its quantity links, its invoice and static deposit address events (2026-10-21) and its static
+    deposit addresses (PLAN.md section 17); never a route that changes where money
+    or notifications go."""
+
+    model_config = ConfigDict(frozen=True)
+
+    account_id: int
+    payout_address: str
+    account_api_token_id: int
+    # As on ``AccountAccess``: what an invoice made with no network or coin field offers.
+    accepted_asset_symbols_by_chain: dict[str, list[str]]
+
+
+class AccountApiTokenSummary(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    # `tok_...`: the id the API sends; the integer one stays internal.
+    account_api_token_public_id: str
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
+
+
+class CreatedAccountApiToken(BaseModel):
+    """A token just made: the plaintext goes out once in this answer and is never stored."""
+
+    model_config = ConfigDict(frozen=True)
+
+    summary: AccountApiTokenSummary
+    token: SecretStr
+
+
+class AccountPasskeySummary(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    # `pk_...`: the id the API sends; the integer one stays internal.
+    account_passkey_public_id: str
+    label: str
+    created_at: datetime
+    last_used_at: datetime | None
+    # The passkey the asking session signed in with (`account_sessions.account_passkey_id`): the one in hand.
+    used_by_current_session: bool
+
+
+class StartedAccountSession(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    account_session_id: int
+    # Set as the cookie once; only its SHA-256 is stored.
+    session_token: SecretStr
+    username: str
+    payout_address: str
+    accepted_asset_symbols_by_chain: dict[str, list[str]]
+    confirmations_final_by_chain: dict[str, int]
+    invoice_lifetime_seconds_by_chain: dict[str, int]
+    accuracy_percent_by_chain: dict[str, str]
+    support_contact: str | None
+
+
+class SavedInvoicePaymentTerms(BaseModel):
+    """An account's saved payment window and shortfall per chain key, as a new invoice of its reads them; a chain left
+    out takes the server's default."""
+
+    model_config = ConfigDict(frozen=True)
+
+    lifetime_seconds_by_chain: dict[str, int]
+    accuracy_percent_by_chain: dict[str, Decimal]
+
+
+class PayoutAddressChange(BaseModel):
+    """A payout address change a fresh passkey check approved: both addresses checksummed."""
+
+    model_config = ConfigDict(frozen=True)
+
+    previous_payout_address: str
+    payout_address: str
+
+
+class SellerSupportContact(BaseModel):
+    """An account's support contact as the payer page links it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal["email", "telegram", "url"]
+    # What the contact reads as: the email address, `@name`, or the link.
+    display_text: str
+    # `mailto:...`, `https://t.me/name` or the https link itself; never another scheme.
+    href: str
+
+
+class MintedPasskeyEnrollmentLink(BaseModel):
+    """A new enrollment link: the whole link carries its token, so it is shown once and never logged."""
+
+    model_config = ConfigDict(frozen=True)
+
+    passkey_enrollment_link_id: int
+    link: SecretStr
+    expires_at: datetime
+
+
+class PasskeyEnrollment(BaseModel):
+    """What an enrollment through a link made: the passkey and the signed-in session it opened."""
+
+    model_config = ConfigDict(frozen=True)
+
+    account_id: int
+    started_session: StartedAccountSession
+
+
+ADDRESS_PATTERN = r"^0x[0-9a-fA-F]{40}$"
+
+
+class SignUpOptionsRequest(ApiRequest):
+    # 3 to 20 of a-z, 0-9 and _, any case (stored lowercased).
+    username: str = Field(min_length=3, max_length=20, pattern=r"^[A-Za-z0-9_]+$")
+    payout_address: str = Field(pattern=ADDRESS_PATTERN)
+
+
+class PasskeyCredentialRequest(ApiRequest):
+    """Sign-up and adding a passkey: the new passkey's name and `credential.toJSON()` of what
+    navigator.credentials.create() returned."""
+
+    label: SingleLineText = Field(min_length=1, max_length=100)
+    credential: dict[str, JsonValue]
+
+
+class PasskeyEnrollmentOptionsRequest(ApiRequest):
+    """The token from an enrollment link's fragment (`/enroll-passkey#<token>`)."""
+
+    token: str = Field(min_length=1, max_length=128)
+
+
+class EnrollPasskeyRequest(PasskeyCredentialRequest):
+    """The enrollment link's token with the new passkey's name and credential, as when adding a passkey."""
+
+    token: str = Field(min_length=1, max_length=128)
+
+
+class SignInWithPasskeyRequest(ApiRequest):
+    # `credential.toJSON()` of the PublicKeyCredential that navigator.credentials.get() returned.
+    credential: dict[str, JsonValue]
+
+
+class AccountPasskeyResponse(ApiResponse):
+    # `pk_...`
+    id: str
+    label: str
+    created_at: datetime
+    last_used_at: datetime | None
+    # True for the passkey this session signed in with (`/settings` marks it "Signed in with this").
+    used_by_current_session: bool
+
+
+class FreshPasskeyCheckRequest(ApiRequest):
+    """`credential.toJSON()` of what navigator.credentials.get() returned for a fresh passkey check's options:
+    `POST /account-passkeys/registration-options` (from `POST /account-passkeys/addition-options`) and
+    `POST /account-passkeys/{id}/deletion` (from `POST /account-passkeys/{id}/deletion-options`)."""
+
+    credential: dict[str, JsonValue]
+
+
+class RenameAccountPasskeyRequest(ApiRequest):
+    """PATCH /account-passkeys/{id}: the passkey's new name."""
+
+    label: SingleLineText = Field(min_length=1, max_length=100)
+
+
+class AccountPasskeyListResponse(ApiResponse):
+    passkeys: list[AccountPasskeyResponse]
+
+
+class AccountSessionResponse(ApiResponse):
+    username: str
+    payout_address: str
+    # Every enabled chain's key and the coins its invoices start with ticked: saved, else the chain's defaults.
+    accepted_assets_by_chain: dict[str, list[str]]
+    # Every enabled Monero chain's key and the confirmations its XMR invoices count final at: the account's saved
+    # number where it set one; a chain left out stands at the chain's default.
+    confirmations_final_by_chain: dict[str, int]
+    # Every enabled chain's key and the payment window (seconds) and accepted shortfall (percent, a decimal string) its
+    # invoices take when their maker sets none: the account's saved one where it set one; a chain left out stands at
+    # the server's default (`GET /chains` lists it per chain).
+    invoice_lifetime_seconds_by_chain: dict[str, int]
+    accuracy_percent_by_chain: dict[str, str]
+    # As saved (an email address, `@telegram_name` or an https link); null when unset.
+    support_contact: str | None
+
+
+# One chain's coins, as `assets` in POST /invoices: 1 to 16 symbols, matched case-insensitively.
+AcceptedAssetSymbols = Annotated[
+    list[Annotated[str, Field(min_length=1, max_length=20)]], Field(min_length=1, max_length=16)
+]
+
+# One Monero chain's confirmations before an output counts final: 1 is trusting, the chain default is chains.toml's.
+ConfirmationsFinal = Annotated[int, Field(ge=1, le=100)]
+
+
+class UpdateCurrentAccountRequest(ApiRequest):
+    """PATCH /accounts/current: only the fields sent change. A chain left out of `accepted_assets_by_chain` keeps its
+    saved coins."""
+
+    accepted_assets_by_chain: dict[str, AcceptedAssetSymbols] | None = Field(default=None, max_length=8)
+    # The confirmations an XMR invoice counts final at, per enabled Monero chain key. A chain left
+    # out keeps its saved number; a number below the chain default is the receiver accepting the reorg risk; `null`
+    # clears the chain's saved number back to the default.
+    confirmations_final_by_chain: dict[str, ConfirmationsFinal | None] | None = Field(default=None, max_length=8)
+    # The payment window and the accepted shortfall per enabled chain key, for the account's invoices, quantity links
+    # and schedules made without one (300 to 43200 seconds; 0 to 5 percent, a number or a decimal string). A chain
+    # left out keeps its saved value; `null` clears it back to the server's default. Invoices already made keep theirs.
+    invoice_lifetime_seconds_by_chain: dict[str, InvoiceLifetimeSeconds | None] | None = Field(
+        default=None, max_length=8
     )
-    # The confirmations an XMR invoice of this account counts final at, per Monero chain key: {"monero": 3}. A chain
-    # with no entry stands at the chain's chains.toml default; the receiver alone carries the double-spend risk, so it
-    # is the receiver's choice (migration 0028).
-    confirmations_final_by_chain: Mapped[dict[str, int]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
-    # The payment window (seconds) and the accepted shortfall (percent, a decimal string) this account's invoices take
-    # per chain key when their maker sets none: {"polygon": 3600} and {"polygon": "0.5"}. A chain with no entry takes
-    # the server's default (migration 0037).
-    invoice_lifetime_seconds_by_chain: Mapped[dict[str, int]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
-    accuracy_percent_by_chain: Mapped[dict[str, str]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
-    # Shown to the payers of this account's invoices: an email address, a Telegram handle (`@name`) or an https link,
-    # as typed (migration 0011). Null: none.
-    support_contact: Mapped[str | None] = mapped_column(String(SUPPORT_CONTACT_MAXIMUM_LENGTH))
+    accuracy_percent_by_chain: dict[str, AccuracyPercent | None] | None = Field(default=None, max_length=8)
+    # An email address, a Telegram handle (`@name`, 5 to 32 of A-Z, a-z, 0-9, _) or an https link; "" or null clears
+    # it. Left out, it stays.
+    support_contact: SingleLineText | None = Field(default=None, max_length=200)
 
 
-class AccountPasskey(Base):
-    __tablename__ = "account_passkeys"
-    __table_args__ = (Index("ux_account_passkeys_public_id", "public_id", unique=True),)
+class PayoutAddressChangeOptionsRequest(ApiRequest):
+    """POST /accounts/current/payout-address-change-options: the address the passkey check will approve."""
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # The passkey's id on the wire (`pk_...`, migration 0036); the integer id stays internal.
-    public_id: Mapped[str] = mapped_column(
-        String(26),
-        default=lambda: generate_public_id(ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX}')"),
-    )
-    account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
-    # The authenticator's credential id (raw bytes); sign-in finds the passkey, and so the account, by it.
-    credential_id: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
-    # COSE-encoded public key, as py_webauthn returns and takes it.
-    public_key: Mapped[bytes] = mapped_column(LargeBinary)
-    sign_count: Mapped[int] = mapped_column(BigInteger)
-    # WebAuthn transport hints ("internal", "hybrid", "usb", ...), handed back in registration's excludeCredentials.
-    transports: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
-    label: Mapped[str] = mapped_column(String(100))
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    payout_address: str = Field(pattern=ADDRESS_PATTERN)
 
 
-class AccountSession(Base):
-    __tablename__ = "account_sessions"
+class CreateApiTokenRequest(ApiRequest):
+    """POST /account-api-tokens: the token's name and `credential.toJSON()` of the PublicKeyCredential that
+    navigator.credentials.get() returned for `POST /account-api-tokens/creation-options`."""
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # SHA-256 hex of the cookie's token; the token itself is never stored.
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    # Deleting a passkey (or its account) ends the sessions it opened.
-    account_passkey_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("account_passkeys.id", ondelete="CASCADE"), index=True
-    )
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    name: SingleLineText = Field(min_length=1, max_length=100)
+    credential: dict[str, JsonValue]
 
 
-class PasskeyChallenge(Base):
-    __tablename__ = "passkey_challenges"
-
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # SHA-256 hex of the challenge bytes; the verify step finds the row from the challenge in clientDataJSON.
-    challenge_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    # ChallengePurpose: a challenge answers only the ceremony it was made for.
-    purpose: Mapped[str] = mapped_column(String(16))
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    # The signed-in account the challenge was made for (every purpose but `sign_up` and `sign_in`).
-    account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"))
-    # `sign_up`: the account asked for, made only when the passkey verifies.
-    sign_up_username: Mapped[str | None] = mapped_column(String(USERNAME_MAXIMUM_LENGTH))
-    sign_up_payout_address: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
-    sign_up_user_handle: Mapped[bytes | None] = mapped_column(LargeBinary(32))
-    # `change_payout`: the checksummed address the passkey check approves (migration 0011).
-    requested_payout_address: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
-    # `change_monero`: SHA-256 hex of `chain_key|primary_address`, the wallet the passkey check approves (migration
-    # 0025). A digest, not the address: the row needs to match a request, never to show the wallet. `delete_passkey`:
-    # SHA-256 hex of `account_passkey|<id>`, the passkey the check approves deleting.
-    requested_change_digest: Mapped[str | None] = mapped_column(String(64))
+class AccountApiTokenResponse(ApiResponse):
+    # `tok_...`
+    id: str
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
 
 
-class AccountApiToken(Base):
-    """A bearer token for the account's own server (migration 0015). Revoking deletes the row."""
-
-    __tablename__ = "account_api_tokens"
-    __table_args__ = (Index("ux_account_api_tokens_public_id", "public_id", unique=True),)
-
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # The token's id on the wire (`tok_...`, migration 0036); the integer id stays internal.
-    public_id: Mapped[str] = mapped_column(
-        String(26),
-        default=lambda: generate_public_id(ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX}')"),
-    )
-    account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
-    # What the account calls it ("My shop"); shown in /settings.
-    name: Mapped[str] = mapped_column(String(100))
-    # SHA-256 hex of the whole `pay_tok_...` token; the token itself is shown once and never stored.
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    # Updated at most once a minute (AccountApiTokenService), so a busy server does not write on every request.
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+class CreatedAccountApiTokenResponse(AccountApiTokenResponse):
+    # `pay_tok_...`: in this answer only; it is never shown again.
+    token: str
 
 
-class AccountPasskeyEnrollmentLink(Base):
-    """A one-time link the operator mints (``python -m app.cli mint-passkey-enrollment-link``) so a person can add a
-    passkey to an account without signing in: the account recovery path (2026-10-15; migration 0029)."""
+class AccountApiTokenListResponse(ApiResponse):
+    api_tokens: list[AccountApiTokenResponse]
 
-    __tablename__ = "account_passkey_enrollment_links"
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
-    # SHA-256 hex of the link's token; the token itself is printed once and never stored.
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # Set by the enrollment that used it; a used link stays, so opening it again says it was used.
-    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+class ChangePayoutAddressRequest(ApiRequest):
+    """PUT /accounts/current/payout-address: the same address and `credential.toJSON()` of the PublicKeyCredential
+    that navigator.credentials.get() returned for those options."""
+
+    payout_address: str = Field(pattern=ADDRESS_PATTERN)
+    credential: dict[str, JsonValue]
+
+
+class AccountCreated(LogEvent):
+    message = "Account created with its first passkey"
+    operation = "account_sign_up"
+    account_id: int
+    account_passkey_id: int
+
+
+class AccountPasskeyAdded(LogEvent):
+    message = "Passkey added to an account"
+    operation = "account_passkey_registration"
+    account_id: int
+    account_passkey_id: int
+
+
+class AccountPasskeyDeleted(LogEvent):
+    message = "Account passkey deleted; its sessions ended"
+    operation = "account_passkey_deletion"
+    account_id: int
+    account_passkey_id: int
+
+
+class AccountAcceptedAssetsSaved(LogEvent):
+    message = "Account's starting coins saved"
+    operation = "account_settings"
+    account_id: int
+    chain_keys: list[str]
+
+
+class AccountConfirmationsFinalSaved(LogEvent):
+    message = "Account's confirmations before an XMR payment counts final saved"
+    operation = "account_settings"
+    account_id: int
+    chain_keys: list[str]
+
+
+class AccountInvoicePaymentTermsSaved(LogEvent):
+    message = "Account's per-chain payment window and accepted shortfall saved"
+    operation = "account_settings"
+    account_id: int
+    chain_keys: list[str]
+
+
+class AccountPayoutAddressChanged(LogEvent):
+    message = "Account's payout address changed after a fresh passkey check"
+    operation = "account_payout_address_change"
+    account_id: int
+    account_passkey_id: int
+
+
+class AccountSupportContactSaved(LogEvent):
+    message = "Account's support contact saved"
+    operation = "account_settings"
+    account_id: int
+    # Whether one is set now (False: cleared); never the contact itself.
+    support_contact_set: bool
+
+
+class AccountSignedInWithPasskey(LogEvent):
+    message = "Account signed in with a passkey"
+    operation = "account_sign_in"
+    account_id: int
+    account_passkey_id: int
+    account_session_id: int
+
+
+class PasskeyCeremonyRefused(LogEvent):
+    level = logging.WARNING
+    message = "A sign-up, passkey registration, sign-in or fresh passkey check was refused"
+    operation = "account_sign_in"
+    ceremony: str
+    # The refusal's error code (`passkey_response_invalid`, `passkey_challenge_expired`, `username_taken`, ...).
+    reason: str
+
+
+class AccountApiTokenCreated(LogEvent):
+    message = "API token created after a fresh passkey check"
+    operation = "account_api_token"
+    account_id: int
+    account_api_token_id: int
+    account_passkey_id: int
+
+
+class AccountApiTokenRevoked(LogEvent):
+    message = "API token revoked"
+    operation = "account_api_token"
+    account_id: int
+    account_api_token_id: int
+
+
+class AccountApiTokenRefused(LogEvent):
+    level = logging.WARNING
+    message = "A bearer request carried an API token that is malformed, unknown or revoked"
+    operation = "account_api_token"
+    # `malformed` or `unknown` (a revoked token is unknown); never the token or its hash.
+    reason: str
+
+
+class AccountSignedOut(LogEvent):
+    message = "Account signed out"
+    operation = "account_sign_out"
+    account_session_id: int
+
+
+class PasskeyEnrollmentLinkMinted(LogEvent):
+    message = "Operator minted a one-time passkey enrollment link"
+    operation = "account_passkey_enrollment"
+    account_id: int
+    passkey_enrollment_link_id: int
+
+
+class AccountPasskeyEnrolledByLink(LogEvent):
+    message = "Passkey added to an account through a one-time enrollment link"
+    operation = "account_passkey_enrollment"
+    account_id: int
+    account_passkey_id: int
+    passkey_enrollment_link_id: int

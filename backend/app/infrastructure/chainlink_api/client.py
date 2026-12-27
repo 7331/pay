@@ -28,11 +28,10 @@ from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector
 
 from app.infrastructure.chainlink_api.errors import ChainlinkFeedError, ChainlinkSequencerUnavailableError
-from app.infrastructure.chainlink_api.log_events import ChainlinkEndpointStale, ChainlinkSequencerRefused
-from app.infrastructure.chainlink_api.schemas import FeedReading
+from app.infrastructure.chainlink_api.models import ChainlinkEndpointStale, ChainlinkSequencerRefused, FeedReading
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import Multicall3Call, Multicall3Result
+from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

@@ -20,10 +20,9 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.log_events import WatcherLivenessUnreadable
+from app.payments.chain_watcher.models import ReconciliationFinding, WatcherLivenessUnreadable
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
-from app.payments.chain_watcher.types import ReconciliationFinding
-from app.payments.chains.types import ChainConfiguration
+from app.payments.chains.models import ChainConfiguration
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

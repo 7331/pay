@@ -9,8 +9,8 @@ from typing import Self
 
 from redis.asyncio import Redis
 
+from app.payments.chain_watcher.models import WatcherHeartbeat
 from app.payments.chain_watcher.store import WatcherHeartbeatStore
-from app.payments.chain_watcher.types import WatcherHeartbeat
 
 # A tick runs every poll interval (1-2 s) and gives up after TICK_TIMEOUT_SECONDS (90 s); a minute with no completed
 # tick means every endpoint is failing or the loop is stuck.

@@ -1390,7 +1390,7 @@ pay-7331/
     chains.toml       public chain facts: ids, RPC URLs, assets, feeds, factory, finality, poll interval
     migrations/       Alembic, forward only
     app/
-      main.py watcher.py cli.py config.py log_events.py rate_limit_middleware.py request_log_middleware.py
+      main.py watcher.py cli.py config.py models.py rate_limit_middleware.py request_log_middleware.py
       lifespan/       Resources per process role, composition, request dependencies
       payments/       domains, top imports down:
                       chain_watcher | pages | account_webhooks (the account's webhook and its delivery)

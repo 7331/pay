@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.account_events.service import AccountEventService
 from app.payments.accounts.preferences_service import AccountPreferencesService
-from app.payments.chains.types import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.creation_limit_repository import InvoiceCreationLimitRepository
 from app.payments.invoices.creation_limits import InvoiceCreationLimits
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceEventType, InvoiceStatus
@@ -30,12 +30,20 @@ from app.payments.invoices.errors import (
 from app.payments.invoices.evm_deposit_targets import ZERO_ADDRESS, EvmDepositTargets
 from app.payments.invoices.invoice_asset_choice import InvoiceAssetChoice
 from app.payments.invoices.invoice_creation import InvoiceCreation
-from app.payments.invoices.log_events import (
+from app.payments.invoices.models import (
+    InvoiceAccountResponse,
+    InvoiceFiat,
+    InvoicePageResponse,
+    InvoicePublicResponse,
     InvoiceStatusChanged,
+    NewInvoice,
     OverpayRefundRecorded,
+    PaymentLinkInvoiceCounts,
+    PaymentOption,
+    RefundOfferItemResponse,
+    RefundOfferListResponse,
     StrayRefundRecorded,
 )
-from app.payments.invoices.models import Invoice, offered_assets_by_chain_of, require_deposit_address
 from app.payments.invoices.monero_payment_rules import is_in_block, is_on_its_way
 from app.payments.invoices.payment_options import (
     find_chain_prices,
@@ -60,24 +68,15 @@ from app.payments.invoices.presenters import (
     render_qr_svg,
 )
 from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.schemas import (
-    InvoiceAccountResponse,
-    InvoiceFiat,
-    InvoicePageResponse,
-    InvoicePublicResponse,
-    PaymentOption,
-    RefundOfferItemResponse,
-    RefundOfferListResponse,
-)
-from app.payments.invoices.types import NewInvoice, PaymentLinkInvoiceCounts
+from app.payments.invoices.tables import Invoice, offered_assets_by_chain_of, require_deposit_address
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.payments.price_quotes.errors import PriceUnavailableError
+from app.payments.price_quotes.models import ChainPrices
 from app.payments.price_quotes.service import PriceQuoteService
-from app.payments.price_quotes.types import ChainPrices
 from app.payments.settlements.enums import OperationStatus
+from app.payments.settlements.models import RefundOfferDraft
 from app.payments.settlements.service import SettlementService
-from app.payments.settlements.types import RefundOfferDraft
 from app.shared import logging as log
 from app.shared.amounts import format_base_units, parse_decimal_amount, to_base_units
 from app.shared.errors import InvalidInputError

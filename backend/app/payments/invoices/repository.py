@@ -7,20 +7,20 @@ from sqlalchemy import ColumnElement, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.deposit_factory_api.schemas import DepositSweptEvent
+from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
 from app.payments.invoices.enums import InvoiceStatus, MoneroCrossCheckState
 from app.payments.invoices.models import (
+    AttributedPayment,
+    AttributedStrayPayment,
+    DepositCreationPosition,
+    DepositCreationRange,
+)
+from app.payments.invoices.tables import (
     DepositSweepEvent,
     Invoice,
     InvoicePayment,
     InvoiceStrayPayment,
     MoneroPayment,
-)
-from app.payments.invoices.types import (
-    AttributedPayment,
-    AttributedStrayPayment,
-    DepositCreationPosition,
-    DepositCreationRange,
 )
 
 STRAY_PAYMENT_CONFLICT_COLUMNS = [

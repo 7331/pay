@@ -16,10 +16,10 @@ from datetime import UTC, datetime
 import re
 
 from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
-from app.infrastructure.monero_sidecar_api.schemas import MoneroTransactionCheck, MoneroTransactionCheckOutcome
-from app.payments.chains.types import MoneroChainConfiguration
+from app.infrastructure.monero_sidecar_api.models import MoneroTransactionCheck, MoneroTransactionCheckOutcome
+from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.enums import PaymentCheckOutcome
-from app.payments.invoices.models import Invoice, MoneroPayment
+from app.payments.invoices.models import PaymentCheckResult
 from app.payments.invoices.monero_payment_rules import (
     invoice_confirmations_final,
     is_counted_at_final,
@@ -27,9 +27,9 @@ from app.payments.invoices.monero_payment_rules import (
     is_on_its_way,
 )
 from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.types import PaymentCheckResult
+from app.payments.invoices.tables import Invoice, MoneroPayment
 from app.payments.monero_wallets.errors import MoneroSidecarUnavailableError
-from app.payments.monero_wallets.types import MoneroScannerReader
+from app.payments.monero_wallets.models import MoneroScannerReader
 
 MONERO_TXID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 SIDECAR_OUTCOMES = {

@@ -15,15 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
 from app.payments.chains.invoice_payment_terms import format_accuracy_percent
+from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.chains.service import present_chain
-from app.payments.chains.types import EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.invoice_asset_choice import find_offered_pair
 from app.payments.invoices.invoice_creation import MINIMUM_FIAT_INVOICE_AMOUNT
+from app.payments.invoices.models import InvoicePublicResponse, NewInvoice, PaymentLinkInvoiceCounts
 from app.payments.invoices.offered_chains import read_requested_chain_keys, resolve_offered_assets
-from app.payments.invoices.schemas import InvoicePublicResponse
 from app.payments.invoices.service import InvoiceService
-from app.payments.invoices.types import NewInvoice, PaymentLinkInvoiceCounts
 from app.payments.monero_wallets.errors import MoneroSidecarUnavailableError, MoneroWalletMissingError
 from app.payments.payment_links.enums import PaymentLinkStatus
 from app.payments.payment_links.errors import (
@@ -31,21 +30,19 @@ from app.payments.payment_links.errors import (
     PaymentLinkNotFoundError,
     PaymentLinkSoldOutError,
 )
-from app.payments.payment_links.log_events import (
-    PaymentLinkClosed,
-    PaymentLinkCreated,
-    PaymentLinkInvoiceCreated,
-    PaymentLinkSoldOutRefused,
-)
-from app.payments.payment_links.models import PaymentLink, offered_assets_by_chain_of
-from app.payments.payment_links.repository import PaymentLinkRepository
-from app.payments.payment_links.schemas import (
+from app.payments.payment_links.models import (
     CreatePaymentLinkRequest,
     PaymentLinkAccountResponse,
+    PaymentLinkClosed,
+    PaymentLinkCreated,
     PaymentLinkDetailResponse,
+    PaymentLinkInvoiceCreated,
     PaymentLinkListResponse,
     PaymentLinkPublicResponse,
+    PaymentLinkSoldOutRefused,
 )
+from app.payments.payment_links.repository import PaymentLinkRepository
+from app.payments.payment_links.tables import PaymentLink, offered_assets_by_chain_of
 from app.shared import logging as log
 from app.shared.amounts import parse_decimal_amount
 from app.shared.errors import InvalidInputError

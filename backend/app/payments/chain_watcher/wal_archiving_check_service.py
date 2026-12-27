@@ -26,9 +26,9 @@ from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.postgres.schemas import WalArchiverStatus
+from app.infrastructure.postgres.models import WalArchiverStatus
 from app.infrastructure.postgres.wal_archiver import read_wal_archiver_status
-from app.payments.chain_watcher.types import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.shared.durations import describe_seconds
 
 WAL_ARCHIVING_FAILING_AFTER = timedelta(minutes=5)

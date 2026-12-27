@@ -11,7 +11,7 @@ from app.payments.accounts.dependencies import (
     AccountPreferencesServiceDependency,
 )
 from app.payments.accounts.errors import OriginMismatchError
-from app.payments.accounts.types import AccountAccess
+from app.payments.accounts.models import AccountAccess
 from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
 from app.payments.invoices.errors import (
     DestinationRefusedError,
@@ -19,7 +19,7 @@ from app.payments.invoices.errors import (
     InvoiceStateError,
     TooManyOpenInvoicesError,
 )
-from app.payments.invoices.schemas import InvoicePublicResponse
+from app.payments.invoices.models import InvoicePublicResponse
 from app.payments.monero_wallets.errors import (
     MoneroLookaheadExhaustedError,
     MoneroSidecarUnavailableError,
@@ -27,7 +27,7 @@ from app.payments.monero_wallets.errors import (
 )
 from app.payments.payment_links.dependencies import PaymentLinkServiceDependency
 from app.payments.payment_links.errors import PaymentLinkClosedError, PaymentLinkNotFoundError, PaymentLinkSoldOutError
-from app.payments.payment_links.schemas import (
+from app.payments.payment_links.models import (
     CreatePaymentLinkInvoiceRequest,
     CreatePaymentLinkRequest,
     PaymentLinkAccountResponse,

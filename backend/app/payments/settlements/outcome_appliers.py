@@ -7,8 +7,8 @@ from typing import Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.settlements.enums import OperationKind, OperationStatus
-from app.payments.settlements.models import OutgoingOperation
-from app.payments.settlements.types import SettlementOutcome, StaticDepositSweepOutcome
+from app.payments.settlements.models import SettlementOutcome, StaticDepositSweepOutcome
+from app.payments.settlements.tables import OutgoingOperation
 
 
 class SettlementOutcomeApplier(Protocol):

@@ -32,18 +32,21 @@ from app.infrastructure.evm_rpc_api.client import (
     encode_token_balance_call,
 )
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import Multicall3Result
-from app.payments.chains.types import AssetConfiguration, EvmChainConfiguration, MoneroChainConfiguration
+from app.infrastructure.evm_rpc_api.models import Multicall3Result
+from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import ChainTransactionState, PaymentCheckOutcome
 from app.payments.invoices.errors import InvoiceStateError
-from app.payments.invoices.log_events import InvoicePaymentChecked
-from app.payments.invoices.models import Invoice, require_deposit_address
+from app.payments.invoices.models import (
+    ChainTransactionReading,
+    InvoicePaymentChecked,
+    PaymentCheckResponse,
+    PaymentCheckResult,
+)
 from app.payments.invoices.monero_payment_checks import check_monero_invoice_payment
 from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.schemas import PaymentCheckResponse
+from app.payments.invoices.tables import Invoice, require_deposit_address
 from app.payments.invoices.transaction_readings import normalize_transaction_hash, read_chain_transaction
-from app.payments.invoices.types import ChainTransactionReading, PaymentCheckResult
 from app.payments.invoices.wiring import InvoiceWiring
 from app.shared import logging as log
 from app.shared.amounts import format_base_units

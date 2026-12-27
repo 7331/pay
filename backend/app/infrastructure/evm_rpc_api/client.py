@@ -4,7 +4,7 @@
 ``endpoint_for_tick`` and makes every call of the tick through it; a tick that fails calls ``fail_over`` so the next
 tick uses the next endpoint (PLAN.md section 5: failover switches between ticks, never inside one).
 
-Requests go through the provider as raw JSON-RPC (single or batched) and are parsed here into ``schemas.py``
+Requests go through the provider as raw JSON-RPC (single or batched) and are parsed here into ``models.py``
 models, so web3's per-method result formatters (and their POA quirks on Polygon) stay out of the way. ``eth_getLogs``
 alone goes over httpx, so a refusal sent with a non-2xx status keeps its message and is told apart: a range or
 result-count refusal (the watcher narrows the range) from a history refusal (the tick fails over). Reads pinned
@@ -40,11 +40,11 @@ from app.infrastructure.evm_rpc_api.errors import (
     EvmRpcRateLimitedError,
     EvmRpcUnavailableError,
 )
-from app.infrastructure.evm_rpc_api.log_events import EvmRpcEndpointRateLimited
-from app.infrastructure.evm_rpc_api.schemas import (
+from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
     BlockHeads,
     BlockTransactions,
+    EvmRpcEndpointRateLimited,
     LogEntry,
     MinedTransaction,
     Multicall3Call,

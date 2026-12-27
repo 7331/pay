@@ -13,7 +13,7 @@ from app.payments.static_deposit_addresses.errors import (
     StaticDepositAddressLimitReachedError,
     StaticDepositAddressNotFoundError,
 )
-from app.payments.static_deposit_addresses.schemas import (
+from app.payments.static_deposit_addresses.models import (
     CUSTOMER_REFERENCE_MAXIMUM_LENGTH,
     CreateStaticDepositAddressRequest,
     StaticDepositAddressListResponse,

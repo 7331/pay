@@ -22,14 +22,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.settlements.enums import OperatorKeyRole, OperatorKeyStatus
 from app.payments.settlements.errors import OperatorKeyNotFoundError, OperatorKeyStatusConflictError
-from app.payments.settlements.log_events import OperatorKeyStatusChanged
-from app.payments.settlements.models import OperatorKeyState, OperatorNonce
+from app.payments.settlements.models import OperatorKeyStatusChanged
 from app.payments.settlements.operator_keys import (
     OperatorKeyAddresses,
     OperatorKeyStateValue,
     choose_sweep_key_address,
 )
 from app.payments.settlements.repository import SettlementRepository
+from app.payments.settlements.tables import OperatorKeyState, OperatorNonce
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

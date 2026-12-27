@@ -3,7 +3,7 @@
 
 from urllib.parse import quote
 
-from app.payments.chains.types import (
+from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
     EvmChainConfiguration,

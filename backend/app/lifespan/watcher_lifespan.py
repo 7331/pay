@@ -5,8 +5,8 @@ import asyncio
 
 from app.lifespan.composition import open_watcher_resources, run_process_loop, run_reported_loop
 from app.lifespan.resources import WatcherResources
-from app.log_events import WatcherProcessStarted, WatcherProcessStopped
-from app.payments.chain_watcher.log_events import WatcherLockHeldElsewhere
+from app.models import WatcherProcessStarted, WatcherProcessStopped
+from app.payments.chain_watcher.models import WatcherLockHeldElsewhere
 from app.payments.invoice_schedules.runner_service import SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS
 from app.shared import logging as log
 

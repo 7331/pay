@@ -3,7 +3,7 @@
 from redis.asyncio import Redis
 
 from app.infrastructure.redis.keys import redis_key
-from app.payments.price_quotes.types import ChainPrices
+from app.payments.price_quotes.models import ChainPrices
 
 # Polygon's feeds update every half minute or so (chains.toml); PLAN.md section 7.1 caches about 30 s.
 PRICE_CACHE_SECONDS = 30

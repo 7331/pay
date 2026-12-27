@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.chain_watcher.models import ChainCursor, CursorStream
+from app.payments.chain_watcher.tables import ChainCursor, CursorStream
 
 
 class ChainCursorRepository:

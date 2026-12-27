@@ -14,10 +14,10 @@ import re
 from eth_utils import to_checksum_address
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.schemas import LogEntry, MinedTransaction, PendingTransaction
-from app.payments.chains.types import EvmChainConfiguration
+from app.infrastructure.evm_rpc_api.models import LogEntry, MinedTransaction, PendingTransaction
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.enums import ChainTransactionState
-from app.payments.invoices.types import ChainTransactionReading, TransactionTransfer
+from app.payments.invoices.models import ChainTransactionReading, TransactionTransfer
 from app.payments.settlements.service import TRANSFER_TOPIC
 
 # An EVM transaction hash: 0x and 32 bytes in hex. A Tron txid is the same 64 hex digits without 0x; Solana's are

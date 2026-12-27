@@ -45,13 +45,13 @@ from app.infrastructure.evm_rpc_api.client import (
     encode_token_balance_call,
 )
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, Multicall3Call, Multicall3Result
+from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Call, Multicall3Result
 from app.payments.account_events.service import AccountEventService
 from app.payments.chain_watcher.heartbeat_service import (
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
-from app.payments.chain_watcher.models import CursorStream
+from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chain_watcher.price_feed_reconciliation import check_price_feeds
 from app.payments.chain_watcher.repository import ChainCursorRepository
 from app.payments.chain_watcher.static_deposit_reconciliation import (
@@ -59,16 +59,16 @@ from app.payments.chain_watcher.static_deposit_reconciliation import (
     describe_holdings,
     find_static_deposit_sweep_findings,
 )
-from app.payments.chain_watcher.types import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chain_watcher.wal_archiving_check_service import WalArchivingCheckService
-from app.payments.chains.types import AssetConfiguration, ChainConfiguration, EvmChainConfiguration
+from app.payments.chains.models import AssetConfiguration, ChainConfiguration, EvmChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
+from app.payments.invoices.models import InvoiceSettlementState
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
-from app.payments.invoices.types import InvoiceSettlementState
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.enums import OperationKind, OperationStatus
+from app.payments.settlements.models import OperationValue
 from app.payments.settlements.service import SettlementService
-from app.payments.settlements.types import OperationValue
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.amounts import format_base_units
 from app.shared.durations import describe_seconds

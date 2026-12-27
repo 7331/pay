@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, MinedTransaction, NativeTransfer, TransactionReceipt
-from app.payments.chains.types import AssetConfiguration, EvmChainConfiguration
+from app.infrastructure.evm_rpc_api.models import BlockHeads, MinedTransaction, NativeTransfer, TransactionReceipt
+from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.errors import (
     RefundAttemptMinedError,
@@ -31,20 +31,20 @@ from app.payments.settlements.errors import (
     RefundSignatureInvalidError,
     RefundUnpaidNotProvenError,
 )
-from app.payments.settlements.log_events import RefundSettledByOwner
-from app.payments.settlements.models import OutgoingOperation, RefundOffer
-from app.payments.settlements.operator_key_service import OperatorKeyService
-from app.payments.settlements.operator_keys import OperatorKeyAddresses
-from app.payments.settlements.repository import SettlementRepository
-from app.payments.settlements.types import (
+from app.payments.settlements.models import (
     OperationCount,
     OperationValue,
     RefundNeedingOwner,
     RefundOfferDraft,
     RefundOfferValue,
+    RefundSettledByOwner,
     SettlementOutcome,
     UnresolvedStaticDepositSweep,
 )
+from app.payments.settlements.operator_key_service import OperatorKeyService
+from app.payments.settlements.operator_keys import OperatorKeyAddresses
+from app.payments.settlements.repository import SettlementRepository
+from app.payments.settlements.tables import OutgoingOperation, RefundOffer
 from app.shared import logging as log
 from app.shared.amounts import format_base_units
 

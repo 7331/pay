@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from redis.asyncio import Redis
 
 from app.infrastructure.redis.keys import redis_key
-from app.payments.chain_watcher.types import OldRescanTierState, WatcherHeartbeat
+from app.payments.chain_watcher.models import OldRescanTierState, WatcherHeartbeat
 
 # Long past the healthcheck's limit, so `reconcile` can still say how long ago the last tick was.
 WATCHER_HEARTBEAT_TTL_SECONDS = 900

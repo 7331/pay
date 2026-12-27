@@ -7,10 +7,10 @@ left out.
 """
 
 from app.payments.chains.errors import AssetNotSupportedError
+from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.chains.types import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.enums import FiatCurrency
-from app.payments.invoices.types import AccountInvoiceOffer
+from app.payments.invoices.models import AccountInvoiceOffer
 from app.shared.errors import InvalidInputError
 
 FIAT_CURRENCIES = frozenset(fiat_currency.value for fiat_currency in FiatCurrency)

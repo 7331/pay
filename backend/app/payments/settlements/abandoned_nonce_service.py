@@ -29,9 +29,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.errors import OperatorKeyHasAbandonedNoncesError
-from app.payments.settlements.log_events import AbandonedNonceFillBroadcast
+from app.payments.settlements.models import AbandonedNonceFillBroadcast
 from app.payments.settlements.operation_transactions import native_transfer_gas_limit_of, raised_fee
 from app.payments.settlements.repository import SettlementRepository
 from app.shared import logging as log

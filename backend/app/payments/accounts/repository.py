@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.postgres.client import SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY
-from app.payments.accounts.models import (
+from app.payments.accounts.tables import (
     Account,
     AccountApiToken,
     AccountPasskey,

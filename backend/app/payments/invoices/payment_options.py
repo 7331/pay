@@ -7,12 +7,12 @@ options without an amount and the other chains' untouched (``PaymentOptionReader
 import asyncio
 from decimal import Decimal
 
+from app.payments.chains.models import ChainConfiguration
 from app.payments.chains.service import present_asset, present_chain
-from app.payments.chains.types import ChainConfiguration
-from app.payments.invoices.schemas import PaymentOption
+from app.payments.invoices.models import PaymentOption
 from app.payments.price_quotes.errors import PriceUnavailableError
+from app.payments.price_quotes.models import ChainPrices
 from app.payments.price_quotes.service import PriceQuoteService
-from app.payments.price_quotes.types import ChainPrices
 from app.shared.amounts import ceil_to_base_units, format_base_units
 
 

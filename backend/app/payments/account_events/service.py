@@ -21,20 +21,19 @@ from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.account_events.enums import AccountEventType
-from app.payments.account_events.models import AccountEvent, OperatorAlertProblem
+from app.payments.account_events.models import AccountEventPageResponse, AccountEventResponse, ClaimedAccountEvent
 from app.payments.account_events.repository import AccountEventRepository
-from app.payments.account_events.schemas import AccountEventPageResponse, AccountEventResponse
-from app.payments.account_events.types import ClaimedAccountEvent
+from app.payments.account_events.tables import AccountEvent, OperatorAlertProblem
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
-from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
-from app.payments.accounts.service import AccountService
-from app.payments.accounts.types import (
+from app.payments.accounts.models import (
     AccountAccess,
     AccountPasskeySummary,
     GatewayDepositAddressCheck,
     PasskeyEnrollment,
     PayoutAddressChange,
 )
+from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
+from app.payments.accounts.service import AccountService
 from app.shared.cursors import decode_url_safe_base64_cursor
 from app.shared.errors import InvalidInputError
 

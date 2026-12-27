@@ -15,12 +15,11 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.chain_watcher.log_events import IpApiKeyRejectionUnreadable
+from app.payments.chain_watcher.models import IpApiKeyRejectionUnreadable, ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import (
     IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
-from app.payments.chain_watcher.types import ReconciliationFinding
 from app.payments.sign_up_screening.ip_api_key_rejection_service import IpApiKeyRejectionService
 from app.shared import logging as log
 

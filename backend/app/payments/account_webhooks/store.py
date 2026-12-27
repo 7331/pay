@@ -26,7 +26,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from app.infrastructure.redis.keys import redis_key
-from app.payments.account_webhooks.log_events import DiscordSendPauseUnavailable, DiscordSendsPaused
+from app.payments.account_webhooks.models import DiscordSendPauseUnavailable, DiscordSendsPaused
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

@@ -1,8 +1,23 @@
-"""Typed log records of Chainlink feed reads."""
+"""One feed's latest answer.
 
+Typed log records of Chainlink feed reads.
+"""
+
+from decimal import Decimal
 import logging
 
+from pydantic import BaseModel, ConfigDict
+
 from app.shared.logging import LogEvent
+
+
+class FeedReading(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    feed_address: str
+    # answer / 10**decimals, exact.
+    price: Decimal
+    updated_at_timestamp: int
 
 
 class ChainlinkEndpointStale(LogEvent):

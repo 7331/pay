@@ -37,7 +37,7 @@ from pydantic import JsonValue
 
 from app.lifespan.dependencies import DatabaseSession, ResourcesDependency
 from app.payments.account_webhooks.discord_service import AccountDiscordWebhookService
-from app.payments.account_webhooks.schemas import (
+from app.payments.account_webhooks.models import (
     AccountDiscordWebhookResponse,
     AccountWebhookDeliveryResponse,
     AccountWebhookResponse,

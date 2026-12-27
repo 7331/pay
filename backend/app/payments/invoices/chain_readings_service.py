@@ -11,29 +11,18 @@ from typing import Self
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.deposit_factory_api.schemas import DepositSweptEvent
+from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.schemas import BlockHead
-from app.payments.chains.types import AssetConfiguration
+from app.infrastructure.evm_rpc_api.models import BlockHead
+from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.accounting_service import CreditPrices, apply_credit
 from app.payments.invoices.enums import ChainTransactionState, InvoiceEventType, InvoiceStatus
 from app.payments.invoices.errors import StrayTransactionRefusedError
-from app.payments.invoices.log_events import (
-    AutomaticRefundDecidedAfterDeferral,
-    AutomaticRefundDeferred,
-    LatePaymentFound,
-    SenderLessStrayRowAttributed,
-    StrayPaymentFinal,
-    StrayPaymentRecordedFromTransaction,
-)
-from app.payments.invoices.models import Invoice, InvoiceStrayPayment, require_deposit_address
-from app.payments.invoices.presenters import accounting_state_of, terms_of
-from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.service import InvoiceService
-from app.payments.invoices.transaction_readings import read_chain_transaction
-from app.payments.invoices.types import (
+from app.payments.invoices.models import (
     AttributedPayment,
     AttributedStrayPayment,
+    AutomaticRefundDecidedAfterDeferral,
+    AutomaticRefundDeferred,
     CanonicalTransactionPayments,
     ChainTransactionReading,
     DepositBalances,
@@ -41,13 +30,22 @@ from app.payments.invoices.types import (
     DepositCreationRange,
     DepositInCreationOrder,
     FinalPaymentBlock,
+    LatePaymentFound,
     RescannedDeposit,
+    SenderLessStrayRowAttributed,
+    StrayPaymentFinal,
+    StrayPaymentRecordedFromTransaction,
     UnfinalPayment,
     WatchedDeposit,
 )
+from app.payments.invoices.presenters import accounting_state_of, terms_of
+from app.payments.invoices.repository import InvoiceRepository
+from app.payments.invoices.service import InvoiceService
+from app.payments.invoices.tables import Invoice, InvoiceStrayPayment, require_deposit_address
+from app.payments.invoices.transaction_readings import read_chain_transaction
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.enums import OperationKind, OperationStatus
-from app.payments.settlements.types import OperationValue, SettlementOutcome
+from app.payments.settlements.models import OperationValue, SettlementOutcome
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

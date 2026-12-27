@@ -23,9 +23,9 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from app.infrastructure.monero_sidecar_api.schemas import MoneroChainHealth
-from app.payments.chain_watcher.types import ReconciliationFinding
-from app.payments.chains.types import MoneroChainConfiguration
+from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
+from app.payments.chain_watcher.models import ReconciliationFinding
+from app.payments.chains.models import MoneroChainConfiguration
 
 # The sidecar's own `ok` uses the same 3 poll intervals (xmr-scanner/src/chain_health.rs).
 MONERO_SCANNER_TICK_MAXIMUM_POLL_INTERVALS = 3

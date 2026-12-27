@@ -17,10 +17,10 @@ from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts.types import AccountAccess, AccountApiTokenAccess
+from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.errors import ChainKindNotSupportedError
 from app.payments.chains.invoice_payment_terms import format_accuracy_percent
-from app.payments.chains.types import AssetConfiguration, EvmChainConfiguration
+from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings, read_invoice_schedule_settings
 from app.payments.invoice_schedules.enums import InvoiceScheduleInterval, InvoiceScheduleStatus
 from app.payments.invoice_schedules.errors import (
@@ -30,13 +30,17 @@ from app.payments.invoice_schedules.errors import (
     ScheduledOrderIdTakenError,
     TooManyInvoiceSchedulesError,
 )
-from app.payments.invoice_schedules.log_events import (
+from app.payments.invoice_schedules.models import (
+    DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS,
+    CreateInvoiceScheduleRequest,
     InvoiceScheduleCompleted,
     InvoiceScheduleCreated,
+    InvoiceScheduleInvoiceListResponse,
+    InvoiceScheduleListResponse,
+    InvoiceScheduleResponse,
     InvoiceScheduleStatusChanged,
     ScheduledInvoiceCreated,
 )
-from app.payments.invoice_schedules.models import InvoiceSchedule
 from app.payments.invoice_schedules.periods import (
     compute_period_start,
     find_first_period_index_from,
@@ -44,23 +48,17 @@ from app.payments.invoice_schedules.periods import (
     format_period_day,
 )
 from app.payments.invoice_schedules.repository import InvoiceScheduleRepository
-from app.payments.invoice_schedules.schemas import (
-    DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS,
-    CreateInvoiceScheduleRequest,
-    InvoiceScheduleInvoiceListResponse,
-    InvoiceScheduleListResponse,
-    InvoiceScheduleResponse,
-)
+from app.payments.invoice_schedules.tables import InvoiceSchedule
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceEventType
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.invoice_creation import MINIMUM_FIAT_INVOICE_AMOUNT, refuse_below_minimum_sweep
+from app.payments.invoices.models import NewInvoice
 from app.payments.invoices.offered_chains import (
     FIAT_CURRENCIES,
     resolve_account_invoice_offer,
     resolve_offered_assets,
 )
 from app.payments.invoices.service import InvoiceService
-from app.payments.invoices.types import NewInvoice
 from app.shared import logging as log
 from app.shared.amounts import parse_decimal_amount, to_base_units
 from app.shared.errors import InvalidInputError

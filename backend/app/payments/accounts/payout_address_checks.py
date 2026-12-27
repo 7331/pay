@@ -3,7 +3,7 @@ change."""
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts.types import GatewayDepositAddressCheck
+from app.payments.accounts.models import GatewayDepositAddressCheck
 from app.shared.errors import InvalidInputError
 
 

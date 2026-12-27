@@ -10,7 +10,7 @@ import math
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from app.infrastructure.rate_limit.log_events import RateLimitDegraded
+from app.infrastructure.rate_limit.models import RateLimitDegraded
 from app.infrastructure.redis.keys import redis_key
 from app.shared import logging as log
 

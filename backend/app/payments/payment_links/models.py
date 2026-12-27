@@ -1,53 +1,139 @@
-"""Quantity links: one account's link that up to ``quantity`` payers pay, each with
-an invoice of its own (``invoices.payment_link_id``)."""
+"""Quantity link request bodies and resources. Amounts are decimal strings.
+
+Typed log records of the payment_links domain. Ids and counts only; never a note or a client IP.
+"""
 
 from datetime import datetime
-from decimal import Decimal
+from typing import Annotated
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, text
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from pydantic import BeforeValidator, Field
 
-from app.infrastructure.postgres.base import Base
+from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
+from app.payments.chains.models import InvoiceChain
+from app.payments.invoices.enums import FiatCurrency
+from app.payments.invoices.models import (
+    ADDRESS_PATTERN,
+    DECIMAL_TEXT_PATTERN,
+    MAXIMUM_INVOICE_ASSETS,
+    MAXIMUM_OFFERED_CHAINS,
+    AssetsByChain,
+    AssetSymbol,
+    ChainKey,
+    InvoiceAccountResponse,
+    InvoiceFiat,
+    PaymentOption,
+)
+from app.payments.payment_links.enums import PaymentLinkStatus
+from app.shared.logging import LogEvent
+from app.shared.models import ApiRequest, ApiResponse, MultilineText, WebPageUrl
 
-# A Monero receiver address column (PLAN.md section 14): a standard address or a subaddress is 95 characters, an
-# integrated address 106 (https://docs.getmonero.org/public-address/standard-address/), so it takes the longest.
-MONERO_ADDRESS_COLUMN_LENGTH = 106
+MAXIMUM_PAYMENT_LINK_QUANTITY = 1000
 
 
-def offered_assets_by_chain_of(payment_link: "PaymentLink") -> dict[str, list[str]]:
-    return payment_link.offered_assets_by_chain or {payment_link.chain_key: list(payment_link.assets)}
+def uppercase_text(value: object) -> object:
+    """``usd`` reads as ``USD``, as it always has; anything not text is left for the enum to refuse."""
+    match value:
+        case str():
+            return value.upper()
+        case _:
+            return value
 
 
-class PaymentLink(Base):
-    __tablename__ = "payment_links"
-    __table_args__ = (
-        Index("ix_payment_links_account_id_created_at_id", "account_id", "created_at", "id"),
-        CheckConstraint("quantity BETWEEN 1 AND 1000", name="ck_payment_links_quantity"),
-    )
+# USD or EUR, in any case: a coin-priced link is not offered.
+CaseInsensitiveFiatCurrency = Annotated[FiatCurrency, BeforeValidator(uppercase_text)]
 
-    # `lnk_` and 22 base58 characters (app/shared/identifiers.py).
-    id: Mapped[str] = mapped_column(String(26), primary_key=True)
-    # None once its account is deleted: the link then takes no more payers.
-    account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="SET NULL"))
-    # The first offered chain and its coins: what a client that knows one chain sees (PLAN.md section 15).
-    chain_key: Mapped[str] = mapped_column(String(32))
-    assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
-    # Every offered chain and the coins it accepts, in the maker's order; fixed when the link is made. ``{}`` on a row
-    # from before migration 0027: read it through ``offered_assets_by_chain_of``.
-    offered_assets_by_chain: Mapped[dict[str, list[str]]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
-    # USD or EUR only: every payer is asked the same money.
-    fiat_currency: Mapped[str] = mapped_column(String(3))
-    fiat_amount: Mapped[Decimal] = mapped_column(Numeric(20, 2))
-    # Fixed when the link is made: a later payout address change does not move its invoices.
-    destination_address: Mapped[str] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH))
-    note: Mapped[str] = mapped_column(String(500), server_default=text("''"))
-    return_url: Mapped[str | None] = mapped_column(String(2048))
-    # 1 to 1000 payers.
-    quantity: Mapped[int] = mapped_column(Integer)
-    # Each payer's invoice lives this long and asks for payment within this accuracy. Null (migration 0037): the
-    # account's default for the chain the payer picks, read when that payer's invoice is made, else the server's.
-    lifetime_seconds: Mapped[int | None] = mapped_column(Integer)
-    accuracy_percent: Mapped[Decimal | None] = mapped_column(Numeric(4, 2))
-    # Set when the maker closes it; no payer gets a new invoice after.
-    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+class CreatePaymentLinkRequest(ApiRequest):
+    amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
+    currency: CaseInsensitiveFiatCurrency
+    # One of ``chain`` (one chain, as ever), ``chains`` (several EVM chains the payer picks from) or the chains
+    # ``assets_by_chain`` names.
+    chain: str | None = Field(default=None, max_length=32)
+    chains: list[ChainKey] | None = Field(default=None, min_length=1, max_length=MAXIMUM_OFFERED_CHAINS)
+    # Every chain takes the coins of ``assets`` it lists; a chain in ``assets_by_chain`` takes exactly its own list.
+    assets: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
+    assets_by_chain: AssetsByChain | None = None
+    destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
+    allow_contract_destination: bool = False
+    note: MultilineText = Field(default="", max_length=500)
+    quantity: int = Field(ge=1, le=MAXIMUM_PAYMENT_LINK_QUANTITY)
+    # Each payer's invoice's payment window and accepted shortfall. Left out (or null), each payer's invoice takes the
+    # account's saved default for the chain the payer picks, as it stands when that payer taps, else the server's.
+    lifetime_seconds: InvoiceLifetimeSeconds | None = None
+    accuracy_percent: AccuracyPercent | None = None
+    return_url: WebPageUrl | None = None
+
+
+class CreatePaymentLinkInvoiceRequest(ApiRequest):
+    """The payer's pick: ``chain`` may be left out only when the coin is offered on one chain."""
+
+    asset: AssetSymbol
+    chain: str | None = Field(default=None, max_length=32)
+
+
+class PaymentLinkPublicResponse(ApiResponse):
+    id: str
+    url: str
+    status: PaymentLinkStatus
+    quantity: int
+    slots_left: int
+    # The first offered chain and its coins: for clients that know one chain; `payment_options` has every chain.
+    chain: InvoiceChain
+    assets: list[str]
+    # Every coin on every offered chain with its estimate; a chain whose feeds do not answer has no amounts, the rest do.
+    payment_options: list[PaymentOption]
+    fiat: InvoiceFiat
+    note: str
+    created_at: datetime
+
+
+class PaymentLinkAccountResponse(PaymentLinkPublicResponse):
+    destination_address: str
+    # As the link was made: null means each payer's invoice takes the account's default for its chain, else the
+    # server's (each invoice's own `expires_at` and `accuracy_percent` say what it got).
+    lifetime_seconds: int | None
+    accuracy_percent: str | None
+    return_url: str | None
+    # Invoices paid, underpaid, confirming or still open; paid ones are `paid_count`.
+    slots_held: int
+    paid_count: int
+    closed_at: datetime | None
+
+
+class PaymentLinkDetailResponse(PaymentLinkAccountResponse):
+    # Newest first, at most 200.
+    invoices: list[InvoiceAccountResponse]
+
+
+class PaymentLinkListResponse(ApiResponse):
+    payment_links: list[PaymentLinkAccountResponse]
+
+
+class PaymentLinkCreated(LogEvent):
+    message = "Quantity link created"
+    operation = "payment_link_create"
+    payment_link_id: str
+    chain_key: str
+    quantity: int
+
+
+class PaymentLinkInvoiceCreated(LogEvent):
+    message = "A payer took a slot of a quantity link"
+    operation = "payment_link_invoice"
+    payment_link_id: str
+    invoice_id: str
+    slots_held: int
+    quantity: int
+
+
+class PaymentLinkSoldOutRefused(LogEvent):
+    message = "A payer was refused: every slot of the quantity link is paid or held"
+    operation = "payment_link_invoice"
+    payment_link_id: str
+    quantity: int
+
+
+class PaymentLinkClosed(LogEvent):
+    message = "Quantity link closed by its account"
+    operation = "payment_link_close"
+    payment_link_id: str

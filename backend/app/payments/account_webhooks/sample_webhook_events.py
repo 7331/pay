@@ -27,9 +27,9 @@ from decimal import Decimal
 from pydantic import JsonValue
 
 from app.payments.account_webhooks.enums import WebhookTestEventType
+from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 from app.payments.chains.service import ChainsService, present_asset, present_chain
-from app.payments.chains.types import AssetConfiguration, EvmChainConfiguration
-from app.payments.invoice_schedules.schemas import DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS
+from app.payments.invoice_schedules.models import DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS
 from app.payments.invoices.enums import (
     InvoiceEventType,
     InvoiceStatus,
@@ -37,8 +37,7 @@ from app.payments.invoices.enums import (
     RefundUnavailableReason,
     StrayRefundHandling,
 )
-from app.payments.invoices.payment_uris import build_payment_uri
-from app.payments.invoices.schemas import (
+from app.payments.invoices.models import (
     InvoiceAccountResponse,
     InvoiceFiat,
     InvoicePublicPayment,
@@ -47,8 +46,9 @@ from app.payments.invoices.schemas import (
     InvoiceRefundOffer,
     InvoiceSweep,
 )
+from app.payments.invoices.payment_uris import build_payment_uri
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType
-from app.payments.static_deposit_addresses.schemas import (
+from app.payments.static_deposit_addresses.models import (
     StaticDepositAddressPayment,
     StaticDepositAddressResponse,
     StaticDepositAddressSweep,

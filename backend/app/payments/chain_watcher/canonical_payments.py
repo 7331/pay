@@ -3,8 +3,8 @@ watcher's finality settlement uses."""
 
 from eth_utils import to_checksum_address
 
-from app.infrastructure.evm_rpc_api.schemas import TransactionReceipt
-from app.payments.invoices.types import AttributedPayment, UnfinalPayment
+from app.infrastructure.evm_rpc_api.models import TransactionReceipt
+from app.payments.invoices.models import AttributedPayment, UnfinalPayment
 from app.payments.settlements.service import TRANSFER_TOPIC
 
 

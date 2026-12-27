@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.errors import DestinationRefusedError
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.wiring import InvoiceWiring

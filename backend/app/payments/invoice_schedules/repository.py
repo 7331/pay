@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.invoice_schedules.enums import InvoiceScheduleStatus
-from app.payments.invoice_schedules.models import InvoiceSchedule
+from app.payments.invoice_schedules.tables import InvoiceSchedule
 
 LIVE_STATUSES = [InvoiceScheduleStatus.ACTIVE.value, InvoiceScheduleStatus.PAUSED.value]
 

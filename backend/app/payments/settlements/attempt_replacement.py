@@ -14,12 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmInsufficientFundsError
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind
 from app.payments.settlements.errors import ReplacementRefusedError
-from app.payments.settlements.models import OutgoingAttempt, OutgoingOperation
 from app.payments.settlements.operation_transactions import gas_limit_of, key_covers_value_and_gas
 from app.payments.settlements.refund_float import float_covers_refund
+from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 
 
 async def estimate_replacement_gas_limit(

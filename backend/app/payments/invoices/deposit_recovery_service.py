@@ -21,11 +21,16 @@ from app.infrastructure.evm_rpc_api.client import (
     encode_native_balance_call,
     encode_token_balance_call,
 )
-from app.infrastructure.evm_rpc_api.schemas import Multicall3Result
+from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.payments.invoices.deposit_salts import derive_invoice_salt
 from app.payments.invoices.errors import FactoryNotDeployedError
-from app.payments.invoices.log_events import InvoiceCreated, InvoiceDepositDerived
-from app.payments.invoices.types import DepositRecoveryRequest, RecoveredDeposit, RecoveredDepositBalance
+from app.payments.invoices.models import (
+    DepositRecoveryRequest,
+    InvoiceCreated,
+    InvoiceDepositDerived,
+    RecoveredDeposit,
+    RecoveredDepositBalance,
+)
 from app.payments.invoices.wiring import InvoiceWiring
 from app.shared.errors import InvalidInputError
 

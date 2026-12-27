@@ -23,22 +23,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
-from app.payments.accounts import log_events as account_log_events
+from app.payments.accounts import models as account_models
 from app.payments.accounts.enums import ChallengePurpose
+from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
-from app.payments.accounts.types import AccountAccess
 from app.payments.chains.errors import ChainNotEnabledError
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.schemas import (
+from app.payments.invoices.models import (
     MoneroChainSummary,
     MoneroWallet,
     MoneroWalletSettingsResponse,
 )
+from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.enums import MoneroNetwork
+from app.payments.monero_wallets.models import MoneroWalletValue
 from app.payments.monero_wallets.service import MoneroWalletService
-from app.payments.monero_wallets.types import MoneroWalletValue
 from app.shared import logging as log
 from app.shared.errors import AppError
 
@@ -160,7 +160,7 @@ class MoneroWalletSettingsService:
         except AppError as refusal:
             log.emit(
                 logger,
-                event=account_log_events.PasskeyCeremonyRefused(ceremony="change_monero_wallet", reason=refusal.code),
+                event=account_models.PasskeyCeremonyRefused(ceremony="change_monero_wallet", reason=refusal.code),
             )
             raise
         wallet = await self.monero_wallet_service.save_checked_wallet(

@@ -23,11 +23,14 @@ from app.payments.accounts.dependencies import (
     AccountSessionTokenDependency,
     OptionalAccountAccessDependency,
 )
-from app.payments.accounts.schemas import (
+from app.payments.accounts.models import (
+    AccountAccess,
     AccountApiTokenListResponse,
     AccountApiTokenResponse,
+    AccountApiTokenSummary,
     AccountPasskeyListResponse,
     AccountPasskeyResponse,
+    AccountPasskeySummary,
     AccountSessionResponse,
     CreateApiTokenRequest,
     CreatedAccountApiTokenResponse,
@@ -35,15 +38,10 @@ from app.payments.accounts.schemas import (
     RenameAccountPasskeyRequest,
     SignInWithPasskeyRequest,
     SignUpOptionsRequest,
+    StartedAccountSession,
     UpdateCurrentAccountRequest,
 )
 from app.payments.accounts.service import ACCOUNT_SESSION_LIFETIME
-from app.payments.accounts.types import (
-    AccountAccess,
-    AccountApiTokenSummary,
-    AccountPasskeySummary,
-    StartedAccountSession,
-)
 from app.payments.sign_up_screening.dependencies import SignUpScreeningServiceDependency
 from app.shared.path_params import API_PREFIX, AccountPasskeyIdPath
 

@@ -7,7 +7,7 @@ which name the operator's problems or the account's addresses. Discord keeps its
 
 from sqlalchemy import ColumnElement, or_
 
-from app.payments.account_events.models import AccountEvent
+from app.payments.account_events.tables import AccountEvent
 
 # Every static deposit address event's type starts with it (PLAN.md section 17); the domain's enums reuse it.
 STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX = "static_address."

@@ -14,14 +14,14 @@ from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts import log_events
+from app.payments.accounts import models
+from app.payments.accounts.models import AccountAccess, SavedInvoicePaymentTerms, SellerSupportContact
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.support_contacts import normalize_support_contact, parse_support_contact
-from app.payments.accounts.types import AccountAccess, SavedInvoicePaymentTerms, SellerSupportContact
 from app.payments.chains.configuration import read_enabled_chains
 from app.payments.chains.invoice_payment_terms import format_accuracy_percent
+from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.chains.types import MoneroChainConfiguration
 from app.payments.monero_wallets.service import list_active_monero_wallet_chain_keys
 from app.shared import logging as log
 from app.shared.errors import InvalidInputError
@@ -88,7 +88,7 @@ class AccountPreferencesService:
             )
             log.emit(
                 logger,
-                event=log_events.AccountAcceptedAssetsSaved(
+                event=models.AccountAcceptedAssetsSaved(
                     account_id=account_access.account_id, chain_keys=sorted(normalized_by_chain)
                 ),
             )
@@ -124,7 +124,7 @@ class AccountPreferencesService:
             )
             log.emit(
                 logger,
-                event=log_events.AccountConfirmationsFinalSaved(
+                event=models.AccountConfirmationsFinalSaved(
                     account_id=account_access.account_id, chain_keys=sorted(normalized_by_chain)
                 ),
             )
@@ -170,7 +170,7 @@ class AccountPreferencesService:
             )
             log.emit(
                 logger,
-                event=log_events.AccountInvoicePaymentTermsSaved(
+                event=models.AccountInvoicePaymentTermsSaved(
                     account_id=account_access.account_id,
                     chain_keys=sorted({*invoice_lifetime_seconds_by_chain, *normalized_accuracy_percent_by_chain}),
                 ),
@@ -209,7 +209,7 @@ class AccountPreferencesService:
         )
         log.emit(
             logger,
-            event=log_events.AccountSupportContactSaved(
+            event=models.AccountSupportContactSaved(
                 account_id=account_access.account_id, support_contact_set=normalized_support_contact is not None
             ),
         )

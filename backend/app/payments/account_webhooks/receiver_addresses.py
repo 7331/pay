@@ -21,7 +21,7 @@ from urllib.parse import SplitResult, urlsplit
 from pydantic import BaseModel, ConfigDict
 
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason
-from app.payments.account_webhooks.models import WEBHOOK_URL_MAXIMUM_LENGTH
+from app.payments.account_webhooks.tables import WEBHOOK_URL_MAXIMUM_LENGTH
 from app.shared.errors import InvalidInputError
 
 RESOLVE_TIMEOUT_SECONDS = 5.0

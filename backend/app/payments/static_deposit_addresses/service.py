@@ -14,7 +14,7 @@ from typing import Literal, Self
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts.types import AccountAccess, AccountApiTokenAccess
+from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.service import present_chain
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.presenters import decode_cursor
@@ -26,16 +26,16 @@ from app.payments.static_deposit_addresses.errors import (
     StaticDepositAddressLimitReachedError,
     StaticDepositAddressNotFoundError,
 )
-from app.payments.static_deposit_addresses.log_events import StaticDepositAddressCreated
-from app.payments.static_deposit_addresses.models import StaticDepositAddress, StaticDepositPayment
-from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
-from app.payments.static_deposit_addresses.schemas import (
+from app.payments.static_deposit_addresses.models import (
     CreateStaticDepositAddressRequest,
+    StaticDepositAddressCreated,
     StaticDepositAddressListResponse,
     StaticDepositAddressPayment,
     StaticDepositAddressResponse,
+    StaticDepositAddressTotals,
 )
-from app.payments.static_deposit_addresses.types import StaticDepositAddressTotals
+from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
+from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
 from app.shared import logging as log
 from app.shared.amounts import format_base_units
 from app.shared.errors import InvalidInputError

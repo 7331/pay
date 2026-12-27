@@ -13,9 +13,9 @@ from eth_abi import decode, encode
 from eth_utils import keccak, to_checksum_address
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from app.infrastructure.deposit_factory_api.schemas import DepositSweptEvent
+from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.schemas import LogEntry
+from app.infrastructure.evm_rpc_api.models import LogEntry
 
 FACTORY_ABI_PATH = Path(__file__).resolve().parents[4] / "contracts" / "abi" / "DepositForwarderFactory.json"
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"

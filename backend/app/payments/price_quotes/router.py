@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response
 
 from app.lifespan.dependencies import DatabaseSession, RedisDependency, ResourcesDependency
-from app.payments.price_quotes.schemas import RateListResponse
+from app.payments.price_quotes.models import RateListResponse
 from app.payments.price_quotes.service import PriceQuoteService
 from app.shared.path_params import API_PREFIX
 

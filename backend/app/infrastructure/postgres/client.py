@@ -12,7 +12,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from app.infrastructure.postgres.log_events import DatabaseClosed
+from app.infrastructure.postgres.models import DatabaseClosed
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

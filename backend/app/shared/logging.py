@@ -6,7 +6,7 @@ records (uvicorn, SQLAlchemy, httpx) render through the same pipeline. stderr is
 it. The schema is ``level`` / ``logger`` / ``timestamp`` / ``message`` / ``operation`` plus the event's fields,
 the bound context and ``correlation_id``.
 
-Every record is a typed ``LogEvent`` from the owning package's ``log_events.py``: a fixed message and operation,
+Every record is a typed ``LogEvent`` from the owning package's ``models.py``: a fixed message and operation,
 values in fields. Per-scope context (a chain, an invoice id, an operation id) is bound once with
 ``bound_log_context`` and merged into every line in that scope. The request ``correlation_id`` is read from
 asgi-correlation-id's contextvar, which ``ServerMintedCorrelationIdMiddleware`` sets per request.

@@ -22,8 +22,7 @@ from app.payments.invoices.configuration import InvoiceSettings
 from app.payments.invoices.creation_limit_repository import InvoiceCreationLimitRepository
 from app.payments.invoices.enums import InvoiceCreationChannel
 from app.payments.invoices.errors import PublicInvoiceCapacityReachedError, TooManyOpenInvoicesError
-from app.payments.invoices.log_events import PublicInvoiceCapacityRefused
-from app.payments.invoices.types import NewInvoice
+from app.payments.invoices.models import NewInvoice, PublicInvoiceCapacityRefused
 from app.shared import logging as log
 from app.shared.client_network import hash_client_ipv6_48_network, hash_client_network
 from app.shared.errors import InvalidInputError

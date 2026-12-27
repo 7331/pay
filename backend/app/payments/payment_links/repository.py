@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.payment_links.models import PaymentLink
+from app.payments.payment_links.tables import PaymentLink
 
 
 class PaymentLinkRepository:

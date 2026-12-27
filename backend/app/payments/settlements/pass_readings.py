@@ -12,12 +12,12 @@ from collections.abc import Awaitable, Callable
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, TransactionReceipt
-from app.payments.chains.types import EvmChainConfiguration
+from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationStatus, OperatorKeyStatus
-from app.payments.settlements.log_events import PassBatchReadFailed, PassSingleReadFailed
-from app.payments.settlements.models import OutgoingAttempt, OutgoingOperation
+from app.payments.settlements.models import PassBatchReadFailed, PassSingleReadFailed
 from app.payments.settlements.operation_transactions import SettlementPassReadings
+from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

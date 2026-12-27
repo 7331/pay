@@ -49,25 +49,27 @@ from app.infrastructure.evm_rpc_api.client import (
     encode_token_balance_call,
 )
 from app.infrastructure.evm_rpc_api.errors import EvmLogRangeRefusedError, EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, LogEntry
+from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
 from app.payments.chain_watcher.canonical_payments import address_topic
-from app.payments.chain_watcher.log_events import (
+from app.payments.chain_watcher.models import (
+    ReconciliationFinding,
     StaticDepositAttributionSkipped,
+    StaticDepositScanPass,
     StaticDepositScanSlowerThanInterval,
     StaticDepositsScanned,
 )
-from app.payments.chain_watcher.types import ReconciliationFinding, StaticDepositScanPass
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.service import TRANSFER_TOPIC
-from app.payments.static_deposit_addresses.log_events import StaticDepositCreditDeferred, StaticDepositGrossWentDown
-from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.payments.static_deposit_addresses.types import (
+from app.payments.static_deposit_addresses.models import (
     ScannedStaticDeposit,
+    StaticDepositCreditDeferred,
+    StaticDepositGrossWentDown,
     StaticDepositReading,
     StaticDepositRise,
     StaticDepositTransfer,
 )
+from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

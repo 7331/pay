@@ -29,23 +29,23 @@ import re
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.payments.chains.types import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.enums import InvoiceStatus
-from app.payments.invoices.models import (
+from app.payments.invoices.monero_payment_rules import invoice_confirmations_final, is_counted_at_final, is_credited
+from app.payments.invoices.repository import InvoiceRepository
+from app.payments.invoices.tables import (
     DepositSweepEvent,
     Invoice,
     InvoicePayment,
     InvoiceStrayPayment,
     MoneroPayment,
 )
-from app.payments.invoices.monero_payment_rules import invoice_confirmations_final, is_counted_at_final, is_credited
-from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.price_quotes.models import QuoteValue
 from app.payments.price_quotes.service import PriceQuoteService
-from app.payments.price_quotes.types import QuoteValue
 from app.payments.settlements.enums import OperationKind, OperationStatus
+from app.payments.settlements.models import OperationValue
 from app.payments.settlements.service import SettlementService
-from app.payments.settlements.types import OperationValue
 from app.shared.amounts import format_base_units, format_decimal_text
 from app.shared.timestamps import format_utc_timestamp
 

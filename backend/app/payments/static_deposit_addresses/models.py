@@ -1,133 +1,197 @@
-"""Static deposit addresses and the money each received (PLAN.md section 17; migration 0033).
+"""What the static deposit address services take and return, the watcher's scan included (PLAN.md section 17).
 
-Amounts are base units of the payment's asset (``BaseUnits``, numeric(78,0)); USD values are numeric(20,2), the
-price kept with 18 decimals.
+Static deposit address request bodies and resources (PLAN.md section 17). Amounts are decimal strings.
+
+Typed log records of the static_deposit_addresses domain. Ids, chains and counts; a creation also names the deposit
+and its destination (the recovery path, as ``invoice_create``), never the salt, the seed or the customer reference.
 """
 
 from datetime import datetime
 from decimal import Decimal
+import logging
+from typing import Literal
 
-from sqlalchemy import (
-    BigInteger,
-    Boolean,
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Identity,
-    Index,
-    Integer,
-    LargeBinary,
-    Numeric,
-    String,
-    UniqueConstraint,
-    text,
-)
-from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.orm import Mapped, mapped_column
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.infrastructure.postgres.base import Base, BaseUnits
-from app.shared.identifiers import generate_public_id
-
-ADDRESS_LENGTH = 42
-HASH_LENGTH = 66
-CUSTOMER_REFERENCE_LENGTH = 128
+from app.payments.chains.models import InvoiceChain
+from app.payments.invoices.models import MAXIMUM_INVOICE_ASSETS, AssetSymbol
+from app.shared.logging import LogEvent
+from app.shared.models import ApiRequest, ApiResponse
 
 
-class StaticDepositAddress(Base):
-    """One account's permanent deposit for one customer on one chain: its destination fixed at creation and baked
-    into the address, so a later payout address change never moves it."""
+class StaticDepositAddressTotals(BaseModel):
+    model_config = ConfigDict(frozen=True)
 
-    __tablename__ = "static_deposit_addresses"
-    __table_args__ = (
-        UniqueConstraint(
-            "account_id",
-            "chain_key",
-            "customer_reference",
-            name="uq_static_deposit_addresses_account_chain_reference",
-        ),
-        # The prefix list (the collation is not C, so the unique index cannot serve an anchored LIKE).
-        Index(
-            "ix_static_deposit_addresses_account_id_reference_pattern",
-            "account_id",
-            "customer_reference",
-            postgresql_ops={"customer_reference": "varchar_pattern_ops"},
-        ),
-        Index("ix_static_deposit_addresses_account_id_created_at_id", "account_id", "created_at", "id"),
-        # The watcher's scan pages a chain's addresses in creation order.
-        Index("ix_static_deposit_addresses_chain_key_created_at_id", "chain_key", "created_at", "id"),
-        # The scan's hot tier: addresses that received money lately.
-        Index("ix_static_deposit_addresses_chain_key_last_received_at", "chain_key", "last_received_at"),
-        # The watcher's minute check of blocked sweeps (reconcile's outgoing operations).
-        Index(
-            "ix_static_deposit_addresses_chain_key_sweep_blocked",
-            "chain_key",
-            postgresql_where=text("sweep_blocked"),
-        ),
-    )
-
-    id: Mapped[str] = mapped_column(String(26), primary_key=True)
-    # None only once its account is deleted: still scanned and swept, but no events.
-    account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="SET NULL"))
-    chain_key: Mapped[str] = mapped_column(String(32))
-    customer_reference: Mapped[str] = mapped_column(String(CUSTOMER_REFERENCE_LENGTH))
-    # The coins it credits, in the chain's order; any other configured coin is wrong-coin money.
-    assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
-    deposit_salt: Mapped[bytes] = mapped_column(LargeBinary(32))
-    deposit_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH), unique=True)
-    destination_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
-    # A sweep of it failed (not a frozen key's): the money waits for ``sweep-static-deposit-address``.
-    sweep_blocked: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
-    # Configured tokens every sweep of it leaves out (one whose transfer reverts, e.g. frozen by its issuer): set by
-    # ``sweep-static-deposit-address --skip-token``, emptied by its ``--clear-skipped-tokens``.
-    skipped_sweep_token_symbols: Mapped[list[str]] = mapped_column(ARRAY(String(16)), server_default=text("'{}'"))
-    # The finalized block the last applied scan read it at; the next scan's Transfer logs start after it.
-    last_scanned_block_number: Mapped[int | None] = mapped_column(BigInteger)
-    # When a scan last recorded money on it; with ``created_at`` it puts the address in the scan's hot tier.
-    last_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    received_usd: Decimal
+    payment_count: int
+    last_payment_at: datetime | None
 
 
-STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX = "sdp_"
+class ScannedStaticDeposit(BaseModel):
+    """One address as the watcher's scan pages it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    static_deposit_address_id: str
+    deposit_address: str
+    created_at: datetime
+    last_scanned_block_number: int | None
+    # The tokens its sweeps leave out: money in them is not a sweep that never got asked.
+    skipped_sweep_token_symbols: tuple[str, ...] = ()
 
 
-class StaticDepositPayment(Base):
-    """One rise in what an address received in one coin, or one Transfer log of it. ``transaction_hash`` and
-    ``sender`` are None for money no Transfer log explained (a native payment, a contract's internal transfer, a log
-    read that failed). ``credited`` rows are the account's payments; the others are wrong-coin money, swept all the
-    same."""
+class StaticDepositReading(BaseModel):
+    """One address's balance in every configured coin at the finalized block (a failed read is absent, so that coin
+    is left for the next pass)."""
 
-    __tablename__ = "static_deposit_payments"
-    __table_args__ = (
-        UniqueConstraint(
-            "static_deposit_address_id",
-            "transaction_hash",
-            "log_index",
-            name="uq_static_deposit_payments_address_transaction_log",
-        ),
-        CheckConstraint("credited = (uncredited_reason IS NULL)", name="ck_static_deposit_payments_credited_or_reason"),
-        Index("ix_static_deposit_payments_static_deposit_address_id_id", "static_deposit_address_id", "id"),
-        Index("ux_static_deposit_payments_public_id", "public_id", unique=True),
-    )
+    model_config = ConfigDict(frozen=True)
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # The payment's id on the wire (`sdp_...`, migration 0038); the integer key stays internal.
-    public_id: Mapped[str] = mapped_column(
-        String(26),
-        default=lambda: generate_public_id(STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX}')"),
-    )
-    static_deposit_address_id: Mapped[str] = mapped_column(ForeignKey("static_deposit_addresses.id"))
-    asset_symbol: Mapped[str] = mapped_column(String(16))
-    amount_base_units: Mapped[int] = mapped_column(BaseUnits)
-    # USD per whole coin when it was recorded (pegged stablecoins at the peg rule); None when uncredited money found
-    # no price.
-    asset_price_usd: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
-    amount_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 2))
-    credited: Mapped[bool] = mapped_column(Boolean)
-    # An ``UncreditedReason`` value; None exactly when credited.
-    uncredited_reason: Mapped[str | None] = mapped_column(String(32))
-    transaction_hash: Mapped[str | None] = mapped_column(String(HASH_LENGTH))
-    # The Transfer log's index; -1 for a row no log explains.
-    log_index: Mapped[int] = mapped_column(Integer)
-    sender: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
-    # The Transfer's block, or the finalized block the scan read for a row no log explains.
-    block_number: Mapped[int] = mapped_column(BigInteger)
+    static_deposit_address_id: str
+    balances_by_symbol: dict[str, int]
+
+
+class StaticDepositRise(BaseModel):
+    """New money in one coin of one address: its gross over what its payment rows explain."""
+
+    model_config = ConfigDict(frozen=True)
+
+    static_deposit_address_id: str
+    deposit_address: str
+    asset_symbol: str
+    token_address: str | None
+    amount_base_units: int
+    # Where the Transfer logs explaining it start: after the last scanned block.
+    last_scanned_block_number: int | None
+
+
+class StaticDepositRiseSearch(BaseModel):
+    """A slice's new money, and the (address id, coin) pairs whose gross fell below what their rows hold (nothing
+    recorded for those; the scan logs a pair when it enters that state, not every pass)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    rises: list[StaticDepositRise]
+    gross_below_recorded_keys: frozenset[tuple[str, str]]
+
+
+class StaticDepositTransfer(BaseModel):
+    """One Transfer log into a static address, read at or below the finalized block."""
+
+    model_config = ConfigDict(frozen=True)
+
+    deposit_address: str
+    token_address: str
+    transaction_hash: str
+    log_index: int
+    sender: str
+    amount_base_units: int
+    block_number: int
+
+
+# The merchant's own customer id: letters, digits and ``_ . : @ + -``, as an order id or an email address reads.
+CUSTOMER_REFERENCE_PATTERN = r"^[A-Za-z0-9_.:@+\-]{1,128}$"
+CUSTOMER_REFERENCE_MAXIMUM_LENGTH = 128
+
+
+class CreateStaticDepositAddressRequest(ApiRequest):
+    customer_reference: str = Field(pattern=CUSTOMER_REFERENCE_PATTERN, max_length=CUSTOMER_REFERENCE_MAXIMUM_LENGTH)
+    # The chain's key; left out, the first chain ``GET /chains`` lists.
+    chain: str | None = Field(default=None, max_length=32)
+    # The coins it credits; left out, the account's ticked coins on that chain.
+    assets: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
+    # The payout address may be a contract (a Safe) only when this is set, as for an invoice (PLAN.md section 3).
+    allow_contract_destination: bool = False
+
+
+class StaticDepositAddressPayment(ApiResponse):
+    # `sdp_` and 22 random characters.
+    id: str
+    asset_symbol: str
+    amount: str
+    # Null when uncredited money found no price; a credited payment always has one.
+    amount_usd: Decimal | None
+    asset_price_usd: Decimal | None
+    credited: bool
+    uncredited_reason: Literal["wrong_coin"] | None
+    tx_hash: str | None
+    sender: str | None
+    block_number: int
+    created_at: datetime
+
+
+class StaticDepositAddressResponse(ApiResponse):
+    id: str
+    customer_reference: str
+    chain: InvoiceChain
+    assets: list[str]
+    deposit_address: str
+    destination_address: str
+    sweep_blocked: bool
+    # The credited payments' USD sum.
+    received_usd: Decimal
+    payment_count: int
+    last_payment_at: datetime | None
+    created_at: datetime
+    # Only on ``GET /static-deposit-addresses/{id}``, newest first; ``[]`` elsewhere.
+    payments: list[StaticDepositAddressPayment]
+
+
+class StaticDepositAddressListResponse(ApiResponse):
+    static_deposit_addresses: list[StaticDepositAddressResponse]
+    next_cursor: str | None
+
+
+class StaticDepositAddressSweep(ApiResponse):
+    tx_hash: str | None
+    status: str
+
+
+class StaticDepositAddressCreated(LogEvent):
+    message = "Static deposit address created"
+    operation = "static_deposit_address_create"
+    static_deposit_address_id: str
+    account_id: int
+    chain_key: str
+    deposit_address: str
+    destination_address: str
+
+
+class StaticDepositPaymentRecorded(LogEvent):
+    message = "Money on a static deposit address recorded"
+    operation = "static_deposit_scan"
+    static_deposit_address_id: str
+    asset_symbol: str
+    credited: bool
+    uncredited_reason: str | None
+    attributed: bool
+
+
+class StaticDepositCreditDeferred(LogEvent):
+    message = "Static deposit address left for the next pass: no price for a coin it received"
+    operation = "static_deposit_scan"
+    level = logging.WARNING
+    static_deposit_address_id: str
+    asset_symbol: str
+
+
+class StaticDepositGrossWentDown(LogEvent):
+    message = "A static deposit address holds less than its payments explain; nothing recorded"
+    operation = "static_deposit_scan"
+    level = logging.WARNING
+    static_deposit_address_id: str
+    asset_symbol: str
+
+
+class StaticDepositSweepOutcomeApplied(LogEvent):
+    message = "Static deposit sweep outcome applied"
+    operation = "static_deposit_sweep"
+    static_deposit_address_id: str
+    operation_id: int
+    status: str
+
+
+class StaticDepositSweepRequestedByHand(LogEvent):
+    message = "Static deposit address sweep requested by the operator"
+    operation = "static_deposit_sweep"
+    static_deposit_address_id: str
+    recorded: bool

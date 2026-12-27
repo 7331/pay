@@ -1,10 +1,17 @@
-"""The bases of every request and response body: snake_case on the wire (PLAN.md section 7.1)."""
+"""The bases of every request and response body: snake_case on the wire (PLAN.md section 7.1).
 
+Typed log records of shared's request plumbing: the error handlers. A domain's records live in its own
+``models.py``; the processes' records in ``app/models.py``.
+"""
+
+import logging
 import re
 from typing import Annotated
 from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+
+from app.shared.logging import LogEvent
 
 
 class ApiRequest(BaseModel):
@@ -67,3 +74,17 @@ MultilineText = Annotated[
 # A caller's own identifier, such as an order id: never trimmed (a lookup matches it exactly), so whitespace at either
 # end is refused instead, and so are control characters.
 IdentifierText = Annotated[str, Field(pattern=IDENTIFIER_PATTERN), AfterValidator(refuse_control_characters)]
+
+
+class UnhandledError(LogEvent):
+    level = logging.ERROR
+    message = "Unhandled error"
+    operation = "request_error"
+    route: str
+
+
+class RedisUnavailable(LogEvent):
+    level = logging.WARNING
+    message = "Redis unavailable during a request"
+    operation = "request_error"
+    route: str

@@ -3,10 +3,10 @@ step 4). Split from ``service.py`` (2026-10-14) to keep it under 800 lines."""
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, BlockTransactions
-from app.payments.chain_watcher.types import NativeAttribution, NativeRiseSelection
-from app.payments.chains.types import EvmChainConfiguration
-from app.payments.invoices.types import (
+from app.infrastructure.evm_rpc_api.models import BlockHeads, BlockTransactions
+from app.payments.chain_watcher.models import NativeAttribution, NativeRiseSelection
+from app.payments.chains.models import EvmChainConfiguration
+from app.payments.invoices.models import (
     AttributedPayment,
     AttributedStrayPayment,
     DepositBalances,

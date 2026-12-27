@@ -14,7 +14,7 @@ from fastapi import FastAPI
 
 from app.lifespan.composition import open_api_resources, run_api_loops
 from app.lifespan.resources import ApiLifespanState
-from app.log_events import ApplicationStarted, ApplicationStopped
+from app.models import ApplicationStarted, ApplicationStopped
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

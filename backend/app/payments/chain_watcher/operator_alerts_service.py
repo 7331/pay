@@ -26,21 +26,21 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads
+from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.log_events import (
+from app.payments.chain_watcher.models import (
     OperatorAlertCheckFailed,
     OperatorKeyMaintenanceFailed,
+    ReconciliationFinding,
     WatcherHeartbeatNotWritten,
 )
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
-from app.payments.chain_watcher.types import ReconciliationFinding
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.models import OperatorKeyFinding
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.runner_service import SettlementRunner
-from app.payments.settlements.types import OperatorKeyFinding
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

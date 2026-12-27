@@ -21,23 +21,23 @@ from typing import Self
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts import log_events
+from app.payments.accounts import models
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.errors import (
     AccountApiTokenNotFoundError,
     ApiTokenInvalidError,
     TooManyApiTokensError,
 )
-from app.payments.accounts.models import AccountApiToken
-from app.payments.accounts.preferences_service import AccountPreferencesService
-from app.payments.accounts.repository import AccountRepository
-from app.payments.accounts.service import AccountService, hash_secret_token
-from app.payments.accounts.types import (
+from app.payments.accounts.models import (
     AccountAccess,
     AccountApiTokenAccess,
     AccountApiTokenSummary,
     CreatedAccountApiToken,
 )
+from app.payments.accounts.preferences_service import AccountPreferencesService
+from app.payments.accounts.repository import AccountRepository
+from app.payments.accounts.service import AccountService, hash_secret_token
+from app.payments.accounts.tables import AccountApiToken
 from app.shared import logging as log
 from app.shared.errors import AppError
 
@@ -118,7 +118,7 @@ class AccountApiTokenService:
             # Under the account row lock the check took, so two creations cannot both pass the limit.
             await self.refuse_past_token_limit(account.id)
         except AppError as refusal:
-            log.emit(logger, event=log_events.PasskeyCeremonyRefused(ceremony="create_api_token", reason=refusal.code))
+            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="create_api_token", reason=refusal.code))
             raise
         token = API_TOKEN_PREFIX + secrets.token_urlsafe(API_TOKEN_RANDOM_BYTES)
         account_api_token = await self.repository.insert_api_token(
@@ -126,7 +126,7 @@ class AccountApiTokenService:
         )
         log.emit(
             logger,
-            event=log_events.AccountApiTokenCreated(
+            event=models.AccountApiTokenCreated(
                 account_id=account.id,
                 account_api_token_id=account_api_token.id,
                 account_passkey_id=account_passkey.id,
@@ -148,7 +148,7 @@ class AccountApiTokenService:
             raise AccountApiTokenNotFoundError(f"no API token {account_api_token_public_id} on this account")
         log.emit(
             logger,
-            event=log_events.AccountApiTokenRevoked(
+            event=models.AccountApiTokenRevoked(
                 account_id=account_access.account_id, account_api_token_id=account_api_token_id
             ),
         )
@@ -157,11 +157,11 @@ class AccountApiTokenService:
         """The account a bearer token stands for; 401 ``api_token_invalid`` when malformed, unknown or revoked."""
         token_text = api_token.get_secret_value()
         if not API_TOKEN_PATTERN.fullmatch(token_text):
-            log.emit(logger, event=log_events.AccountApiTokenRefused(reason="malformed"))
+            log.emit(logger, event=models.AccountApiTokenRefused(reason="malformed"))
             raise ApiTokenInvalidError("the API token is malformed; it starts with pay_tok_")
         found = await self.repository.find_api_token_with_account(hash_secret_token(token_text))
         if found is None:
-            log.emit(logger, event=log_events.AccountApiTokenRefused(reason="unknown"))
+            log.emit(logger, event=models.AccountApiTokenRefused(reason="unknown"))
             raise ApiTokenInvalidError("the API token is unknown or was revoked")
         account_api_token, account = found
         account_preferences_service = self.account_preferences_service

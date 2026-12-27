@@ -27,8 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import read_application_settings
 from app.payments.account_events.enums import AccountEventType
-from app.payments.account_events.types import ClaimedAccountEvent
-from app.payments.account_webhooks import log_events
+from app.payments.account_events.models import ClaimedAccountEvent
+from app.payments.account_webhooks import models
 from app.payments.account_webhooks.discord_messages import (
     DISCORD_TEST_MESSAGE_EVENT_TYPE,
     build_discord_invoice_event_content,
@@ -47,17 +47,17 @@ from app.payments.account_webhooks.errors import (
     AccountDiscordWebhookNotSetError,
     AccountReceivesNoOperatorAlertsError,
 )
+from app.payments.account_webhooks.models import AccountDiscordWebhookResponse, AccountWebhookDeliveryResponse
 from app.payments.account_webhooks.repository import AccountWebhookRepository
-from app.payments.account_webhooks.schemas import AccountDiscordWebhookResponse, AccountWebhookDeliveryResponse
 from app.payments.account_webhooks.secret_encryption import (
     derive_discord_webhook_token_encryption_key,
     seal_webhook_secret,
 )
 from app.payments.account_webhooks.service import TEST_MESSAGE_ID_PREFIX, present_delivery
-from app.payments.accounts import log_events as account_log_events
+from app.payments.accounts import models as account_models
 from app.payments.accounts.enums import ChallengePurpose
+from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
-from app.payments.accounts.types import AccountAccess
 from app.payments.invoices.configuration import read_invoice_settings
 from app.shared import logging as log
 from app.shared.errors import AppError
@@ -132,7 +132,7 @@ class AccountDiscordWebhookService:
             raise AccountDiscordWebhookNotSetError("set a Discord webhook first")
         log.emit(
             logger,
-            event=log_events.AccountDiscordOperatorAlertRepeatSet(account_id=account_id, repeat_hours=repeat_hours),
+            event=models.AccountDiscordOperatorAlertRepeatSet(account_id=account_id, repeat_hours=repeat_hours),
         )
         return await self.read_account_discord_webhook(account_id)
 
@@ -154,7 +154,7 @@ class AccountDiscordWebhookService:
         except AppError as refusal:
             log.emit(
                 logger,
-                event=account_log_events.PasskeyCeremonyRefused(ceremony="change_discord_webhook", reason=refusal.code),
+                event=account_models.PasskeyCeremonyRefused(ceremony="change_discord_webhook", reason=refusal.code),
             )
             raise
         return discord_webhook_address
@@ -187,7 +187,7 @@ class AccountDiscordWebhookService:
             and replaced_discord_webhook_id != discord_webhook_address.discord_webhook_id
         ):
             await self.repository.make_held_discord_deliveries_due_now(account_id)
-        log.emit(logger, event=log_events.AccountDiscordWebhookSet(account_id=account_id))
+        log.emit(logger, event=models.AccountDiscordWebhookSet(account_id=account_id))
         return await self.read_account_discord_webhook(account_id)
 
     async def remove_account_discord_webhook(self, account_access: AccountAccess) -> None:
@@ -198,7 +198,7 @@ class AccountDiscordWebhookService:
                 receiver_kinds=[AccountWebhookReceiverKind.DISCORD],
                 reason=AccountWebhookFailureReason.NO_WEBHOOK,
             )
-            log.emit(logger, event=log_events.AccountDiscordWebhookRemoved(account_id=account_id))
+            log.emit(logger, event=models.AccountDiscordWebhookRemoved(account_id=account_id))
 
     async def queue_test_message(self, account_access: AccountAccess) -> AccountWebhookDeliveryResponse:
         account_id = account_access.account_id
@@ -220,7 +220,7 @@ class AccountDiscordWebhookService:
             raise RuntimeError("a fresh test message id collided")
         log.emit(
             logger,
-            event=log_events.AccountWebhookDeliveryQueued(
+            event=models.AccountWebhookDeliveryQueued(
                 account_id=account_id, delivery_id=delivery.id, event_type=delivery.event_type, cause="test"
             ),
         )
@@ -271,7 +271,7 @@ class AccountDiscordWebhookService:
             if delivery is not None:
                 log.emit(
                     logger,
-                    event=log_events.AccountWebhookDeliveryQueued(
+                    event=models.AccountWebhookDeliveryQueued(
                         account_id=account_event.account_id,
                         delivery_id=delivery.id,
                         event_type=delivery.event_type,
@@ -305,7 +305,5 @@ class AccountDiscordWebhookService:
         )
         log.emit(
             logger,
-            event=log_events.AccountDiscordWebhookDeletedInDiscord(
-                account_id=account_id, response_status=response_status
-            ),
+            event=models.AccountDiscordWebhookDeletedInDiscord(account_id=account_id, response_status=response_status),
         )

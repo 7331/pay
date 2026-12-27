@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict
 from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint, decode_uint256, encode_token_balance_call
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmInsufficientFundsError
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, TransactionReceipt
+from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.infrastructure.safe_api.client import (
     allowance_transfer_hash_of,
     decode_token_allowance,
@@ -49,16 +49,16 @@ from app.infrastructure.safe_api.client import (
     encode_get_token_allowance_call,
     encode_safe_setup_initializer,
 )
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.errors import PassReadUnavailableError, TreasuryNotConfiguredError
-from app.payments.settlements.models import OutgoingAttempt, OutgoingOperation
-from app.payments.settlements.operator_keys import OperatorKeyRing
-from app.payments.settlements.types import (
+from app.payments.settlements.models import (
     OPERATOR_KEY_RETIRED_FAILURE_REASON,
     OPERATOR_KEY_UNUSABLE_FAILURE_REASON,
     TOP_UP_RECIPIENT_UNUSABLE_FAILURE_REASON,
 )
+from app.payments.settlements.operator_keys import OperatorKeyRing
+from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 
 # Replacement caps: geth and bor need at least 10% more on both; 12.5% clears PLAN.md's 12%.
 FEE_BUMP_NUMERATOR = 9

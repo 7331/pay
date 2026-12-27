@@ -9,7 +9,7 @@ so no host text with a secret reaches /activity; ``--detail`` adds only systemd'
 
 from enum import StrEnum
 
-from app.payments.chain_watcher.types import ReconciliationFinding
+from app.payments.chain_watcher.models import ReconciliationFinding
 
 # systemd's $MONITOR_SERVICE_RESULT / $SERVICE_RESULT, $..._EXIT_CODE and $..._EXIT_STATUS words, e.g.
 # "result=exit-code code=exited status=1" (https://github.com/systemd/systemd/blob/main/man/systemd.exec.xml).

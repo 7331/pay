@@ -6,8 +6,8 @@ from decimal import Decimal
 from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.static_deposit_addresses.models import StaticDepositAddress, StaticDepositPayment
-from app.payments.static_deposit_addresses.types import StaticDepositAddressTotals
+from app.payments.static_deposit_addresses.models import StaticDepositAddressTotals
+from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
 
 
 def scan_tier_condition(*, hot: bool, hot_since: datetime) -> ColumnElement[bool]:

@@ -19,13 +19,13 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
-from app.infrastructure.monero_sidecar_api import log_events
+from app.infrastructure.monero_sidecar_api import models
 from app.infrastructure.monero_sidecar_api.errors import (
     MoneroSidecarError,
     MoneroSidecarFailureKind,
     MoneroSidecarInputRefusedError,
 )
-from app.infrastructure.monero_sidecar_api.schemas import (
+from app.infrastructure.monero_sidecar_api.models import (
     MoneroChainHealth,
     MoneroHealthResult,
     MoneroSubaddressResult,
@@ -52,15 +52,13 @@ def build_sidecar_failure(
     """Logs the failure (route and kind only) and returns the error to raise."""
     log.emit(
         logger,
-        event=log_events.MoneroSidecarRequestFailed(
-            route=route, failure_kind=failure_kind.value, http_status=http_status
-        ),
+        event=models.MoneroSidecarRequestFailed(route=route, failure_kind=failure_kind.value, http_status=http_status),
     )
     return MoneroSidecarError(description, failure_kind=failure_kind)
 
 
 class MoneroSidecarApiClient:
-    """Fills every Monero port of ``app.payments.monero_wallets.types`` (``MoneroSidecar``)."""
+    """Fills every Monero port of ``app.payments.monero_wallets.models`` (``MoneroSidecar``)."""
 
     def __init__(self, *, http_client: httpx.AsyncClient, base_url: str) -> None:
         self.http_client = http_client

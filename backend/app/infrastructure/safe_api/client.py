@@ -27,8 +27,8 @@ from eth_utils import function_signature_to_4byte_selector, keccak, to_checksum_
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import Multicall3Call, Multicall3Result
-from app.infrastructure.safe_api.schemas import SafeCall, TokenAllowance
+from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
+from app.infrastructure.safe_api.models import SafeCall, TokenAllowance
 
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 # The Allowance Module's resetTimeMin is a uint16 of minutes; one day.

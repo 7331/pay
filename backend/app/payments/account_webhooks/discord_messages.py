@@ -30,7 +30,7 @@ import re
 
 from pydantic import JsonValue
 
-from app.payments.account_events.schemas import AccountEventResponse
+from app.payments.account_events.models import AccountEventResponse
 
 DISCORD_CONTENT_MAXIMUM_LENGTH = 2000
 NOTE_MAXIMUM_LENGTH = 300

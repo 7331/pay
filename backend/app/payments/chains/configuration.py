@@ -12,7 +12,7 @@ from eth_utils import is_address, to_checksum_address
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.payments.chains.types import (
+from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
     EvmChainConfiguration,

@@ -5,15 +5,15 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict
 
-from app.payments.chains.types import AssetConfiguration
+from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.creation_limits import AdmittedClientNetwork
 from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.invoice_payment_terms import (
     find_payment_terms_while_choosing,
     present_payment_terms_by_chain,
 )
-from app.payments.invoices.models import Invoice
-from app.payments.invoices.types import InvoicePaymentTerms, NewInvoice
+from app.payments.invoices.models import InvoicePaymentTerms, NewInvoice
+from app.payments.invoices.tables import Invoice
 from app.shared.amounts import to_base_units
 
 

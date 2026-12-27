@@ -11,7 +11,7 @@ import time
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.log_events import RequestHandled
+from app.models import RequestHandled
 from app.shared import logging as log
 from app.shared.request import route_template
 

@@ -26,13 +26,13 @@ from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.lifespan.composition import open_cli_invoice_resources
 from app.lifespan.resources import CliInvoiceResources
 from app.payments.chains.configuration import read_enabled_chains
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.abandoned_nonce_service import AbandonedNonceService
 from app.payments.settlements.enums import OperatorKeyStatus
+from app.payments.settlements.models import OperatorKeyReport
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import read_operator_key_ring
-from app.payments.settlements.types import OperatorKeyReport
 from app.shared.errors import AppError
 
 operator_keys_application = typer.Typer(

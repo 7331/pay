@@ -6,11 +6,14 @@ from app.payments.chains.invoice_payment_terms import (
     DEFAULT_INVOICE_LIFETIME_SECONDS,
     format_accuracy_percent,
 )
-from app.payments.chains.schemas import ChainAsset, ChainListResponse, InvoiceChain, ListedChainResponse
-from app.payments.chains.types import (
+from app.payments.chains.models import (
     AssetConfiguration,
+    ChainAsset,
     ChainConfiguration,
+    ChainListResponse,
     EvmChainConfiguration,
+    InvoiceChain,
+    ListedChainResponse,
     MoneroChainConfiguration,
 )
 

@@ -13,11 +13,11 @@ from redis.exceptions import RedisError
 
 from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
+from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chain_watcher.monero_scanner_health import find_scanner_loop_problems
 from app.payments.chain_watcher.monero_service import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
-from app.payments.chain_watcher.types import ReconciliationCheckResult, ReconciliationFinding
-from app.payments.chains.types import MoneroChainConfiguration
-from app.payments.monero_wallets.types import MoneroScannerReader
+from app.payments.chains.models import MoneroChainConfiguration
+from app.payments.monero_wallets.models import MoneroScannerReader
 
 # A credit needs a second operator to agree (PLAN.md section 14).
 MINIMUM_HEALTHY_MONERO_OPERATORS = 2

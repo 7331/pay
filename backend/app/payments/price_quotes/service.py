@@ -21,15 +21,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.chainlink_api.client import ChainlinkApiClient
 from app.infrastructure.chainlink_api.errors import ChainlinkFeedError
+from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.chains.types import AssetConfiguration, ChainConfiguration
 from app.payments.price_quotes.errors import PriceUnavailableError
-from app.payments.price_quotes.log_events import PriceCacheUnavailable, PriceFeedStale, PriceFeedUnreadable
-from app.payments.price_quotes.models import PriceQuote
+from app.payments.price_quotes.models import (
+    AssetRateResponse,
+    ChainPrices,
+    PriceCacheUnavailable,
+    PriceFeedStale,
+    PriceFeedUnreadable,
+    QuoteValue,
+    RateListResponse,
+)
 from app.payments.price_quotes.repository import PriceQuoteRepository
-from app.payments.price_quotes.schemas import AssetRateResponse, RateListResponse
 from app.payments.price_quotes.store import PriceStore
-from app.payments.price_quotes.types import ChainPrices, QuoteValue
+from app.payments.price_quotes.tables import PriceQuote
 from app.shared import logging as log
 from app.shared.amounts import ceil_to_base_units, format_decimal_text
 

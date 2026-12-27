@@ -22,7 +22,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from app.infrastructure.redis.keys import redis_key
-from app.payments.account_events.log_events import AccountEventStreamSlotsUnavailable
+from app.payments.account_events.models import AccountEventStreamSlotsUnavailable
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

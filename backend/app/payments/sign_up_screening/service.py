@@ -16,10 +16,10 @@ from redis.exceptions import RedisError
 
 from app.infrastructure.ip_api.client import IpApiClient
 from app.infrastructure.ip_api.errors import IpApiError, IpApiFailureKind
-from app.infrastructure.ip_api.schemas import IpAddressReputation
+from app.infrastructure.ip_api.models import IpAddressReputation
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 from app.payments.sign_up_screening.errors import SignUpRefusedError, SignUpScreeningUnavailableError
-from app.payments.sign_up_screening.log_events import (
+from app.payments.sign_up_screening.models import (
     IpApiKeyRejectionNotMarked,
     ScreeningCacheUnavailable,
     SignUpRefused,

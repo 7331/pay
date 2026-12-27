@@ -14,7 +14,7 @@ from app.payments.accounts.errors import (
 )
 from app.payments.chains.errors import ChainKindNotSupportedError, ChainNotEnabledError
 from app.payments.invoices.dependencies import MoneroWalletSettingsServiceDependency
-from app.payments.invoices.schemas import (
+from app.payments.invoices.models import (
     ConfirmMoneroLookaheadRequest,
     MoneroWalletChangeOptionsRequest,
     MoneroWalletSettingsResponse,

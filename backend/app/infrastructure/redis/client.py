@@ -9,7 +9,7 @@ from redis.asyncio.retry import Retry
 from redis.backoff import EqualJitterBackoff
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from app.infrastructure.redis.log_events import RedisClosed, RedisInitialized
+from app.infrastructure.redis.models import RedisClosed, RedisInitialized
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

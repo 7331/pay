@@ -15,7 +15,7 @@ from app.payments.accounts.dependencies import (
     OptionalAccountAccessDependency,
 )
 from app.payments.accounts.errors import OriginMismatchError
-from app.payments.accounts.types import AccountAccess, AccountApiTokenAccess
+from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
 from app.payments.invoices.dependencies import (
     InvoiceExportServiceDependency,
@@ -34,12 +34,7 @@ from app.payments.invoices.errors import (
     RefundNotAllowedError,
     TooManyOpenInvoicesError,
 )
-from app.payments.invoices.offered_chains import (
-    list_every_asset_symbol,
-    read_requested_chain_keys,
-    resolve_account_invoice_offer,
-)
-from app.payments.invoices.schemas import (
+from app.payments.invoices.models import (
     AccountRefundRequest,
     ChooseAssetRequest,
     CreateInvoiceRequest,
@@ -47,12 +42,17 @@ from app.payments.invoices.schemas import (
     InvoiceAccountResponse,
     InvoicePageResponse,
     InvoicePublicResponse,
+    NewInvoice,
     PaymentCheckRequest,
     PaymentCheckResponse,
     RefundOfferListResponse,
     RefundRequestRequest,
 )
-from app.payments.invoices.types import NewInvoice
+from app.payments.invoices.offered_chains import (
+    list_every_asset_symbol,
+    read_requested_chain_keys,
+    resolve_account_invoice_offer,
+)
 from app.payments.monero_wallets.errors import (
     MoneroLookaheadExhaustedError,
     MoneroSidecarUnavailableError,

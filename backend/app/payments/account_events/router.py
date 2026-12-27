@@ -29,7 +29,7 @@ from pydantic import JsonValue, SecretStr
 
 from app.lifespan.dependencies import DatabaseSession, RedisDependency, ResourcesDependency
 from app.payments.account_events.errors import TooManyAccountEventStreamsError
-from app.payments.account_events.schemas import AccountEventPageResponse, AccountEventResponse
+from app.payments.account_events.models import AccountEventPageResponse, AccountEventResponse
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_events.stream_slot_store import (
     MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION,
@@ -43,13 +43,8 @@ from app.payments.accounts.dependencies import (
     AccountServiceDependency,
     PasskeyEnrollmentLinkServiceDependency,
 )
-from app.payments.accounts.router import (
-    NO_STORE_HEADERS,
-    present_account_passkey_response,
-    present_account_session_response,
-    start_session_response,
-)
-from app.payments.accounts.schemas import (
+from app.payments.accounts.models import (
+    AccountAccess,
     AccountPasskeyResponse,
     AccountSessionResponse,
     ChangePayoutAddressRequest,
@@ -59,7 +54,12 @@ from app.payments.accounts.schemas import (
     PasskeyEnrollmentOptionsRequest,
     PayoutAddressChangeOptionsRequest,
 )
-from app.payments.accounts.types import AccountAccess
+from app.payments.accounts.router import (
+    NO_STORE_HEADERS,
+    present_account_passkey_response,
+    present_account_session_response,
+    start_session_response,
+)
 from app.shared.path_params import API_PREFIX, AccountPasskeyIdPath
 
 account_events_router = APIRouter(prefix=API_PREFIX)

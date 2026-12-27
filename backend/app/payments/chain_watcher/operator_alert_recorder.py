@@ -26,8 +26,7 @@ from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.discord_service import find_operator_alert_repeat_hours_on_session
 from app.payments.accounts.service import AccountService
-from app.payments.chain_watcher.log_events import OperatorAlertRaised
-from app.payments.chain_watcher.types import OperatorAlertRecording, ReconciliationFinding
+from app.payments.chain_watcher.models import OperatorAlertRaised, OperatorAlertRecording, ReconciliationFinding
 from app.shared import logging as log
 
 logger = log.get_logger(__name__)

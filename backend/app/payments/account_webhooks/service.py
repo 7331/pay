@@ -32,9 +32,9 @@ from typing import Self
 from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.account_events.types import ClaimedAccountEvent
+from app.payments.account_events.models import ClaimedAccountEvent
 from app.payments.account_events.webhook_event_scope import is_webhook_event
-from app.payments.account_webhooks import log_events
+from app.payments.account_webhooks import models
 from app.payments.account_webhooks.configuration import read_webhook_allow_private_hosts
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason, AccountWebhookReceiverKind
 from app.payments.account_webhooks.errors import (
@@ -42,24 +42,24 @@ from app.payments.account_webhooks.errors import (
     AccountWebhookDisabledError,
     AccountWebhookNotSetError,
 )
-from app.payments.account_webhooks.models import AccountWebhookDelivery
-from app.payments.account_webhooks.receiver_addresses import split_webhook_url
-from app.payments.account_webhooks.repository import AccountWebhookRepository
-from app.payments.account_webhooks.sample_webhook_events import build_sample_event_data
-from app.payments.account_webhooks.schemas import (
+from app.payments.account_webhooks.models import (
     AccountWebhookDeliveryResponse,
     AccountWebhookResponse,
     ChangedAccountWebhookResponse,
 )
+from app.payments.account_webhooks.receiver_addresses import split_webhook_url
+from app.payments.account_webhooks.repository import AccountWebhookRepository
+from app.payments.account_webhooks.sample_webhook_events import build_sample_event_data
 from app.payments.account_webhooks.secret_encryption import (
     derive_webhook_secret_encryption_key,
     generate_webhook_secret,
     seal_webhook_secret,
 )
-from app.payments.accounts import log_events as account_log_events
+from app.payments.account_webhooks.tables import AccountWebhookDelivery
+from app.payments.accounts import models as account_models
 from app.payments.accounts.enums import ChallengePurpose
+from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
-from app.payments.accounts.types import AccountAccess
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import read_invoice_settings
 from app.shared import logging as log
@@ -162,7 +162,7 @@ class AccountWebhookService:
         except AppError as refusal:
             log.emit(
                 logger,
-                event=account_log_events.PasskeyCeremonyRefused(ceremony="change_webhook", reason=refusal.code),
+                event=account_models.PasskeyCeremonyRefused(ceremony="change_webhook", reason=refusal.code),
             )
             raise
 
@@ -187,7 +187,7 @@ class AccountWebhookService:
             )
         else:
             await self.repository.update_endpoint(account_id, url=url)
-        log.emit(logger, event=log_events.AccountWebhookSet(account_id=account_id, new_secret=new_secret is not None))
+        log.emit(logger, event=models.AccountWebhookSet(account_id=account_id, new_secret=new_secret is not None))
         return await self.read_changed_account_webhook(
             account_id, new_secret=new_secret.get_secret_value() if new_secret else None
         )
@@ -205,7 +205,7 @@ class AccountWebhookService:
             account_id,
             encrypted_secret=seal_webhook_secret(new_secret, account_id=account_id, encryption_key=self.encryption_key),
         )
-        log.emit(logger, event=log_events.AccountWebhookSecretRotated(account_id=account_id))
+        log.emit(logger, event=models.AccountWebhookSecretRotated(account_id=account_id))
         return await self.read_changed_account_webhook(account_id, new_secret=new_secret.get_secret_value())
 
     async def remove_account_webhook(self, account_access: AccountAccess) -> None:
@@ -220,7 +220,7 @@ class AccountWebhookService:
                 ],
                 reason=AccountWebhookFailureReason.NO_WEBHOOK,
             )
-            log.emit(logger, event=log_events.AccountWebhookRemoved(account_id=account_id))
+            log.emit(logger, event=models.AccountWebhookRemoved(account_id=account_id))
 
     async def disable_after_receiver_gone(self, account_id: int, *, url: str, disabled_at: datetime) -> None:
         """The receiver at ``url`` answered 410 Gone: disable the webhook and fail its pending deliveries. Nothing when
@@ -232,7 +232,7 @@ class AccountWebhookService:
             receiver_kinds=[AccountWebhookReceiverKind.STANDARD_WEBHOOK],
             reason=AccountWebhookFailureReason.RECEIVER_GONE,
         )
-        log.emit(logger, event=log_events.AccountWebhookDisabledByReceiver(account_id=account_id))
+        log.emit(logger, event=models.AccountWebhookDisabledByReceiver(account_id=account_id))
 
     async def check_invoice_callback_url(self, account_id: int, *, callback_url: str) -> None:
         """An invoice's ``callback_url``: the webhook URL's rules (https, no user info or fragment, no address off the
@@ -287,7 +287,7 @@ class AccountWebhookService:
             raise RuntimeError("a fresh test message id collided")
         log.emit(
             logger,
-            event=log_events.AccountWebhookDeliveryQueued(
+            event=models.AccountWebhookDeliveryQueued(
                 account_id=account_id, delivery_id=delivery.id, event_type=delivery.event_type, cause="test"
             ),
         )
@@ -308,7 +308,7 @@ class AccountWebhookService:
             raise AccountWebhookDeliveryNotFoundError(f"no webhook delivery {delivery_public_id} on this account")
         log.emit(
             logger,
-            event=log_events.AccountWebhookDeliveryQueued(
+            event=models.AccountWebhookDeliveryQueued(
                 account_id=account_access.account_id,
                 delivery_id=delivery.id,
                 event_type=delivery.event_type,
@@ -363,7 +363,7 @@ class AccountWebhookService:
             if delivery is not None:
                 log.emit(
                     logger,
-                    event=log_events.AccountWebhookDeliveryQueued(
+                    event=models.AccountWebhookDeliveryQueued(
                         account_id=invoice_event.account_id,
                         delivery_id=delivery.id,
                         event_type=delivery.event_type,
@@ -397,7 +397,7 @@ class AccountWebhookService:
         if delivery is not None:
             log.emit(
                 logger,
-                event=log_events.AccountWebhookDeliveryQueued(
+                event=models.AccountWebhookDeliveryQueued(
                     account_id=invoice_event.account_id,
                     delivery_id=delivery.id,
                     event_type=delivery.event_type,

@@ -15,7 +15,7 @@ from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.payments.invoice_schedules.log_events import (
+from app.payments.invoice_schedules.models import (
     ScheduledInvoiceFailed,
     ScheduledInvoiceFailedUnexpectedly,
     ScheduledInvoicePeriodAlreadyBilled,

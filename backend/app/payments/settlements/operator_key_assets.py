@@ -4,8 +4,8 @@ from app.infrastructure.evm_rpc_api.client import (
     encode_native_balance_call,
     encode_token_balance_call,
 )
-from app.infrastructure.evm_rpc_api.schemas import Multicall3Call
-from app.payments.chains.types import AssetConfiguration, EvmChainConfiguration
+from app.infrastructure.evm_rpc_api.models import Multicall3Call
+from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 
 
 def balance_call_of(asset: AssetConfiguration, *, holder_address: str) -> Multicall3Call:

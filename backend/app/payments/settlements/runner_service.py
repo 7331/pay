@@ -64,9 +64,9 @@ from app.infrastructure.evm_rpc_api.errors import (
     EvmInsufficientFundsError,
     EvmRpcUnavailableError,
 )
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, TransactionReceipt
+from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.chains.types import EvmChainConfiguration
 from app.payments.settlements.attempt_replacement import estimate_replacement_gas_limit
 from app.payments.settlements.configuration import read_e2e_fail_after_operation_resolve
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
@@ -76,7 +76,9 @@ from app.payments.settlements.errors import (
     ReplacementRefusedError,
     TreasuryNotConfiguredError,
 )
-from app.payments.settlements.log_events import (
+from app.payments.settlements.models import (
+    OPERATOR_GAS_SHORT_FAILURE_REASON,
+    OPERATOR_KEY_FROZEN_FAILURE_REASON,
     FeeBumpSkippedForRebroadcast,
     OperationBroadcast,
     OperationBroadcastFailed,
@@ -90,8 +92,8 @@ from app.payments.settlements.log_events import (
     OperatorGasShort,
     OperatorKeyNonceUsedElsewhere,
     ReceiptEndpointSkipped,
+    SettlementOutcome,
 )
-from app.payments.settlements.models import OperatorNonce, OutgoingAttempt, OutgoingOperation
 from app.payments.settlements.operation_transactions import (
     NATIVE_TRANSFER_GAS,
     OperationTransactionBuilder,
@@ -116,11 +118,7 @@ from app.payments.settlements.pass_readings import SIGNING_STATUSES, read_settle
 from app.payments.settlements.refund_float import float_covers_refund
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.service import moved_by_refund, operation_value_of
-from app.payments.settlements.types import (
-    OPERATOR_GAS_SHORT_FAILURE_REASON,
-    OPERATOR_KEY_FROZEN_FAILURE_REASON,
-    SettlementOutcome,
-)
+from app.payments.settlements.tables import OperatorNonce, OutgoingAttempt, OutgoingOperation
 from app.shared import logging as log
 from app.shared.logging import LogContext, bound_log_context
 

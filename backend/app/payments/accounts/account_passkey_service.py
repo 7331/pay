@@ -23,16 +23,16 @@ from typing import Self
 from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts import log_events
+from app.payments.accounts import models
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.errors import (
     AccountPasskeyNotFoundError,
     LastPasskeyError,
     PasskeyChallengeExpiredError,
 )
+from app.payments.accounts.models import AccountAccess, AccountPasskeySummary
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.service import AccountService, present_account_passkey
-from app.payments.accounts.types import AccountAccess, AccountPasskeySummary
 from app.shared import logging as log
 from app.shared.errors import AppError
 
@@ -91,7 +91,7 @@ class AccountPasskeyService:
                 credential_json=approval_credential_json,
             )
         except AppError as refusal:
-            log.emit(logger, event=log_events.PasskeyCeremonyRefused(ceremony="approve_passkey", reason=refusal.code))
+            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="approve_passkey", reason=refusal.code))
             raise
         challenge = await self.account_service.store_new_challenge(
             purpose=ChallengePurpose.ADD_PASSKEY, account_id=account.id
@@ -122,11 +122,11 @@ class AccountPasskeyService:
                 label=label,
             )
         except AppError as refusal:
-            log.emit(logger, event=log_events.PasskeyCeremonyRefused(ceremony="add_passkey", reason=refusal.code))
+            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="add_passkey", reason=refusal.code))
             raise
         log.emit(
             logger,
-            event=log_events.AccountPasskeyAdded(
+            event=models.AccountPasskeyAdded(
                 account_id=account_access.account_id, account_passkey_id=account_passkey.id
             ),
         )
@@ -162,7 +162,7 @@ class AccountPasskeyService:
                 account_access, account_passkey_public_id=account_passkey_public_id
             )
         except AppError as refusal:
-            log.emit(logger, event=log_events.PasskeyCeremonyRefused(ceremony="delete_passkey", reason=refusal.code))
+            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="delete_passkey", reason=refusal.code))
             raise
         return await self.account_service.create_fresh_passkey_check_options(
             account_access,
@@ -193,11 +193,11 @@ class AccountPasskeyService:
             ):
                 raise AccountPasskeyNotFoundError(f"no passkey {account_passkey_public_id} on this account")
         except AppError as refusal:
-            log.emit(logger, event=log_events.PasskeyCeremonyRefused(ceremony="delete_passkey", reason=refusal.code))
+            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="delete_passkey", reason=refusal.code))
             raise
         log.emit(
             logger,
-            event=log_events.AccountPasskeyDeleted(
+            event=models.AccountPasskeyDeleted(
                 account_id=account_access.account_id, account_passkey_id=account_passkey_id
             ),
         )

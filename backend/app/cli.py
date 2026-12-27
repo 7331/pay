@@ -71,20 +71,20 @@ from app.payments.chain_watcher.host_operator_alerts import (
     HostOperatorAlertKind,
     build_host_operator_alert_finding,
 )
+from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chain_watcher.monero_reconciliation import check_monero_scanner
 from app.payments.chain_watcher.operator_alert_recorder import (
     HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
-from app.payments.chain_watcher.types import ReconciliationCheckResult
 from app.payments.chains.configuration import read_enabled_chains
-from app.payments.chains.types import EvmChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.configuration import read_invoice_settings
 from app.payments.invoices.deposit_recovery_service import DepositRecoveryService, read_logged_invoice_creations
+from app.payments.invoices.models import DepositRecoveryRequest, RecoveredDeposit
 from app.payments.invoices.service import InvoiceService
-from app.payments.invoices.types import DepositRecoveryRequest, RecoveredDeposit
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.amounts import format_base_units

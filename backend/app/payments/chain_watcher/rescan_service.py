@@ -34,18 +34,20 @@ from app.infrastructure.evm_rpc_api.client import (
     encode_native_balance_call,
     encode_token_balance_call,
 )
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads
+from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.payments.chain_watcher.enums import RescanTier
-from app.payments.chain_watcher.log_events import (
+from app.payments.chain_watcher.models import (
     DepositsRescanned,
+    OldRescanTierState,
     OldRescanTierStateUnavailable,
+    RescanPass,
+    RescanPassPosition,
     RescanSlowerThanInterval,
 )
 from app.payments.chain_watcher.store import OldRescanTierStateStore
-from app.payments.chain_watcher.types import OldRescanTierState, RescanPass, RescanPassPosition
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.types import (
+from app.payments.invoices.models import (
     DepositCreationPosition,
     DepositCreationRange,
     DepositInCreationOrder,

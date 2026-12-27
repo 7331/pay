@@ -7,7 +7,7 @@ from fastapi import APIRouter, Path, Response
 
 from app.payments.accounts.dependencies import AccountOrApiTokenAccessDependency, AccountPreferencesServiceDependency
 from app.payments.accounts.errors import OriginMismatchError
-from app.payments.accounts.types import AccountAccess
+from app.payments.accounts.models import AccountAccess
 from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
 from app.payments.invoice_schedules.dependencies import InvoiceScheduleServiceDependency
 from app.payments.invoice_schedules.errors import (
@@ -16,7 +16,7 @@ from app.payments.invoice_schedules.errors import (
     OrderIdPrefixTakenError,
     TooManyInvoiceSchedulesError,
 )
-from app.payments.invoice_schedules.schemas import (
+from app.payments.invoice_schedules.models import (
     CreateInvoiceScheduleRequest,
     InvoiceScheduleInvoiceListResponse,
     InvoiceScheduleListResponse,

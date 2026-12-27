@@ -12,7 +12,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.shared import logging as log
 from app.shared.errors import AppError
 from app.shared.exception_handlers import app_error_response
-from app.shared.log_events import UnhandledError
+from app.shared.models import UnhandledError
 from app.shared.request import route_template
 
 logger = log.get_logger(__name__)

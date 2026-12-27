@@ -15,8 +15,8 @@ from decimal import Decimal
 from pydantic import JsonValue
 
 from app.payments.chains.invoice_payment_terms import DEFAULT_ACCURACY_PERCENT, DEFAULT_INVOICE_LIFETIME_SECONDS
-from app.payments.invoices.models import Invoice
-from app.payments.invoices.types import InvoicePaymentTerms, NewInvoice
+from app.payments.invoices.models import InvoicePaymentTerms, NewInvoice
+from app.payments.invoices.tables import Invoice
 
 
 def resolve_payment_terms_by_chain(

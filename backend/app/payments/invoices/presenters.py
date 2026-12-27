@@ -10,13 +10,13 @@ import io
 from pydantic import BaseModel, ConfigDict
 import segno
 
-from app.payments.accounts.types import SellerSupportContact
-from app.payments.chains.service import present_asset, present_chain
-from app.payments.chains.types import (
+from app.payments.accounts.models import SellerSupportContact
+from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
     MoneroChainConfiguration,
 )
+from app.payments.chains.service import present_asset, present_chain
 from app.payments.invoices.accounting_service import (
     AccountingState,
     InvoiceTerms,
@@ -33,24 +33,6 @@ from app.payments.invoices.enums import (
     StrayRefundHandling,
 )
 from app.payments.invoices.models import (
-    DepositSweepEvent,
-    Invoice,
-    InvoicePayment,
-    InvoiceStrayPayment,
-    MoneroPayment,
-    offered_assets_by_chain_of,
-    require_deposit_address,
-)
-from app.payments.invoices.monero_payment_rules import (
-    count_confirmations,
-    invoice_confirmations_final,
-    is_counted_at_final,
-    is_credited,
-    is_seen_by_payer,
-)
-from app.payments.invoices.payment_options import present_payment_options
-from app.payments.invoices.payment_uris import build_payment_uri
-from app.payments.invoices.schemas import (
     InvoiceAccountResponse,
     InvoiceFiat,
     InvoiceMoneroDetails,
@@ -65,9 +47,27 @@ from app.payments.invoices.schemas import (
     PaymentOption,
     RefundOfferSender,
 )
-from app.payments.price_quotes.types import ChainPrices, QuoteValue
+from app.payments.invoices.monero_payment_rules import (
+    count_confirmations,
+    invoice_confirmations_final,
+    is_counted_at_final,
+    is_credited,
+    is_seen_by_payer,
+)
+from app.payments.invoices.payment_options import present_payment_options
+from app.payments.invoices.payment_uris import build_payment_uri
+from app.payments.invoices.tables import (
+    DepositSweepEvent,
+    Invoice,
+    InvoicePayment,
+    InvoiceStrayPayment,
+    MoneroPayment,
+    offered_assets_by_chain_of,
+    require_deposit_address,
+)
+from app.payments.price_quotes.models import ChainPrices, QuoteValue
 from app.payments.settlements.enums import OperationKind, OperationStatus
-from app.payments.settlements.types import OperationValue
+from app.payments.settlements.models import OperationValue
 from app.shared.amounts import format_base_units
 from app.shared.cursors import decode_url_safe_base64_cursor
 from app.shared.errors import InvalidInputError

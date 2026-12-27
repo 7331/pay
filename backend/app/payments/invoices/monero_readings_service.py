@@ -35,16 +35,15 @@ from typing import Self
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.chains.types import AssetConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import AssetConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
-from app.payments.invoices.log_events import (
+from app.payments.invoices.models import (
     MoneroLatePaymentCredited,
     MoneroPaymentCredited,
     MoneroPaymentHeld,
     MoneroPaymentUncredited,
 )
-from app.payments.invoices.models import Invoice, MoneroPayment
 from app.payments.invoices.monero_payment_rules import (
     invoice_confirmations_final,
     is_counted_at_final,
@@ -55,6 +54,7 @@ from app.payments.invoices.monero_payment_rules import (
     is_waiting_for_final,
 )
 from app.payments.invoices.repository import InvoiceRepository
+from app.payments.invoices.tables import Invoice, MoneroPayment
 from app.payments.invoices.wiring import InvoiceWiring
 from app.shared import logging as log
 

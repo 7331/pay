@@ -23,7 +23,7 @@ from app.payments.chain_watcher.heartbeat_service import (
 )
 from app.payments.chain_watcher.monero_service import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
 from app.payments.chains.configuration import read_enabled_chains
-from app.payments.chains.types import EvmChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
 from app.shared.logging import configure_logging
 
 

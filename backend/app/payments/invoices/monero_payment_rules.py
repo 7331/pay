@@ -21,9 +21,9 @@ path and the presenters share.
 
 from datetime import datetime, timedelta
 
-from app.payments.chains.types import MoneroChainConfiguration
+from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.enums import MoneroCrossCheckState
-from app.payments.invoices.models import Invoice, MoneroPayment
+from app.payments.invoices.tables import Invoice, MoneroPayment
 
 # Ten minutes: five mainnet blocks for the sidecar to scan the block a departed transaction landed in.
 MONERO_POOL_DEPARTURE_GRACE_SECONDS = 600

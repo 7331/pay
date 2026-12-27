@@ -9,7 +9,7 @@ the image's superuser, and another role gets ``None`` instead of an error that w
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.postgres.schemas import WalArchiverStatus
+from app.infrastructure.postgres.models import WalArchiverStatus
 
 WAL_ARCHIVER_STATUS_QUERY = text(
     "SELECT current_setting('archive_mode') AS archive_mode, archived_count, last_archived_wal, last_archived_time, "

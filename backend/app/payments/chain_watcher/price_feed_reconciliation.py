@@ -6,8 +6,8 @@ import time
 
 from app.infrastructure.chainlink_api.client import ChainlinkApiClient
 from app.infrastructure.chainlink_api.errors import ChainlinkFeedError, ChainlinkSequencerUnavailableError
-from app.payments.chain_watcher.types import ReconciliationCheckResult, ReconciliationFinding
-from app.payments.chains.types import ChainConfiguration
+from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chains.models import ChainConfiguration
 from app.shared.durations import describe_seconds
 
 # Public endpoints trail the head by a few seconds and the feeds update on their heartbeat or a deviation.

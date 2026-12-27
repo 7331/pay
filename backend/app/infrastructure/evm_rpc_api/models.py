@@ -1,6 +1,13 @@
-"""What the EVM JSON-RPC client returns: parsed, checksummed, integers for quantities."""
+"""What the EVM JSON-RPC client returns: parsed, checksummed, integers for quantities.
+
+Typed log records of the EVM JSON-RPC client.
+"""
+
+import logging
 
 from pydantic import BaseModel, ConfigDict
+
+from app.shared.logging import LogEvent
 
 
 class BlockHead(BaseModel):
@@ -94,3 +101,14 @@ class Multicall3Result(BaseModel):
 
     succeeded: bool
     return_data: bytes
+
+
+class EvmRpcEndpointRateLimited(LogEvent):
+    """An endpoint rate limited us and is set aside. Named by its host, never its URL (a configured URL may carry a
+    key in its path)."""
+
+    level = logging.WARNING
+    message = "An RPC endpoint rate limited us; it gets no request until its pause ends"
+    operation = "rpc_rate_limit"
+    endpoint_host: str
+    pause_seconds: int

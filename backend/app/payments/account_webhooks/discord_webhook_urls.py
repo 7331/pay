@@ -25,7 +25,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from app.payments.account_webhooks.models import WEBHOOK_URL_MAXIMUM_LENGTH
+from app.payments.account_webhooks.tables import WEBHOOK_URL_MAXIMUM_LENGTH
 from app.shared.errors import InvalidInputError
 
 DISCORD_API_BASE_URL = "https://discord.com/api"

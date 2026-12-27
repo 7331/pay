@@ -3,7 +3,7 @@ section 9)."""
 
 from redis.asyncio import Redis
 
-from app.infrastructure.ip_api.schemas import IpAddressReputation
+from app.infrastructure.ip_api.models import IpAddressReputation
 from app.infrastructure.redis.keys import redis_key
 
 VERDICT_CACHE_SECONDS = 60 * 60

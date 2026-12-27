@@ -61,13 +61,23 @@ from app.infrastructure.evm_rpc_api.client import (
     decode_uint256,
     encode_block_number_call,
 )
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, Multicall3Result
+from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
 from app.infrastructure.safe_api.client import decode_token_allowance, encode_get_token_allowance_call
-from app.infrastructure.safe_api.schemas import TokenAllowance
-from app.payments.chains.types import AssetConfiguration, EvmChainConfiguration
+from app.infrastructure.safe_api.models import TokenAllowance
+from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
-from app.payments.settlements.log_events import KeyOperationRecorded
-from app.payments.settlements.models import OutgoingOperation
+from app.payments.settlements.models import (
+    KeyFreezeDecision,
+    KeyOperationRecorded,
+    KeyOperationValue,
+    OperatorKeyFinding,
+    OperatorKeyPlan,
+    OperatorKeyReadings,
+    OperatorKeyReport,
+    OperatorKeyRow,
+    TopUpDecision,
+    TreasuryReturnDecision,
+)
 from app.payments.settlements.operation_transactions import (
     read_native_return_gas_estimates,
     treasury_return_gas_reserve_of,
@@ -82,18 +92,10 @@ from app.payments.settlements.operator_key_maintenance_decisions import (
     list_top_up_sending_addresses,
     read_remaining_native_by_sending_address,
 )
-from app.payments.settlements.operator_key_maintenance_types import (
-    KeyFreezeDecision,
-    KeyOperationValue,
-    OperatorKeyPlan,
-    OperatorKeyReadings,
-    TopUpDecision,
-    TreasuryReturnDecision,
-)
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
-from app.payments.settlements.types import OperatorKeyFinding, OperatorKeyReport, OperatorKeyRow
+from app.payments.settlements.tables import OutgoingOperation
 from app.shared import logging as log
 from app.shared.amounts import format_base_units, format_base_units_for_reading
 

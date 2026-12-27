@@ -1,6 +1,6 @@
 """Account, passkey and session refusals callers tell apart."""
 
-from app.payments.accounts.types import ACCOUNT_SESSION_COOKIE_NAME
+from app.payments.accounts.models import ACCOUNT_SESSION_COOKIE_NAME
 from app.shared.errors import AppError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
 
 

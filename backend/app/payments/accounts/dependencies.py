@@ -19,10 +19,10 @@ from app.lifespan.dependencies import DatabaseSession
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
 from app.payments.accounts.api_token_service import AccountApiTokenService, read_bearer_api_token
 from app.payments.accounts.errors import BearerChallengedUnauthorizedError, CookieChallengedUnauthorizedError
+from app.payments.accounts.models import ACCOUNT_SESSION_COOKIE_NAME, AccountAccess, AccountApiTokenAccess
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.service import AccountService
-from app.payments.accounts.types import ACCOUNT_SESSION_COOKIE_NAME, AccountAccess, AccountApiTokenAccess
 from app.shared.errors import UnauthorizedError
 
 # Both read without refusing (auto_error=False): the dependencies below decide, with the codes they always sent. Declaring them as security schemes puts them in the OpenAPI document

@@ -31,7 +31,7 @@ from app.infrastructure.postgres.client import Database
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.infrastructure.redis.client import RedisClient
 from app.lifespan.resources import ApiResources, CliInvoiceResources, WatcherResources
-from app.log_events import (
+from app.models import (
     ChainNotReadyForWatching,
     MoneroChainsIdle,
     OperatorAccountNotConfigured,
@@ -65,19 +65,19 @@ from app.payments.chain_watcher.watcher_liveness_service import (
     WatcherLivenessService,
 )
 from app.payments.chains.configuration import read_enabled_chains
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.chains.types import EvmChainConfiguration
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.configuration import read_invoice_settings
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.monero_wallets.models import MoneroSidecar, UnavailableMoneroSidecar
 from app.payments.monero_wallets.secret_sealing import derive_private_view_key_encryption_key
-from app.payments.monero_wallets.types import MoneroSidecar, UnavailableMoneroSidecar
 from app.payments.settlements.configuration import find_set_operator_key_variable_names
+from app.payments.settlements.models import SettlementOutcome, StaticDepositSweepOutcome
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyRing, read_operator_key_ring
 from app.payments.settlements.runner_service import SettlementRunner
-from app.payments.settlements.types import SettlementOutcome, StaticDepositSweepOutcome
 from app.payments.sign_up_screening.configuration import read_screening_settings
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.payments.static_deposit_addresses.service import is_gateway_deposit_address

@@ -63,7 +63,7 @@ from app.infrastructure.evm_rpc_api.errors import (
     EvmLogBeyondHeadRefusedError,
     EvmLogRangeRefusedError,
 )
-from app.infrastructure.evm_rpc_api.schemas import (
+from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
     BlockHeads,
     LogEntry,
@@ -71,22 +71,22 @@ from app.infrastructure.evm_rpc_api.schemas import (
     TransactionReceipt,
 )
 from app.payments.chain_watcher.canonical_payments import address_topic, find_canonical_payments
-from app.payments.chain_watcher.log_events import (
+from app.payments.chain_watcher.models import (
     FinalizedHeadWentBack,
     LogRangeNarrowed,
+    ResolvedFinality,
     TransferLogsStoppedAtFinalized,
     WatcherCatchingUp,
 )
-from app.payments.chain_watcher.models import CursorStream
 from app.payments.chain_watcher.native_attribution import attribute_native_payments
 from app.payments.chain_watcher.operator_alerts_service import OperatorAlertService
 from app.payments.chain_watcher.repository import ChainCursorRepository
 from app.payments.chain_watcher.rescan_service import DepositRescanService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
-from app.payments.chain_watcher.types import ResolvedFinality
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chain_watcher.tables import CursorStream
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.types import (
+from app.payments.invoices.models import (
     AttributedPayment,
     AttributedStrayPayment,
     CanonicalTransactionPayments,

@@ -15,9 +15,9 @@ from datetime import datetime, timedelta
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint, decode_uint256
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, Multicall3Result
-from app.payments.chain_watcher.types import ReconciliationCheckResult, ReconciliationFinding
-from app.payments.chains.types import EvmChainConfiguration
+from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
+from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.operator_key_assets import balance_call_of
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService

@@ -19,6 +19,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 
 from app.payments.accounts.dependencies import find_optional_account_access
 from app.rate_limit_middleware import UNLIMITED_PATHS, UNLIMITED_PREFIX
+from app.shared.models import ErrorResponse
 from app.shared.openapi_error_responses import (
     ERROR_RESPONSE_CONTENT,
     ERROR_RESPONSE_SCHEMA_NAME,
@@ -26,7 +27,6 @@ from app.shared.openapi_error_responses import (
     RETRY_AFTER_HEADER,
     RETRY_AFTER_HEADER_NAME,
 )
-from app.shared.schemas import ErrorResponse
 
 VALIDATION_FAILED_RESPONSE_NAME = "ValidationFailed"
 UNAUTHORIZED_RESPONSE_NAME = "Unauthorized"

@@ -12,7 +12,7 @@ from app.payments.account_webhooks.enums import (
     AccountWebhookFailureReason,
     AccountWebhookReceiverKind,
 )
-from app.payments.account_webhooks.models import AccountDiscordWebhook, AccountWebhookDelivery, AccountWebhookEndpoint
+from app.payments.account_webhooks.tables import AccountDiscordWebhook, AccountWebhookDelivery, AccountWebhookEndpoint
 
 
 class AccountWebhookRepository:

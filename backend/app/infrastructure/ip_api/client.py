@@ -15,7 +15,7 @@ import httpx
 from pydantic import SecretStr, ValidationError
 
 from app.infrastructure.ip_api.errors import IpApiError, IpApiFailureKind
-from app.infrastructure.ip_api.schemas import IpAddressReputation
+from app.infrastructure.ip_api.models import IpAddressReputation
 
 # ``message`` is "included only when status is fail" (https://ip-api.com/docs/api:json).
 REPUTATION_FIELDS = "status,message,countryCode,proxy,hosting"

@@ -36,12 +36,15 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.account_events.log_events import AccountEventStreamSubscriberDropped
-from app.payments.account_events.models import AccountEvent
+from app.payments.account_events.models import (
+    AccountEventResponse,
+    AccountEventsCaughtUpResponse,
+    AccountEventStreamSubscriberDropped,
+    StreamedAccountEvent,
+)
 from app.payments.account_events.repository import AccountEventRepository
-from app.payments.account_events.schemas import AccountEventResponse, AccountEventsCaughtUpResponse
 from app.payments.account_events.service import ACCOUNT_EVENT_PUBLIC_ID_PATTERN, present_account_event
-from app.payments.account_events.types import StreamedAccountEvent
+from app.payments.account_events.tables import AccountEvent
 from app.payments.accounts.service import AccountService
 from app.shared import logging as log
 

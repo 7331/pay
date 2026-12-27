@@ -5,8 +5,8 @@ from collections.abc import Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint, decode_uint256, encode_token_balance_call
-from app.payments.settlements.models import OutgoingOperation
 from app.payments.settlements.repository import SettlementRepository
+from app.payments.settlements.tables import OutgoingOperation
 
 
 async def float_covers_refund(

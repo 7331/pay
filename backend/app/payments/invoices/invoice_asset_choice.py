@@ -11,15 +11,15 @@ restarts from the pick. A pick is never changed: a second tap finds the invoice 
 
 from datetime import UTC, datetime, timedelta
 
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.chains.types import EvmChainConfiguration
 from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.errors import FactoryNotDeployedError, InvoiceStateError
 from app.payments.invoices.evm_deposit_targets import EvmDepositTargets
 from app.payments.invoices.invoice_creation import InvoiceCreation
 from app.payments.invoices.invoice_payment_terms import find_chosen_chain_payment_terms
-from app.payments.invoices.log_events import InvoiceDepositDerived
-from app.payments.invoices.models import Invoice, offered_assets_by_chain_of
+from app.payments.invoices.models import InvoiceDepositDerived
+from app.payments.invoices.tables import Invoice, offered_assets_by_chain_of
 from app.payments.invoices.wiring import InvoiceWiring
 from app.shared import logging as log
 from app.shared.errors import InvalidInputError

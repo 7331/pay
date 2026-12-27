@@ -343,9 +343,9 @@ rules:
       exclude:
         # existing violations at the port (2026-10-21); this list only shrinks
         - app/config.py
-        - app/payments/accounts/types.py
-        - app/payments/chains/types.py
-        - app/payments/invoices/schemas.py
+        - app/payments/accounts/models.py
+        - app/payments/chains/models.py
+        - app/payments/invoices/models.py
     pattern-either:
       - pattern: typing.Literal[..., "$FIRST", ..., "$SECOND", ...]
       - pattern: typing_extensions.Literal[..., "$FIRST", ..., "$SECOND", ...]

@@ -1,9 +1,15 @@
-"""The sidecar's answers, only the fields this client reads."""
+"""The sidecar's answers, only the fields this client reads.
+
+Typed log records of sidecar calls: the route and the failure kind, never a body, an address or a key.
+"""
 
 from datetime import datetime
 from enum import StrEnum
+import logging
 
 from pydantic import BaseModel, ConfigDict
+
+from app.shared.logging import LogEvent
 
 
 class MoneroWalletCheckResult(BaseModel):
@@ -100,3 +106,12 @@ class MoneroTransactionCheck(BaseModel):
     outcome: MoneroTransactionCheckOutcome
     amount_piconero: int | None
     confirmations: int | None
+
+
+class MoneroSidecarRequestFailed(LogEvent):
+    level = logging.WARNING
+    message = "A Monero sidecar request failed"
+    operation = "monero_sidecar"
+    route: str
+    failure_kind: str
+    http_status: int | None

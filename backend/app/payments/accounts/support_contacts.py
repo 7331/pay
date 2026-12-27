@@ -4,7 +4,7 @@ link, saved as typed and linked on payer pages (PLAN.md section 7)."""
 import re
 from urllib.parse import quote, urlsplit
 
-from app.payments.accounts.types import SellerSupportContact
+from app.payments.accounts.models import SellerSupportContact
 from app.shared.errors import InvalidInputError
 
 SUPPORT_CONTACT_MAXIMUM_LENGTH = 200

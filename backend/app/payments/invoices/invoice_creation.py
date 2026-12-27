@@ -18,29 +18,28 @@ from app.infrastructure.evm_rpc_api.client import (
     encode_token_balance_call,
 )
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import Multicall3Result
+from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.chains.errors import ChainKindNotSupportedError
-from app.payments.chains.service import ChainsService
-from app.payments.chains.types import (
+from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
     EvmChainConfiguration,
     MoneroChainConfiguration,
 )
+from app.payments.chains.service import ChainsService
 from app.payments.invoices.creation_limits import InvoiceCreationLimits
 from app.payments.invoices.deposit_salts import derive_invoice_salt
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceStatus
 from app.payments.invoices.errors import FactoryNotDeployedError, InvoiceNotRefreshableError
 from app.payments.invoices.evm_deposit_targets import EvmDepositTargets
 from app.payments.invoices.invoice_payment_terms import resolve_payment_terms_by_chain
-from app.payments.invoices.log_events import InvoiceCreated, InvoiceRefreshed
-from app.payments.invoices.models import Invoice
+from app.payments.invoices.models import InvoiceCreated, InvoicePaymentTerms, InvoiceRefreshed, NewInvoice
 from app.payments.invoices.monero_invoice_creation import allocate_monero_payment_target
 from app.payments.invoices.new_invoice_rows import InvoicePaymentTarget, build_new_invoice_row
 from app.payments.invoices.offered_chains import FIAT_CURRENCIES, resolve_offered_assets
 from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.types import InvoicePaymentTerms, NewInvoice
+from app.payments.invoices.tables import Invoice
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.payments.price_quotes.service import PriceQuoteService

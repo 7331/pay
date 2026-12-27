@@ -33,17 +33,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.log_events import (
+from app.payments.chain_watcher.models import (
     MoneroScannerBehind,
     MoneroScannerStalled,
     MoneroScannerUnreadable,
     MoneroWalletsUnusable,
+    ReconciliationFinding,
     WatcherHeartbeatNotWritten,
 )
 from app.payments.chain_watcher.monero_scanner_health import assess_monero_scanner_health, find_scanner_loop_problems
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
-from app.payments.chain_watcher.types import ReconciliationFinding
-from app.payments.chains.types import MoneroChainConfiguration
+from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.monero_readings_service import MoneroReadingsService
 from app.payments.invoices.wiring import InvoiceWiring
 from app.shared import logging as log

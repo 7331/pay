@@ -7,14 +7,14 @@ from typing import Self
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.invoices.enums import InvoiceStatus
-from app.payments.invoices.models import Invoice, require_deposit_address
-from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.types import (
+from app.payments.invoices.models import (
     DeferredAutomaticRefund,
     DepositOnChain,
     InvoiceSettlementState,
     SenderLessStrayPayment,
 )
+from app.payments.invoices.repository import InvoiceRepository
+from app.payments.invoices.tables import Invoice, require_deposit_address
 
 # No payment is due any more: whatever the deposit holds should be swept (or is dust).
 PAYMENT_WINDOW_OVER_STATUSES = frozenset(

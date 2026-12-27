@@ -1,13 +1,12 @@
 """The operator key look's decision helpers (``operator_key_maintenance_service.py``): pure functions of one look's
 readings, nothing read or written here."""
 
-from app.infrastructure.safe_api.schemas import TokenAllowance
-from app.payments.chains.types import AssetConfiguration, EvmChainConfiguration, TopUpRule
+from app.infrastructure.safe_api.models import TokenAllowance
+from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration, TopUpRule
 from app.payments.settlements.enums import OperationKind, OperatorKeyStatus
+from app.payments.settlements.models import OperatorKeyFinding, OperatorKeyReadings
 from app.payments.settlements.operator_key_assets import find_top_up_sender
-from app.payments.settlements.operator_key_maintenance_types import OperatorKeyReadings
 from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyStateValue
-from app.payments.settlements.types import OperatorKeyFinding
 
 
 def list_top_up_sending_addresses(key_addresses: OperatorKeyAddresses, *, readings: OperatorKeyReadings) -> list[str]:

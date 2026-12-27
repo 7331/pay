@@ -29,30 +29,28 @@ from pydantic import JsonValue
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.chains.types import AssetConfiguration, EvmChainConfiguration
+from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.price_quotes.types import ChainPrices
+from app.payments.price_quotes.models import ChainPrices
 from app.payments.settlements.enums import OperationStatus
-from app.payments.settlements.types import StaticDepositSweepOutcome
+from app.payments.settlements.models import StaticDepositSweepOutcome
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType, UncreditedReason
 from app.payments.static_deposit_addresses.errors import StaticDepositAddressNotFoundError
-from app.payments.static_deposit_addresses.log_events import (
-    StaticDepositPaymentRecorded,
-    StaticDepositSweepOutcomeApplied,
-    StaticDepositSweepRequestedByHand,
-)
-from app.payments.static_deposit_addresses.models import StaticDepositAddress, StaticDepositPayment
-from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
-from app.payments.static_deposit_addresses.schemas import StaticDepositAddressSweep
-from app.payments.static_deposit_addresses.service import StaticDepositAddressService
-from app.payments.static_deposit_addresses.types import (
+from app.payments.static_deposit_addresses.models import (
     ScannedStaticDeposit,
+    StaticDepositAddressSweep,
+    StaticDepositPaymentRecorded,
     StaticDepositReading,
     StaticDepositRise,
     StaticDepositRiseSearch,
+    StaticDepositSweepOutcomeApplied,
+    StaticDepositSweepRequestedByHand,
     StaticDepositTransfer,
 )
+from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
+from app.payments.static_deposit_addresses.service import StaticDepositAddressService
+from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
 from app.shared import logging as log
 from app.shared.errors import InvalidInputError
 
