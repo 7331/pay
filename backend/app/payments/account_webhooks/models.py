@@ -84,6 +84,37 @@ class DiscordDeliveryTarget(BaseModel):
     discord_thread_id: str | None
 
 
+class CheckedReceiverAddress(BaseModel):
+    """A webhook URL resolved and checked: connect to ``request_url`` (the checked IP), send ``host_header``, verify
+    TLS against ``hostname``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    request_url: str
+    host_header: str
+    hostname: str
+    scheme: str
+
+
+class DiscordWebhookAddress(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    discord_webhook_id: str
+    discord_webhook_token: SecretStr
+    discord_thread_id: str | None
+
+
+class DiscordErrorBody(BaseModel):
+    """The parts read from the JSON object Discord answers a refused message with, each as it came: a part missing or of
+    another type is the reader's to judge (discord_answer_reader.py)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: object = None
+    retry_after: object = None
+    is_global: object = Field(default=None, alias="global")
+
+
 class SetAccountWebhookRequest(ApiRequest):
     """PUT /account-webhook: the URL and `credential.toJSON()` of the passkey check from
     `POST /account-webhook/change-options`."""

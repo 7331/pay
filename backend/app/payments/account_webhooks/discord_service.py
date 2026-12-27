@@ -19,7 +19,6 @@
 """
 
 from datetime import UTC, datetime
-from typing import Self
 
 from pydantic import JsonValue
 from sqlalchemy.exc import IntegrityError
@@ -29,14 +28,9 @@ from app.config import read_application_settings
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.models import ClaimedAccountEvent
 from app.payments.account_webhooks import models
-from app.payments.account_webhooks.discord_messages import (
-    DISCORD_TEST_MESSAGE_EVENT_TYPE,
-    build_discord_invoice_event_content,
-    build_discord_message_body,
-    build_discord_operator_alert_content,
-    build_discord_test_message_body,
-)
-from app.payments.account_webhooks.discord_webhook_urls import DiscordWebhookAddress, parse_discord_webhook_url
+from app.payments.account_webhooks.delivery_presenter import AccountWebhookDeliveryPresenter
+from app.payments.account_webhooks.discord_messages import DISCORD_TEST_MESSAGE_EVENT_TYPE, DiscordMessageBuilder
+from app.payments.account_webhooks.discord_webhook_urls import DiscordWebhookUrlTranslator
 from app.payments.account_webhooks.enums import (
     AccountDiscordWebhookStatus,
     AccountWebhookFailureReason,
@@ -47,13 +41,14 @@ from app.payments.account_webhooks.errors import (
     AccountDiscordWebhookNotSetError,
     AccountReceivesNoOperatorAlertsError,
 )
-from app.payments.account_webhooks.models import AccountDiscordWebhookResponse, AccountWebhookDeliveryResponse
-from app.payments.account_webhooks.repository import AccountWebhookRepository
-from app.payments.account_webhooks.secret_encryption import (
-    derive_discord_webhook_token_encryption_key,
-    seal_webhook_secret,
+from app.payments.account_webhooks.models import (
+    AccountDiscordWebhookResponse,
+    AccountWebhookDeliveryResponse,
+    DiscordWebhookAddress,
 )
-from app.payments.account_webhooks.service import TEST_MESSAGE_ID_PREFIX, present_delivery
+from app.payments.account_webhooks.repository import AccountWebhookRepository
+from app.payments.account_webhooks.secret_encryption import AccountWebhookSecretCipher
+from app.payments.account_webhooks.service import TEST_MESSAGE_ID_PREFIX
 from app.payments.accounts import models as account_models
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
@@ -69,28 +64,16 @@ DISCORD_MESSAGE_ID_PREFIX = "discord_"
 DISCORD_WEBHOOK_ID_UNIQUE_INDEX = "uq_account_discord_webhooks_discord_webhook_id"
 
 
-async def find_operator_alert_repeat_hours_on_session(session: AsyncSession, *, account_id: int) -> int | None:
-    """The operator account's alert repeat, for the watcher's operator alert recorder in its own transaction. None: no
-    Discord webhook, or one Discord deleted, so alerts are not repeated. A function, not a method: the recorder runs in
-    the host's CLI too, and the service's constructor derives the token key it does not need."""
-    return await AccountWebhookRepository(session=session).find_operator_alert_repeat_hours(account_id)
-
-
 class AccountDiscordWebhookService:
-    def __init__(
-        self, *, repository: AccountWebhookRepository, account_service: AccountService, encryption_key: bytes
-    ) -> None:
-        self.repository = repository
-        self.account_service = account_service
-        self.encryption_key = encryption_key
-
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(
-            repository=AccountWebhookRepository(session=session),
-            account_service=AccountService(session),
-            encryption_key=derive_discord_webhook_token_encryption_key(read_invoice_settings().invoice_salt_seed),
+    def __init__(self, session: AsyncSession) -> None:
+        self.repository = AccountWebhookRepository(session=session)
+        self.account_service = AccountService(session)
+        self.webhook_secret_cipher = AccountWebhookSecretCipher()
+        self.encryption_key = self.webhook_secret_cipher.derive_discord_webhook_token_encryption_key(
+            read_invoice_settings().invoice_salt_seed
         )
+        self.delivery_presenter = AccountWebhookDeliveryPresenter()
+        self.discord_message_builder = DiscordMessageBuilder()
 
     async def read_account_discord_webhook(self, account_id: int) -> AccountDiscordWebhookResponse:
         discord_webhook = await self.repository.find_discord_webhook(account_id)
@@ -113,7 +96,7 @@ class AccountDiscordWebhookService:
                 else AccountDiscordWebhookStatus.ACTIVE
             ),
             deleted_in_discord_at=discord_webhook.deleted_in_discord_at,
-            latest_message=present_delivery(latest_messages[0]) if latest_messages else None,
+            latest_message=self.delivery_presenter.present_delivery(latest_messages[0]) if latest_messages else None,
             operator_alert_repeat_hours=operator_alert_repeat_hours,
         )
 
@@ -145,7 +128,7 @@ class AccountDiscordWebhookService:
     ) -> DiscordWebhookAddress:
         """Checks the URL, then the passkey; answers the webhook's id, token and thread id for ``store_account_discord_webhook``
         (the router counts the day's changes in between, so a refused one does not count)."""
-        discord_webhook_address = parse_discord_webhook_url(url)
+        discord_webhook_address = DiscordWebhookUrlTranslator().parse_discord_webhook_url(url)
         try:
             await self.account_service.verify_fresh_passkey_check(
                 account_access, purpose=ChallengePurpose.CHANGE_DISCORD_WEBHOOK, credential_json=credential_json
@@ -169,7 +152,7 @@ class AccountDiscordWebhookService:
             await self.repository.upsert_discord_webhook(
                 account_id,
                 discord_webhook_id=discord_webhook_address.discord_webhook_id,
-                encrypted_discord_webhook_token=seal_webhook_secret(
+                encrypted_discord_webhook_token=self.webhook_secret_cipher.seal_webhook_secret(
                     discord_webhook_address.discord_webhook_token,
                     account_id=account_id,
                     encryption_key=self.encryption_key,
@@ -213,7 +196,7 @@ class AccountDiscordWebhookService:
                 f"{DISCORD_MESSAGE_ID_PREFIX}{TEST_MESSAGE_ID_PREFIX}"
             ),
             event_type=DISCORD_TEST_MESSAGE_EVENT_TYPE,
-            body=build_discord_test_message_body(),
+            body=self.discord_message_builder.build_discord_test_message_body(),
             due_at=datetime.now(UTC),
         )
         if delivery is None:
@@ -223,7 +206,7 @@ class AccountDiscordWebhookService:
                 account_id=account_id, delivery_id=delivery.id, event_type=delivery.event_type, cause="test"
             ),
         )
-        return present_delivery(delivery)
+        return self.delivery_presenter.present_delivery(delivery)
 
     async def queue_claimed_account_events(self, account_events: list[ClaimedAccountEvent]) -> None:
         """Queues each invoice event and operator alert whose account has a Discord webhook set before it and not
@@ -250,13 +233,15 @@ class AccountDiscordWebhookService:
             ):
                 continue
             content = (
-                build_discord_operator_alert_content(
+                self.discord_message_builder.build_discord_operator_alert_content(
                     account_event.account_event_response,
                     repeat_hours=discord_webhook.operator_alert_repeat_hours,
                     activity_url=f"{read_application_settings().public_base_url.rstrip('/')}/activity",
                 )
                 if account_event.account_event_response.type == AccountEventType.OPERATOR_ALERT
-                else build_discord_invoice_event_content(account_event.account_event_response)
+                else self.discord_message_builder.build_discord_invoice_event_content(
+                    account_event.account_event_response
+                )
             )
             delivery = await self.repository.insert_delivery(
                 account_event.account_id,
@@ -264,7 +249,7 @@ class AccountDiscordWebhookService:
                 account_event_id=account_event.account_event_id,
                 webhook_message_id=f"{DISCORD_MESSAGE_ID_PREFIX}{account_event.account_event_response.id}",
                 event_type=account_event.account_event_response.type,
-                body=build_discord_message_body(content),
+                body=self.discord_message_builder.build_discord_message_body(content),
                 due_at=now,
             )
             if delivery is not None:

@@ -26,8 +26,6 @@
 """
 
 from datetime import UTC, datetime
-import json
-from typing import Self
 
 from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,6 +34,7 @@ from app.payments.account_events.models import ClaimedAccountEvent
 from app.payments.account_events.webhook_event_scope import WebhookEventScope
 from app.payments.account_webhooks import models
 from app.payments.account_webhooks.configuration import read_webhook_allow_private_hosts
+from app.payments.account_webhooks.delivery_presenter import AccountWebhookDeliveryPresenter
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason, AccountWebhookReceiverKind
 from app.payments.account_webhooks.errors import (
     AccountWebhookDeliveryNotFoundError,
@@ -47,15 +46,11 @@ from app.payments.account_webhooks.models import (
     AccountWebhookResponse,
     ChangedAccountWebhookResponse,
 )
-from app.payments.account_webhooks.receiver_addresses import split_webhook_url
+from app.payments.account_webhooks.receiver_address_resolver import ReceiverAddressResolver
 from app.payments.account_webhooks.repository import AccountWebhookRepository
-from app.payments.account_webhooks.sample_webhook_events import build_sample_event_data
-from app.payments.account_webhooks.secret_encryption import (
-    derive_webhook_secret_encryption_key,
-    generate_webhook_secret,
-    seal_webhook_secret,
-)
-from app.payments.account_webhooks.tables import AccountWebhookDelivery
+from app.payments.account_webhooks.sample_webhook_events import SampleWebhookEventBuilder
+from app.payments.account_webhooks.secret_encryption import AccountWebhookSecretCipher
+from app.payments.account_webhooks.webhook_body_writer import WebhookBodyWriter
 from app.payments.accounts import models as account_models
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
@@ -65,7 +60,6 @@ from app.payments.invoices.configuration import read_invoice_settings
 from app.shared.errors import AppError, InvalidInputError
 from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
-from app.shared.timestamps import UtcTimestampFormatter
 
 logger = EventLogger(__name__)
 
@@ -77,55 +71,17 @@ TEST_MESSAGE_ID_PREFIX = "test_"
 LISTED_DELIVERY_COUNT = 20
 
 
-def build_webhook_body(event_type: str, *, occurred_at: datetime, data: JsonValue, is_test: bool = False) -> str:
-    """The exact text sent and signed: compact JSON, UTF-8, keys in the spec's order; a test adds ``"test": true``
-    (a real event has no ``test`` key, so its body is as before 2026-10-21)."""
-    body: dict[str, JsonValue] = {
-        "type": event_type,
-        "timestamp": UtcTimestampFormatter().format_utc_timestamp(occurred_at),
-        "data": data,
-    }
-    if is_test:
-        body["test"] = True
-    return json.dumps(body, separators=(",", ":"), ensure_ascii=False)
-
-
-def present_delivery(delivery: AccountWebhookDelivery) -> AccountWebhookDeliveryResponse:
-    return AccountWebhookDeliveryResponse(
-        id=delivery.public_id,
-        webhook_id=delivery.webhook_message_id,
-        event_type=delivery.event_type,
-        status=delivery.status,
-        attempt_count=delivery.attempt_count,
-        next_attempt_at=delivery.next_attempt_at,
-        last_response_status=delivery.last_response_status,
-        last_failure_reason=delivery.last_failure_reason,
-        created_at=delivery.created_at,
-    )
-
-
 class AccountWebhookService:
-    def __init__(
-        self,
-        *,
-        repository: AccountWebhookRepository,
-        account_service: AccountService,
-        encryption_key: bytes,
-        allow_private_hosts: bool,
-    ) -> None:
-        self.repository = repository
-        self.account_service = account_service
-        self.encryption_key = encryption_key
-        self.allow_private_hosts = allow_private_hosts
-
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(
-            repository=AccountWebhookRepository(session=session),
-            account_service=AccountService(session),
-            encryption_key=derive_webhook_secret_encryption_key(read_invoice_settings().invoice_salt_seed),
-            allow_private_hosts=read_webhook_allow_private_hosts(),
+    def __init__(self, session: AsyncSession) -> None:
+        self.repository = AccountWebhookRepository(session=session)
+        self.account_service = AccountService(session)
+        self.webhook_secret_cipher = AccountWebhookSecretCipher()
+        self.encryption_key = self.webhook_secret_cipher.derive_webhook_secret_encryption_key(
+            read_invoice_settings().invoice_salt_seed
         )
+        self.receiver_address_resolver = ReceiverAddressResolver(allow_private_hosts=read_webhook_allow_private_hosts())
+        self.delivery_presenter = AccountWebhookDeliveryPresenter()
+        self.webhook_body_writer = WebhookBodyWriter()
 
     async def read_account_webhook(self, account_id: int) -> AccountWebhookResponse:
         endpoint = await self.repository.find_endpoint(account_id)
@@ -133,7 +89,7 @@ class AccountWebhookService:
             url=endpoint.url if endpoint is not None else None,
             disabled_at=endpoint.disabled_at if endpoint is not None else None,
             deliveries=[
-                present_delivery(delivery)
+                self.delivery_presenter.present_delivery(delivery)
                 for delivery in await self.repository.list_latest_account_deliveries(
                     account_id, receiver_kind=AccountWebhookReceiverKind.STANDARD_WEBHOOK, limit=LISTED_DELIVERY_COUNT
                 )
@@ -174,17 +130,17 @@ class AccountWebhookService:
     ) -> ChangedAccountWebhookResponse:
         """Sets the URL once the passkey check verifies (turning a webhook a 410 disabled back on); the first set
         answers the new secret, once."""
-        split_webhook_url(url, allow_private_hosts=self.allow_private_hosts)
+        self.receiver_address_resolver.split_webhook_url(url)
         await self.verify_change(account_access, credential_json=credential_json)
         account_id = account_access.account_id
         endpoint = await self.repository.find_endpoint(account_id)
         new_secret = None
         if endpoint is None:
-            new_secret = generate_webhook_secret()
+            new_secret = self.webhook_secret_cipher.generate_webhook_secret()
             await self.repository.insert_endpoint(
                 account_id,
                 url=url,
-                encrypted_secret=seal_webhook_secret(
+                encrypted_secret=self.webhook_secret_cipher.seal_webhook_secret(
                     new_secret, account_id=account_id, encryption_key=self.encryption_key
                 ),
             )
@@ -203,10 +159,12 @@ class AccountWebhookService:
         account_id = account_access.account_id
         if await self.repository.find_endpoint(account_id) is None:
             raise AccountWebhookNotSetError("set a webhook URL first")
-        new_secret = generate_webhook_secret()
+        new_secret = self.webhook_secret_cipher.generate_webhook_secret()
         await self.repository.update_endpoint(
             account_id,
-            encrypted_secret=seal_webhook_secret(new_secret, account_id=account_id, encryption_key=self.encryption_key),
+            encrypted_secret=self.webhook_secret_cipher.seal_webhook_secret(
+                new_secret, account_id=account_id, encryption_key=self.encryption_key
+            ),
         )
         logger.emit(models.AccountWebhookSecretRotated(account_id=account_id))
         return await self.read_changed_account_webhook(account_id, new_secret=new_secret.get_secret_value())
@@ -239,9 +197,10 @@ class AccountWebhookService:
 
     async def check_invoice_callback_url(self, account_id: int, *, callback_url: str) -> None:
         """An invoice's ``callback_url``: the webhook URL's rules (https, no user info or fragment, no address off the
-        public internet), and an account webhook whose secret signs it."""
+        public internet), and an account webhook whose secret signs it. The invoices domain's
+        ``InvoiceCallbackUrlChecker``, wired by app/lifespan (this domain sits above invoices)."""
         try:
-            split_webhook_url(callback_url, allow_private_hosts=self.allow_private_hosts)
+            self.receiver_address_resolver.split_webhook_url(callback_url)
         except InvalidInputError as refusal:
             raise InvalidInputError(refusal.message.replace("url:", "callback_url:", 1)) from refusal
         if await self.repository.find_endpoint(account_id) is None:
@@ -270,20 +229,18 @@ class AccountWebhookService:
         account_id = account_access.account_id
         await self.refuse_unless_webhook_sendable(account_id)
         now = datetime.now(UTC)
-        data = build_sample_event_data(
-            event_type,
+        data = SampleWebhookEventBuilder(
             chains_service=chains_service,
             public_base_url=public_base_url,
             destination_address=account_access.payout_address,
-            now=now,
-        )
+        ).build_sample_event_data(event_type, now=now)
         delivery = await self.repository.insert_delivery(
             account_id,
             receiver_kind=AccountWebhookReceiverKind.STANDARD_WEBHOOK,
             account_event_id=None,
             webhook_message_id=PublicIdGenerator().generate_public_id(TEST_MESSAGE_ID_PREFIX),
             event_type=event_type,
-            body=build_webhook_body(event_type, occurred_at=now, data=data, is_test=True),
+            body=self.webhook_body_writer.build_webhook_body(event_type, occurred_at=now, data=data, is_test=True),
             due_at=now,
         )
         if delivery is None:
@@ -293,7 +250,7 @@ class AccountWebhookService:
                 account_id=account_id, delivery_id=delivery.id, event_type=delivery.event_type, cause="test"
             ),
         )
-        return present_delivery(delivery)
+        return self.delivery_presenter.present_delivery(delivery)
 
     async def resend_delivery(
         self, account_access: AccountAccess, *, delivery_public_id: str
@@ -316,7 +273,7 @@ class AccountWebhookService:
                 cause="resend",
             ),
         )
-        return present_delivery(delivery)
+        return self.delivery_presenter.present_delivery(delivery)
 
     async def queue_claimed_account_events(self, account_events: list[ClaimedAccountEvent]) -> None:
         """Queues each event the webhook sends (``WebhookEventScope``, the same rule an API token reads events by) whose
@@ -354,7 +311,7 @@ class AccountWebhookService:
                 account_event_id=invoice_event.account_event_id,
                 webhook_message_id=invoice_event.account_event_response.id,
                 event_type=invoice_event.account_event_response.type,
-                body=build_webhook_body(
+                body=self.webhook_body_writer.build_webhook_body(
                     invoice_event.account_event_response.type,
                     occurred_at=invoice_event.account_event_response.created_at,
                     data=invoice_event.account_event_response.data,
@@ -376,17 +333,18 @@ class AccountWebhookService:
         view, so the URL is the one the invoice was made with)."""
         if invoice_event.account_event_response.invoice_id is None:
             return
-        invoice_data = invoice_event.account_event_response.data
-        callback_url = invoice_data.get("callback_url") if isinstance(invoice_data, dict) else None
-        if not isinstance(callback_url, str) or not callback_url:
-            return
+        match invoice_event.account_event_response.data:
+            case {"callback_url": str() as callback_url} if callback_url:
+                pass
+            case _:
+                return
         delivery = await self.repository.insert_delivery(
             invoice_event.account_id,
             receiver_kind=AccountWebhookReceiverKind.INVOICE_CALLBACK,
             account_event_id=invoice_event.account_event_id,
             webhook_message_id=f"{INVOICE_CALLBACK_MESSAGE_ID_PREFIX}{invoice_event.account_event_response.id}",
             event_type=invoice_event.account_event_response.type,
-            body=build_webhook_body(
+            body=self.webhook_body_writer.build_webhook_body(
                 invoice_event.account_event_response.type,
                 occurred_at=invoice_event.account_event_response.created_at,
                 data=invoice_event.account_event_response.data,
@@ -403,17 +361,3 @@ class AccountWebhookService:
                     cause="invoice_callback",
                 ),
             )
-
-
-async def check_invoice_callback_url(session: AsyncSession, account_id: int, callback_url: str) -> None:  # noqa: PLR0917  # InvoiceCallbackUrlCheck's positional signature
-    """The invoices domain's ``InvoiceCallbackUrlCheck``, wired by app/lifespan (this domain sits above invoices)."""
-    await AccountWebhookService.on_session(session).check_invoice_callback_url(account_id, callback_url=callback_url)
-
-
-def read_sent_webhook_id(delivery: AccountWebhookDelivery) -> str:
-    """The ``webhook-id`` header: the stored message id, except an invoice callback's, which is sent with the account
-    event's public id like the account webhook's delivery of the same event (the stored one only keeps the rows
-    unique). A delivery queued before migration 0036 keeps the integer event id it was first sent with."""
-    if delivery.receiver_kind == AccountWebhookReceiverKind.INVOICE_CALLBACK.value:
-        return delivery.webhook_message_id.removeprefix(INVOICE_CALLBACK_MESSAGE_ID_PREFIX)
-    return delivery.webhook_message_id

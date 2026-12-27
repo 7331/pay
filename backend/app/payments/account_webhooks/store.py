@@ -20,7 +20,7 @@ rather than the client's 5 s socket timeout: a hung Redis must not stall the sen
 """
 
 import asyncio
-import time
+from datetime import UTC, datetime
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -38,13 +38,12 @@ PAUSE_READ_TIMEOUT_SECONDS = 0.5
 DISCORD_SENDS_PAUSED_KEY = RedisKeyBuilder().build("account_webhooks", "v1", "discord_sends_paused")
 
 
-def invalid_discord_requests_key(window_index: int) -> str:
-    return RedisKeyBuilder().build("account_webhooks", "v1", "invalid_discord_requests", window_index)
-
-
 class DiscordSendPauseStore:
     def __init__(self, *, client: Redis) -> None:
         self.client = client
+
+    def build_invalid_discord_requests_key(self, window_index: int) -> str:
+        return RedisKeyBuilder().build("account_webhooks", "v1", "invalid_discord_requests", window_index)
 
     async def is_discord_sending_paused(self) -> bool:
         try:
@@ -67,9 +66,9 @@ class DiscordSendPauseStore:
 
     async def count_invalid_discord_request(self) -> None:
         """Counts one 401, 403 or unshared 429; the count reaching the budget pauses sends until the window ends."""
-        now = time.time()
+        now = datetime.now(UTC).timestamp()
         window_index = int(now // INVALID_DISCORD_REQUEST_WINDOW_SECONDS)
-        key = invalid_discord_requests_key(window_index)
+        key = self.build_invalid_discord_requests_key(window_index)
         try:
             async with self.client.pipeline(transaction=True) as pipeline:
                 pipeline.incr(key)

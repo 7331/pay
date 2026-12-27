@@ -45,8 +45,8 @@ from app.payments.account_webhooks.delivery_service import (
     DELIVERY_INTERVAL_SECONDS as WEBHOOK_DELIVERY_INTERVAL_SECONDS,
 )
 from app.payments.account_webhooks.delivery_service import AccountWebhookDeliveryService
-from app.payments.account_webhooks.secret_encryption import derive_webhook_secret_encryption_key
-from app.payments.account_webhooks.service import check_invoice_callback_url
+from app.payments.account_webhooks.secret_encryption import AccountWebhookSecretCipher
+from app.payments.account_webhooks.service import AccountWebhookService
 from app.payments.accounts.service import AccountService
 from app.payments.chain_watcher.ip_api_key_alert_service import (
     IP_API_KEY_CHECK_INTERVAL_SECONDS,
@@ -213,7 +213,7 @@ async def open_invoice_wiring(
         invoice_settings=invoice_settings,
         screening_settings=read_screening_settings(),
         public_base_url=read_application_settings().public_base_url.rstrip("/"),
-        invoice_callback_url_check=check_invoice_callback_url,
+        invoice_callback_url_check=AccountWebhookService,
         gateway_deposit_address_check=is_gateway_deposit_address,
     )
 
@@ -277,7 +277,9 @@ async def open_api_resources() -> AsyncGenerator[ApiResources]:
                 webhook_http_client=webhook_http_client,
                 discord_http_client=discord_http_client,
                 redis=redis_client.client,
-                encryption_key=derive_webhook_secret_encryption_key(invoice_wiring.invoice_settings.invoice_salt_seed),
+                encryption_key=AccountWebhookSecretCipher().derive_webhook_secret_encryption_key(
+                    invoice_wiring.invoice_settings.invoice_salt_seed
+                ),
                 allow_private_hosts=read_webhook_allow_private_hosts(),
             ),
             account_event_stream_service=AccountEventStreamService(session_factory=database.session_factory),
