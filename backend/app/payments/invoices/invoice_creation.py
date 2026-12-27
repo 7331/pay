@@ -20,6 +20,7 @@ from app.infrastructure.evm_rpc_api.client import (
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.payments.accounts.preferences_service import AccountPreferencesService
+from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.errors import ChainKindNotSupportedError
 from app.payments.chains.models import (
     AssetConfiguration,
@@ -56,7 +57,7 @@ MINIMUM_FIAT_INVOICE_AMOUNT = Decimal("1.00")
 
 def refuse_below_minimum_sweep(amount_due_base_units: int, *, asset: AssetConfiguration) -> None:
     """An invoice for less than the asset's minimum sweep amount would cost more gas to sweep than it brings."""
-    if amount_due_base_units < asset.minimum_sweep_base_units:
+    if amount_due_base_units < AssetFactsService().get_minimum_sweep_base_units(asset):
         raise InvalidInputError(
             f"amount: below the minimum of {format(asset.minimum_sweep_amount, 'f')} {asset.symbol} for this asset"
         )
@@ -270,7 +271,8 @@ class InvoiceCreation:
         except EvmRpcUnavailableError as exc:
             raise ServiceUnavailableError("the chain could not be reached; try again shortly") from exc
         return any(
-            result.succeeded and decode_uint256(result.return_data) >= asset.minimum_sweep_base_units
+            result.succeeded
+            and decode_uint256(result.return_data) >= AssetFactsService().get_minimum_sweep_base_units(asset)
             for asset, result in zip(chain.assets, results, strict=True)
         )
 

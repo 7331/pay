@@ -5,6 +5,7 @@ from app.infrastructure.evm_rpc_api.client import (
     encode_token_balance_call,
 )
 from app.infrastructure.evm_rpc_api.models import Multicall3Call
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 
 
@@ -16,7 +17,10 @@ def balance_call_of(asset: AssetConfiguration, *, holder_address: str) -> Multic
 
 def top_up_assets_of(chain: EvmChainConfiguration) -> list[AssetConfiguration]:
     """The native coin (gas) and every asset a top-up rule names, in the chain's order."""
-    symbols = {chain.native_asset.symbol, *(rule.asset_symbol for rule in chain.treasury.top_up_rules)}
+    symbols = {
+        ChainFactsService().get_native_asset(chain).symbol,
+        *(rule.asset_symbol for rule in chain.treasury.top_up_rules),
+    }
     return [asset for asset in chain.assets if asset.symbol in symbols]
 
 

@@ -5,6 +5,7 @@ from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, BlockTransactions
 from app.payments.chain_watcher.models import NativeAttribution, NativeRiseSelection
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.models import (
     AttributedPayment,
@@ -41,13 +42,13 @@ async def attribute_native_payments(
     head, the finalized one (``unfinal_payments`` do not explain it) back from the finalized head, up to which the
     missing payment was mined. Where ``finalized`` trails by 15 minutes (Arbitrum) the two are far apart, and a
     finalized rise a recorded payment row already explains reads no block at all (PLAN.md section 15)."""
-    maximum_blocks = chain.blocks_in_seconds(NATIVE_ATTRIBUTION_MAXIMUM_SECONDS)
+    maximum_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=NATIVE_ATTRIBUTION_MAXIMUM_SECONDS)
     balance_by_invoice = {balance.invoice_id: balance for balance in balances}
     latest_number = block_heads.latest.number
     finalized_number = block_heads.finalized.number
     oldest_block = latest_number - maximum_blocks + 1
     oldest_finalized_block = finalized_number - maximum_blocks + 1
-    native_symbol = chain.native_asset.symbol
+    native_symbol = ChainFactsService().get_native_asset(chain).symbol
     selection = select_deposits_with_native_rises(
         watched,
         balance_by_invoice=balance_by_invoice,

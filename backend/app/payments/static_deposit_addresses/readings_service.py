@@ -29,6 +29,7 @@ from pydantic import JsonValue
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
@@ -380,7 +381,7 @@ class StaticDepositReadingsService:
             return
         skipped_symbols = set(row.skipped_sweep_token_symbols)
         holds_sweepable_money = any(
-            reading.balances_by_symbol.get(asset.symbol, 0) >= asset.minimum_sweep_base_units
+            reading.balances_by_symbol.get(asset.symbol, 0) >= AssetFactsService().get_minimum_sweep_base_units(asset)
             for asset in chain.assets
             if asset.symbol not in skipped_symbols
         )

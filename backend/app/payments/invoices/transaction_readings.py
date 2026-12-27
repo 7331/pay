@@ -15,6 +15,7 @@ from eth_utils import to_checksum_address
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.models import LogEntry, MinedTransaction, PendingTransaction
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.enums import ChainTransactionState
 from app.payments.invoices.models import ChainTransactionReading, TransactionTransfer
@@ -76,7 +77,7 @@ def list_transaction_transfers(
             TransactionTransfer(
                 recipient=transaction.recipient,
                 sender=transaction.sender,
-                asset_symbol=chain.native_asset.symbol,
+                asset_symbol=ChainFactsService().get_native_asset(chain).symbol,
                 token_address=None,
                 log_index=-1,
                 amount_base_units=transaction.value,

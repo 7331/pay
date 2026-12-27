@@ -25,6 +25,7 @@ import typer
 from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
 from app.lifespan.composition import open_cli_invoice_resources
 from app.lifespan.resources import CliInvoiceResources
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.configuration import read_enabled_chains
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.abandoned_nonce_service import AbandonedNonceService
@@ -160,7 +161,7 @@ async def retire_operator_key(chain_key: str, *, operator_address: str) -> None:
             )
     returns = (
         "the watcher returns what it holds to the treasury Safe once its operations end"
-        if chain.treasury.is_enabled
+        if ChainFactsService().has_enabled_treasury(chain)
         else "no treasury Safe is configured: move what it holds by hand"
     )
     typer.echo(f"operator key {key_state.key_id} ({key_state.role.value}) retired; {returns}")

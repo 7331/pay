@@ -11,12 +11,13 @@ from pydantic import BaseModel, ConfigDict
 import segno
 
 from app.payments.accounts.models import SellerSupportContact
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
     MoneroChainConfiguration,
 )
-from app.payments.chains.service import present_asset, present_chain
 from app.payments.invoices.accounting_service import (
     AccountingState,
     InvoiceTerms,
@@ -107,7 +108,7 @@ class InvoiceSnapshot(BaseModel):
     @property
     def asset(self) -> AssetConfiguration | None:
         symbol = self.invoice.asset_symbol
-        return self.chain.find_asset(symbol) if symbol is not None else None
+        return ChainFactsService().find_asset(self.chain, symbol=symbol) if symbol is not None else None
 
 
 def accounting_state_of(invoice: Invoice) -> AccountingState:
@@ -414,7 +415,7 @@ def present_refunds(snapshot: InvoiceSnapshot, *, hide_superseded_failures: bool
             operation, later_refunds=refund_operations[index + 1 :]
         ):
             continue
-        asset = snapshot.chain.find_asset(operation.asset_symbol or "")
+        asset = ChainFactsService().find_asset(snapshot.chain, symbol=operation.asset_symbol or "")
         views.append(
             InvoiceRefund(
                 tx_hash=operation.transaction_hash,
@@ -437,7 +438,7 @@ def decide_stray_refund_handling(
     sender_has_code = any(row.sender_has_code for row in snapshot.stray_payments if row.sender == stray_payment.sender)
     if stray_payment.sender is None or sender_has_code:
         return StrayRefundHandling.OWNER_SETTLES
-    asset = snapshot.chain.find_asset(stray_payment.asset_symbol)
+    asset = ChainFactsService().find_asset(snapshot.chain, symbol=stray_payment.asset_symbol)
     if not has_usd_price(asset, snapshot=snapshot):
         # No price, no verdict of our own: the watcher's is the one that stands. It said below the minimum only if it
         # decided (nothing deferred, every row final) and sent nothing back (2026-10-12).
@@ -472,7 +473,7 @@ def present_stray_payments(snapshot: InvoiceSnapshot) -> list[InvoicePublicStray
     running_total_by_symbol: dict[str, int] = {}
     views: list[InvoicePublicStrayPayment] = []
     for stray_payment in snapshot.stray_payments:
-        asset = snapshot.chain.find_asset(stray_payment.asset_symbol)
+        asset = ChainFactsService().find_asset(snapshot.chain, symbol=stray_payment.asset_symbol)
         if asset is None:
             continue
         running_total = running_total_by_symbol.get(asset.symbol, 0) + stray_payment.amount_base_units
@@ -525,7 +526,7 @@ def compute_stray_refundables(snapshot: InvoiceSnapshot) -> list[StraySenderRefu
             )
     refundables: list[StraySenderRefundable] = []
     for (sender, asset_symbol), amount in final_by_sender_and_symbol.items():
-        asset = snapshot.chain.find_asset(asset_symbol)
+        asset = ChainFactsService().find_asset(snapshot.chain, symbol=asset_symbol)
         if asset is None:
             continue
         refunded = refunded_by_sender(snapshot.operations, asset_symbol=asset.symbol).get(sender or "", 0)
@@ -680,8 +681,8 @@ def present_public_invoice(snapshot: InvoiceSnapshot) -> InvoicePublicResponse:
         partial=invoice.partial,
         late_payment=invoice.late_payment,
         sweep_blocked=invoice.sweep_blocked,
-        chain=present_chain(chain),
-        asset=present_asset(payment_asset) if payment_asset is not None else None,
+        chain=ChainPresenter().present_chain(chain),
+        asset=ChainPresenter().present_asset(payment_asset) if payment_asset is not None else None,
         assets=invoice.assets,
         payment_options=present_invoice_payment_options(snapshot),
         deposit_address=invoice.deposit_address if show_payment else None,

@@ -64,6 +64,8 @@ from app.infrastructure.evm_rpc_api.client import (
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
 from app.infrastructure.safe_api.client import decode_token_allowance, encode_get_token_allowance_call
 from app.infrastructure.safe_api.models import TokenAllowance
+from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
 from app.payments.settlements.models import (
@@ -198,10 +200,13 @@ class OperatorKeyMaintenanceService:
                 if operation.kind == OperationKind.TOP_UP
             ]
             final_native_return_addresses = await repository.list_final_native_treasury_return_addresses(chain.key)
-        fee_cap = chain.maximum_fee_per_gas_wei
-        gas_price = min(2 * block_heads.latest.base_fee_per_gas + chain.minimum_priority_fee_per_gas_wei, fee_cap)
+        fee_cap = ChainFactsService().get_maximum_fee_per_gas_wei(chain)
+        gas_price = min(
+            2 * block_heads.latest.base_fee_per_gas + ChainFactsService().get_minimum_priority_fee_per_gas_wei(chain),
+            fee_cap,
+        )
         balances_block_number, balances, treasury_balances, allowances = await self.read_treasury_balances(endpoint)
-        native_symbol = chain.native_asset.symbol
+        native_symbol = ChainFactsService().get_native_asset(chain).symbol
         native_return_estimated_gas_by_address = await read_native_return_gas_estimates(
             endpoint,
             chain=chain,
@@ -275,7 +280,11 @@ class OperatorKeyMaintenanceService:
         chain = self.chain
         treasury = chain.treasury
         addresses = self.key_addresses.all_addresses
-        assets = top_up_assets_of(chain) if treasury.is_enabled else [chain.native_asset]
+        assets = (
+            top_up_assets_of(chain)
+            if ChainFactsService().has_enabled_treasury(chain)
+            else [ChainFactsService().get_native_asset(chain)]
+        )
         calls = [
             encode_block_number_call(),
             *(balance_call_of(asset, holder_address=address) for address in addresses for asset in assets),
@@ -320,8 +329,8 @@ class OperatorKeyMaintenanceService:
         allowance_keys: list[tuple[str, AssetConfiguration]] = []
         for address in self.key_addresses.all_addresses:
             role = self.key_addresses.role_of(address)
-            for rule in chain.treasury.top_up_rules_of_role(role.value if role is not None else ""):
-                asset = chain.find_asset(rule.asset_symbol)
+            for rule in ChainFactsService().list_top_up_rules(chain, role=role.value if role is not None else ""):
+                asset = ChainFactsService().find_asset(chain, symbol=rule.asset_symbol)
                 if asset is not None:
                     allowance_keys.append((address, asset))
         return allowance_keys
@@ -359,7 +368,7 @@ class OperatorKeyMaintenanceService:
             label = self.label_of(address, readings=readings)
             if status == OperatorKeyStatus.RETIRED:
                 # Never frozen: its owner may empty it by hand; only its returns to the Safe still sign (runner).
-                if chain.treasury.is_enabled:
+                if ChainFactsService().has_enabled_treasury(chain):
                     treasury_returns.extend(self.decide_treasury_returns(address, readings=readings))
                 continue
             latest_nonce = readings.latest_nonce_by_address.get(address)
@@ -384,7 +393,7 @@ class OperatorKeyMaintenanceService:
                     )
                 )
                 continue
-            if chain.treasury.is_enabled and status == OperatorKeyStatus.ACTIVE:
+            if ChainFactsService().has_enabled_treasury(chain) and status == OperatorKeyStatus.ACTIVE:
                 self.decide_top_ups(
                     address,
                     role=role,
@@ -402,7 +411,7 @@ class OperatorKeyMaintenanceService:
     def remove_delegate_instruction(self) -> str:
         """The freeze alert's first ask (module docstring); nothing without a treasury Safe."""
         chain = self.chain
-        if not chain.treasury.is_enabled:
+        if not ChainFactsService().has_enabled_treasury(chain):
             return ""
         return (
             "Its treasury allowance still lets it pull up to a day's allowance from the Safe to any address: remove "
@@ -426,10 +435,14 @@ class OperatorKeyMaintenanceService:
         chain = self.chain
         balances = readings.balances.get(address, {})
         busy_symbols = find_busy_top_up_asset_symbols(address, readings=readings)
-        for rule in chain.treasury.top_up_rules_of_role(role.value):
-            asset = chain.find_asset(rule.asset_symbol)
+        for rule in ChainFactsService().list_top_up_rules(chain, role=role.value):
+            asset = ChainFactsService().find_asset(chain, symbol=rule.asset_symbol)
             balance = balances.get(rule.asset_symbol)
-            if asset is None or balance is None or balance >= asset.base_units_of(rule.low_amount):
+            if (
+                asset is None
+                or balance is None
+                or balance >= AssetFactsService().convert_to_base_units(asset, amount=rule.low_amount)
+            ):
                 continue
             if rule.asset_symbol in busy_symbols:
                 continue
@@ -472,7 +485,11 @@ class OperatorKeyMaintenanceService:
                     )
                 )
                 continue
-            amount = min(asset.base_units_of(rule.target_amount) - balance, available, treasury_balance)
+            amount = min(
+                AssetFactsService().convert_to_base_units(asset, amount=rule.target_amount) - balance,
+                available,
+                treasury_balance,
+            )
             # An empty Safe is ``treasury_low``'s alert.
             if amount <= 0:
                 continue
@@ -510,7 +527,7 @@ class OperatorKeyMaintenanceService:
             return returns
         if address in readings.final_native_return_addresses:
             return []
-        native_balance = balances.get(chain.native_asset.symbol) or 0
+        native_balance = balances.get(ChainFactsService().get_native_asset(chain).symbol) or 0
         reserve = treasury_return_gas_reserve_of(
             chain, estimated_gas=readings.native_return_estimated_gas_by_address.get(address)
         )
@@ -518,13 +535,15 @@ class OperatorKeyMaintenanceService:
             return []
         return [
             TreasuryReturnDecision(
-                operator_address=address, asset=chain.native_asset, amount_base_units=native_balance - reserve
+                operator_address=address,
+                asset=ChainFactsService().get_native_asset(chain),
+                amount_base_units=native_balance - reserve,
             )
         ]
 
     def find_treasury_low(self, readings: OperatorKeyReadings) -> list[OperatorKeyFinding]:
         chain = self.chain
-        if not chain.treasury.is_enabled:
+        if not ChainFactsService().has_enabled_treasury(chain):
             return []
         active_addresses = [
             address
@@ -538,10 +557,10 @@ class OperatorKeyMaintenanceService:
         findings: list[OperatorKeyFinding] = []
         for asset in top_up_assets_of(chain):
             needed = sum(
-                asset.base_units_of(rule.daily_allowance_amount)
+                AssetFactsService().convert_to_base_units(asset, amount=rule.daily_allowance_amount)
                 for address in active_addresses
-                for rule in chain.treasury.top_up_rules_of_role(
-                    (self.key_addresses.role_of(address) or OperatorKeyRole.SWEEPER).value
+                for rule in ChainFactsService().list_top_up_rules(
+                    chain, role=(self.key_addresses.role_of(address) or OperatorKeyRole.SWEEPER).value
                 )
                 if rule.asset_symbol == asset.symbol
             )
@@ -711,7 +730,11 @@ class OperatorKeyMaintenanceService:
 
     def report_of(self, readings: OperatorKeyReadings, *, plan: OperatorKeyPlan) -> OperatorKeyReport:
         chain = self.chain
-        assets = top_up_assets_of(chain) if chain.treasury.is_enabled else [chain.native_asset]
+        assets = (
+            top_up_assets_of(chain)
+            if ChainFactsService().has_enabled_treasury(chain)
+            else [ChainFactsService().get_native_asset(chain)]
+        )
         state_by_address = {state.operator_address: state for state in readings.key_states}
         addresses = list(dict.fromkeys([*self.key_addresses.all_addresses, *state_by_address]))
 
@@ -745,7 +768,7 @@ class OperatorKeyMaintenanceService:
                         else f"{amount_text(allowance.available_at(block_timestamp=readings.block_timestamp), asset=asset)}"
                         f" of {amount_text(allowance.amount, asset=asset)} left"
                         for symbol, allowance in allowances.items()
-                        if (asset := chain.find_asset(symbol)) is not None
+                        if (asset := ChainFactsService().find_asset(chain, symbol=symbol)) is not None
                     },
                 )
             )
@@ -756,7 +779,7 @@ class OperatorKeyMaintenanceService:
         }
         treasury_text = (
             f"treasury Safe {chain.treasury.treasury_safe_address}"
-            if chain.treasury.is_enabled
+            if ChainFactsService().has_enabled_treasury(chain)
             else "no treasury Safe (top-ups off)"
         )
         counts: dict[str, int] = {}

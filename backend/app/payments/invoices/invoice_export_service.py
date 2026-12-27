@@ -29,6 +29,7 @@ import re
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.monero_payment_rules import invoice_confirmations_final, is_counted_at_final, is_credited
@@ -247,7 +248,11 @@ class InvoiceExportService:
 
     def build_invoice_rows(self, invoice: Invoice, *, batch: InvoiceExportBatch) -> list[CsvRow]:
         chain = self.chains_service.chains_by_key.get(invoice.chain_key)
-        asset = chain.find_asset(invoice.asset_symbol) if chain is not None and invoice.asset_symbol else None
+        asset = (
+            ChainFactsService().find_asset(chain, symbol=invoice.asset_symbol)
+            if chain is not None and invoice.asset_symbol
+            else None
+        )
         invoice_columns = build_invoice_columns(invoice, asset=asset)
         rows = [{**invoice_columns, "row_kind": "invoice", "occurred_at": format_csv_time(invoice.created_at)}]
         if chain is None:
@@ -371,7 +376,7 @@ def build_monero_payment_rows(
 def build_stray_payment_row(
     invoice_columns: CsvRow, *, stray_payment: InvoiceStrayPayment, invoice: Invoice, chain: ChainConfiguration
 ) -> CsvRow:
-    stray_asset = chain.find_asset(stray_payment.asset_symbol)
+    stray_asset = ChainFactsService().find_asset(chain, symbol=stray_payment.asset_symbol)
     return {
         **invoice_columns,
         "row_kind": "stray_payment",
@@ -444,7 +449,7 @@ def build_refund_rows(
     for operation in operations:
         if operation.kind != OperationKind.REFUND:
             continue
-        refund_asset = chain.find_asset(operation.asset_symbol or "")
+        refund_asset = ChainFactsService().find_asset(chain, symbol=operation.asset_symbol or "")
         rows.append(
             {
                 **invoice_columns,

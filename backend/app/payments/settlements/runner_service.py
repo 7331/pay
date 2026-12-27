@@ -65,6 +65,7 @@ from app.infrastructure.evm_rpc_api.errors import (
     EvmRpcUnavailableError,
 )
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.settlements.attempt_replacement import estimate_replacement_gas_limit
@@ -369,7 +370,7 @@ class SettlementRunner:
                 endpoint,
                 operator_address=operator.address,
                 value=value,
-                gas_cost=gas_limit * chain.maximum_fee_per_gas_wei,
+                gas_cost=gas_limit * ChainFactsService().get_maximum_fee_per_gas_wei(chain),
             )
         ):
             # The reserve its amount left no longer pays this gas limit at the fee cap (the parent chain's posting fee

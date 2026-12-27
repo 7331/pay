@@ -8,7 +8,7 @@ from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, Intege
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, pg_enum
-from app.payments.monero_wallets.enums import MoneroNetwork
+from app.payments.chains.enums import MoneroNetwork
 
 # A standard address is 95 characters (an integrated one 106, a subaddress 95 too;
 # https://docs.getmonero.org/public-address/standard-address/).

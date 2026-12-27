@@ -21,9 +21,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
+from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets import models
-from app.payments.monero_wallets.enums import MoneroNetwork
 from app.payments.monero_wallets.errors import (
     MoneroAddressInvalidError,
     MoneroAddressTakenError,

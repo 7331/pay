@@ -49,6 +49,7 @@ from app.infrastructure.safe_api.client import (
     encode_get_token_allowance_call,
     encode_safe_setup_initializer,
 )
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.errors import PassReadUnavailableError, TreasuryNotConfiguredError
@@ -121,9 +122,12 @@ def fee_caps_of(chain: EvmChainConfiguration, *, readings: SettlementPassReading
     """(max fee, tip) per PLAN.md section 5, neither above the chain's fee cap."""
     if readings.suggested_max_priority_fee_per_gas is None:
         raise ValueError("the pass read no priority fee suggestion")
-    fee_cap = chain.maximum_fee_per_gas_wei
+    fee_cap = ChainFactsService().get_maximum_fee_per_gas_wei(chain)
     priority_fee = min(
-        max(readings.suggested_max_priority_fee_per_gas, chain.minimum_priority_fee_per_gas_wei), fee_cap
+        max(
+            readings.suggested_max_priority_fee_per_gas, ChainFactsService().get_minimum_priority_fee_per_gas_wei(chain)
+        ),
+        fee_cap,
     )
     return min(2 * readings.block_heads.latest.base_fee_per_gas + priority_fee, fee_cap), priority_fee
 
@@ -134,7 +138,7 @@ def replacement_fee_caps_of(
     """(max fee, tip) of a replacement: both raised by the replacement margin over the newest attempt, at least the
     current ones, under the chain's fee cap; None when a full raise no longer fits (the attempt waits for the base
     fee to come down)."""
-    fee_cap = chain.maximum_fee_per_gas_wei
+    fee_cap = ChainFactsService().get_maximum_fee_per_gas_wei(chain)
     if raised_fee(newest_attempt.max_fee_per_gas, current=0) > fee_cap:
         return None
     current_max_fee, current_priority_fee = fee_caps_of(chain, readings=readings)
@@ -183,7 +187,7 @@ def treasury_return_gas_reserve_of(chain: EvmChainConfiguration, *, estimated_ga
         if estimated_gas is None
         else TREASURY_RETURN_GAS_RESERVE_HEADROOM * native_transfer_gas_limit_of(estimated_gas)
     )
-    return gas * chain.maximum_fee_per_gas_wei
+    return gas * ChainFactsService().get_maximum_fee_per_gas_wei(chain)
 
 
 async def read_native_return_gas_estimates(
@@ -223,7 +227,7 @@ def gas_limit_of(
         return native_transfer_gas_limit_of(estimated_gas)
     gas_limit = estimated_gas * GAS_LIMIT_MARGIN_NUMERATOR // GAS_LIMIT_MARGIN_DENOMINATOR + GAS_LIMIT_MARGIN_FLAT
     if operation.kind.is_deposit_sweep:
-        gas_limit += SWEEP_GAS_HEADROOM_PER_ASSET * (len(chain.token_addresses) + 1)
+        gas_limit += SWEEP_GAS_HEADROOM_PER_ASSET * (len(ChainFactsService().list_token_addresses(chain)) + 1)
     return gas_limit
 
 
@@ -342,7 +346,7 @@ class OperationTransactionBuilder:
         (``sweep-invoice --skip-token``, 2026-10-13)."""
         listable_token_addresses = [
             token_address
-            for token_address in chain.token_addresses
+            for token_address in ChainFactsService().list_token_addresses(chain)
             if token_address not in operation.skipped_token_addresses
         ]
         if operation.deposit_address is None or not listable_token_addresses:

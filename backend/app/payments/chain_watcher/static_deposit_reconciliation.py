@@ -17,6 +17,7 @@ from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint, 
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.operator_key_assets import balance_call_of
 from app.payments.settlements.service import SettlementService
@@ -143,7 +144,7 @@ async def check_static_deposit_balances(
             balance = decode_uint256(result.return_data)
             if (
                 balance > 0
-                and balance >= asset.minimum_sweep_base_units
+                and balance >= AssetFactsService().get_minimum_sweep_base_units(asset)
                 and asset.symbol not in static_deposit.skipped_sweep_token_symbols
             ):
                 held_by_static_deposit_address_id.setdefault(static_deposit.static_deposit_address_id, {})[

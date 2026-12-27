@@ -19,6 +19,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
 from app.payments.chains.models import ChainAsset, InvoiceChain
 from app.payments.invoices.enums import (
@@ -29,7 +30,6 @@ from app.payments.invoices.enums import (
     RefundUnavailableReason,
     StrayRefundHandling,
 )
-from app.payments.monero_wallets.enums import MoneroNetwork
 from app.payments.settlements.enums import OperationStatus
 from app.shared.logging import LogEvent
 from app.shared.models import (

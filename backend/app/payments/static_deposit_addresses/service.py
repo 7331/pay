@@ -15,7 +15,8 @@ from typing import Literal, Self
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
-from app.payments.chains.service import present_chain
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.presenters import decode_cursor
 from app.payments.invoices.service import InvoiceService, is_invoice_deposit_address
@@ -105,7 +106,7 @@ class StaticDepositAddressService:
         return StaticDepositAddressResponse(
             id=static_deposit_address.id,
             customer_reference=static_deposit_address.customer_reference,
-            chain=present_chain(self.chains_service.get_chain(static_deposit_address.chain_key)),
+            chain=ChainPresenter().present_chain(self.chains_service.get_chain(static_deposit_address.chain_key)),
             assets=list(static_deposit_address.assets),
             deposit_address=static_deposit_address.deposit_address,
             destination_address=static_deposit_address.destination_address,
@@ -163,10 +164,12 @@ class StaticDepositAddressService:
         if creation_request.assets is not None:
             for symbol in creation_request.assets:
                 self.chains_service.get_asset(chain.key, symbol=symbol)
-            asset_symbols = chain.order_accepted_asset_symbols(creation_request.assets)
+            asset_symbols = ChainFactsService().order_accepted_asset_symbols(
+                chain, asset_symbols=creation_request.assets
+            )
         else:
             asset_symbols = account_access.accepted_asset_symbols_by_chain.get(
-                chain.key, chain.default_accepted_asset_symbols
+                chain.key, ChainFactsService().list_default_accepted_asset_symbols(chain)
             )
         destination_address = await self.invoice_service.evm_deposit_targets.check_destination(
             account_access.payout_address,

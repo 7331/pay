@@ -61,6 +61,8 @@ from app.payments.chain_watcher.static_deposit_reconciliation import (
 )
 from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chain_watcher.wal_archiving_check_service import WalArchivingCheckService
+from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, EvmChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
 from app.payments.invoices.models import InvoiceSettlementState
@@ -174,7 +176,7 @@ def find_underpaid_refunded_in_full_finding(
     )
     if refunded_base_units < state.received_base_units:
         return None
-    asset = chain.find_asset(state.asset_symbol or "")
+    asset = ChainFactsService().find_asset(chain, symbol=state.asset_symbol or "")
     decimals = asset.decimals if asset else 0
     return ReconciliationFinding(
         problem_key=f"underpaid_refunded:{invoice_id}",
@@ -397,7 +399,7 @@ class ReconciliationService:
                 )
             )
         for refund in refunds_needing_owner:
-            asset = chain.find_asset(refund.asset_symbol)
+            asset = ChainFactsService().find_asset(chain, symbol=refund.asset_symbol)
             amount_text = format_base_units(refund.amount_base_units, decimals=asset.decimals if asset else 0)
             waiting = refund.status == OperationStatus.WAITING_FOR_FLOAT.value
             findings.append(
@@ -473,7 +475,10 @@ class ReconciliationService:
                     for symbol, count in waiting_count_by_symbol.items()
                 ],
             )
-        assets = [chain.native_asset, *(chain.find_asset(symbol) for symbol in sorted(needed_by_symbol))]
+        assets = [
+            ChainFactsService().get_native_asset(chain),
+            *(ChainFactsService().find_asset(chain, symbol=symbol) for symbol in sorted(needed_by_symbol)),
+        ]
         read_assets = list({asset.symbol: asset for asset in assets if asset is not None}.values())
         balance_calls = [balance_call_of(asset, holder_address=operator_address) for asset in read_assets]
 
@@ -489,11 +494,11 @@ class ReconciliationService:
                 findings=[self.chain_unreadable_finding(chain, check_name="operator_float")],
             )
         held_by_symbol = {asset.symbol: balance_of(result) for asset, result in zip(read_assets, results, strict=True)}
-        native = chain.native_asset
+        native = ChainFactsService().get_native_asset(chain)
         native_held = held_by_symbol.get(native.symbol)
         findings: list[ReconciliationFinding] = []
         for symbol, needed in sorted(needed_by_symbol.items()):
-            asset = chain.find_asset(symbol)
+            asset = ChainFactsService().find_asset(chain, symbol=symbol)
             decimals = asset.decimals if asset is not None else 0
             held = held_by_symbol.get(symbol)
             if held is not None and held >= needed:
@@ -647,7 +652,7 @@ class ReconciliationService:
         rows = await self.invoice_reconciliation_service.list_sender_less_stray_payments(chain.key)
         findings: list[ReconciliationFinding] = []
         for row in rows:
-            asset = chain.find_asset(row.asset_symbol)
+            asset = ChainFactsService().find_asset(chain, symbol=row.asset_symbol)
             amount_text = f"{format_base_units(row.amount_base_units, decimals=asset.decimals if asset else 0)} "
             amount_text += row.asset_symbol
             findings.append(
@@ -741,7 +746,7 @@ class ReconciliationService:
                 balance = balance_of(result)
                 if balance is None:
                     unreadable_invoice_ids.append(deposit.invoice_id)
-                elif balance > 0 and balance >= asset.minimum_sweep_base_units:
+                elif balance > 0 and balance >= AssetFactsService().get_minimum_sweep_base_units(asset):
                     held_by_invoice.setdefault(deposit.invoice_id, {})[asset.symbol] = balance
         invoice_ids = sorted(held_by_invoice)
         states = await self.invoice_reconciliation_service.list_settlement_states(invoice_ids)
