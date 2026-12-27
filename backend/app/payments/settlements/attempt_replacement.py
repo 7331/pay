@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmInsufficientFundsError
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind

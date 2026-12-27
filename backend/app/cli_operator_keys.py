@@ -22,7 +22,7 @@ from typing import Annotated
 from eth_utils import to_checksum_address
 import typer
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.lifespan.composition import open_cli_invoice_resources
 from app.lifespan.resources import CliInvoiceResources
 from app.payments.chains.configuration import read_enabled_chains

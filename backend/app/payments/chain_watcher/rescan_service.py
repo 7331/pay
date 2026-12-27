@@ -27,14 +27,9 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import (
-    MULTICALL3_CHUNK_SIZE,
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
+from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
 from app.payments.chain_watcher.enums import RescanTier
 from app.payments.chain_watcher.models import (
     DepositsRescanned,
@@ -90,6 +85,7 @@ class DepositRescanService:
         self.last_pass_started_at_timestamp_by_tier: dict[RescanTier, float] = {}
         # The old tier's Redis copy is read once, on this process's first rescan.
         self.old_rescan_tier_state_restored = False
+        self.multicall3_codec = Multicall3Codec()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
         return ChainReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
@@ -305,9 +301,11 @@ class DepositRescanService:
         self, endpoint: EvmRpcEndpoint, *, deposits: list[DepositInCreationOrder], block_heads: BlockHeads
     ) -> list[RescannedDeposit]:
         calls = [
-            encode_native_balance_call(deposit.deposit_address)
+            self.multicall3_codec.encode_native_balance_call(deposit.deposit_address)
             if asset.token_address is None
-            else encode_token_balance_call(asset.token_address, holder_address=deposit.deposit_address)
+            else self.multicall3_codec.encode_token_balance_call(
+                asset.token_address, holder_address=deposit.deposit_address
+            )
             for deposit in deposits
             for asset in self.chain.assets
         ]
@@ -320,7 +318,7 @@ class DepositRescanService:
             RescannedDeposit(
                 invoice_id=deposit.invoice_id,
                 balances_by_symbol={
-                    asset.symbol: decode_uint256(result.return_data) if result.succeeded else 0
+                    asset.symbol: self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else 0
                     for asset, result in zip(
                         self.chain.assets, results[index * asset_count : (index + 1) * asset_count], strict=True
                     )

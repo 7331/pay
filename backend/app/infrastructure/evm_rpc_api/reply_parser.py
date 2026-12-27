@@ -1,0 +1,150 @@
+"""JSON-RPC results read into ``models.py`` models: every value's JSON type checked, never converted."""
+
+from operator import itemgetter
+
+from eth_utils import to_checksum_address
+from pydantic import ConfigDict, TypeAdapter, ValidationError
+
+from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.models import (
+    BlockHead,
+    BlockTransactions,
+    LogEntry,
+    MinedTransaction,
+    NativeTransfer,
+    TransactionReceipt,
+)
+
+# EIP-7702 delegation designator: 0xef0100 || address, 23 bytes.
+EIP7702_DESIGNATOR_PREFIX = "ef0100"
+EIP7702_DESIGNATOR_HEX_LENGTH = 46
+# Strict: a JSON number is not text, and text is not a number.
+TEXT_ADAPTER = TypeAdapter(str, config=ConfigDict(strict=True))
+OBJECT_ADAPTER = TypeAdapter(dict[str, object], config=ConfigDict(strict=True))
+LIST_ADAPTER = TypeAdapter(list[object], config=ConfigDict(strict=True))
+
+
+class EvmReplyParser:
+    """Reads blocks, transactions, receipts and logs out of decoded JSON; a value of another JSON type than the method
+    returns raises ``EvmRpcUnavailableError``."""
+
+    def hex_to_int(self, value: object) -> int:
+        try:
+            text = TEXT_ADAPTER.validate_python(value)
+        except ValidationError:
+            raise EvmRpcUnavailableError(f"expected a hex quantity, got {type(value).__name__}") from None
+        if not text.startswith("0x"):
+            raise EvmRpcUnavailableError(f"expected a hex quantity, got {type(value).__name__}")
+        return int(text, 16)
+
+    def text_of(self, value: object) -> str:
+        try:
+            return TEXT_ADAPTER.validate_python(value)
+        except ValidationError:
+            raise EvmRpcUnavailableError(f"expected a string, got {type(value).__name__}") from None
+
+    def object_of(self, value: object) -> dict[str, object]:
+        try:
+            return OBJECT_ADAPTER.validate_python(value)
+        except ValidationError:
+            raise EvmRpcUnavailableError(f"expected an object, got {type(value).__name__}") from None
+
+    def list_of(self, value: object) -> list[object]:
+        try:
+            return LIST_ADAPTER.validate_python(value)
+        except ValidationError:
+            raise EvmRpcUnavailableError(f"expected a list, got {type(value).__name__}") from None
+
+    def order_batch_replies(self, reply: object) -> list[dict[str, object]] | None:
+        """A batch's replies by their ``id``, since JSON-RPC 2.0 lets a server answer in any order
+        (https://www.jsonrpc.org/specification#batch). A batch with an entry that has no ``id`` stays in the order
+        received. None when the reply is not a list: an endpoint refuses a whole batch with one error object."""
+        try:
+            entries = LIST_ADAPTER.validate_python(reply)
+        except ValidationError:
+            return None
+        replies = [OBJECT_ADAPTER.validate_python(entry) for entry in entries]
+        if any(entry.get("id") is None for entry in replies):
+            return replies
+        return sorted(replies, key=itemgetter("id"))
+
+    def is_contract_code(self, code_hex: str) -> bool:
+        """Non-empty code other than an EIP-7702 delegation designator, ``0xef0100`` then a 20-byte address
+        (https://eips.ethereum.org/EIPS/eip-7702): that marks an externally owned account, not a contract."""
+        code = code_hex.lower().removeprefix("0x")
+        if code in {"", "0"}:
+            return False
+        return not (len(code) == EIP7702_DESIGNATOR_HEX_LENGTH and code.startswith(EIP7702_DESIGNATOR_PREFIX))
+
+    def parse_block_head(self, value: object) -> BlockHead:
+        block = self.object_of(value)
+        base_fee = block.get("baseFeePerGas")
+        return BlockHead(
+            number=self.hex_to_int(block.get("number")),
+            hash=self.text_of(block.get("hash")),
+            timestamp=self.hex_to_int(block.get("timestamp")),
+            base_fee_per_gas=self.hex_to_int(base_fee) if base_fee is not None else 0,
+        )
+
+    def parse_log_entry(self, value: object) -> LogEntry:
+        entry = self.object_of(value)
+        return LogEntry(
+            address=to_checksum_address(self.text_of(entry.get("address"))),
+            topics=[self.text_of(topic).lower() for topic in self.list_of(entry.get("topics"))],
+            data=self.text_of(entry.get("data")),
+            block_number=self.hex_to_int(entry.get("blockNumber")),
+            block_hash=self.text_of(entry.get("blockHash")),
+            transaction_hash=self.text_of(entry.get("transactionHash")),
+            transaction_index=self.hex_to_int(entry.get("transactionIndex")),
+            log_index=self.hex_to_int(entry.get("logIndex")),
+        )
+
+    def parse_receipt(self, value: object) -> TransactionReceipt:
+        receipt = self.object_of(value)
+        return TransactionReceipt(
+            transaction_hash=self.text_of(receipt.get("transactionHash")),
+            succeeded=self.hex_to_int(receipt.get("status")) == 1,
+            block_number=self.hex_to_int(receipt.get("blockNumber")),
+            block_hash=self.text_of(receipt.get("blockHash")),
+            transaction_index=self.hex_to_int(receipt.get("transactionIndex")),
+            gas_used=self.hex_to_int(receipt.get("gasUsed")),
+            effective_gas_price=self.hex_to_int(receipt.get("effectiveGasPrice")),
+            logs=[self.parse_log_entry(entry) for entry in self.list_of(receipt.get("logs"))],
+        )
+
+    def parse_block_transactions(self, value: object) -> BlockTransactions:
+        head = self.parse_block_head(value)
+        transfers: list[NativeTransfer] = []
+        for transaction_value in self.list_of(self.object_of(value).get("transactions")):
+            transaction = self.object_of(transaction_value)
+            amount = self.hex_to_int(transaction.get("value"))
+            if amount == 0:
+                continue
+            recipient = transaction.get("to")
+            transfers.append(
+                NativeTransfer(
+                    transaction_hash=self.text_of(transaction.get("hash")),
+                    sender=to_checksum_address(self.text_of(transaction.get("from"))),
+                    recipient=to_checksum_address(self.text_of(recipient)) if recipient is not None else None,
+                    value=amount,
+                    block_number=head.number,
+                    block_hash=head.hash,
+                    transaction_index=self.hex_to_int(transaction.get("transactionIndex")),
+                )
+            )
+        return BlockTransactions(head=head, transfers=transfers)
+
+    def parse_mined_transaction(self, value: object) -> MinedTransaction:
+        """``eth_getTransactionByHash`` of a mined transaction; its value may be 0."""
+        transaction = self.object_of(value)
+        recipient = transaction.get("to")
+        return MinedTransaction(
+            transaction_hash=self.text_of(transaction.get("hash")),
+            sender=to_checksum_address(self.text_of(transaction.get("from"))),
+            recipient=to_checksum_address(self.text_of(recipient)) if recipient is not None else None,
+            value=self.hex_to_int(transaction.get("value")),
+            block_number=self.hex_to_int(transaction.get("blockNumber")),
+            block_hash=self.text_of(transaction.get("blockHash")),
+            transaction_index=self.hex_to_int(transaction.get("transactionIndex")),
+            nonce=self.hex_to_int(transaction.get("nonce")),
+        )

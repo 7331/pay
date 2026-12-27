@@ -13,9 +13,11 @@ for Monero; ``ReconciliationService`` runs them.
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint, decode_uint256
+from app.infrastructure.evm_rpc_api.client import EvmRpcClient
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.operator_key_assets import balance_call_of
@@ -140,7 +142,7 @@ async def check_static_deposit_balances(
             if not result.succeeded:
                 unreadable_static_deposit_address_ids.add(static_deposit.static_deposit_address_id)
                 continue
-            balance = decode_uint256(result.return_data)
+            balance = Multicall3Codec().decode_uint256(result.return_data)
             if (
                 balance > 0
                 and balance >= asset.minimum_sweep_base_units

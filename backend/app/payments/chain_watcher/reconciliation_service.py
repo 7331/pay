@@ -38,14 +38,10 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import (
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Call, Multicall3Result
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.account_events.service import AccountEventService
 from app.payments.chain_watcher.heartbeat_service import (
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
@@ -94,12 +90,12 @@ OUTCOME_EVENT_TYPES: dict[tuple[OperationKind, OperationStatus], InvoiceEventTyp
 
 def balance_call_of(asset: AssetConfiguration, *, holder_address: str) -> Multicall3Call:
     if asset.token_address is None:
-        return encode_native_balance_call(holder_address)
-    return encode_token_balance_call(asset.token_address, holder_address=holder_address)
+        return Multicall3Codec().encode_native_balance_call(holder_address)
+    return Multicall3Codec().encode_token_balance_call(asset.token_address, holder_address=holder_address)
 
 
 def balance_of(result: Multicall3Result) -> int | None:
-    return decode_uint256(result.return_data) if result.succeeded else None
+    return Multicall3Codec().decode_uint256(result.return_data) if result.succeeded else None
 
 
 def find_unapplied_failed_sweep_finding(

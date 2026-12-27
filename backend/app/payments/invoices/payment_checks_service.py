@@ -25,14 +25,10 @@ from typing import Self
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import (
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import ChainTransactionState, PaymentCheckOutcome
@@ -63,7 +59,7 @@ TRANSACTION_STATE_OUTCOMES = {
 
 def read_balance(result: Multicall3Result) -> int:
     """A balance call's answer; a failed call (a token without code on this fork, say) reads as nothing held."""
-    return decode_uint256(result.return_data) if result.succeeded else 0
+    return Multicall3Codec().decode_uint256(result.return_data) if result.succeeded else 0
 
 
 class PaymentChecksService:
@@ -71,6 +67,7 @@ class PaymentChecksService:
         self.repository = repository
         self.chain_readings_service = chain_readings_service
         self.invoice_service = chain_readings_service.invoice_service
+        self.multicall3_codec = Multicall3Codec()
 
     @classmethod
     def on_session(cls, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> Self:
@@ -136,9 +133,9 @@ class PaymentChecksService:
         another coin's is net of what its stray rows explain."""
         deposit_address = require_deposit_address(invoice)
         balance_calls = [
-            encode_native_balance_call(deposit_address)
+            self.multicall3_codec.encode_native_balance_call(deposit_address)
             if asset.token_address is None
-            else encode_token_balance_call(asset.token_address, holder_address=deposit_address)
+            else self.multicall3_codec.encode_token_balance_call(asset.token_address, holder_address=deposit_address)
             for asset in chain.assets
         ]
 

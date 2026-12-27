@@ -9,7 +9,7 @@ link checks its destination here too when it is made.
 from eth_utils import is_address, to_checksum_address
 from pydantic import BaseModel, ConfigDict
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.errors import DestinationRefusedError

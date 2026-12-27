@@ -38,17 +38,11 @@ from hexbytes import HexBytes
 from pydantic import BaseModel, ConfigDict
 
 from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
-from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint, decode_uint256, encode_token_balance_call
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmInsufficientFundsError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
-from app.infrastructure.safe_api.client import (
-    allowance_transfer_hash_of,
-    decode_token_allowance,
-    encode_create_proxy_with_nonce,
-    encode_execute_allowance_transfer_to_delegate,
-    encode_get_token_allowance_call,
-    encode_safe_setup_initializer,
-)
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
+from app.infrastructure.safe_api.client import SafeApiClient
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.errors import PassReadUnavailableError, TreasuryNotConfiguredError
@@ -237,9 +231,9 @@ def salt_nonce_of(operation: OutgoingOperation) -> int:
 def build_treasury_safe_creation_call_data(
     chain: EvmChainConfiguration, *, owner_address: str, salt_nonce: int
 ) -> bytes:
-    return encode_create_proxy_with_nonce(
+    return SafeApiClient().encode_create_proxy_with_nonce(
         singleton_address=chain.treasury.safe_singleton_address,
-        initializer=encode_safe_setup_initializer(
+        initializer=SafeApiClient().encode_safe_setup_initializer(
             owner_address=owner_address, fallback_handler_address=chain.treasury.safe_fallback_handler_address
         ),
         salt_nonce=salt_nonce,
@@ -329,6 +323,8 @@ class OperationTransactionBuilder:
         self.factory_clients = factory_clients
         # A top-up sent for another key signs with that key's account (module docstring).
         self.operator_key_rings = operator_key_rings
+        self.multicall3_codec = Multicall3Codec()
+        self.safe_api_client = SafeApiClient()
 
     async def read_held_token_addresses(
         self, operation: OutgoingOperation, *, chain: EvmChainConfiguration, endpoint: EvmRpcEndpoint
@@ -349,7 +345,7 @@ class OperationTransactionBuilder:
             return listable_token_addresses
         results = await endpoint.aggregate3(
             [
-                encode_token_balance_call(token_address, holder_address=operation.deposit_address)
+                self.multicall3_codec.encode_token_balance_call(token_address, holder_address=operation.deposit_address)
                 for token_address in listable_token_addresses
             ],
             block_hash=None,
@@ -357,7 +353,7 @@ class OperationTransactionBuilder:
         return [
             token_address
             for token_address, result in zip(listable_token_addresses, results, strict=True)
-            if not result.succeeded or decode_uint256(result.return_data) > 0
+            if not result.succeeded or self.multicall3_codec.decode_uint256(result.return_data) > 0
         ]
 
     async def transaction_call_of(
@@ -421,7 +417,7 @@ class OperationTransactionBuilder:
         if delegate_account.address != operation.operator_address:
             (allowance_result,) = await endpoint.aggregate3(
                 [
-                    encode_get_token_allowance_call(
+                    self.safe_api_client.encode_get_token_allowance_call(
                         allowance_module_address=treasury.allowance_module_address,
                         safe_address=treasury.treasury_safe_address,
                         delegate_address=delegate_account.address,
@@ -430,10 +426,10 @@ class OperationTransactionBuilder:
                 ],
                 block_hash=None,
             )
-            allowance = decode_token_allowance(allowance_result)
+            allowance = self.safe_api_client.decode_token_allowance(allowance_result)
             if allowance is None:
                 raise PassReadUnavailableError(f"top-up {operation.id}: the delegate's allowance nonce is unreadable")
-            transfer_hash = allowance_transfer_hash_of(
+            transfer_hash = self.safe_api_client.allowance_transfer_hash_of(
                 chain_id=chain.chain_id,
                 allowance_module_address=treasury.allowance_module_address,
                 safe_address=treasury.treasury_safe_address,
@@ -443,7 +439,7 @@ class OperationTransactionBuilder:
                 allowance_nonce=allowance.nonce,
             )
             delegate_signature = bytes(delegate_account.unsafe_sign_hash(Hash32(transfer_hash)).signature)
-        call_data = encode_execute_allowance_transfer_to_delegate(
+        call_data = self.safe_api_client.encode_execute_allowance_transfer_to_delegate(
             safe_address=treasury.treasury_safe_address,
             token_address=operation.token_address,
             delegate_address=delegate_account.address,
