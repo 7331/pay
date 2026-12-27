@@ -9,7 +9,7 @@ import httpx
 from pydantic import JsonValue
 from pydantic_core import from_json, to_json
 
-# The whole exchange, connecting and the reply's body included.
+# The whole exchange, connecting and the reply's body included; httpx bounds each step of it by the same.
 REQUEST_TIMEOUT_SECONDS = 30.0
 # One connection per request: a public endpoint closes idle ones at times of its own, and a request sent on a
 # connection being closed fails.
@@ -34,7 +34,7 @@ class JsonRpcTransport:
         self.request_ids = count()
         # The operating system's certificate authorities, and no proxy or .netrc taken from the environment.
         self.http_client = httpx.AsyncClient(
-            timeout=None,  # noqa: S113 - REQUEST_TIMEOUT_SECONDS bounds the exchange as a whole in `post`
+            timeout=REQUEST_TIMEOUT_SECONDS,
             limits=CONNECTION_LIMITS,
             follow_redirects=True,
             max_redirects=MAXIMUM_REDIRECTS,
