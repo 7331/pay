@@ -23,10 +23,7 @@ from app.infrastructure.evm_rpc_api.client import EvmRpcClient
 from app.infrastructure.ip_api.client import IpApiClient
 from app.infrastructure.ip_api.configuration import read_ip_api_settings
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarApiClient
-from app.infrastructure.monero_sidecar_api.configuration import (
-    monero_sidecar_is_configured,
-    read_monero_sidecar_settings,
-)
+from app.infrastructure.monero_sidecar_api.configuration import read_monero_sidecar_settings
 from app.infrastructure.postgres.client import Database
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.infrastructure.redis.client import RedisClient
@@ -259,7 +256,11 @@ async def open_api_resources() -> AsyncGenerator[ApiResources]:
                         for chain in invoice_wiring.chains_service.evm_chains
                         if chain.key in invoice_wiring.factory_clients
                     ),
-                    *(invoice_wiring.chains_service.monero_chains if monero_sidecar_is_configured() else []),
+                    *(
+                        invoice_wiring.chains_service.monero_chains
+                        if read_monero_sidecar_settings().monero_sidecar_url
+                        else []
+                    ),
                 ],
                 redis=redis_client.client,
                 session_factory=database.session_factory,
@@ -319,7 +320,7 @@ async def open_watcher_resources() -> AsyncGenerator[WatcherResources]:
             watched_chains.append(chain)
 
         monero_watched_chains = invoice_wiring.chains_service.monero_chains
-        if monero_watched_chains and not monero_sidecar_is_configured():
+        if monero_watched_chains and not read_monero_sidecar_settings().monero_sidecar_url:
             log.emit(
                 logger,
                 event=MoneroChainsIdle(

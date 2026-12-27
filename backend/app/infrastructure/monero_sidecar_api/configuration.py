@@ -17,7 +17,3 @@ class MoneroSidecarSettings(BaseSettings):
 @lru_cache
 def read_monero_sidecar_settings() -> MoneroSidecarSettings:
     return MoneroSidecarSettings()
-
-
-def monero_sidecar_is_configured() -> bool:
-    return bool(read_monero_sidecar_settings().monero_sidecar_url)
