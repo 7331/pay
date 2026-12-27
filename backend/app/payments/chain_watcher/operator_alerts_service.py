@@ -57,16 +57,6 @@ OPERATOR_KEY_MAINTENANCE_TIMEOUT_SECONDS = 20
 type SessionFactory = Callable[[], AsyncSession]
 
 
-def reconciliation_finding_of(finding: OperatorKeyFinding) -> ReconciliationFinding:
-    return ReconciliationFinding(
-        problem_key=finding.problem_key,
-        alert_kind=finding.alert_kind,
-        invoice_id=None,
-        message=finding.message,
-        columns=finding.columns,
-    )
-
-
 class OperatorAlertService:
     def __init__(
         self,
@@ -84,7 +74,7 @@ class OperatorAlertService:
         self.session_factory = session_factory
         self.redis = redis
         self.wiring = wiring
-        self.heartbeat_service = WatcherHeartbeatService.on_redis(redis)
+        self.heartbeat_service = WatcherHeartbeatService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
             operator_alert_account_id=wiring.invoice_settings.operator_alert_account_id,
@@ -119,7 +109,11 @@ class OperatorAlertService:
                 findings = await self.operator_key_maintenance_service.run_when_due(endpoint, block_heads=block_heads)
                 if findings:
                     await self.operator_alert_recorder.record_new_findings(
-                        [reconciliation_finding_of(finding) for finding in findings if finding.alert_kind is not None],
+                        [
+                            self.build_reconciliation_finding(finding)
+                            for finding in findings
+                            if finding.alert_kind is not None
+                        ],
                         chain_key=self.chain.key,
                     )
         except Exception:
@@ -127,9 +121,9 @@ class OperatorAlertService:
 
     async def raise_operator_alerts(self, *, static_deposit_scan_findings: list[ReconciliationFinding]) -> None:
         async with self.session_factory() as session:
-            check_results = await ReconciliationService.on_session(
-                session, redis=self.redis, wiring=self.wiring
-            ).run_alert_checks(self.chain)
+            check_results = await ReconciliationService(session, redis=self.redis, wiring=self.wiring).run_alert_checks(
+                self.chain
+            )
         await self.operator_alert_recorder.record_new_findings(
             [
                 *(finding for result in check_results for finding in result.findings),
@@ -153,3 +147,12 @@ class OperatorAlertService:
                 self.chain.key, minimum_failures=REPEATED_STEP_FAILURE_ALERT_PASSES
             ).items()
         ]
+
+    def build_reconciliation_finding(self, finding: OperatorKeyFinding) -> ReconciliationFinding:
+        return ReconciliationFinding(
+            problem_key=finding.problem_key,
+            alert_kind=finding.alert_kind,
+            invoice_id=None,
+            message=finding.message,
+            columns=finding.columns,
+        )

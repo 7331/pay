@@ -64,15 +64,15 @@ from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.infrastructure.monero_sidecar_api.configuration import read_monero_sidecar_settings
 from app.lifespan.composition import open_cli_chain_resources, open_cli_database, open_cli_invoice_resources
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
+from app.payments.chain_watcher.enums import HostOperatorAlertKind
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.host_operator_alerts import (
     HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH,
     HOST_OPERATOR_ALERT_DETAIL_PATTERN,
-    HostOperatorAlertKind,
-    build_host_operator_alert_finding,
+    HostOperatorAlertFindingBuilder,
 )
 from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chain_watcher.monero_reconciliation import check_monero_scanner
+from app.payments.chain_watcher.monero_reconciliation import MoneroReconciliationService
 from app.payments.chain_watcher.operator_alert_recorder import (
     HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
@@ -513,18 +513,17 @@ async def reconcile(chain_key: str) -> bool:
     """Print every check's summary and findings; True when nothing needs the operator."""
     async with open_cli_invoice_resources() as resources, resources.database.session_factory() as session:
         chain = resources.invoice_wiring.chains_service.get_chain(chain_key)
-        check_results = await ReconciliationService.on_session(
+        check_results = await ReconciliationService(
             session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
         ).run_every_check(chain)
         if isinstance(chain, MoneroChainConfiguration):
             check_results.insert(
                 0,
-                await check_monero_scanner(
-                    chain,
+                await MoneroReconciliationService(
                     scanner_reader=resources.invoice_wiring.monero_sidecar,
-                    heartbeat_service=WatcherHeartbeatService.on_redis(resources.redis_client.client),
+                    heartbeat_service=WatcherHeartbeatService(resources.redis_client.client),
                     sidecar_is_configured=bool(read_monero_sidecar_settings().monero_sidecar_url),
-                ),
+                ).check_monero_scanner(chain),
             )
         operator_key_report = (
             await build_operator_key_report(resources, chain=chain)
@@ -573,7 +572,9 @@ async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str
             session_factory=database.session_factory,
             operator_alert_account_id=read_invoice_settings().operator_alert_account_id,
             problem_cleared_after=HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
-        ).record_new_findings([build_host_operator_alert_finding(kind, detail=detail)], chain_key=None)
+        ).record_new_findings(
+            [HostOperatorAlertFindingBuilder().build_host_operator_alert_finding(kind, detail=detail)], chain_key=None
+        )
     if not recording.alerted_problem_keys:
         typer.echo(f"{kind.value}: already alerted and still open, no reminder due")
         return True

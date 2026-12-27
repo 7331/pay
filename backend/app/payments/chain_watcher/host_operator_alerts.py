@@ -7,20 +7,13 @@ operator's /activity), beside the marker file and journal line they already leav
 so no host text with a secret reaches /activity; ``--detail`` adds only systemd's result words.
 """
 
-from enum import StrEnum
-
+from app.payments.chain_watcher.enums import HostOperatorAlertKind
 from app.payments.chain_watcher.models import ReconciliationFinding
 
 # systemd's $MONITOR_SERVICE_RESULT / $SERVICE_RESULT, $..._EXIT_CODE and $..._EXIT_STATUS words, e.g.
 # "result=exit-code code=exited status=1" (https://github.com/systemd/systemd/blob/main/man/systemd.exec.xml).
 HOST_OPERATOR_ALERT_DETAIL_PATTERN = r"^[A-Za-z0-9=._:-]+( [A-Za-z0-9=._:-]+)*$"
 HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH = 120
-
-
-class HostOperatorAlertKind(StrEnum):
-    BACKUP_FAILED = "backup_failed"
-    BACKUP_RESTORE_DRILL_FAILED = "backup_restore_drill_failed"
-
 
 HOST_OPERATOR_ALERT_MESSAGES: dict[HostOperatorAlertKind, str] = {
     HostOperatorAlertKind.BACKUP_FAILED: "The hourly Postgres backup did not complete, so the newest dump or the WAL "
@@ -32,12 +25,17 @@ HOST_OPERATOR_ALERT_MESSAGES: dict[HostOperatorAlertKind, str] = {
 }
 
 
-def build_host_operator_alert_finding(kind: HostOperatorAlertKind, *, detail: str | None) -> ReconciliationFinding:
-    message = HOST_OPERATOR_ALERT_MESSAGES[kind]
-    return ReconciliationFinding(
-        problem_key=kind.value,
-        alert_kind=kind.value,
-        invoice_id=None,
-        message=f"{message} ({detail})" if detail else message,
-        columns={"kind": kind.value, "detail": detail or ""},
-    )
+class HostOperatorAlertFindingBuilder:
+    """The finding ``OperatorAlertRecorder`` records for a failed backup unit."""
+
+    def build_host_operator_alert_finding(
+        self, kind: HostOperatorAlertKind, *, detail: str | None
+    ) -> ReconciliationFinding:
+        message = HOST_OPERATOR_ALERT_MESSAGES[kind]
+        return ReconciliationFinding(
+            problem_key=kind.value,
+            alert_kind=kind.value,
+            invoice_id=None,
+            message=f"{message} ({detail})" if detail else message,
+            columns={"kind": kind.value, "detail": detail or ""},
+        )

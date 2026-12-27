@@ -48,7 +48,7 @@ async def check_watcher_heartbeats() -> bool:
     maximum_age_seconds_by_chain_key = list_maximum_heartbeat_age_seconds_by_chain_key()
     redis_client = RedisClient(read_application_settings().redis_url, client_name="pay-watcher-healthcheck")
     try:
-        heartbeat_service = WatcherHeartbeatService.on_redis(redis_client.client)
+        heartbeat_service = WatcherHeartbeatService(redis_client.client)
         every_chain_ticking = True
         for chain_key, maximum_age_seconds in maximum_age_seconds_by_chain_key.items():
             seconds_since_tick = await heartbeat_service.find_seconds_since_last_tick(chain_key)

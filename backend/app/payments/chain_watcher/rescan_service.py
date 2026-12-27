@@ -21,7 +21,6 @@ the newest old ones (2026-10-13). Losing the copy only means the next pass start
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import math
-import time
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -39,7 +38,7 @@ from app.payments.chain_watcher.models import (
     RescanPassPosition,
     RescanSlowerThanInterval,
 )
-from app.payments.chain_watcher.store import OldRescanTierStateStore
+from app.payments.chain_watcher.old_rescan_tier_state_store import OldRescanTierStateStore
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
@@ -100,7 +99,7 @@ class DepositRescanService:
         starts every interval (or right after a pass that overran it)."""
         if not self.old_rescan_tier_state_restored:
             await self.restore_old_rescan_tier_state()
-        now = time.time()
+        now = datetime.now(UTC).timestamp()
         recent_pass = await self.find_or_start_pass(RescanTier.RECENT, now=now)
         old_pass = await self.find_or_start_pass(RescanTier.OLD, now=now)
         asset_count = len(self.chain.assets)

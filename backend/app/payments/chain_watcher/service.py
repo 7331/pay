@@ -47,7 +47,6 @@ import asyncio
 from collections.abc import Callable
 from itertools import batched
 
-from eth_utils import to_checksum_address
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,7 +65,8 @@ from app.infrastructure.evm_rpc_api.models import (
     TransactionReceipt,
 )
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
-from app.payments.chain_watcher.canonical_payments import address_topic, find_canonical_payments
+from app.payments.chain_watcher.address_topic_encoder import AddressTopicEncoder
+from app.payments.chain_watcher.canonical_payments import CanonicalPaymentFinder
 from app.payments.chain_watcher.models import (
     FinalizedHeadWentBack,
     LogRangeNarrowed,
@@ -74,18 +74,17 @@ from app.payments.chain_watcher.models import (
     TransferLogsStoppedAtFinalized,
     WatcherCatchingUp,
 )
-from app.payments.chain_watcher.native_attribution import attribute_native_payments
+from app.payments.chain_watcher.native_attribution import NativeAttributionService
 from app.payments.chain_watcher.operator_alerts_service import OperatorAlertService
 from app.payments.chain_watcher.repository import ChainCursorRepository
 from app.payments.chain_watcher.rescan_service import DepositRescanService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
 from app.payments.chain_watcher.tables import CursorStream
+from app.payments.chain_watcher.token_transfer_attribution import TokenTransferAttributionService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
-    AttributedPayment,
-    AttributedStrayPayment,
     CanonicalTransactionPayments,
     DepositBalances,
     FinalPaymentBlock,
@@ -140,61 +139,6 @@ UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS = 120
 type SessionFactory = Callable[[], AsyncSession]
 
 
-def select_watched_token_transfer_entries(
-    log_entries_per_chunk: list[list[LogEntry]],
-    *,
-    invoice_and_own_token_by_deposit: dict[str, tuple[str, str | None]],
-    asset_symbol_by_token: dict[str, str],
-) -> list[tuple[str, int, LogEntry]]:
-    """The Transfer log entries of a configured token into a watched deposit with a nonzero amount, each with its
-    invoice id and amount, in the order read."""
-    transfer_entries: list[tuple[str, int, LogEntry]] = []
-    for log_entries in log_entries_per_chunk:
-        for entry in log_entries:
-            recipient = ("0x" + entry.topics[2][-40:]).lower()
-            invoice_and_own_token = invoice_and_own_token_by_deposit.get(recipient)
-            amount = int(entry.data, 16) if entry.data not in {"", "0x"} else 0
-            if invoice_and_own_token is None or entry.address.lower() not in asset_symbol_by_token or amount == 0:
-                continue
-            transfer_entries.append((invoice_and_own_token[0], amount, entry))
-    return transfer_entries
-
-
-def split_token_transfers_into_payments_and_stray_payments(
-    transfer_entries: list[tuple[str, int, LogEntry]],
-    *,
-    timestamp_by_block_number: dict[int, int],
-    invoice_and_own_token_by_deposit: dict[str, tuple[str, str | None]],
-    asset_symbol_by_token: dict[str, str],
-) -> tuple[list[AttributedPayment], list[AttributedStrayPayment]]:
-    """A transfer in the deposit's own token is a payment, one in any other configured token a stray payment
-    (INC-001)."""
-    payments: list[AttributedPayment] = []
-    stray_payments: list[AttributedStrayPayment] = []
-    for invoice_id, amount, entry in transfer_entries:
-        transfer = AttributedPayment(
-            invoice_id=invoice_id,
-            transaction_hash=entry.transaction_hash,
-            log_index=entry.log_index,
-            transaction_index=entry.transaction_index,
-            sender=to_checksum_address("0x" + entry.topics[1][-40:]),
-            amount_base_units=amount,
-            block_number=entry.block_number,
-            block_hash=entry.block_hash,
-            block_timestamp=timestamp_by_block_number[entry.block_number],
-        )
-        recipient = ("0x" + entry.topics[2][-40:]).lower()
-        if entry.address.lower() == invoice_and_own_token_by_deposit[recipient][1]:
-            payments.append(transfer)
-        else:
-            stray_payments.append(
-                AttributedStrayPayment(
-                    asset_symbol=asset_symbol_by_token[entry.address.lower()], **transfer.model_dump()
-                )
-            )
-    return payments, stray_payments
-
-
 class ChainWatcherService:
     def __init__(
         self,
@@ -227,6 +171,10 @@ class ChainWatcherService:
         self.clean_log_reads_since_narrowed = 0
         self.reread_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=FINALIZED_REREAD_SECONDS)
         self.multicall3_codec = Multicall3Codec()
+        self.address_topic_encoder = AddressTopicEncoder()
+        self.token_transfer_attribution_service = TokenTransferAttributionService()
+        self.native_attribution_service = NativeAttributionService()
+        self.canonical_payment_finder = CanonicalPaymentFinder()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
         return ChainReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
@@ -302,7 +250,7 @@ class ChainWatcherService:
             unfinal_payments = await self.readings_on(session).list_unfinal_payments(
                 self.chain.key, up_to_block_number=block_heads.finalized.number
             )
-        native_attribution = await attribute_native_payments(
+        native_attribution = await self.native_attribution_service.attribute_native_payments(
             endpoint,
             chain=self.chain,
             watched=watched,
@@ -477,7 +425,7 @@ class ChainWatcherService:
                 target_block_number = finalized_block_number
                 continue
             self.widen_log_range_after_clean_read()
-            transfer_entries = select_watched_token_transfer_entries(
+            transfer_entries = self.token_transfer_attribution_service.select_watched_token_transfer_entries(
                 log_entries_per_chunk,
                 invoice_and_own_token_by_deposit=invoice_and_own_token_by_deposit,
                 asset_symbol_by_token=asset_symbol_by_token,
@@ -491,11 +439,13 @@ class ChainWatcherService:
                     await endpoint.read_block_heads_by_number(transfer_block_numbers) if transfer_block_numbers else []
                 )
             }
-            payments, stray_payments = split_token_transfers_into_payments_and_stray_payments(
-                transfer_entries,
-                timestamp_by_block_number=timestamp_by_block_number,
-                invoice_and_own_token_by_deposit=invoice_and_own_token_by_deposit,
-                asset_symbol_by_token=asset_symbol_by_token,
+            payments, stray_payments = (
+                self.token_transfer_attribution_service.split_token_transfers_into_payments_and_stray_payments(
+                    transfer_entries,
+                    timestamp_by_block_number=timestamp_by_block_number,
+                    invoice_and_own_token_by_deposit=invoice_and_own_token_by_deposit,
+                    asset_symbol_by_token=asset_symbol_by_token,
+                )
             )
             senders_with_code = await self.find_senders_with_code(
                 endpoint, senders=[payment.sender for payment in payments + stray_payments if payment.sender]
@@ -536,7 +486,11 @@ class ChainWatcherService:
             async with concurrent_reads:
                 return await endpoint.read_logs(
                     addresses=token_addresses,
-                    topics=[TRANSFER_TOPIC, None, [address_topic(address) for address in deposit_chunk]],
+                    topics=[
+                        TRANSFER_TOPIC,
+                        None,
+                        [self.address_topic_encoder.encode_address_topic(address) for address in deposit_chunk],
+                    ],
                     from_block=from_block,
                     to_block=to_block,
                 )
@@ -549,12 +503,16 @@ class ChainWatcherService:
                 ]
         except ExceptionGroup as failed_reads:
             # The group holds the read that failed first, then any that failed while being cancelled.
-            range_refusals = [
-                failure for failure in failed_reads.exceptions if isinstance(failure, EvmLogRangeRefusedError)
-            ]
-            beyond_head_refusals = [
-                failure for failure in failed_reads.exceptions if isinstance(failure, EvmLogBeyondHeadRefusedError)
-            ]
+            range_refusals: list[Exception] = []
+            beyond_head_refusals: list[Exception] = []
+            for failure in failed_reads.exceptions:
+                match failure:
+                    case EvmLogRangeRefusedError():
+                        range_refusals.append(failure)
+                    case EvmLogBeyondHeadRefusedError():
+                        beyond_head_refusals.append(failure)
+                    case _:
+                        pass
             raise (range_refusals or beyond_head_refusals or failed_reads.exceptions)[0] from None
         return [chunk_read.result() for chunk_read in chunk_reads]
 
@@ -756,7 +714,7 @@ class ChainWatcherService:
                     invoice_id=invoice_id,
                     asset_symbol=asset_symbol,
                     transaction_hash=transaction_hash,
-                    payments=find_canonical_payments(
+                    payments=self.canonical_payment_finder.find_canonical_payments(
                         rows_by_transaction[invoice_id, asset_symbol, transaction_hash],
                         receipt=receipt,
                         block_timestamp_by_number=moved_timestamps,

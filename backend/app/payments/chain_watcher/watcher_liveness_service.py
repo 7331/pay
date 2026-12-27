@@ -45,7 +45,7 @@ class WatcherLivenessService:
         operator_alert_account_id: int | None,
     ) -> None:
         self.watched_chains = watched_chains
-        self.heartbeat_service = WatcherHeartbeatService.on_redis(redis)
+        self.heartbeat_service = WatcherHeartbeatService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory, operator_alert_account_id=operator_alert_account_id
         )
