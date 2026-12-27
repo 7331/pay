@@ -113,7 +113,7 @@ class StaticDepositPayment(Base):
     public_id: Mapped[str] = mapped_column(
         String(26),
         default=lambda: PublicIdGenerator().generate_public_id(STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX),
-        server_default=text(f"PublicIdGenerator().generate_public_id('{STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX}')"),
+        server_default=text(f"generate_public_id('{STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX}')"),
     )
     static_deposit_address_id: Mapped[str] = mapped_column(ForeignKey("static_deposit_addresses.id"))
     asset_symbol: Mapped[str] = mapped_column(String(16))

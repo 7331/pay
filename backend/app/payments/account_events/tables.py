@@ -30,7 +30,7 @@ class AccountEvent(Base):
     public_id: Mapped[str] = mapped_column(
         String(26),
         default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_EVENT_PUBLIC_ID_PREFIX),
-        server_default=text(f"PublicIdGenerator().generate_public_id('{ACCOUNT_EVENT_PUBLIC_ID_PREFIX}')"),
+        server_default=text(f"generate_public_id('{ACCOUNT_EVENT_PUBLIC_ID_PREFIX}')"),
     )
     # None for an event about the account itself (`account.payout_address_changed`; migration 0011).
     invoice_id: Mapped[str | None] = mapped_column(String(26), index=True)

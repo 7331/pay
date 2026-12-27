@@ -117,7 +117,7 @@ class AccountWebhookDelivery(Base):
     public_id: Mapped[str] = mapped_column(
         String(26),
         default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX),
-        server_default=text(f"PublicIdGenerator().generate_public_id('{ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX}')"),
+        server_default=text(f"generate_public_id('{ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX}')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"))
     # The event it carries; None for a test.

@@ -56,7 +56,7 @@ class AccountPasskey(Base):
     public_id: Mapped[str] = mapped_column(
         String(26),
         default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX),
-        server_default=text(f"PublicIdGenerator().generate_public_id('{ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX}')"),
+        server_default=text(f"generate_public_id('{ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX}')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     # The authenticator's credential id (raw bytes); sign-in finds the passkey, and so the account, by it.
@@ -117,7 +117,7 @@ class AccountApiToken(Base):
     public_id: Mapped[str] = mapped_column(
         String(26),
         default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX),
-        server_default=text(f"PublicIdGenerator().generate_public_id('{ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX}')"),
+        server_default=text(f"generate_public_id('{ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX}')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     # What the account calls it ("My shop"); shown in /settings.
