@@ -22,7 +22,7 @@ def get_price_quote_service(
     session: DatabaseSession, *, redis: RedisDependency, resources: ResourcesDependency
 ) -> PriceQuoteService:
     """The session opens no connection: a price read touches Redis and the feeds only."""
-    return PriceQuoteService.on_session(
+    return PriceQuoteService(
         session,
         redis=redis,
         chains_service=resources.invoice_wiring.chains_service,

@@ -12,8 +12,6 @@ live at a time.
 
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
-import time
-from typing import Self
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -34,6 +32,7 @@ from app.payments.price_quotes.models import (
     QuoteValue,
     RateListResponse,
 )
+from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.price_quotes.repository import PriceQuoteRepository
 from app.payments.price_quotes.store import PriceStore
 from app.payments.price_quotes.tables import PriceQuote
@@ -43,71 +42,52 @@ from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
 
-
-def quote_value_of(quote: PriceQuote) -> QuoteValue:
-    return QuoteValue(
-        quote_id=quote.id,
-        asset_symbol=quote.asset_symbol,
-        fiat_currency=quote.fiat_currency,
-        asset_price_usd=quote.asset_price_usd,
-        fiat_price_usd=quote.fiat_price_usd,
-        eur_price_usd=quote.eur_price_usd,
-        fiat_amount=quote.fiat_amount,
-        amount_base_units=quote.amount_base_units,
-        created_at=quote.created_at,
-        expires_at=quote.expires_at,
-        superseded_at=quote.superseded_at,
-    )
-
-
 # EUR per coin is a quotient: 8 decimals, as Chainlink's USD feeds answer.
 EUR_RATE_QUANTUM = Decimal("0.00000001")
-
 
 # How far a pegged stablecoin's feed may sit from 1 USD and still count as exactly 1 USD.
 USD_PEG_TOLERANCE = Decimal("0.005")
 
 
-def pegged_price_usd(asset: AssetConfiguration, *, feed_price_usd: Decimal) -> Decimal:
-    """A pegged stablecoin is worth exactly 1 USD while its feed is within ``USD_PEG_TOLERANCE`` of the peg, so a 5 USD
-    invoice asks 5.00 USDC; off the peg it is worth the feed price but never above 1 USD, so a
-    depeg below asks more coins and a feed above the peg never asks fewer than the fiat amount."""
-    if not asset.usd_peg:
-        return feed_price_usd
-    if abs(feed_price_usd - 1) <= USD_PEG_TOLERANCE:
-        return Decimal(1)
-    return min(feed_price_usd, Decimal(1))
-
-
 class PriceQuoteService:
     def __init__(
         self,
-        *,
-        repository: PriceQuoteRepository,
-        store: PriceStore,
-        chains_service: ChainsService,
-        chainlink_clients: dict[str, ChainlinkApiClient],
-    ) -> None:
-        self.repository = repository
-        self.store = store
-        self.chains_service = chains_service
-        self.chainlink_clients = chainlink_clients
-
-    @classmethod
-    def on_session(
-        cls,
         session: AsyncSession,
         *,
         redis: Redis,
         chains_service: ChainsService,
         chainlink_clients: dict[str, ChainlinkApiClient],
-    ) -> Self:
-        return cls(
-            repository=PriceQuoteRepository(session=session),
-            store=PriceStore(client=redis),
-            chains_service=chains_service,
-            chainlink_clients=chainlink_clients,
+    ) -> None:
+        self.repository = PriceQuoteRepository(session=session)
+        self.store = PriceStore(client=redis)
+        self.quote_facts_service = QuoteFactsService()
+        self.chains_service = chains_service
+        self.chainlink_clients = chainlink_clients
+
+    def present_quote(self, quote: PriceQuote) -> QuoteValue:
+        return QuoteValue(
+            quote_id=quote.id,
+            asset_symbol=quote.asset_symbol,
+            fiat_currency=quote.fiat_currency,
+            asset_price_usd=quote.asset_price_usd,
+            fiat_price_usd=quote.fiat_price_usd,
+            eur_price_usd=quote.eur_price_usd,
+            fiat_amount=quote.fiat_amount,
+            amount_base_units=quote.amount_base_units,
+            created_at=quote.created_at,
+            expires_at=quote.expires_at,
+            superseded_at=quote.superseded_at,
         )
+
+    def get_pegged_price_usd(self, asset: AssetConfiguration, *, feed_price_usd: Decimal) -> Decimal:
+        """A pegged stablecoin is worth exactly 1 USD while its feed is within ``USD_PEG_TOLERANCE`` of the peg, so a
+        5 USD invoice asks 5.00 USDC; off the peg it is worth the feed price but never above 1 USD, so a
+        depeg below asks more coins and a feed above the peg never asks fewer than the fiat amount."""
+        if not asset.usd_peg:
+            return feed_price_usd
+        if abs(feed_price_usd - 1) <= USD_PEG_TOLERANCE:
+            return Decimal(1)
+        return min(feed_price_usd, Decimal(1))
 
     async def read_chain_prices(self, chain_key: str) -> ChainPrices:
         """Every configured asset's USD price and EUR/USD, from Redis when a copy is fresh, else from the feeds. A
@@ -153,10 +133,10 @@ class PriceQuoteService:
                 maximum_age_seconds_by_feed=maximum_age_seconds_by_feed,
                 sequencer_uptime_feed=chain.sequencer_uptime_feed,
             )
-        except ChainlinkFeedError as exc:
+        except ChainlinkFeedError as feed_error:
             logger.emit(PriceFeedUnreadable(chain_key=chain.key))
-            raise PriceUnavailableError("prices are unavailable right now; try again shortly") from exc
-        now_timestamp = int(time.time())
+            raise PriceUnavailableError("prices are unavailable right now; try again shortly") from feed_error
+        now_timestamp = int(datetime.now(UTC).timestamp())
         for reading, maximum_age_seconds in zip(readings, maximum_age_seconds_by_feed, strict=True):
             age_seconds = now_timestamp - reading.updated_at_timestamp
             if age_seconds > maximum_age_seconds:
@@ -167,7 +147,7 @@ class PriceQuoteService:
         return ChainPrices(
             chain_key=chain.key,
             asset_prices_usd={
-                asset.symbol: pegged_price_usd(asset, feed_price_usd=reading.price)
+                asset.symbol: self.get_pegged_price_usd(asset, feed_price_usd=reading.price)
                 for asset, reading in zip(chain.assets, readings, strict=False)
             },
             eur_price_usd=readings[-1].price,
@@ -214,7 +194,7 @@ class PriceQuoteService:
         """Supersede the invoice's live quote and make a new one for ``fiat_amount``, live for the lifetime."""
         prices = await self.read_chain_prices(chain_key)
         asset_price_usd = prices.asset_prices_usd[asset.symbol]
-        fiat_price_usd = prices.fiat_price_usd(fiat_currency)
+        fiat_price_usd = self.quote_facts_service.get_fiat_price_usd(prices, fiat_currency=fiat_currency)
         now = datetime.now(UTC)
         await self.repository.supersede_live_quotes(invoice_id, superseded_at=now)
         quote = await self.repository.insert_quote(
@@ -236,18 +216,18 @@ class PriceQuoteService:
                 expires_at=now + timedelta(seconds=lifetime_seconds),
             )
         )
-        return quote_value_of(quote)
+        return self.present_quote(quote)
 
     async def list_quotes(self, invoice_id: str) -> list[QuoteValue]:
-        return [quote_value_of(quote) for quote in await self.repository.list_quotes_for_invoice(invoice_id)]
+        return [self.present_quote(quote) for quote in await self.repository.list_quotes_for_invoice(invoice_id)]
 
     async def list_quotes_by_invoice(self, invoice_ids: list[str]) -> dict[str, list[QuoteValue]]:
         """Every quote of each invoice, oldest first, in one read (the CSV export)."""
         quotes_by_invoice: dict[str, list[QuoteValue]] = {invoice_id: [] for invoice_id in invoice_ids}
         for quote in await self.repository.list_quotes_for_invoices(invoice_ids):
-            quotes_by_invoice[quote.invoice_id].append(quote_value_of(quote))
+            quotes_by_invoice[quote.invoice_id].append(self.present_quote(quote))
         return quotes_by_invoice
 
     async def find_latest_quote(self, invoice_id: str) -> QuoteValue | None:
         quote = await self.repository.find_latest_quote(invoice_id)
-        return quote_value_of(quote) if quote is not None else None
+        return self.present_quote(quote) if quote is not None else None

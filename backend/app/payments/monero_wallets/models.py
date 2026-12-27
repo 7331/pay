@@ -11,7 +11,7 @@ Typed log records of the Monero wallet domain. Ids and counts only: never an add
 
 from datetime import datetime
 import logging
-from typing import ClassVar, NoReturn, Protocol, runtime_checkable
+from typing import NoReturn, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, SecretStr
 
@@ -123,18 +123,6 @@ class MoneroWalletValue(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    # wallet2 scans minors up to its highest minor with a received output plus its lookahead, less one
-    # (``expand_subaddresses``: ``minor_end`` is the received-minor label count less one plus
-    # ``m_subaddress_lookahead_minor``, default ``SUBADDRESS_LOOKAHEAD_MINOR`` 200;
-    # https://github.com/monero-project/monero/blob/release-v0.18/src/wallet/wallet2.cpp). Confirming a wider lookahead
-    # does not move that base, it only widens the window past it, so the gap counts from the highest received minor
-    # and the limits follow the confirmed lookahead: the gate refuses at lookahead minus 1, and warns this many minors
-    # before the confirmed lookahead (150 of 200, 950 of 1000), where `/activity` shows the exact widening line.
-    default_lookahead_minor_count: ClassVar[int] = 200
-    # `set subaddress-lookahead 50:1000` (PLAN.md section 14), what a confirmation in the sheet records.
-    widened_lookahead_minor_count: ClassVar[int] = 1000
-    lookahead_warning_margin_minor_count: ClassVar[int] = 50
-
     id: int
     account_id: int
     chain_key: str
@@ -146,25 +134,6 @@ class MoneroWalletValue(BaseModel):
     next_minor_index: int
     confirmed_lookahead_minor_count: int
     created_at: datetime
-
-    def unreceived_minor_gap(self, last_received_minor: int) -> int:
-        """How many allocated minors lie past ``last_received_minor``: the highest minor of this wallet with an output
-        seen in a block (0 when none), not the highest minor of an invoice in status ``paid``."""
-        return max(self.next_minor_index - 1 - last_received_minor, 0)
-
-    @property
-    def lookahead_warning_minor_gap(self) -> int:
-        return self.confirmed_lookahead_minor_count - self.lookahead_warning_margin_minor_count
-
-    @property
-    def lookahead_refusal_minor_gap(self) -> int:
-        return self.confirmed_lookahead_minor_count - 1
-
-    def is_past_lookahead_warning(self, last_received_minor: int) -> bool:
-        return self.unreceived_minor_gap(last_received_minor) >= self.lookahead_warning_minor_gap
-
-    def is_past_lookahead_refusal(self, last_received_minor: int) -> bool:
-        return self.unreceived_minor_gap(last_received_minor) >= self.lookahead_refusal_minor_gap
 
 
 class MoneroSubaddressAllocation(BaseModel):

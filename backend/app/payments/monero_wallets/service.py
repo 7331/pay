@@ -14,7 +14,7 @@
 """
 
 from datetime import UTC, datetime
-from typing import NoReturn, Self
+from typing import NoReturn
 
 from pydantic import SecretStr
 from sqlalchemy.exc import IntegrityError
@@ -34,14 +34,18 @@ from app.payments.monero_wallets.errors import (
     MoneroWalletMissingError,
     MoneroWalletUnchangedError,
 )
+from app.payments.monero_wallets.lookahead_service import (
+    WIDENED_LOOKAHEAD_MINOR_COUNT,
+    MoneroLookaheadService,
+)
 from app.payments.monero_wallets.models import (
     MoneroSubaddressAllocation,
     MoneroWalletSidecar,
     MoneroWalletValue,
 )
 from app.payments.monero_wallets.repository import MoneroWalletRepository
-from app.payments.monero_wallets.secret_sealing import open_private_view_key, seal_private_view_key
 from app.payments.monero_wallets.tables import PRIMARY_ADDRESS_LENGTH, AccountMoneroWallet
+from app.payments.monero_wallets.view_key_cipher import MoneroViewKeyCipher
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -53,70 +57,47 @@ SUBADDRESS_LENGTH = 95
 SUBADDRESS_FIRST_CHARACTER_BY_NETWORK = {MoneroNetwork.MAINNET: "8", MoneroNetwork.STAGENET: "7"}
 
 
-def present_wallet_value(wallet: AccountMoneroWallet) -> MoneroWalletValue:
-    return present_wallet_value_with_confirmed_lookahead(
-        wallet, confirmed_lookahead_minor_count=wallet.confirmed_lookahead_minor_count
-    )
-
-
-def present_wallet_value_with_confirmed_lookahead(
-    wallet: AccountMoneroWallet, *, confirmed_lookahead_minor_count: int
-) -> MoneroWalletValue:
-    """The wallet with a lookahead just confirmed in this transaction, which the loaded row does not show yet."""
-    return MoneroWalletValue(
-        id=wallet.id,
-        account_id=wallet.account_id,
-        chain_key=wallet.chain_key,
-        primary_address=wallet.primary_address,
-        network=wallet.network,
-        major_index=wallet.major_index,
-        next_minor_index=wallet.next_minor_index,
-        confirmed_lookahead_minor_count=confirmed_lookahead_minor_count,
-        created_at=wallet.created_at,
-    )
-
-
-async def list_active_monero_wallet_chain_keys(session: AsyncSession, *, account_id: int) -> frozenset[str]:
-    """The Monero chains on which the account has an active wallet: the ones its accepted coins list XMR on
-    (``AccountPreferencesService.resolve_accepted_asset_symbols_by_chain``). A read needs no sidecar, so it is not a
-    service method."""
-    return frozenset(await MoneroWalletRepository(session=session).list_active_wallet_chain_keys(account_id))
-
-
 class MoneroWalletService:
     def __init__(
         self,
-        *,
-        repository: MoneroWalletRepository,
-        chains_service: ChainsService,
-        monero_sidecar: MoneroWalletSidecar,
-        private_view_key_encryption_key: bytes,
-    ) -> None:
-        self.repository = repository
-        self.chains_service = chains_service
-        # The sidecar client for the key checks and the derivation; ``UnavailableMoneroSidecar`` when none is set up.
-        self.monero_sidecar = monero_sidecar
-        self.private_view_key_encryption_key = private_view_key_encryption_key
-
-    @classmethod
-    def on_session(
-        cls,
         session: AsyncSession,
         *,
         chains_service: ChainsService,
         monero_sidecar: MoneroWalletSidecar,
         private_view_key_encryption_key: bytes,
-    ) -> Self:
-        return cls(
-            repository=MoneroWalletRepository(session=session),
-            chains_service=chains_service,
-            monero_sidecar=monero_sidecar,
-            private_view_key_encryption_key=private_view_key_encryption_key,
+    ) -> None:
+        self.repository = MoneroWalletRepository(session=session)
+        self.lookahead_service = MoneroLookaheadService()
+        self.view_key_cipher = MoneroViewKeyCipher()
+        self.chains_service = chains_service
+        # The sidecar client for the key checks and the derivation; ``UnavailableMoneroSidecar`` when none is set up.
+        self.monero_sidecar = monero_sidecar
+        self.private_view_key_encryption_key = private_view_key_encryption_key
+
+    def present_wallet_value(self, wallet: AccountMoneroWallet) -> MoneroWalletValue:
+        return self.present_wallet_value_with_confirmed_lookahead(
+            wallet, confirmed_lookahead_minor_count=wallet.confirmed_lookahead_minor_count
+        )
+
+    def present_wallet_value_with_confirmed_lookahead(
+        self, wallet: AccountMoneroWallet, *, confirmed_lookahead_minor_count: int
+    ) -> MoneroWalletValue:
+        """The wallet with a lookahead just confirmed in this transaction, which the loaded row does not show yet."""
+        return MoneroWalletValue(
+            id=wallet.id,
+            account_id=wallet.account_id,
+            chain_key=wallet.chain_key,
+            primary_address=wallet.primary_address,
+            network=wallet.network,
+            major_index=wallet.major_index,
+            next_minor_index=wallet.next_minor_index,
+            confirmed_lookahead_minor_count=confirmed_lookahead_minor_count,
+            created_at=wallet.created_at,
         )
 
     async def find_active_wallet(self, account_id: int, *, chain_key: str) -> MoneroWalletValue | None:
         wallet = await self.repository.find_active_wallet(account_id, chain_key=chain_key)
-        return present_wallet_value(wallet) if wallet is not None else None
+        return self.present_wallet_value(wallet) if wallet is not None else None
 
     async def check_wallet_change(
         self, account_id: int, *, chain_key: str, primary_address: str, private_view_key: SecretStr
@@ -165,7 +146,7 @@ class MoneroWalletService:
                         account_id=account_id,
                         chain_key=chain_key,
                         primary_address=primary_address,
-                        sealed_private_view_key=seal_private_view_key(
+                        sealed_private_view_key=self.view_key_cipher.seal_private_view_key(
                             private_view_key,
                             account_id=account_id,
                             chain_key=chain_key,
@@ -187,7 +168,7 @@ class MoneroWalletService:
                 reactivated=earlier_wallet_of_address is not None,
             ),
         )
-        return present_wallet_value(wallet)
+        return self.present_wallet_value(wallet)
 
     async def check_wallet_keys(
         self, primary_address: str, *, private_view_key: SecretStr, network: MoneroNetwork
@@ -215,13 +196,13 @@ class MoneroWalletService:
             raise MoneroViewKeyMismatchError("private_view_key: does not belong to this address")
 
     async def confirm_lookahead(self, account_id: int, *, chain_key: str) -> MoneroWalletValue:
-        """The receiver widened its wallet's lookahead to ``widened_lookahead_minor_count`` minors; the active wallet
+        """The receiver widened its wallet's lookahead to ``WIDENED_LOOKAHEAD_MINOR_COUNT`` minors; the active wallet
         trusts that many from now on. Repeating it changes nothing."""
         self.chains_service.get_monero_chain(chain_key)
         wallet = await self.repository.find_active_wallet(account_id, chain_key=chain_key, lock=True)
         if wallet is None:
             raise MoneroWalletMissingError("monero_wallet: set a Monero wallet in settings first")
-        confirmed_lookahead_minor_count = MoneroWalletValue.widened_lookahead_minor_count
+        confirmed_lookahead_minor_count = WIDENED_LOOKAHEAD_MINOR_COUNT
         if wallet.confirmed_lookahead_minor_count != confirmed_lookahead_minor_count:
             await self.repository.confirm_lookahead(
                 wallet.id, confirmed_lookahead_minor_count=confirmed_lookahead_minor_count
@@ -231,7 +212,7 @@ class MoneroWalletService:
                     wallet_id=wallet.id, confirmed_lookahead_minor_count=confirmed_lookahead_minor_count
                 ),
             )
-        return present_wallet_value_with_confirmed_lookahead(
+        return self.present_wallet_value_with_confirmed_lookahead(
             wallet, confirmed_lookahead_minor_count=confirmed_lookahead_minor_count
         )
 
@@ -271,9 +252,11 @@ class MoneroWalletService:
             wallet = await self.repository.find_active_wallet(account_id, chain_key=chain_key, lock=True)
         if wallet is None:
             raise MoneroWalletMissingError("monero_wallet: set a Monero wallet in settings first")
-        wallet_value = present_wallet_value(wallet)
-        unreceived_minor_gap = wallet_value.unreceived_minor_gap(last_received_minor)
-        if wallet_value.is_past_lookahead_refusal(last_received_minor):
+        wallet_value = self.present_wallet_value(wallet)
+        unreceived_minor_gap = self.lookahead_service.count_unreceived_minors(
+            wallet_value, last_received_minor=last_received_minor
+        )
+        if self.lookahead_service.is_past_refusal(wallet_value, last_received_minor=last_received_minor):
             logger.emit(
                 models.MoneroLookaheadRefused(
                     wallet_id=wallet.id,
@@ -286,7 +269,9 @@ class MoneroWalletService:
             )
         subaddress_minor = await self.repository.take_next_minor(wallet.id)
         logger.emit(models.MoneroSubaddressAllocated(wallet_id=wallet.id, subaddress_minor=subaddress_minor))
-        lookahead_warning = wallet_value.is_past_lookahead_warning(last_received_minor)
+        lookahead_warning = self.lookahead_service.is_past_warning(
+            wallet_value, last_received_minor=last_received_minor
+        )
         if lookahead_warning:
             logger.emit(
                 models.MoneroLookaheadWarning(
@@ -312,7 +297,7 @@ class MoneroWalletService:
         try:
             subaddress = await self.monero_sidecar.derive_subaddress(
                 wallet.primary_address,
-                private_view_key=open_private_view_key(
+                private_view_key=self.view_key_cipher.open_private_view_key(
                     wallet.sealed_private_view_key,
                     account_id=wallet.account_id,
                     chain_key=wallet.chain_key,

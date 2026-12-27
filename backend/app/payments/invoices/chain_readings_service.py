@@ -46,6 +46,7 @@ from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.tables import Invoice, InvoiceStrayPayment, require_deposit_address
 from app.payments.invoices.transaction_readings import read_chain_transaction
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue, SettlementOutcome
 from app.shared.logging import EventLogger
@@ -490,16 +491,19 @@ class ChainReadingsService:
         """The quote live at the block's timestamp, else the feed price now; None when no price is readable."""
         block_time = datetime.fromtimestamp(block_timestamp, tz=UTC)
         quotes = await self.invoice_service.price_quote_service.list_quotes(invoice.id)
-        live_quote = next((quote for quote in reversed(quotes) if quote.is_live_at(block_time)), None)
+        live_quote = next(
+            (quote for quote in reversed(quotes) if QuoteFactsService().is_live_at(quote, moment=block_time)), None
+        )
         if live_quote is not None:
             return CreditPrices(
-                asset_price_in_fiat=live_quote.asset_price_in_fiat, asset_price_usd=live_quote.asset_price_usd
+                asset_price_in_fiat=QuoteFactsService().get_asset_price_in_fiat(live_quote),
+                asset_price_usd=live_quote.asset_price_usd,
             )
         prices = await self.invoice_service.find_chain_prices(invoice.chain_key)
         if prices is None:
             return None
         asset_price_usd = prices.asset_prices_usd[asset.symbol]
-        fiat_price_usd = prices.fiat_price_usd(invoice.fiat_currency or "USD")
+        fiat_price_usd = QuoteFactsService().get_fiat_price_usd(prices, fiat_currency=invoice.fiat_currency or "USD")
         return CreditPrices(asset_price_in_fiat=asset_price_usd / fiat_price_usd, asset_price_usd=asset_price_usd)
 
     async def find_rise_block_timestamp(self, invoice: Invoice, *, finalized: BlockHead) -> int:

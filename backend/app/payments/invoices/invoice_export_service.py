@@ -43,6 +43,7 @@ from app.payments.invoices.tables import (
 )
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.price_quotes.models import QuoteValue
+from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.price_quotes.service import PriceQuoteService
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
@@ -116,7 +117,7 @@ def find_quote_live_at(quotes: list[QuoteValue], *, block_timestamp: int | None)
     if block_timestamp is None:
         return None
     moment = datetime.fromtimestamp(block_timestamp, tz=UTC)
-    live_quotes = [quote for quote in quotes if quote.is_live_at(moment)]
+    live_quotes = [quote for quote in quotes if QuoteFactsService().is_live_at(quote, moment=moment)]
     return live_quotes[-1] if live_quotes else None
 
 
@@ -227,7 +228,7 @@ class InvoiceExportService:
         sweep_events: list[DepositSweepEvent] = []
         for chain_key, deposit_addresses in deposit_addresses_by_chain.items():
             sweep_events.extend(await repository.list_sweep_events(chain_key, deposit_addresses=deposit_addresses))
-        price_quote_service = PriceQuoteService.on_session(
+        price_quote_service = PriceQuoteService(
             session,
             redis=self.redis,
             chains_service=self.chains_service,
