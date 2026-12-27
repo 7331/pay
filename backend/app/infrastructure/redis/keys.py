@@ -8,6 +8,9 @@ KEY_PREFIX = "pay"
 KEY_SEPARATOR = ":"
 
 
-def redis_key(*parts: str | int) -> str:
-    """A namespaced Redis key, for example ``redis_key("leaderboard", "v1", "top")``."""
-    return KEY_SEPARATOR.join((KEY_PREFIX, *(str(part) for part in parts)))
+class RedisKeyBuilder:
+    """Builds every Redis key of this app under its one prefix."""
+
+    def build(self, *parts: str | int) -> str:
+        """A namespaced Redis key, for example ``RedisKeyBuilder().build("leaderboard", "v1", "top")``."""
+        return KEY_SEPARATOR.join((KEY_PREFIX, *(str(part) for part in parts)))

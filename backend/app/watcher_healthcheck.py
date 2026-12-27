@@ -15,7 +15,7 @@ import sys
 from redis.exceptions import RedisError
 
 from app.config import read_application_settings
-from app.infrastructure.monero_sidecar_api.configuration import monero_sidecar_is_configured
+from app.infrastructure.monero_sidecar_api.configuration import read_monero_sidecar_settings
 from app.infrastructure.redis.client import RedisClient
 from app.payments.chain_watcher.heartbeat_service import (
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
@@ -35,7 +35,7 @@ def list_maximum_heartbeat_age_seconds_by_chain_key() -> dict[str, float]:
         if isinstance(chain, EvmChainConfiguration) and chain.factory_address is not None:
             maximum_age_seconds_by_chain_key[chain.key] = WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS
         if isinstance(chain, MoneroChainConfiguration):
-            if not monero_sidecar_is_configured():
+            if not read_monero_sidecar_settings().monero_sidecar_url:
                 sys.stdout.write(f"{chain.key}: idle, no sidecar configured (PAY_MONERO_SIDECAR_URL empty)\n")
                 continue
             maximum_age_seconds_by_chain_key[chain.key] = (

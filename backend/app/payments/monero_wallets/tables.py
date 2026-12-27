@@ -7,7 +7,8 @@ from datetime import datetime
 from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, Integer, LargeBinary, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.infrastructure.postgres.base import Base, pg_enum
+from app.infrastructure.postgres.base import Base
+from app.infrastructure.postgres.enum_type_builder import PostgresEnumTypeBuilder
 from app.payments.monero_wallets.enums import MoneroNetwork
 
 # A standard address is 95 characters (an integrated one 106, a subaddress 95 too;
@@ -40,7 +41,9 @@ class AccountMoneroWallet(Base):
     primary_address: Mapped[str] = mapped_column(String(PRIMARY_ADDRESS_LENGTH))
     # AES-GCM sealed under a key derived from PAY_INVOICE_SALT_SEED (secret_sealing.py); never logged.
     sealed_private_view_key: Mapped[bytes] = mapped_column(LargeBinary)
-    network: Mapped[MoneroNetwork] = mapped_column(pg_enum(MoneroNetwork, name="monero_network"))
+    network: Mapped[MoneroNetwork] = mapped_column(
+        PostgresEnumTypeBuilder().build(MoneroNetwork, name="monero_network")
+    )
     # The gateway uses account (major) index 1 and minors from 1 upward, one per invoice, never reused.
     major_index: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     next_minor_index: Mapped[int] = mapped_column(Integer, server_default=text("1"))

@@ -61,7 +61,7 @@ from app.cli_operator_keys import build_operator_key_report, format_operator_key
 from app.cli_treasury import treasury_application
 from app.config import read_logging_settings
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.infrastructure.monero_sidecar_api.configuration import monero_sidecar_is_configured
+from app.infrastructure.monero_sidecar_api.configuration import read_monero_sidecar_settings
 from app.lifespan.composition import open_cli_chain_resources, open_cli_database, open_cli_invoice_resources
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
@@ -523,7 +523,7 @@ async def reconcile(chain_key: str) -> bool:
                     chain,
                     scanner_reader=resources.invoice_wiring.monero_sidecar,
                     heartbeat_service=WatcherHeartbeatService.on_redis(resources.redis_client.client),
-                    sidecar_is_configured=monero_sidecar_is_configured(),
+                    sidecar_is_configured=bool(read_monero_sidecar_settings().monero_sidecar_url),
                 ),
             )
         operator_key_report = (

@@ -18,7 +18,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.infrastructure.postgres.base import Base, BaseUnits, pg_enum
+from app.infrastructure.postgres.base import Base, BaseUnits
+from app.infrastructure.postgres.enum_type_builder import PostgresEnumTypeBuilder
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
 
 ADDRESS_LENGTH = 42
@@ -59,8 +60,10 @@ class OutgoingOperation(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    kind: Mapped[OperationKind] = mapped_column(pg_enum(OperationKind, name="operation_kind"))
-    status: Mapped[OperationStatus] = mapped_column(pg_enum(OperationStatus, name="operation_status"))
+    kind: Mapped[OperationKind] = mapped_column(PostgresEnumTypeBuilder().build(OperationKind, name="operation_kind"))
+    status: Mapped[OperationStatus] = mapped_column(
+        PostgresEnumTypeBuilder().build(OperationStatus, name="operation_status")
+    )
     # None for the key operations and static deposit sweeps (OperationKind.has_invoice).
     invoice_id: Mapped[str | None] = mapped_column(String(26), index=True)
     # A static deposit sweep's address (PLAN.md section 17; migration 0033); None for every other operation. No ORM
@@ -133,8 +136,12 @@ class OperatorKeyState(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     chain_key: Mapped[str] = mapped_column(String(32))
     operator_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
-    role: Mapped[OperatorKeyRole] = mapped_column(pg_enum(OperatorKeyRole, name="operator_key_role"))
-    status: Mapped[OperatorKeyStatus] = mapped_column(pg_enum(OperatorKeyStatus, name="operator_key_status"))
+    role: Mapped[OperatorKeyRole] = mapped_column(
+        PostgresEnumTypeBuilder().build(OperatorKeyRole, name="operator_key_role")
+    )
+    status: Mapped[OperatorKeyStatus] = mapped_column(
+        PostgresEnumTypeBuilder().build(OperatorKeyStatus, name="operator_key_status")
+    )
     reason: Mapped[str] = mapped_column(String(200))
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

@@ -2,7 +2,7 @@
 
 from redis.asyncio import Redis
 
-from app.infrastructure.redis.keys import redis_key
+from app.infrastructure.redis.keys import RedisKeyBuilder
 from app.payments.price_quotes.models import ChainPrices
 
 # Polygon's feeds update every half minute or so (chains.toml); PLAN.md section 7.1 caches about 30 s.
@@ -13,11 +13,11 @@ PRICE_UNAVAILABLE_CACHE_SECONDS = 10
 
 
 def chain_prices_key(chain_key: str) -> str:
-    return redis_key("prices", "v1", "chain", chain_key)
+    return RedisKeyBuilder().build("prices", "v1", "chain", chain_key)
 
 
 def chain_prices_unavailable_key(chain_key: str) -> str:
-    return redis_key("prices", "v1", "unavailable", chain_key)
+    return RedisKeyBuilder().build("prices", "v1", "unavailable", chain_key)
 
 
 class PriceStore:

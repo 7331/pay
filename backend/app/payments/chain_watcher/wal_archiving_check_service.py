@@ -27,7 +27,7 @@ from typing import Self
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.postgres.models import WalArchiverStatus
-from app.infrastructure.postgres.wal_archiver import read_wal_archiver_status
+from app.infrastructure.postgres.wal_archiver import WalArchiverStatusReader
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.shared.durations import describe_seconds
 
@@ -50,7 +50,7 @@ class WalArchivingCheckService:
         return cls(session=session)
 
     async def check_wal_archiving(self) -> ReconciliationCheckResult:
-        status = await read_wal_archiver_status(self.session)
+        status = await WalArchiverStatusReader(self.session).read_status()
         if status.archive_mode == "off":
             return ReconciliationCheckResult(
                 check_name="wal_archiving", summary="archive_mode off: WAL is not archived here", findings=[]
