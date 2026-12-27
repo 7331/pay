@@ -9,7 +9,6 @@ also leaves a Redis marker, from which the API records an ``operator.alert`` ``i
 """
 
 import ipaddress
-from typing import Self
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -33,16 +32,10 @@ logger = log.get_logger(__name__)
 
 
 class SignUpScreeningService:
-    def __init__(
-        self, *, ip_api_client: IpApiClient | None, store: ScreeningStore, settings: ScreeningSettings
-    ) -> None:
+    def __init__(self, redis: Redis, *, ip_api_client: IpApiClient | None, settings: ScreeningSettings) -> None:
         self.ip_api_client = ip_api_client
-        self.store = store
+        self.store = ScreeningStore(client=redis)
         self.settings = settings
-
-    @classmethod
-    def on_redis(cls, redis: Redis, *, ip_api_client: IpApiClient | None, settings: ScreeningSettings) -> Self:
-        return cls(ip_api_client=ip_api_client, store=ScreeningStore(client=redis), settings=settings)
 
     def hash_client_ip(self, client_ip_address: str) -> str:
         return hash_client_network(client_ip_address, salt=self.settings.ip_hash_salt.get_secret_value())
@@ -94,17 +87,17 @@ class SignUpScreeningService:
             return None
         try:
             reputation = await self.ip_api_client.read_ip_address_reputation(client_ip_address)
-        except IpApiError as exc:
+        except IpApiError as error:
             log.emit(
                 logger,
                 event=SignUpScreeningLookupFailed(
                     fail_closed=self.settings.screening_fail_closed,
-                    reason=exc.failure_kind.value,
-                    ip_api_message=exc.ip_api_message,
+                    reason=error.failure_kind.value,
+                    ip_api_message=error.ip_api_message,
                 ),
             )
-            if exc.failure_kind is IpApiFailureKind.KEY_REJECTED:
-                await self.mark_ip_api_key_rejected(exc.ip_api_message or "")
+            if error.failure_kind is IpApiFailureKind.KEY_REJECTED:
+                await self.mark_ip_api_key_rejected(error.ip_api_message or "")
             return None
         try:
             await self.store.write_reputation(client_ip_hash, reputation=reputation)

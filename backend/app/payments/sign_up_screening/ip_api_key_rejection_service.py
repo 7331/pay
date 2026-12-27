@@ -7,20 +7,14 @@ the operator alert recorder (``payments.chain_watcher``), so it leaves the marke
 ``IpApiKeyAlertService`` reads it here and records the alert.
 """
 
-from typing import Self
-
 from redis.asyncio import Redis
 
 from app.payments.sign_up_screening.store import ScreeningStore
 
 
 class IpApiKeyRejectionService:
-    def __init__(self, *, store: ScreeningStore) -> None:
-        self.store = store
-
-    @classmethod
-    def on_redis(cls, redis: Redis) -> Self:
-        return cls(store=ScreeningStore(client=redis))
+    def __init__(self, redis: Redis) -> None:
+        self.store = ScreeningStore(client=redis)
 
     async def find_recent_ip_api_key_rejection(self) -> str | None:
         """ip-api's message of a rejection within the marker's TTL ("" when it sent none), else None. Raises

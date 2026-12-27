@@ -35,7 +35,7 @@ type SessionFactory = Callable[[], AsyncSession]
 
 class IpApiKeyAlertService:
     def __init__(self, *, redis: Redis, session_factory: SessionFactory, operator_alert_account_id: int | None) -> None:
-        self.ip_api_key_rejection_service = IpApiKeyRejectionService.on_redis(redis)
+        self.ip_api_key_rejection_service = IpApiKeyRejectionService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
             operator_alert_account_id=operator_alert_account_id,
