@@ -47,7 +47,7 @@ class AccountMoneroWallet(Base):
     # The gateway uses account (major) index 1 and minors from 1 upward, one per invoice, never reused.
     major_index: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     next_minor_index: Mapped[int] = mapped_column(Integer, server_default=text("1"))
-    # The receiver's wallet lookahead in minors the gap guard trusts (lookahead_service.py): wallet2's default 200 until the
-    # receiver confirms `set subaddress-lookahead 50:1000` in the sheet, then 1000.
+    # The receiver's wallet lookahead in minors the gap guard trusts (lookahead_service.py): wallet2's default 200 until
+    # the receiver confirms `set subaddress-lookahead 50:1000` in the sheet, then 1000.
     confirmed_lookahead_minor_count: Mapped[int] = mapped_column(Integer, server_default=text("200"))
     replaced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
