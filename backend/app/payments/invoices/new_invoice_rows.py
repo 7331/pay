@@ -58,7 +58,7 @@ class NewInvoiceRowBuilder:
         now = datetime.now(UTC)
         payment_terms = find_payment_terms_while_choosing(payment_terms_by_chain)
         chain_key, assets = next(iter(offered_assets.items()))
-        single_asset = assets[0] if len(offered_assets) == 1 and len(assets) == 1 else None
+        single_asset = self.find_single_asset(offered_assets)
         crypto_amount_base_units = (
             None
             if is_fiat
@@ -111,3 +111,10 @@ class NewInvoiceRowBuilder:
             expires_at=now + timedelta(seconds=payment_terms.lifetime_seconds),
             underpaid_open_until=new_invoice.underpaid_open_until,
         )
+
+    def find_single_asset(self, offered_assets: dict[str, list[AssetConfiguration]]) -> AssetConfiguration | None:
+        """The one coin of the one chain offered; None while the payer has a chain or a coin to pick."""
+        if len(offered_assets) != 1:
+            return None
+        (assets,) = offered_assets.values()
+        return assets[0] if len(assets) == 1 else None
