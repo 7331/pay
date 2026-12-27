@@ -20,12 +20,7 @@ from app.infrastructure.monero_sidecar_api.models import MoneroTransactionCheck,
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.enums import PaymentCheckOutcome
 from app.payments.invoices.models import PaymentCheckResult
-from app.payments.invoices.monero_payment_rules import (
-    invoice_confirmations_final,
-    is_counted_at_final,
-    is_credited,
-    is_on_its_way,
-)
+from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
 from app.payments.monero_wallets.errors import MoneroSidecarUnavailableError
@@ -39,84 +34,89 @@ SIDECAR_OUTCOMES = {
 }
 
 
-async def check_monero_invoice_payment(
-    invoice: Invoice,
-    *,
-    chain: MoneroChainConfiguration,
-    transaction_hash_text: str | None,
-    repository: InvoiceRepository,
-    scanner_reader: MoneroScannerReader,
-) -> PaymentCheckResult:
-    asset_symbol = chain.assets[0].symbol
-    invoice_rows = await repository.list_monero_payments([invoice.id])
-    if transaction_hash_text is None:
-        return check_monero_invoice_rows_without_txid(invoice, invoice_rows=invoice_rows, asset_symbol=asset_symbol)
-    txid = transaction_hash_text.strip().lower()
-    if MONERO_TXID_PATTERN.fullmatch(txid) is None:
-        return PaymentCheckResult(outcome=PaymentCheckOutcome.HASH_MALFORMED)
-    transaction_check = await fetch_monero_transaction_check(
-        invoice, chain=chain, txid=txid, scanner_reader=scanner_reader
-    )
-    if transaction_check.outcome in SIDECAR_OUTCOMES:
-        return PaymentCheckResult(outcome=SIDECAR_OUTCOMES[transaction_check.outcome])
-    outcome = decide_monero_transaction_outcome(invoice, chain=chain, txid=txid, invoice_rows=invoice_rows)
-    return PaymentCheckResult(
-        outcome=outcome, asset_symbol=asset_symbol, amount_base_units=transaction_check.amount_piconero
-    )
+class MoneroPaymentChecks:
+    """The payer's "I paid" on an XMR invoice (module docstring)."""
 
+    def __init__(self, *, repository: InvoiceRepository, scanner_reader: MoneroScannerReader) -> None:
+        self.repository = repository
+        self.scanner_reader = scanner_reader
+        self.monero_payment_rules = MoneroPaymentRules()
 
-def check_monero_invoice_rows_without_txid(
-    invoice: Invoice, *, invoice_rows: list[MoneroPayment], asset_symbol: str
-) -> PaymentCheckResult:
-    """ "I paid" with no txid: credited but not counted yet, or on its way, is confirming; counted money is counted."""
-    credited_amount = sum(row.amount_piconero for row in invoice_rows if is_credited(row))
-    now = datetime.now(UTC)
-    pool_amount = sum(row.amount_piconero for row in invoice_rows if is_on_its_way(row, now=now))
-    if credited_amount > invoice.received_base_units or pool_amount > 0:
+    async def check_invoice_payment(
+        self,
+        invoice: Invoice,
+        *,
+        chain: MoneroChainConfiguration,
+        transaction_hash_text: str | None,
+    ) -> PaymentCheckResult:
+        asset_symbol = chain.assets[0].symbol
+        invoice_rows = await self.repository.list_monero_payments([invoice.id])
+        if transaction_hash_text is None:
+            return self.check_invoice_rows_without_txid(invoice, invoice_rows=invoice_rows, asset_symbol=asset_symbol)
+        txid = transaction_hash_text.strip().lower()
+        if MONERO_TXID_PATTERN.fullmatch(txid) is None:
+            return PaymentCheckResult(outcome=PaymentCheckOutcome.HASH_MALFORMED)
+        transaction_check = await self.fetch_transaction_check(invoice, chain=chain, txid=txid)
+        if transaction_check.outcome in SIDECAR_OUTCOMES:
+            return PaymentCheckResult(outcome=SIDECAR_OUTCOMES[transaction_check.outcome])
+        outcome = self.decide_transaction_outcome(invoice, chain=chain, txid=txid, invoice_rows=invoice_rows)
         return PaymentCheckResult(
-            outcome=PaymentCheckOutcome.PAYMENT_CONFIRMING,
-            asset_symbol=asset_symbol,
-            amount_base_units=max(credited_amount - invoice.received_base_units, 0) + pool_amount,
+            outcome=outcome, asset_symbol=asset_symbol, amount_base_units=transaction_check.amount_piconero
         )
-    if invoice.received_base_units > 0:
-        return PaymentCheckResult(
-            outcome=PaymentCheckOutcome.PAYMENT_COUNTED,
-            asset_symbol=asset_symbol,
-            amount_base_units=invoice.received_base_units,
+
+    def check_invoice_rows_without_txid(
+        self, invoice: Invoice, *, invoice_rows: list[MoneroPayment], asset_symbol: str
+    ) -> PaymentCheckResult:
+        """ "I paid" with no txid: credited but not counted yet, or on its way, is confirming; counted money is
+        counted."""
+        credited_amount = sum(row.amount_piconero for row in invoice_rows if self.monero_payment_rules.is_credited(row))
+        now = datetime.now(UTC)
+        pool_amount = sum(
+            row.amount_piconero for row in invoice_rows if self.monero_payment_rules.is_on_its_way(row, now=now)
         )
-    return PaymentCheckResult(outcome=PaymentCheckOutcome.NOTHING_FOUND)
+        if credited_amount > invoice.received_base_units or pool_amount > 0:
+            return PaymentCheckResult(
+                outcome=PaymentCheckOutcome.PAYMENT_CONFIRMING,
+                asset_symbol=asset_symbol,
+                amount_base_units=max(credited_amount - invoice.received_base_units, 0) + pool_amount,
+            )
+        if invoice.received_base_units > 0:
+            return PaymentCheckResult(
+                outcome=PaymentCheckOutcome.PAYMENT_COUNTED,
+                asset_symbol=asset_symbol,
+                amount_base_units=invoice.received_base_units,
+            )
+        return PaymentCheckResult(outcome=PaymentCheckOutcome.NOTHING_FOUND)
 
+    async def fetch_transaction_check(
+        self, invoice: Invoice, *, chain: MoneroChainConfiguration, txid: str
+    ) -> MoneroTransactionCheck:
+        """The sidecar's check of one txid against the invoice wallet; a sidecar or node failure is unavailable."""
+        try:
+            transaction_check = await self.scanner_reader.check_transaction(chain.key, txid=txid, invoice_id=invoice.id)
+        except (MoneroSidecarError, MoneroSidecarInputRefusedError) as sidecar_failure:
+            raise MoneroSidecarUnavailableError(
+                "the Monero scanner is not available right now; try again later"
+            ) from sidecar_failure
+        if transaction_check.outcome == MoneroTransactionCheckOutcome.UNAVAILABLE:
+            raise MoneroSidecarUnavailableError("no Monero node answered; try again in a minute")
+        return transaction_check
 
-async def fetch_monero_transaction_check(
-    invoice: Invoice, *, chain: MoneroChainConfiguration, txid: str, scanner_reader: MoneroScannerReader
-) -> MoneroTransactionCheck:
-    """The sidecar's check of one txid against the invoice wallet; a sidecar or node failure is unavailable."""
-    try:
-        transaction_check = await scanner_reader.check_transaction(chain.key, txid=txid, invoice_id=invoice.id)
-    except (MoneroSidecarError, MoneroSidecarInputRefusedError) as sidecar_failure:
-        raise MoneroSidecarUnavailableError(
-            "the Monero scanner is not available right now; try again later"
-        ) from sidecar_failure
-    if transaction_check.outcome == MoneroTransactionCheckOutcome.UNAVAILABLE:
-        raise MoneroSidecarUnavailableError("no Monero node answered; try again in a minute")
-    return transaction_check
-
-
-def decide_monero_transaction_outcome(
-    invoice: Invoice, *, chain: MoneroChainConfiguration, txid: str, invoice_rows: list[MoneroPayment]
-) -> PaymentCheckOutcome:
-    """Counted when this invoice counted an output of the txid at final, after close when the closed invoice never saw
-    it, else still confirming."""
-    transaction_rows = [row for row in invoice_rows if row.txid == txid]
-    if any(
-        is_counted_at_final(
-            row,
-            tip_height=invoice.latest_reading_block_number,
-            confirmations_final=invoice_confirmations_final(invoice, chain=chain),
-        )
-        for row in transaction_rows
-    ):
-        return PaymentCheckOutcome.PAYMENT_COUNTED
-    if invoice.closed_at is not None and not transaction_rows:
-        return PaymentCheckOutcome.PAYMENT_AFTER_CLOSE
-    return PaymentCheckOutcome.PAYMENT_CONFIRMING
+    def decide_transaction_outcome(
+        self, invoice: Invoice, *, chain: MoneroChainConfiguration, txid: str, invoice_rows: list[MoneroPayment]
+    ) -> PaymentCheckOutcome:
+        """Counted when this invoice counted an output of the txid at final, after close when the closed invoice never
+        saw it, else still confirming."""
+        transaction_rows = [row for row in invoice_rows if row.txid == txid]
+        if any(
+            self.monero_payment_rules.is_counted_at_final(
+                row,
+                tip_height=invoice.latest_reading_block_number,
+                confirmations_final=self.monero_payment_rules.get_invoice_confirmations_final(invoice, chain=chain),
+            )
+            for row in transaction_rows
+        ):
+            return PaymentCheckOutcome.PAYMENT_COUNTED
+        if invoice.closed_at is not None and not transaction_rows:
+            return PaymentCheckOutcome.PAYMENT_AFTER_CLOSE
+        return PaymentCheckOutcome.PAYMENT_CONFIRMING

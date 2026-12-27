@@ -1,5 +1,5 @@
-"""What a ``monero_payments`` row means for its invoice (PLAN.md section 14), as pure functions the watcher's credit
-path and the presenters share.
+"""What a ``monero_payments`` row means for its invoice (PLAN.md section 14), shared by the watcher's credit
+path and the presenters.
 
 - In a block: the sidecar wrote a height and a block hash; it nulls both when the block leaves the chain (a reorg).
 - Seen: in the pool, not in a block, and no double spend of it seen. Shown to the payer, never credited.
@@ -29,79 +29,75 @@ from app.payments.invoices.tables import Invoice, MoneroPayment
 MONERO_POOL_DEPARTURE_GRACE_SECONDS = 600
 
 
-def is_in_block(monero_payment: MoneroPayment) -> bool:
-    return monero_payment.block_height is not None and monero_payment.block_hash is not None
+class MoneroPaymentRules:
+    """Answers what a ``monero_payments`` row means for its invoice (module docstring)."""
 
+    def is_in_block(self, monero_payment: MoneroPayment) -> bool:
+        return monero_payment.block_height is not None and monero_payment.block_hash is not None
 
-def is_seen_in_pool(monero_payment: MoneroPayment) -> bool:
-    return not is_in_block(monero_payment) and monero_payment.in_pool and not monero_payment.double_spend_seen
+    def is_seen_in_pool(self, monero_payment: MoneroPayment) -> bool:
+        return not self.is_in_block(monero_payment) and monero_payment.in_pool and not monero_payment.double_spend_seen
 
+    def has_just_left_pool(self, monero_payment: MoneroPayment, *, now: datetime) -> bool:
+        return (
+            not self.is_in_block(monero_payment)
+            and not monero_payment.in_pool
+            and not monero_payment.double_spend_seen
+            and monero_payment.updated_at > now - timedelta(seconds=MONERO_POOL_DEPARTURE_GRACE_SECONDS)
+        )
 
-def has_just_left_pool(monero_payment: MoneroPayment, *, now: datetime) -> bool:
-    return (
-        not is_in_block(monero_payment)
-        and not monero_payment.in_pool
-        and not monero_payment.double_spend_seen
-        and monero_payment.updated_at > now - timedelta(seconds=MONERO_POOL_DEPARTURE_GRACE_SECONDS)
-    )
+    def is_on_its_way(self, monero_payment: MoneroPayment, *, now: datetime) -> bool:
+        """Seen in the pool or just left it: unmined, never credited, and still expected in a block."""
+        return self.is_seen_in_pool(monero_payment) or self.has_just_left_pool(monero_payment, now=now)
 
+    def is_seen_by_payer(self, monero_payment: MoneroPayment, *, now: datetime) -> bool:
+        """What the payer page shows as "Seen": in the pool or just left it, or in a block but not credited yet (its
+        first check on a second operator still pending), so the page never falls back to the send screen while the
+        money is on its way."""
+        return self.is_on_its_way(monero_payment, now=now) or (
+            self.is_in_block(monero_payment) and monero_payment.credited_at is None and not self.is_held(monero_payment)
+        )
 
-def is_on_its_way(monero_payment: MoneroPayment, *, now: datetime) -> bool:
-    """Seen in the pool or just left it: unmined, never credited, and still expected in a block."""
-    return is_seen_in_pool(monero_payment) or has_just_left_pool(monero_payment, now=now)
+    def is_creditable(self, monero_payment: MoneroPayment) -> bool:
+        return self.is_in_block(monero_payment) and monero_payment.cross_check_state == MoneroCrossCheckState.CONFIRMED
 
+    def is_credited(self, monero_payment: MoneroPayment) -> bool:
+        return monero_payment.credited_at is not None and self.is_in_block(monero_payment)
 
-def is_seen_by_payer(monero_payment: MoneroPayment, *, now: datetime) -> bool:
-    """What the payer page shows as "Seen": in the pool or just left it, or in a block but not credited yet (its first
-    check on a second operator still pending), so the page never falls back to the send screen while the money is on
-    its way."""
-    return is_on_its_way(monero_payment, now=now) or (
-        is_in_block(monero_payment) and monero_payment.credited_at is None and not is_held(monero_payment)
-    )
+    def is_held(self, monero_payment: MoneroPayment) -> bool:
+        """A check on a second operator disagreed with the row's node: the operator settles it, nothing credits."""
+        return self.is_in_block(monero_payment) and MoneroCrossCheckState.MISMATCH in {
+            monero_payment.cross_check_state,
+            monero_payment.final_cross_check_state,
+        }
 
+    def count_confirmations(self, monero_payment: MoneroPayment, *, tip_height: int | None) -> int:
+        """1 in the tip block itself; 0 out of a block or with no tip read yet."""
+        if monero_payment.block_height is None or tip_height is None:
+            return 0
+        return max(tip_height - monero_payment.block_height + 1, 0)
 
-def is_creditable(monero_payment: MoneroPayment) -> bool:
-    return is_in_block(monero_payment) and monero_payment.cross_check_state == MoneroCrossCheckState.CONFIRMED
+    def get_invoice_confirmations_final(self, invoice: Invoice, *, chain: MoneroChainConfiguration) -> int:
+        """The confirmations this invoice's outputs count final at: what the receiver chose when it was made,
+        else the chain's ``chains.toml`` default (invoices of the previous release and open picks)."""
+        return invoice.confirmations_final if invoice.confirmations_final is not None else chain.confirmations_final
 
+    def is_counted_at_final(
+        self, monero_payment: MoneroPayment, *, tip_height: int | None, confirmations_final: int
+    ) -> bool:
+        return (
+            self.is_credited(monero_payment)
+            and self.count_confirmations(monero_payment, tip_height=tip_height) >= confirmations_final
+            and monero_payment.cross_check_state == MoneroCrossCheckState.CONFIRMED
+            and monero_payment.final_cross_check_state == MoneroCrossCheckState.CONFIRMED
+        )
 
-def is_credited(monero_payment: MoneroPayment) -> bool:
-    return monero_payment.credited_at is not None and is_in_block(monero_payment)
-
-
-def is_held(monero_payment: MoneroPayment) -> bool:
-    """A check on a second operator disagreed with the row's node: the operator settles it, nothing credits."""
-    return is_in_block(monero_payment) and MoneroCrossCheckState.MISMATCH in {
-        monero_payment.cross_check_state,
-        monero_payment.final_cross_check_state,
-    }
-
-
-def count_confirmations(monero_payment: MoneroPayment, *, tip_height: int | None) -> int:
-    """1 in the tip block itself; 0 out of a block or with no tip read yet."""
-    if monero_payment.block_height is None or tip_height is None:
-        return 0
-    return max(tip_height - monero_payment.block_height + 1, 0)
-
-
-def invoice_confirmations_final(invoice: Invoice, *, chain: MoneroChainConfiguration) -> int:
-    """The confirmations this invoice's outputs count final at: what the receiver chose when it was made,
-    else the chain's ``chains.toml`` default (invoices of the previous release and open picks)."""
-    return invoice.confirmations_final if invoice.confirmations_final is not None else chain.confirmations_final
-
-
-def is_counted_at_final(monero_payment: MoneroPayment, *, tip_height: int | None, confirmations_final: int) -> bool:
-    return (
-        is_credited(monero_payment)
-        and count_confirmations(monero_payment, tip_height=tip_height) >= confirmations_final
-        and monero_payment.cross_check_state == MoneroCrossCheckState.CONFIRMED
-        and monero_payment.final_cross_check_state == MoneroCrossCheckState.CONFIRMED
-    )
-
-
-def is_waiting_for_final(
-    monero_payment: MoneroPayment, *, tip_height: int | None, confirmations_final: int, now: datetime
-) -> bool:
-    return is_on_its_way(monero_payment, now=now) or (
-        is_in_block(monero_payment)
-        and not is_counted_at_final(monero_payment, tip_height=tip_height, confirmations_final=confirmations_final)
-    )
+    def is_waiting_for_final(
+        self, monero_payment: MoneroPayment, *, tip_height: int | None, confirmations_final: int, now: datetime
+    ) -> bool:
+        return self.is_on_its_way(monero_payment, now=now) or (
+            self.is_in_block(monero_payment)
+            and not self.is_counted_at_final(
+                monero_payment, tip_height=tip_height, confirmations_final=confirmations_final
+            )
+        )

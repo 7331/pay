@@ -54,6 +54,7 @@ from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
 from app.payments.invoices.configuration import read_invoice_settings
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
 from app.shared.errors import AppError
 from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
@@ -103,7 +104,9 @@ class AccountDiscordWebhookService:
     def is_operator_account(self, account_id: int) -> bool:
         """Whether operator alerts go to this account: the first of ``PAY_OPERATOR_ACCOUNT_IDS``. ``account_id`` is a
         signed-in account's, so it exists."""
-        return account_id == read_invoice_settings().operator_alert_account_id
+        return account_id == OperatorAccountIdsParser().find_operator_alert_account_id(
+            read_invoice_settings().operator_account_ids_text
+        )
 
     async def set_operator_alert_repeat_hours(
         self, account_access: AccountAccess, *, repeat_hours: int

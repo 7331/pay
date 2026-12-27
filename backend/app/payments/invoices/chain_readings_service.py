@@ -6,7 +6,6 @@ plus every finalized ``DepositSwept`` amount for that deposit and asset, so a sw
 """
 
 from datetime import UTC, datetime
-from typing import Self
 
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,9 +16,10 @@ from app.infrastructure.evm_rpc_api.models import BlockHead
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration
-from app.payments.invoices.accounting_service import CreditPrices, apply_credit
+from app.payments.invoices.accounting_service import CreditPrices, InvoiceAccountingService
 from app.payments.invoices.enums import ChainTransactionState, InvoiceEventType, InvoiceStatus
 from app.payments.invoices.errors import StrayTransactionRefusedError
+from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.models import (
     AttributedPayment,
     AttributedStrayPayment,
@@ -43,8 +43,8 @@ from app.payments.invoices.models import (
 from app.payments.invoices.presenters import accounting_state_of, terms_of
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.service import InvoiceService
-from app.payments.invoices.tables import Invoice, InvoiceStrayPayment, require_deposit_address
-from app.payments.invoices.transaction_readings import read_chain_transaction
+from app.payments.invoices.tables import Invoice, InvoiceStrayPayment
+from app.payments.invoices.transaction_readings import ChainTransactionReader
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.settlements.enums import OperationKind, OperationStatus
@@ -62,17 +62,11 @@ STATUS_EVENTS = {
 
 
 class ChainReadingsService:
-    def __init__(self, *, repository: InvoiceRepository, invoice_service: InvoiceService) -> None:
-        self.repository = repository
-        self.invoice_service = invoice_service
-        self.chains_service = invoice_service.chains_service
-
-    @classmethod
-    def on_session(cls, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> Self:
-        return cls(
-            repository=InvoiceRepository(session=session),
-            invoice_service=InvoiceService.on_session(session, redis=redis, wiring=wiring),
-        )
+    def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
+        self.repository = InvoiceRepository(session=session)
+        self.invoice_service = InvoiceService(session, redis=redis, wiring=wiring)
+        self.chains_service = self.invoice_service.chains_service
+        self.invoice_facts_service = InvoiceFactsService()
 
     # What to read
 
@@ -81,7 +75,8 @@ class ChainReadingsService:
         invoices = await self.repository.list_watched_invoices(chain_key)
         swept_by_deposit_token: dict[tuple[str, str | None], int] = {}
         for event in await self.repository.list_sweep_events(
-            chain_key, deposit_addresses=[require_deposit_address(invoice) for invoice in invoices]
+            chain_key,
+            deposit_addresses=[self.invoice_facts_service.require_deposit_address(invoice) for invoice in invoices],
         ):
             key = (event.deposit_address, event.token_address)
             swept_by_deposit_token[key] = swept_by_deposit_token.get(key, 0) + event.amount_base_units
@@ -93,14 +88,14 @@ class ChainReadingsService:
             watched.append(
                 WatchedDeposit(
                     invoice_id=invoice.id,
-                    deposit_address=require_deposit_address(invoice),
+                    deposit_address=self.invoice_facts_service.require_deposit_address(invoice),
                     asset_symbol=asset.symbol,
                     token_address=asset.token_address,
                     latest_balance_base_units=invoice.latest_balance_base_units,
                     latest_reading_block_number=invoice.latest_reading_block_number,
                     received_base_units=invoice.received_base_units,
                     swept_base_units=swept_by_deposit_token.get(
-                        (require_deposit_address(invoice), asset.token_address), 0
+                        (self.invoice_facts_service.require_deposit_address(invoice), asset.token_address), 0
                     ),
                     latest_native_balance_base_units=invoice.latest_native_balance_base_units
                     if asset.token_address is not None
@@ -157,7 +152,7 @@ class ChainReadingsService:
                     amount_base_units=payment.amount_base_units,
                     block_number=payment.block_number,
                     block_hash=payment.block_hash,
-                    deposit_address=require_deposit_address(invoice),
+                    deposit_address=self.invoice_facts_service.require_deposit_address(invoice),
                     token_address=asset.token_address if asset is not None else None,
                 )
             )
@@ -217,7 +212,7 @@ class ChainReadingsService:
         log. Each such transfer becomes a final stray row with its sender, and the automatic refund follows. Never
         credits an invoice. Returns the invoice ids that got a row."""
         chain = self.chains_service.get_evm_chain(chain_key)
-        reading = await read_chain_transaction(
+        reading = await ChainTransactionReader().read_chain_transaction(
             transaction_hash, rpc_client=self.invoice_service.wiring.rpc_clients[chain_key], chain=chain
         )
         if reading.state in {ChainTransactionState.UNKNOWN, ChainTransactionState.NOT_MINED}:
@@ -254,7 +249,9 @@ class ChainReadingsService:
         invoice's as final stray rows, each once, and let the automatic refund follow; the operator's CLI passes every
         invoice the transaction paid, the payer's check only its own. Returns the invoice ids that got a new row."""
         locked_invoices = await self.repository.lock_invoices(sorted(set(invoice_ids)))
-        invoice_by_deposit = {require_deposit_address(invoice): invoice for invoice in locked_invoices}
+        invoice_by_deposit = {
+            self.invoice_facts_service.require_deposit_address(invoice): invoice for invoice in locked_invoices
+        }
         existing_stray_rows = await self.repository.list_stray_payments([invoice.id for invoice in locked_invoices])
         recorded_keys = {
             (row.invoice_id, row.asset_symbol, row.log_index)
@@ -418,10 +415,14 @@ class ChainReadingsService:
     ) -> None:
         chain = self.chains_service.get_chain(chain_key)
         invoices = {
-            invoice.id: invoice for invoice in await self.repository.lock_invoices([b.invoice_id for b in balances])
+            invoice.id: invoice
+            for invoice in await self.repository.lock_invoices([balance.invoice_id for balance in balances])
         }
         sweep_events = await self.repository.list_sweep_events(
-            chain_key, deposit_addresses=[require_deposit_address(invoice) for invoice in invoices.values()]
+            chain_key,
+            deposit_addresses=[
+                self.invoice_facts_service.require_deposit_address(invoice) for invoice in invoices.values()
+            ],
         )
         swept_by_deposit_token: dict[tuple[str, str | None], int] = {}
         for event in sweep_events:
@@ -435,7 +436,9 @@ class ChainReadingsService:
             asset = ChainFactsService().find_asset(chain, symbol=invoice.asset_symbol)
             if asset is None:
                 continue
-            swept = swept_by_deposit_token.get((require_deposit_address(invoice), asset.token_address), 0)
+            swept = swept_by_deposit_token.get(
+                (self.invoice_facts_service.require_deposit_address(invoice), asset.token_address), 0
+            )
             await self.apply_deposit_reading(
                 invoice,
                 asset=asset,
@@ -543,7 +546,7 @@ class ChainReadingsService:
             # No price to value the credit at: it is credited on a later tick, nothing is lost.
             return
         previous_status = invoice.status
-        state = apply_credit(
+        state = InvoiceAccountingService().apply_credit(
             accounting_state_of(invoice),
             gross_received_base_units=gross_received,
             terms=terms_of(
@@ -666,7 +669,7 @@ class ChainReadingsService:
             )
         swept_by_token: dict[str | None, int] = {}
         for event in await self.repository.list_sweep_events(
-            invoice.chain_key, deposit_addresses=[require_deposit_address(invoice)]
+            invoice.chain_key, deposit_addresses=[self.invoice_facts_service.require_deposit_address(invoice)]
         ):
             if event.block_number <= finalized_block_number:
                 swept_by_token[event.token_address] = (

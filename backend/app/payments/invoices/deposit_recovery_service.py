@@ -1,29 +1,24 @@
 """Find a deposit again without Postgres (``python -m app.cli recover-deposit``; PLAN.md section 3, 2026-10-12).
 
-From an invoice id and its destination (typed in, or read from the API's ``invoice_create`` and ``invoice_deposit_derive`` log lines), the salt is
-derived from ``PAY_INVOICE_SALT_SEED`` (deposit_salts.py), the factory's ``predictDepositAddress`` gives the address
+From an invoice id and its destination (typed in, or read from the API's ``invoice_create`` and
+``invoice_deposit_derive`` log lines, ``logged_invoice_creation_reader.py``), the salt is derived from
+``PAY_INVOICE_SALT_SEED`` (deposit_salts.py), the factory's ``predictDepositAddress`` gives the address
 (one ``eth_call``, never a local copy of the init code), and each configured asset's balance is read there at
 ``latest``. Read-only: it sends nothing and writes nothing; the sweep call it builds is for the operator to send.
 It needs no database, so it works on an empty or missing one. The Docker log is on the same disk as Postgres, so it
 covers a lost database, not a lost disk.
 """
 
-from collections.abc import Iterable
-import json
 import re
 
 from eth_utils import is_address, to_checksum_address
-from pydantic import ValidationError
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
-from app.payments.invoices.deposit_salts import derive_invoice_salt
+from app.payments.invoices.deposit_salts import InvoiceSaltDeriver
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.models import (
-    DepositRecoveryRequest,
-    InvoiceCreated,
-    InvoiceDepositDerived,
     RecoveredDeposit,
     RecoveredDepositBalance,
 )
@@ -31,42 +26,6 @@ from app.payments.invoices.wiring import InvoiceWiring
 from app.shared.errors import InvalidInputError
 
 INVOICE_ID_PATTERN = r"inv_[0-9A-Za-z]+"
-
-
-def read_logged_invoice_creations(log_lines: Iterable[str]) -> list[DepositRecoveryRequest]:
-    """Every ``invoice_create`` or ``invoice_deposit_derive`` record in ``log_lines`` (``docker logs pay-7331-api``, with or without a compose
-    prefix) that names its deposit and destination, first line per invoice id and chain. Other lines, and creation lines from
-    before the deposit was logged, are skipped."""
-    creations: dict[tuple[str, str], DepositRecoveryRequest] = {}
-    for log_line in log_lines:
-        json_start = log_line.find("{")
-        if json_start < 0:
-            continue
-        try:
-            record = json.loads(log_line[json_start:])
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(record, dict) or record.get("operation") not in {
-            InvoiceCreated.operation,
-            InvoiceDepositDerived.operation,
-        }:
-            continue
-        try:
-            creation = DepositRecoveryRequest.model_validate(record)
-        except ValidationError:
-            continue
-        if creation.deposit_address is None:
-            continue
-        creations.setdefault((creation.invoice_id, creation.chain_key), creation)
-    return list(creations.values())
-
-
-def decode_balance(result: Multicall3Result) -> int | None:
-    return (
-        Multicall3Codec().decode_uint256(result.return_data)
-        if result.succeeded and len(result.return_data) == 32
-        else None
-    )
 
 
 class DepositRecoveryService:
@@ -88,7 +47,9 @@ class DepositRecoveryService:
         factory_client = self.wiring.factory_clients.get(chain.key)
         if factory_client is None:
             raise FactoryNotDeployedError(f"no deposit factory is configured on {chain.key}")
-        invoice_salt = derive_invoice_salt(invoice_id, invoice_salt_seed=self.wiring.invoice_settings.invoice_salt_seed)
+        invoice_salt = InvoiceSaltDeriver().derive_invoice_salt(
+            invoice_id, invoice_salt_seed=self.wiring.invoice_settings.invoice_salt_seed
+        )
 
         async def predict_and_read_balances(endpoint: EvmRpcEndpoint) -> tuple[str, list[Multicall3Result]]:
             deposit_address = await factory_client.predict_deposit_address(
@@ -112,7 +73,7 @@ class DepositRecoveryService:
                 asset_symbol=asset.symbol,
                 token_address=asset.token_address,
                 decimals=asset.decimals,
-                balance_base_units=decode_balance(result),
+                balance_base_units=self.decode_balance(result),
             )
             for asset, result in zip(chain.assets, balance_results, strict=True)
         ]
@@ -138,4 +99,11 @@ class DepositRecoveryService:
                 destination_address=destination_address,
                 token_addresses=sweep_token_addresses,
             ),
+        )
+
+    def decode_balance(self, result: Multicall3Result) -> int | None:
+        return (
+            self.multicall3_codec.decode_uint256(result.return_data)
+            if result.succeeded and len(result.return_data) == 32
+            else None
         )

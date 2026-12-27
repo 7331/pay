@@ -67,6 +67,7 @@ from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.configuration import read_invoice_settings
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.models import MoneroSidecar, UnavailableMoneroSidecar
 from app.payments.monero_wallets.view_key_cipher import MoneroViewKeyCipher
@@ -265,12 +266,16 @@ async def open_api_resources() -> AsyncGenerator[ApiResources]:
                 ],
                 redis=redis_client.client,
                 session_factory=database.session_factory,
-                operator_alert_account_id=invoice_wiring.invoice_settings.operator_alert_account_id,
+                operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
+                    invoice_wiring.invoice_settings.operator_account_ids_text
+                ),
             ),
             ip_api_key_alert_service=IpApiKeyAlertService(
                 redis=redis_client.client,
                 session_factory=database.session_factory,
-                operator_alert_account_id=invoice_wiring.invoice_settings.operator_alert_account_id,
+                operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
+                    invoice_wiring.invoice_settings.operator_account_ids_text
+                ),
             ),
             account_webhook_delivery_service=AccountWebhookDeliveryService(
                 session_factory=database.session_factory,
@@ -329,13 +334,14 @@ async def open_watcher_resources() -> AsyncGenerator[WatcherResources]:
             )
             monero_watched_chains = []
         await log_operator_account_problems(
-            database, operator_account_ids=invoice_wiring.invoice_settings.operator_account_ids
+            database,
+            operator_account_ids=OperatorAccountIdsParser().parse_operator_account_ids(
+                invoice_wiring.invoice_settings.operator_account_ids_text
+            ),
         )
 
         async def apply_settlement_outcome_to_invoice(session: AsyncSession, *, outcome: SettlementOutcome) -> None:
-            readings_service = ChainReadingsService.on_session(
-                session, redis=redis_client.client, wiring=invoice_wiring
-            )
+            readings_service = ChainReadingsService(session, redis=redis_client.client, wiring=invoice_wiring)
             await readings_service.apply_settlement_outcomes([outcome])
 
         async def apply_static_deposit_sweep_outcome(

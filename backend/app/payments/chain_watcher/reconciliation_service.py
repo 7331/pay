@@ -220,7 +220,7 @@ class ReconciliationService:
             wiring=wiring,
             heartbeat_service=WatcherHeartbeatService.on_redis(redis),
             cursor_repository=ChainCursorRepository(session=session),
-            invoice_reconciliation_service=InvoiceReconciliationService.on_session(session),
+            invoice_reconciliation_service=InvoiceReconciliationService(session),
             settlement_service=SettlementService(session, operator_key_addresses=wiring.operator_key_addresses),
             account_event_service=AccountEventService(session),
             wal_archiving_check_service=WalArchivingCheckService.on_session(session),

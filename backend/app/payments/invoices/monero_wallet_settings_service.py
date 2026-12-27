@@ -16,7 +16,6 @@ in account_events.
 """
 
 import hashlib
-from typing import Self
 
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,7 +28,6 @@ from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.errors import ChainNotEnabledError
-from app.payments.chains.service import ChainsService
 from app.payments.invoices.models import (
     MoneroChainSummary,
     MoneroWallet,
@@ -46,41 +44,18 @@ from app.shared.logging import EventLogger
 logger = EventLogger(__name__)
 
 
-def hash_monero_wallet_change(chain_key: str, *, primary_address: str) -> str:
-    """What a ``change_monero`` challenge approves: SHA-256 hex of ``chain_key|primary_address``."""
-    return hashlib.sha256(f"{chain_key}|{primary_address}".encode()).hexdigest()
-
-
 class MoneroWalletSettingsService:
-    def __init__(
-        self,
-        *,
-        invoice_repository: InvoiceRepository,
-        chains_service: ChainsService,
-        monero_wallet_service: MoneroWalletService,
-        account_service: AccountService,
-        account_event_service: AccountEventService,
-    ) -> None:
-        self.invoice_repository = invoice_repository
-        self.chains_service = chains_service
-        self.monero_wallet_service = monero_wallet_service
-        self.account_service = account_service
-        self.account_event_service = account_event_service
-
-    @classmethod
-    def on_session(cls, session: AsyncSession, *, wiring: InvoiceWiring) -> Self:
-        return cls(
-            invoice_repository=InvoiceRepository(session=session),
+    def __init__(self, session: AsyncSession, *, wiring: InvoiceWiring) -> None:
+        self.invoice_repository = InvoiceRepository(session=session)
+        self.chains_service = wiring.chains_service
+        self.monero_wallet_service = MoneroWalletService(
+            session,
             chains_service=wiring.chains_service,
-            monero_wallet_service=MoneroWalletService(
-                session,
-                chains_service=wiring.chains_service,
-                monero_sidecar=wiring.monero_sidecar,
-                private_view_key_encryption_key=wiring.monero_private_view_key_encryption_key,
-            ),
-            account_service=AccountService(session),
-            account_event_service=AccountEventService(session),
+            monero_sidecar=wiring.monero_sidecar,
+            private_view_key_encryption_key=wiring.monero_private_view_key_encryption_key,
         )
+        self.account_service = AccountService(session)
+        self.account_event_service = AccountEventService(session)
 
     async def find_last_received_subaddress_minor(self, monero_wallet_id: int) -> int:
         """What ``MoneroWalletService.allocate_invoice_subaddress_minor`` takes as ``last_received_minor``."""
@@ -134,7 +109,7 @@ class MoneroWalletSettingsService:
         return await self.account_service.create_fresh_passkey_check_options(
             account_access,
             purpose=ChallengePurpose.CHANGE_MONERO_WALLET,
-            requested_change_digest=hash_monero_wallet_change(chain_key, primary_address=primary_address),
+            requested_change_digest=self.hash_wallet_change(chain_key, primary_address=primary_address),
         )
 
     async def set_wallet(
@@ -160,7 +135,7 @@ class MoneroWalletSettingsService:
                 account_access,
                 purpose=ChallengePurpose.CHANGE_MONERO_WALLET,
                 credential_json=credential_json,
-                requested_change_digest=hash_monero_wallet_change(chain_key, primary_address=primary_address),
+                requested_change_digest=self.hash_wallet_change(chain_key, primary_address=primary_address),
             )
         except AppError as refusal:
             logger.emit(
@@ -185,3 +160,7 @@ class MoneroWalletSettingsService:
         return await self.present_wallet_settings(
             await self.monero_wallet_service.confirm_lookahead(account_access.account_id, chain_key=chain_key)
         )
+
+    def hash_wallet_change(self, chain_key: str, *, primary_address: str) -> str:
+        """What a ``change_monero`` challenge approves: SHA-256 hex of ``chain_key|primary_address``."""
+        return hashlib.sha256(f"{chain_key}|{primary_address}".encode()).hexdigest()

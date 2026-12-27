@@ -29,7 +29,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.infrastructure.postgres.base import Base, BaseUnits
 from app.infrastructure.postgres.enum_type_builder import PostgresEnumTypeBuilder
 from app.payments.invoices.enums import InvoiceStatus, MoneroCrossCheckState
-from app.payments.invoices.errors import InvoiceStateError
 
 ADDRESS_LENGTH = 42
 # The address columns an XMR invoice writes (its subaddress and its receiver's primary address; PLAN.md section 14). A
@@ -120,14 +119,14 @@ class Invoice(Base):
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
     # Every offered chain and the coins it accepts, in the maker's order (PLAN.md section 15); fixed at creation, so
     # the pick is checked against it. ``{}`` on a row the release before migration 0027 wrote: read it through
-    # ``offered_assets_by_chain_of``.
+    # ``InvoiceFactsService.get_offered_assets_by_chain``.
     offered_assets_by_chain: Mapped[dict[str, list[str]]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     # None while awaiting_asset.
     asset_symbol: Mapped[str | None] = mapped_column(String(16))
     invoice_salt: Mapped[bytes] = mapped_column(LargeBinary(32))
     # None until the payer picks a (chain, asset) pair on an invoice offering several chains: the deposit is that
     # chain's factory's clone for the salt and destination (PLAN.md section 15). Never set to a placeholder, never shown
-    # or scanned while None; read it through ``require_deposit_address`` wherever a coin is picked.
+    # or scanned while None; read it through ``InvoiceFactsService.require_deposit_address`` wherever a coin is picked.
     deposit_address: Mapped[str | None] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH), unique=True)
     destination_address: Mapped[str] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH))
     # A Monero invoice's subaddress minor of its wallet (major index 1, minors from 1, never reused) and the wallet it
@@ -208,19 +207,6 @@ class Invoice(Base):
     # Set when an automatic refund (overpay excess or stray money) could not be decided for want of a price; the
     # watcher decides it again every tick, closed or not, and clears it once decided (2026-10-12).
     automatic_refund_deferred_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-
-def offered_assets_by_chain_of(invoice: Invoice) -> dict[str, list[str]]:
-    """The invoice's offered chains and coins; a row from before migration 0027 offers its own chain and coins."""
-    return invoice.offered_assets_by_chain or {invoice.chain_key: list(invoice.assets)}
-
-
-def require_deposit_address(invoice: Invoice) -> str:
-    """The deposit of an invoice whose coin is picked, which always has one (``ck_invoices_asset_symbol_requires_
-    deposit_address``); refused for one still waiting for its pick."""
-    if invoice.deposit_address is None:
-        raise InvoiceStateError("the invoice has no payment address yet; pick a coin first")
-    return invoice.deposit_address
 
 
 class InvoicePayment(Base):

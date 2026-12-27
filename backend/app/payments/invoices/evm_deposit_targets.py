@@ -55,10 +55,10 @@ class EvmDepositTargets:
                 checked_address = await self.check_destination(
                     destination_address, chain=chain, allow_contract_destination=allow_contract_destination
                 )
-            except ServiceUnavailableError as exc:
+            except ServiceUnavailableError as error:
                 if not defaulted_chains:
                     raise
-                unreachable = exc
+                unreachable = error
                 continue
             passed_chains.append(chain)
         if not passed_chains and unreachable is not None:
@@ -81,8 +81,8 @@ class EvmDepositTargets:
             deposit_address, latest_block_number = await self.wiring.rpc_clients[chain.key].call_with_failover(
                 predict_deposit_on
             )
-        except (EvmRpcUnavailableError, EvmExecutionRevertedError) as exc:
-            raise ServiceUnavailableError("the chain could not be reached; try again shortly") from exc
+        except (EvmRpcUnavailableError, EvmExecutionRevertedError) as error:
+            raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
         return PredictedDeposit(
             deposit_address=deposit_address,
             destination_address=destination_address,
@@ -105,8 +105,8 @@ class EvmDepositTargets:
                 with_code = await self.wiring.rpc_clients[chain.key].call_with_failover(
                     lambda endpoint: endpoint.read_addresses_with_code([address])
                 )
-            except EvmRpcUnavailableError as exc:
-                raise ServiceUnavailableError("the chain could not be reached; try again shortly") from exc
+            except EvmRpcUnavailableError as error:
+                raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
             if with_code:
                 raise DestinationRefusedError(
                     f"destination_address: it is a contract on {chain.name}; set allow_contract_destination if it "

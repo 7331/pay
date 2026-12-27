@@ -51,7 +51,7 @@ from app.payments.invoice_schedules.repository import InvoiceScheduleRepository
 from app.payments.invoice_schedules.tables import InvoiceSchedule
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceEventType
 from app.payments.invoices.errors import FactoryNotDeployedError
-from app.payments.invoices.invoice_creation import MINIMUM_FIAT_INVOICE_AMOUNT, refuse_below_minimum_sweep
+from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT, InvoiceAmountRules
 from app.payments.invoices.models import NewInvoice
 from app.payments.invoices.offered_chains import (
     FIAT_CURRENCIES,
@@ -169,7 +169,7 @@ def refuse_invalid_schedule_amount(
         ):
             raise InvalidInputError("currency: a crypto amount needs exactly one chain and that one asset")
         asset = only_chain_assets[0]
-        refuse_below_minimum_sweep(
+        InvoiceAmountRules().refuse_below_minimum_sweep(
             BaseUnitConverter().to_base_units(amount, decimals=asset.decimals, field_name="amount"), asset=asset
         )
 

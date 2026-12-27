@@ -44,26 +44,6 @@ class AdmittedClientNetwork(BaseModel):
     client_ipv6_48_hash: str | None
 
 
-def build_too_many_open_invoices_error(
-    soonest_clock_close: datetime | None, *, maximum_open_invoices: int
-) -> TooManyOpenInvoicesError:
-    """The cap's refusal, with ``Retry-After`` at the moment the first open invoice closes by the clock plus one
-    watcher tick, so a signed-out maker (who cannot cancel) is told when a slot frees up (UX-026, 2026-10-11).
-    Without such a clock there is no honest time, so no ``Retry-After`` (RFC 6585 section 4 makes it optional)."""
-    if soonest_clock_close is None:
-        return TooManyOpenInvoicesError(
-            f"this network already has {maximum_open_invoices} open invoices; one frees up once it is paid, "
-            "cancelled or runs out of time",
-        )
-    seconds_until_close = math.ceil((soonest_clock_close - datetime.now(UTC)).total_seconds())
-    retry_after_seconds = max(0, seconds_until_close) + WATCHER_CLOSE_MARGIN_SECONDS
-    return TooManyOpenInvoicesError(
-        f"this network already has {maximum_open_invoices} open invoices; the next one runs out of time in "
-        f"about {math.ceil(retry_after_seconds / 60)} min",
-        retry_after_seconds=retry_after_seconds,
-    )
-
-
 class InvoiceCreationLimits:
     def __init__(
         self,
@@ -96,7 +76,7 @@ class InvoiceCreationLimits:
         await self.repository.lock_client_ip_hash(client_ip_hash)
         maximum_open_invoices = self.invoice_settings.maximum_open_invoices_per_ip
         if await self.repository.count_open_invoices_for_ip_hash(client_ip_hash) >= maximum_open_invoices:
-            raise build_too_many_open_invoices_error(
+            raise self.build_too_many_open_invoices_error(
                 await self.repository.find_soonest_clock_close_for_ip_hash(client_ip_hash),
                 maximum_open_invoices=maximum_open_invoices,
             )
@@ -105,7 +85,7 @@ class InvoiceCreationLimits:
             await self.repository.lock_client_ip_hash(client_ipv6_48_hash)
             maximum_open_invoices = self.invoice_settings.maximum_open_invoices_per_ipv6_48
             if await self.repository.count_open_invoices_for_ipv6_48_hash(client_ipv6_48_hash) >= maximum_open_invoices:
-                raise build_too_many_open_invoices_error(
+                raise self.build_too_many_open_invoices_error(
                     await self.repository.find_soonest_clock_close_for_ipv6_48_hash(client_ipv6_48_hash),
                     maximum_open_invoices=maximum_open_invoices,
                 )
@@ -133,3 +113,22 @@ class InvoiceCreationLimits:
                 "this gateway has as many open public invoices as it takes right now; try again in a few minutes",
                 retry_after_seconds=PUBLIC_INVOICE_CAPACITY_RETRY_AFTER_SECONDS,
             )
+
+    def build_too_many_open_invoices_error(
+        self, soonest_clock_close: datetime | None, *, maximum_open_invoices: int
+    ) -> TooManyOpenInvoicesError:
+        """The cap's refusal, with ``Retry-After`` at the moment the first open invoice closes by the clock plus one
+        watcher tick, so a signed-out maker (who cannot cancel) is told when a slot frees up (UX-026, 2026-10-11).
+        Without such a clock there is no honest time, so no ``Retry-After`` (RFC 6585 section 4 makes it optional)."""
+        if soonest_clock_close is None:
+            return TooManyOpenInvoicesError(
+                f"this network already has {maximum_open_invoices} open invoices; one frees up once it is paid, "
+                "cancelled or runs out of time",
+            )
+        seconds_until_close = math.ceil((soonest_clock_close - datetime.now(UTC)).total_seconds())
+        retry_after_seconds = max(0, seconds_until_close) + WATCHER_CLOSE_MARGIN_SECONDS
+        return TooManyOpenInvoicesError(
+            f"this network already has {maximum_open_invoices} open invoices; the next one runs out of time in "
+            f"about {math.ceil(retry_after_seconds / 60)} min",
+            retry_after_seconds=retry_after_seconds,
+        )
