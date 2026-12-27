@@ -83,7 +83,11 @@ def split_webhook_url(webhook_url: str, *, allow_private_hosts: bool) -> SplitRe
 async def resolve_receiver_address(webhook_url: str, *, allow_private_hosts: bool) -> CheckedReceiverAddress:
     """Resolves the URL's host now and checks every address; refuses with the reason a delivery records."""
     parts = split_webhook_url(webhook_url, allow_private_hosts=allow_private_hosts)
-    hostname = parts.hostname or ""
+    try:
+        # The ASCII (IDNA) form, which the resolver would make itself and the ``Host`` header needs.
+        hostname = (parts.hostname or "").encode("idna").decode("ascii")
+    except UnicodeError as encode_error:  # an empty or over-long label: no such host can exist
+        raise ReceiverAddressRefusedError(AccountWebhookFailureReason.UNRESOLVABLE_HOST) from encode_error
     port = parts.port or DEFAULT_PORTS[parts.scheme]
     try:
         async with asyncio.timeout(RESOLVE_TIMEOUT_SECONDS):

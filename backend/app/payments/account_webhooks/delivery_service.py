@@ -77,6 +77,7 @@ from app.payments.account_webhooks.enums import (
     AccountWebhookReceiverKind,
 )
 from app.payments.account_webhooks.log_events import (
+    AccountWebhookAttemptCrashed,
     AccountWebhookDeliveryAttempted,
     AccountWebhookDeliveryNotAttempted,
 )
@@ -131,6 +132,8 @@ USER_AGENT = "pay-7331-webhooks/1"
 GONE_STATUS = 410
 # The longest a receiver's Retry-After holds one delivery: a far date is honoured for an hour, then asked again.
 MAXIMUM_RETRY_AFTER = timedelta(hours=1)
+# Longer numbers are not parsed (int() refuses thousands of digits): they are past the maximum anyway.
+RETRY_AFTER_MAXIMUM_DIGITS = 18
 
 type SessionFactory = Callable[[], AsyncSession]
 
@@ -165,12 +168,14 @@ def read_retry_after_until(retry_after_text: str | None, *, answered_at: datetim
     if not retry_after_text:
         return None
     retry_after_text = retry_after_text.strip()
-    if retry_after_text.isdecimal():
+    if retry_after_text.isdecimal() and len(retry_after_text) > RETRY_AFTER_MAXIMUM_DIGITS:
+        wait = MAXIMUM_RETRY_AFTER
+    elif retry_after_text.isdecimal():
         wait = timedelta(seconds=min(int(retry_after_text), MAXIMUM_RETRY_AFTER.total_seconds()))
     else:
         try:
             retry_after_moment = parsedate_to_datetime(retry_after_text)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         if retry_after_moment.tzinfo is None:
             retry_after_moment = retry_after_moment.replace(tzinfo=UTC)
@@ -418,6 +423,18 @@ class AccountWebhookDeliveryService:
                 delivered=False,
                 response_status=None,
                 failure_reason=AccountWebhookFailureReason.TIMEOUT,
+                receiver_host="",
+            )
+        # Broad on purpose: the URL and the answer are the receiver's, and one that crashes its attempt must fail that
+        # delivery alone, not cancel the pass and hold up every other account's deliveries.
+        except Exception:
+            log.exception(
+                logger, event=AccountWebhookAttemptCrashed(account_id=delivery.account_id, delivery_id=delivery.id)
+            )
+            return AttemptOutcome(
+                delivered=False,
+                response_status=None,
+                failure_reason=AccountWebhookFailureReason.CONNECTION_FAILED,
                 receiver_host="",
             )
 
