@@ -18,6 +18,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from pydantic import BaseModel, ConfigDict
 
 from app.payments.invoices.enums import InvoiceStatus
+from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
 from app.shared.base_unit_converter import BaseUnitConverter
 
 HUNDRED = Decimal(100)
@@ -82,7 +83,7 @@ def whole_units(base_units: int, *, decimals: int) -> Decimal:
 
 
 def is_paid_or_over(status: InvoiceStatus) -> bool:
-    return status.is_settled_by_payment
+    return InvoiceStatusFactsService().is_settled_by_payment(status)
 
 
 def apply_credit(

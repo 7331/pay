@@ -84,6 +84,7 @@ from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.configuration import read_invoice_settings
 from app.payments.invoices.deposit_recovery_service import DepositRecoveryService, read_logged_invoice_creations
 from app.payments.invoices.models import DepositRecoveryRequest, RecoveredDeposit
+from app.payments.invoices.recovered_deposit_facts_service import RecoveredDepositFactsService
 from app.payments.invoices.service import InvoiceService
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
@@ -236,7 +237,7 @@ def echo_recovered_deposit(recovered_deposit: RecoveredDeposit) -> bool:
         f"{recovered_deposit.invoice_id}\t{recovered_deposit.chain_key}\tdeposit {recovered_deposit.deposit_address}"
         f"\tdestination {recovered_deposit.destination_address}"
     )
-    if not recovered_deposit.matches_logged_deposit_address:
+    if not RecoveredDepositFactsService().matches_logged_deposit_address(recovered_deposit):
         typer.echo(
             f"\tMISMATCH: the log names {recovered_deposit.logged_deposit_address}; another PAY_INVOICE_SALT_SEED, or "
             "an invoice made before the seed (its salt is only in Postgres and the backups)"

@@ -25,16 +25,17 @@ from app.payments.chains.models import (
     MoneroChainConfiguration,
 )
 from app.payments.chains.service import ChainsService
+from app.payments.invoices.creation_channel_facts_service import CreationChannelFactsService
 from app.payments.invoices.creation_limits import InvoiceCreationLimits
 from app.payments.invoices.deposit_salts import derive_invoice_salt
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceStatus
 from app.payments.invoices.errors import FactoryNotDeployedError, InvoiceNotRefreshableError
 from app.payments.invoices.evm_deposit_targets import EvmDepositTargets
-from app.payments.invoices.invoice_payment_terms import resolve_payment_terms_by_chain
+from app.payments.invoices.invoice_payment_terms import InvoicePaymentTermsResolver
 from app.payments.invoices.models import InvoiceCreated, InvoicePaymentTerms, InvoiceRefreshed, NewInvoice
 from app.payments.invoices.monero_invoice_creation import allocate_monero_payment_target
 from app.payments.invoices.new_invoice_rows import InvoicePaymentTarget, build_new_invoice_row
-from app.payments.invoices.offered_chains import FIAT_CURRENCIES, resolve_offered_assets
+from app.payments.invoices.offered_chains import FIAT_CURRENCIES, OfferedChainsResolver
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice
 from app.payments.invoices.wiring import InvoiceWiring
@@ -109,7 +110,7 @@ class InvoiceCreation:
         paid to a fresh subaddress of its Monero wallet (``monero_invoice_creation.py``; PLAN.md section 14)."""
         chains = [self.chains_service.get_chain(chain_key) for chain_key in dict.fromkeys(new_invoice.chain_keys)]
         refuse_monero_chain_without_account(chains, account_id=new_invoice.account_id)
-        if creation_channel.is_capped_per_account:
+        if CreationChannelFactsService().is_capped_per_account(creation_channel):
             if new_invoice.account_id is None:
                 raise InvalidInputError("an API token's or a schedule's invoice belongs to an account")
             await self.repository.lock_account_invoice_creation(new_invoice.account_id)
@@ -121,8 +122,7 @@ class InvoiceCreation:
         admitted_client_network = await self.creation_limits.admit_invoice_creation(
             new_invoice.account_id, client_ip_address=client_ip_address, creation_channel=creation_channel
         )
-        offered = resolve_offered_assets(
-            self.chains_service,
+        offered = OfferedChainsResolver(self.chains_service).resolve_offered_assets(
             chain_keys=[chain.key for chain in chains],
             asset_symbols=new_invoice.assets,
             assets_by_chain=new_invoice.assets_by_chain,
@@ -348,7 +348,7 @@ class InvoiceCreation:
             )
             saved_lifetime_seconds_by_chain = saved_payment_terms.lifetime_seconds_by_chain
             saved_accuracy_percent_by_chain = saved_payment_terms.accuracy_percent_by_chain
-        return resolve_payment_terms_by_chain(
+        return InvoicePaymentTermsResolver().resolve_payment_terms_by_chain(
             new_invoice,
             chain_keys=chain_keys,
             saved_lifetime_seconds_by_chain=saved_lifetime_seconds_by_chain,

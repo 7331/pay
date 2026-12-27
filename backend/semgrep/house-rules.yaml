@@ -188,7 +188,7 @@ rules:
       Responses are explicit field-by-field projections. model_dump() of an ORM row publishes whatever
       columns exist today, so adding a private column silently puts it on the wire.
     paths:
-      include: ["*presenters.py"]
+      include: ["*presenters.py", "*presenter.py"]
     pattern: $ROW.model_dump(...)
 
   - id: no-exception-text-in-raised-errors
@@ -286,12 +286,7 @@ rules:
         - app/payments/invoice_schedules/router.py
         - app/payments/invoice_schedules/service.py
         - app/payments/invoices/invoice_creation.py
-        - app/payments/invoices/invoice_export_service.py
-        - app/payments/invoices/offered_chains.py
         - app/payments/invoices/payment_checks_service.py
-        - app/payments/invoices/payment_uris.py
-        - app/payments/invoices/presenters.py
-        - app/payments/invoices/router.py
         - app/payments/invoices/service.py
         - app/payments/invoices/transaction_readings.py
         - app/payments/payment_links/router.py
@@ -336,7 +331,6 @@ rules:
         # existing violations at the port (2026-10-21); this list only shrinks
         - app/config.py
         - app/payments/accounts/models.py
-        - app/payments/invoices/models.py
     pattern-either:
       - pattern: typing.Literal[..., "$FIRST", ..., "$SECOND", ...]
       - pattern: typing_extensions.Literal[..., "$FIRST", ..., "$SECOND", ...]

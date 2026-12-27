@@ -15,11 +15,6 @@ class InvoiceCreationChannel(StrEnum):
     # 2026-10-21): the per-account cap, as an API token's; no client network made it.
     SCHEDULE = "schedule"
 
-    @property
-    def is_capped_per_account(self) -> bool:
-        """An account's own server or its schedule: counted against the account's open invoices, not a network's."""
-        return self in {InvoiceCreationChannel.API_TOKEN, InvoiceCreationChannel.SCHEDULE}
-
 
 class InvoiceStatus(StrEnum):
     AWAITING_ASSET = "awaiting_asset"
@@ -30,22 +25,6 @@ class InvoiceStatus(StrEnum):
     OVERPAID = "overpaid"
     EXPIRED = "expired"
     CANCELLED = "cancelled"
-
-    @property
-    def is_settled_by_payment(self) -> bool:
-        """Paid in full or over: the deposit is swept."""
-        match self:
-            case InvoiceStatus.PAID | InvoiceStatus.OVERPAID:
-                return True
-            case (
-                InvoiceStatus.AWAITING_ASSET
-                | InvoiceStatus.AWAITING_PAYMENT
-                | InvoiceStatus.CONFIRMING
-                | InvoiceStatus.UNDERPAID
-                | InvoiceStatus.EXPIRED
-                | InvoiceStatus.CANCELLED
-            ):
-                return False
 
 
 class InvoiceEventType(StrEnum):
