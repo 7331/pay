@@ -46,9 +46,9 @@ from app.payments.invoices.transaction_readings import read_chain_transaction
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue, SettlementOutcome
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 STATUS_EVENTS = {
     InvoiceStatus.UNDERPAID: InvoiceEventType.UNDERPAID,
@@ -200,7 +200,7 @@ class ChainReadingsService:
         rules allow one (its stray rows say how it is handled); a row reorged away before finality never alarms
         anyone."""
         for invoice in await self.repository.lock_invoices(sorted(set(invoice_ids))):
-            log.emit(logger, event=StrayPaymentFinal(invoice_id=invoice.id))
+            logger.emit(StrayPaymentFinal(invoice_id=invoice.id))
             await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.STRAY_PAYMENT)
             self.defer_automatic_refunds(
                 invoice, asset_symbols=await self.invoice_service.refund_stray_payments_automatically(invoice)
@@ -288,9 +288,8 @@ class ChainReadingsService:
             read_senders_with_code
         )
         for payment in stray_payments:
-            log.emit(
-                logger,
-                event=StrayPaymentRecordedFromTransaction(
+            logger.emit(
+                StrayPaymentRecordedFromTransaction(
                     invoice_id=payment.invoice_id,
                     transaction_hash=reading.transaction_hash,
                     asset_symbol=payment.asset_symbol,
@@ -328,9 +327,8 @@ class ChainReadingsService:
                 row.amount_base_units -= absorbed
                 if row.amount_base_units == 0:
                     dropped_row_ids.append(row.id)
-                log.emit(
-                    logger,
-                    event=SenderLessStrayRowAttributed(
+                logger.emit(
+                    SenderLessStrayRowAttributed(
                         invoice_id=row.invoice_id,
                         asset_symbol=row.asset_symbol,
                         absorbed_base_units=str(absorbed),
@@ -634,11 +632,8 @@ class ChainReadingsService:
                 continue
             invoice.late_payment = True
             for symbol, late_base_units in late.items():
-                log.emit(
-                    logger,
-                    event=LatePaymentFound(
-                        invoice_id=invoice.id, asset_symbol=symbol, late_base_units=str(late_base_units)
-                    ),
+                logger.emit(
+                    LatePaymentFound(invoice_id=invoice.id, asset_symbol=symbol, late_base_units=str(late_base_units)),
                 )
             await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.LATE_PAYMENT)
 
@@ -693,9 +688,8 @@ class ChainReadingsService:
         if not asset_symbols or invoice.automatic_refund_deferred_since is not None:
             return
         invoice.automatic_refund_deferred_since = datetime.now(UTC)
-        log.emit(
-            logger,
-            event=AutomaticRefundDeferred(invoice_id=invoice.id, asset_symbols=",".join(sorted(asset_symbols))),
+        logger.emit(
+            AutomaticRefundDeferred(invoice_id=invoice.id, asset_symbols=",".join(sorted(asset_symbols))),
         )
 
     async def redecide_deferred_automatic_refunds(self, chain_key: str) -> None:
@@ -716,9 +710,8 @@ class ChainReadingsService:
                 continue
             invoice.automatic_refund_deferred_since = None
             deferred_seconds = int((datetime.now(UTC) - deferred_since).total_seconds())
-            log.emit(
-                logger,
-                event=AutomaticRefundDecidedAfterDeferral(invoice_id=invoice.id, deferred_seconds=deferred_seconds),
+            logger.emit(
+                AutomaticRefundDecidedAfterDeferral(invoice_id=invoice.id, deferred_seconds=deferred_seconds),
             )
 
     # Settlement outcomes (PLAN.md sections 4 and 6)

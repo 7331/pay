@@ -34,9 +34,9 @@ from app.payments.settlements.errors import OperatorKeyHasAbandonedNoncesError
 from app.payments.settlements.models import AbandonedNonceFillBroadcast
 from app.payments.settlements.operation_transactions import native_transfer_gas_limit_of, raised_fee
 from app.payments.settlements.repository import SettlementRepository
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 type SessionFactory = Callable[[], AsyncSession]
 
@@ -148,9 +148,8 @@ class AbandonedNonceService:
                 transaction_hash="0x" + bytes(signed.hash).hex(),
                 accepting_endpoints=accepting_endpoints,
             )
-            log.emit(
-                logger,
-                event=AbandonedNonceFillBroadcast(
+            logger.emit(
+                AbandonedNonceFillBroadcast(
                     chain_key=self.chain.key,
                     operator_address=account.address,
                     nonce=nonce,

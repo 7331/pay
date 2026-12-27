@@ -20,7 +20,7 @@ from app.payments.static_deposit_addresses.models import (
     StaticDepositAddressResponse,
 )
 from app.shared.errors import InvalidInputError, ServiceUnavailableError
-from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX
 
 static_deposit_addresses_router = APIRouter(prefix=API_PREFIX, tags=["static deposit addresses"])
@@ -33,7 +33,7 @@ StaticDepositAddressIdPath = Annotated[str, Path(pattern=r"^sda_[1-9A-HJ-NP-Za-k
 @static_deposit_addresses_router.post(
     "/static-deposit-addresses",
     status_code=201,
-    responses=describe_error_responses(
+    responses=ErrorResponseDescriber().describe_error_responses(
         InvalidInputError,
         DestinationRefusedError,
         ChainNotEnabledError,
@@ -58,7 +58,8 @@ async def create_static_deposit_address(
 
 
 @static_deposit_addresses_router.get(
-    "/static-deposit-addresses", responses=describe_error_responses(InvalidInputError, ChainNotEnabledError)
+    "/static-deposit-addresses",
+    responses=ErrorResponseDescriber().describe_error_responses(InvalidInputError, ChainNotEnabledError),
 )
 async def list_static_deposit_addresses(
     *,
@@ -86,7 +87,7 @@ async def list_static_deposit_addresses(
 
 @static_deposit_addresses_router.get(
     "/static-deposit-addresses/{static_deposit_address_id}",
-    responses=describe_error_responses(InvalidInputError, StaticDepositAddressNotFoundError),
+    responses=ErrorResponseDescriber().describe_error_responses(InvalidInputError, StaticDepositAddressNotFoundError),
 )
 async def read_static_deposit_address(
     static_deposit_address_id: StaticDepositAddressIdPath,

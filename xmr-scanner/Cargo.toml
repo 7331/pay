@@ -29,7 +29,7 @@ toml = "1"
 tokio-postgres = "0.7"
 hex = "0.4"
 zeroize = { version = "1", features = ["serde"] }
-# The sealing of app/shared/sealed_bytes.py: HKDF-SHA256 then AES-256-GCM (RustCrypto, the 0.10/0.12 lines).
+# The sealing of app/shared/sealed_bytes_cipher.py: HKDF-SHA256 then AES-256-GCM (RustCrypto, the 0.10/0.12 lines).
 aes-gcm = "0.10"
 hkdf = "0.12"
 sha2 = "0.10"

@@ -98,10 +98,9 @@ from app.payments.invoices.models import (
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.runner_service import SettlementRunner
 from app.payments.settlements.service import TRANSFER_TOPIC
-from app.shared import logging as log
-from app.shared.logging import LogContext, bound_log_context
+from app.shared.logging import EventLogger, LogContext
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # The widest log read an endpoint starts with. The endpoints' own caps differ (chains.toml, measured 2026-10-12:
 # dRPC's free plan 101 blocks, Tenderly and QuickNode 10,000), so a refused range is halved while ticks stay on that
@@ -237,7 +236,7 @@ class ChainWatcherService:
     async def run_tick(self) -> bool:
         """One tick; False when more work waits (the loop then starts the next at once)."""
         endpoint = self.rpc_client.endpoint_for_tick()
-        with bound_log_context(LogContext(chain_key=self.chain.key)):
+        with logger.bound_log_context(LogContext(chain_key=self.chain.key)):
             try:
                 async with asyncio.timeout(TICK_TIMEOUT_SECONDS):
                     caught_up = await self.run_tick_on(endpoint)
@@ -259,9 +258,8 @@ class ChainWatcherService:
         cursors = await self.read_or_start_cursors(block_heads)
         last_finalized = cursors.get(CursorStream.FINALIZED_HEAD)
         if last_finalized is not None and block_heads.finalized.number < last_finalized:
-            log.emit(
-                logger,
-                event=FinalizedHeadWentBack(
+            logger.emit(
+                FinalizedHeadWentBack(
                     chain_key=self.chain.key,
                     finalized_block_number=block_heads.finalized.number,
                     last_applied_block_number=last_finalized,
@@ -391,9 +389,8 @@ class ChainWatcherService:
             from_block = to_block + 1
             ranges_read += 1
         if from_block <= target_block_number:
-            log.emit(
-                logger,
-                event=WatcherCatchingUp(
+            logger.emit(
+                WatcherCatchingUp(
                     chain_key=self.chain.key,
                     stream_name=CursorStream.DEPOSIT_SWEPT_LOGS.value,
                     last_block_number=from_block - 1,
@@ -469,9 +466,8 @@ class ChainWatcherService:
             except EvmLogBeyondHeadRefusedError:
                 if to_block <= finalized_block_number:
                     raise
-                log.emit(
-                    logger,
-                    event=TransferLogsStoppedAtFinalized(
+                logger.emit(
+                    TransferLogsStoppedAtFinalized(
                         chain_key=self.chain.key,
                         refused_to_block_number=to_block,
                         finalized_block_number=finalized_block_number,
@@ -572,9 +568,8 @@ class ChainWatcherService:
             raise refusal
         self.log_range_blocks = max(refused_range_blocks // 2, MINIMUM_LOG_RANGE_BLOCKS)
         self.clean_log_reads_since_narrowed = 0
-        log.emit(
-            logger,
-            event=LogRangeNarrowed(
+        logger.emit(
+            LogRangeNarrowed(
                 chain_key=self.chain.key,
                 stream_name=stream_name.value,
                 from_block_number=from_block,

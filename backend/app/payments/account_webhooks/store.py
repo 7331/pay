@@ -27,9 +27,9 @@ from redis.exceptions import RedisError
 
 from app.infrastructure.redis.keys import redis_key
 from app.payments.account_webhooks.models import DiscordSendPauseUnavailable, DiscordSendsPaused
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 INVALID_DISCORD_REQUEST_WINDOW_SECONDS = 600
 INVALID_DISCORD_REQUESTS_BEFORE_PAUSE = 2000
@@ -51,7 +51,7 @@ class DiscordSendPauseStore:
             async with asyncio.timeout(PAUSE_READ_TIMEOUT_SECONDS):
                 return bool(await self.client.exists(DISCORD_SENDS_PAUSED_KEY))
         except (RedisError, TimeoutError):
-            log.emit(logger, event=DiscordSendPauseUnavailable(step="read"))
+            logger.emit(DiscordSendPauseUnavailable(step="read"))
             return False
 
     async def pause_discord_sending(self, *, pause_seconds: float, reason: str) -> None:
@@ -61,9 +61,9 @@ class DiscordSendPauseStore:
             if not await self.client.set(DISCORD_SENDS_PAUSED_KEY, reason, nx=True, px=pause_milliseconds):
                 await self.client.pexpire(DISCORD_SENDS_PAUSED_KEY, pause_milliseconds, gt=True)
         except (RedisError, TimeoutError):
-            log.emit(logger, event=DiscordSendPauseUnavailable(step="pause"))
+            logger.emit(DiscordSendPauseUnavailable(step="pause"))
             return
-        log.emit(logger, event=DiscordSendsPaused(reason=reason, pause_seconds=round(pause_seconds)))
+        logger.emit(DiscordSendsPaused(reason=reason, pause_seconds=round(pause_seconds)))
 
     async def count_invalid_discord_request(self) -> None:
         """Counts one 401, 403 or unshared 429; the count reaching the budget pauses sends until the window ends."""
@@ -76,7 +76,7 @@ class DiscordSendPauseStore:
                 pipeline.expire(key, INVALID_DISCORD_REQUEST_WINDOW_SECONDS)
                 invalid_request_count, _expire_set = await pipeline.execute()
         except (RedisError, TimeoutError):
-            log.emit(logger, event=DiscordSendPauseUnavailable(step="count"))
+            logger.emit(DiscordSendPauseUnavailable(step="count"))
             return
         if int(invalid_request_count) >= INVALID_DISCORD_REQUESTS_BEFORE_PAUSE:
             window_end = (window_index + 1) * INVALID_DISCORD_REQUEST_WINDOW_SECONDS

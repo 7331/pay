@@ -70,8 +70,6 @@ target-version = "py313"
 extend-exclude = ["semgrep/tests"]
 
 [tool.ruff.lint]
-# The typed exception emitter preserves tracebacks; BLE001 is kept at its callers.
-logger-objects = ["app.shared.logging"]
 select = [
     "E", "F", "W", "I", "N", "UP", "YTT", "ASYNC", "S", "BLE", "FBT", "B", "A",
     "COM", "C4", "DTZ", "T10", "EM", "EXE", "FA", "ISC", "ICN", "G", "INP", "PIE",

@@ -21,7 +21,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
-from app.shared.identifiers import generate_public_id
+from app.shared.identifiers import PublicIdGenerator
 
 WEBHOOK_URL_MAXIMUM_LENGTH = 2048
 ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX = "whd_"
@@ -116,8 +116,8 @@ class AccountWebhookDelivery(Base):
     # The delivery's id on the wire (`whd_...`, migration 0036): its resend path; the integer id stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: generate_public_id(ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX}')"),
+        default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX),
+        server_default=text(f"PublicIdGenerator().generate_public_id('{ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX}')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"))
     # The event it carries; None for a test.

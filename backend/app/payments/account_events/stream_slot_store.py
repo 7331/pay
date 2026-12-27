@@ -23,9 +23,9 @@ from redis.exceptions import RedisError
 
 from app.infrastructure.redis.keys import redis_key
 from app.payments.account_events.models import AccountEventStreamSlotsUnavailable
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION = 3
 STREAM_SLOT_LEASE_SECONDS = 60
@@ -67,7 +67,7 @@ class AccountEventStreamSlotStore:
         try:
             await self.client.zrem(account_session_stream_slots_key(account_session_id), stream_slot_id)
         except (RedisError, TimeoutError):
-            log.emit(logger, event=AccountEventStreamSlotsUnavailable(step="release"))
+            logger.emit(AccountEventStreamSlotsUnavailable(step="release"))
 
     async def run_slot_script(self, account_session_id: int, *, stream_slot_id: str, claim: bool, step: str) -> bool:
         try:
@@ -81,6 +81,6 @@ class AccountEventStreamSlotStore:
                 ],
             )
         except (RedisError, TimeoutError):
-            log.emit(logger, event=AccountEventStreamSlotsUnavailable(step=step))
+            logger.emit(AccountEventStreamSlotsUnavailable(step=step))
             return True
         return int(slot_held) == 1

@@ -30,7 +30,7 @@ from app.payments.monero_wallets.errors import (
     MoneroWalletUnchangedError,
 )
 from app.shared.errors import InvalidInputError
-from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX
 
 monero_wallet_router = APIRouter(prefix=API_PREFIX, tags=["monero wallet"])
@@ -39,7 +39,9 @@ NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MONERO_CHAIN_ERRORS = (InvalidInputError, ChainNotEnabledError, ChainKindNotSupportedError)
 
 
-@monero_wallet_router.get("/account-monero-wallet", responses=describe_error_responses(*MONERO_CHAIN_ERRORS))
+@monero_wallet_router.get(
+    "/account-monero-wallet", responses=ErrorResponseDescriber().describe_error_responses(*MONERO_CHAIN_ERRORS)
+)
 async def read_account_monero_wallet(
     *,
     response: Response,
@@ -55,7 +57,7 @@ async def read_account_monero_wallet(
 
 @monero_wallet_router.post(
     "/account-monero-wallet/change-options",
-    responses=describe_error_responses(*MONERO_CHAIN_ERRORS, OriginMismatchError),
+    responses=ErrorResponseDescriber().describe_error_responses(*MONERO_CHAIN_ERRORS, OriginMismatchError),
 )
 async def create_account_monero_wallet_change_options(
     options_request: MoneroWalletChangeOptionsRequest,
@@ -73,7 +75,7 @@ async def create_account_monero_wallet_change_options(
 
 @monero_wallet_router.put(
     "/account-monero-wallet",
-    responses=describe_error_responses(
+    responses=ErrorResponseDescriber().describe_error_responses(
         *MONERO_CHAIN_ERRORS,
         MoneroAddressInvalidError,
         MoneroViewKeyMismatchError,
@@ -108,7 +110,9 @@ async def set_account_monero_wallet(
 
 @monero_wallet_router.post(
     "/account-monero-wallet/lookahead-confirmations",
-    responses=describe_error_responses(*MONERO_CHAIN_ERRORS, OriginMismatchError, MoneroWalletMissingError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *MONERO_CHAIN_ERRORS, OriginMismatchError, MoneroWalletMissingError
+    ),
 )
 async def confirm_account_monero_wallet_lookahead(
     confirmation_request: ConfirmMoneroLookaheadRequest,

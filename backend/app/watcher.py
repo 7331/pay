@@ -6,7 +6,7 @@ import signal
 
 from app.config import read_logging_settings
 from app.lifespan.watcher_lifespan import run_watcher_process
-from app.shared.logging import configure_logging
+from app.shared.logging_configurator import LoggingConfigurator
 
 
 async def run_watcher_until_terminated() -> None:
@@ -23,5 +23,5 @@ async def run_watcher_until_terminated() -> None:
 
 
 if __name__ == "__main__":
-    configure_logging(read_logging_settings().log_level)
+    LoggingConfigurator().configure_logging(read_logging_settings().log_level)
     asyncio.run(run_watcher_until_terminated())

@@ -23,9 +23,9 @@ from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationFinding, WatcherLivenessUnreadable
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chains.models import ChainConfiguration
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 WATCHER_LIVENESS_CHECK_INTERVAL_SECONDS = 60
 # Twice the container healthcheck's limit (WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS): a deploy that recreates the watcher
@@ -59,7 +59,7 @@ class WatcherLivenessService:
             try:
                 seconds_since_tick = await self.heartbeat_service.find_seconds_since_last_tick(chain.key)
             except RedisError:
-                log.emit(logger, event=WatcherLivenessUnreadable(chain_key=chain.key))
+                logger.emit(WatcherLivenessUnreadable(chain_key=chain.key))
                 continue
             if seconds_since_tick is not None and seconds_since_tick <= WATCHER_SILENT_ALERT_AFTER_SECONDS:
                 continue

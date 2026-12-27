@@ -36,10 +36,11 @@ from app.payments.price_quotes.models import (
 from app.payments.price_quotes.repository import PriceQuoteRepository
 from app.payments.price_quotes.store import PriceStore
 from app.payments.price_quotes.tables import PriceQuote
-from app.shared import logging as log
-from app.shared.amounts import ceil_to_base_units, format_decimal_text
+from app.shared.base_unit_converter import BaseUnitConverter
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 def quote_value_of(quote: PriceQuote) -> QuoteValue:
@@ -115,7 +116,7 @@ class PriceQuoteService:
             cached = await self.store.find_chain_prices(chain_key)
             marked_unavailable = cached is None and await self.store.is_marked_unavailable(chain_key)
         except RedisError:
-            log.emit(logger, event=PriceCacheUnavailable())
+            logger.emit(PriceCacheUnavailable())
             cached = None
             marked_unavailable = False
         # A copy written before an asset was added to chains.toml lacks it: read the feeds instead (2026-10-11).
@@ -129,12 +130,12 @@ class PriceQuoteService:
             try:
                 await self.store.mark_unavailable(chain_key)
             except RedisError:
-                log.emit(logger, event=PriceCacheUnavailable())
+                logger.emit(PriceCacheUnavailable())
             raise
         try:
             await self.store.write_chain_prices(prices)
         except RedisError:
-            log.emit(logger, event=PriceCacheUnavailable())
+            logger.emit(PriceCacheUnavailable())
         return prices
 
     async def read_feeds(self, chain: ChainConfiguration) -> ChainPrices:
@@ -152,17 +153,14 @@ class PriceQuoteService:
                 sequencer_uptime_feed=chain.sequencer_uptime_feed,
             )
         except ChainlinkFeedError as exc:
-            log.emit(logger, event=PriceFeedUnreadable(chain_key=chain.key))
+            logger.emit(PriceFeedUnreadable(chain_key=chain.key))
             raise PriceUnavailableError("prices are unavailable right now; try again shortly") from exc
         now_timestamp = int(time.time())
         for reading, maximum_age_seconds in zip(readings, maximum_age_seconds_by_feed, strict=True):
             age_seconds = now_timestamp - reading.updated_at_timestamp
             if age_seconds > maximum_age_seconds:
-                log.emit(
-                    logger,
-                    event=PriceFeedStale(
-                        chain_key=chain.key, feed_address=reading.feed_address, age_seconds=age_seconds
-                    ),
+                logger.emit(
+                    PriceFeedStale(chain_key=chain.key, feed_address=reading.feed_address, age_seconds=age_seconds),
                 )
                 raise PriceUnavailableError("a price feed is stale; try again later")
         return ChainPrices(
@@ -196,8 +194,8 @@ class PriceQuoteService:
                     AssetRateResponse(
                         chain=chain.key,
                         asset=asset.symbol,
-                        usd=format_decimal_text(price_usd) if price_usd is not None else None,
-                        eur=format_decimal_text(price_eur) if price_eur is not None else None,
+                        usd=DecimalAmountFormatter().format_decimal_text(price_usd) if price_usd is not None else None,
+                        eur=DecimalAmountFormatter().format_decimal_text(price_eur) if price_eur is not None else None,
                     )
                 )
         return RateListResponse(rates=rates)
@@ -228,7 +226,7 @@ class PriceQuoteService:
                 fiat_price_usd=fiat_price_usd,
                 eur_price_usd=prices.eur_price_usd,
                 fiat_amount=fiat_amount,
-                amount_base_units=ceil_to_base_units(
+                amount_base_units=BaseUnitConverter().ceil_to_base_units(
                     fiat_amount * fiat_price_usd / asset_price_usd,
                     decimals=asset.decimals,
                     quote_decimals=asset.quote_decimals,

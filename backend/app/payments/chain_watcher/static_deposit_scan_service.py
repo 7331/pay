@@ -70,9 +70,9 @@ from app.payments.static_deposit_addresses.models import (
     StaticDepositTransfer,
 )
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # Two aggregate3 eth_calls of 500 a tick, both tiers together: 100 addresses with Polygon's 10 coins.
 STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK = 2 * MULTICALL3_CHUNK_SIZE
@@ -237,9 +237,8 @@ class StaticDepositScanService:
         scan_tier = name_scan_tier(is_hot_tier=scan_pass.is_hot_tier)
         interval_seconds = self.tier_interval_seconds(is_hot_tier=scan_pass.is_hot_tier)
         pass_seconds = now - scan_pass.started_at_timestamp
-        log.emit(
-            logger,
-            event=StaticDepositsScanned(
+        logger.emit(
+            StaticDepositsScanned(
                 chain_key=self.chain.key,
                 scan_tier=scan_tier,
                 address_count=scan_pass.addresses_read,
@@ -252,9 +251,8 @@ class StaticDepositScanService:
             self.slow_pass_by_tier.pop(scan_pass.is_hot_tier, None)
         else:
             self.slow_pass_by_tier[scan_pass.is_hot_tier] = (pass_seconds, interval_seconds)
-            log.emit(
-                logger,
-                event=StaticDepositScanSlowerThanInterval(
+            logger.emit(
+                StaticDepositScanSlowerThanInterval(
                     chain_key=self.chain.key,
                     scan_tier=scan_tier,
                     pass_seconds=round(pass_seconds, 1),
@@ -309,7 +307,7 @@ class StaticDepositScanService:
         """Logs each (address id, coin) pair of the slice that entered the state since the last pass, and forgets
         the slice's pairs that left it."""
         for key in sorted(current_keys - logged_keys):
-            log.emit(logger, event=build_event(key))
+            logger.emit(build_event(key))
         logged_keys.difference_update({key for key in logged_keys if key[0] in slice_address_ids})
         logged_keys.update(current_keys)
 
@@ -389,9 +387,8 @@ class StaticDepositScanService:
                 to_block=finalized_block_number,
             )
         except (EvmRpcUnavailableError, StaticDepositLogCallsSpentError) as failure:
-            log.emit(
-                logger,
-                event=StaticDepositAttributionSkipped(
+            logger.emit(
+                StaticDepositAttributionSkipped(
                     chain_key=self.chain.key,
                     from_block_number=from_block,
                     to_block_number=finalized_block_number,

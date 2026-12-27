@@ -68,8 +68,8 @@ from app.payments.invoices.tables import (
 from app.payments.price_quotes.models import ChainPrices, QuoteValue
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
-from app.shared.amounts import format_base_units
-from app.shared.cursors import decode_url_safe_base64_cursor
+from app.shared.cursors import UrlSafeBase64CursorDecoder
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.errors import InvalidInputError
 
 CENT = Decimal("0.01")
@@ -264,7 +264,9 @@ def present_refund_offer(snapshot: InvoiceSnapshot) -> InvoiceRefundOffer:
             senders=[
                 RefundOfferSender(
                     sender=sender.sender,
-                    amount=format_base_units(sender.refundable_base_units, decimals=asset.decimals),
+                    amount=DecimalAmountFormatter().format_base_units(
+                        sender.refundable_base_units, decimals=asset.decimals
+                    ),
                 )
                 for sender in above_minimum
             ],
@@ -364,7 +366,7 @@ def present_sweeps(snapshot: InvoiceSnapshot) -> list[InvoiceSweep]:
         InvoiceSweep(
             tx_hash=event.transaction_hash,
             asset_symbol=asset.symbol,
-            amount=format_base_units(event.amount_base_units, decimals=asset.decimals),
+            amount=DecimalAmountFormatter().format_base_units(event.amount_base_units, decimals=asset.decimals),
             status=InvoiceSweepStatus.FINAL,
         )
         for event in snapshot.sweep_events
@@ -420,7 +422,9 @@ def present_refunds(snapshot: InvoiceSnapshot, *, hide_superseded_failures: bool
                 tx_hash=operation.transaction_hash,
                 recipient=operation.recipient_address,
                 asset_symbol=asset.symbol if asset is not None else operation.asset_symbol,
-                amount=format_base_units(operation.amount_base_units or 0, decimals=asset.decimals if asset else 18),
+                amount=DecimalAmountFormatter().format_base_units(
+                    operation.amount_base_units or 0, decimals=asset.decimals if asset else 18
+                ),
                 status=operation.status,
             )
         )
@@ -480,7 +484,9 @@ def present_stray_payments(snapshot: InvoiceSnapshot) -> list[InvoicePublicStray
         views.append(
             InvoicePublicStrayPayment(
                 asset_symbol=asset.symbol,
-                amount=format_base_units(stray_payment.amount_base_units, decimals=asset.decimals),
+                amount=DecimalAmountFormatter().format_base_units(
+                    stray_payment.amount_base_units, decimals=asset.decimals
+                ),
                 sender=stray_payment.sender,
                 tx_hash=stray_payment.transaction_hash,
                 block_number=stray_payment.block_number,
@@ -603,7 +609,7 @@ def present_monero_payments(snapshot: InvoiceSnapshot, *, asset: AssetConfigurat
         InvoicePublicPayment(
             tx_hash=monero_payment.txid,
             sender=None,
-            amount=format_base_units(monero_payment.amount_piconero, decimals=asset.decimals),
+            amount=DecimalAmountFormatter().format_base_units(monero_payment.amount_piconero, decimals=asset.decimals),
             block_number=monero_payment.block_height,
             final=is_counted_at_final(
                 monero_payment,
@@ -638,7 +644,7 @@ def format_optional_base_units(base_units: int | None, *, asset: AssetConfigurat
     """``format_base_units`` in the asset's decimals, or None without an asset or an amount."""
     if asset is None or base_units is None:
         return None
-    return format_base_units(base_units, decimals=asset.decimals)
+    return DecimalAmountFormatter().format_base_units(base_units, decimals=asset.decimals)
 
 
 def present_public_payments(snapshot: InvoiceSnapshot) -> list[InvoicePublicPayment]:
@@ -650,7 +656,7 @@ def present_public_payments(snapshot: InvoiceSnapshot) -> list[InvoicePublicPaym
         InvoicePublicPayment(
             tx_hash=payment.transaction_hash,
             sender=payment.sender,
-            amount=format_base_units(payment.amount_base_units, decimals=asset.decimals),
+            amount=DecimalAmountFormatter().format_base_units(payment.amount_base_units, decimals=asset.decimals),
             block_number=payment.block_number,
             final=payment.final,
         )
@@ -784,7 +790,7 @@ def encode_cursor(invoice: Invoice) -> str:
 
 def decode_cursor(cursor: str) -> tuple[datetime, str]:
     try:
-        created_at_text, invoice_id = decode_url_safe_base64_cursor(cursor).split("|", 1)
+        created_at_text, invoice_id = UrlSafeBase64CursorDecoder().decode_url_safe_base64_cursor(cursor).split("|", 1)
         return datetime.fromisoformat(created_at_text), invoice_id
     except (ValueError, binascii.Error) as exc:
         raise InvalidInputError("cursor: not a cursor this API returned") from exc

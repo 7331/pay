@@ -61,9 +61,9 @@ from app.payments.monero_wallets.errors import (
 )
 from app.payments.price_quotes.errors import PriceUnavailableError
 from app.payments.settlements.errors import RefundOfferNotFoundError, RefundOfferUsedError, RefundSignatureInvalidError
-from app.shared.amounts import parse_decimal_amount
+from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.errors import InvalidInputError, ServiceUnavailableError
-from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX, InvoiceIdPath
 
 invoices_router = APIRouter(prefix=API_PREFIX, tags=["invoices"])
@@ -103,7 +103,7 @@ PUBLIC_INVOICE_ERRORS = (InvalidInputError, InvoiceNotFoundError)
 @invoices_router.post(
     "/public/invoices",
     status_code=201,
-    responses=describe_error_responses(
+    responses=ErrorResponseDescriber().describe_error_responses(
         DestinationRequiredError, *INVOICE_CREATION_ERRORS, PublicInvoiceCapacityReachedError
     ),
 )
@@ -137,7 +137,7 @@ async def create_public_invoice(
         NewInvoice(
             chain_keys=chain_keys,
             defaulted_chains=defaulted_chains,
-            amount=parse_decimal_amount(invoice_request.amount_usd, field_name="amount_usd"),
+            amount=BaseUnitConverter().parse_decimal_amount(invoice_request.amount_usd, field_name="amount_usd"),
             currency="USD",
             assets=invoice_request.assets
             or (
@@ -164,7 +164,7 @@ async def create_public_invoice(
 @invoices_router.post(
     "/invoices",
     status_code=201,
-    responses=describe_error_responses(
+    responses=ErrorResponseDescriber().describe_error_responses(
         *INVOICE_CREATION_ERRORS,
         OriginMismatchError,
         InvoiceNotRefreshableError,
@@ -204,7 +204,7 @@ async def create_account_invoice(
         NewInvoice(
             chain_keys=offer.chain_keys,
             defaulted_chains=offer.defaulted_chains,
-            amount=parse_decimal_amount(invoice_request.amount, field_name="amount"),
+            amount=BaseUnitConverter().parse_decimal_amount(invoice_request.amount, field_name="amount"),
             currency=currency,
             assets=offer.assets,
             assets_by_chain=offer.assets_by_chain,
@@ -232,7 +232,7 @@ async def create_account_invoice(
     return await invoice_service.read_account_invoice(invoice.id, account_id=account_access.account_id)
 
 
-@invoices_router.get("/invoices", responses=describe_error_responses(InvalidInputError))
+@invoices_router.get("/invoices", responses=ErrorResponseDescriber().describe_error_responses(InvalidInputError))
 async def list_account_invoices(
     *,
     response: Response,
@@ -252,7 +252,9 @@ async def list_account_invoices(
 
 
 @invoices_router.get(
-    "/invoices/export.csv", response_class=CsvStreamingResponse, responses=describe_error_responses(InvalidInputError)
+    "/invoices/export.csv",
+    response_class=CsvStreamingResponse,
+    responses=ErrorResponseDescriber().describe_error_responses(InvalidInputError),
 )
 async def export_account_invoices_csv(
     *,
@@ -281,7 +283,9 @@ async def export_account_invoices_csv(
     )
 
 
-@invoices_router.get("/invoices/{invoice_id}", responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS))
+@invoices_router.get(
+    "/invoices/{invoice_id}", responses=ErrorResponseDescriber().describe_error_responses(*PUBLIC_INVOICE_ERRORS)
+)
 async def read_account_invoice(
     invoice_id: InvoiceIdPath,
     *,
@@ -296,7 +300,9 @@ async def read_account_invoice(
 
 @invoices_router.post(
     "/invoices/{invoice_id}/cancel",
-    responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS, OriginMismatchError, InvoiceStateError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *PUBLIC_INVOICE_ERRORS, OriginMismatchError, InvoiceStateError
+    ),
 )
 async def cancel_invoice(
     invoice_id: InvoiceIdPath,
@@ -310,7 +316,9 @@ async def cancel_invoice(
 
 @invoices_router.post(
     "/invoices/{invoice_id}/accept-partial",
-    responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS, OriginMismatchError, InvoiceStateError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *PUBLIC_INVOICE_ERRORS, OriginMismatchError, InvoiceStateError
+    ),
 )
 async def accept_partial_payment(
     invoice_id: InvoiceIdPath,
@@ -324,7 +332,9 @@ async def accept_partial_payment(
 
 @invoices_router.post(
     "/invoices/{invoice_id}/refunds",
-    responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS, OriginMismatchError, RefundNotAllowedError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *PUBLIC_INVOICE_ERRORS, OriginMismatchError, RefundNotAllowedError
+    ),
 )
 async def create_account_refund(
     invoice_id: InvoiceIdPath,
@@ -341,7 +351,9 @@ async def create_account_refund(
     )
 
 
-@invoices_router.get("/public/invoices/{invoice_id}", responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS))
+@invoices_router.get(
+    "/public/invoices/{invoice_id}", responses=ErrorResponseDescriber().describe_error_responses(*PUBLIC_INVOICE_ERRORS)
+)
 async def read_public_invoice(
     invoice_id: InvoiceIdPath, *, response: Response, invoice_service: InvoiceServiceDependency
 ) -> InvoicePublicResponse:
@@ -352,7 +364,7 @@ async def read_public_invoice(
 @invoices_router.get(
     "/public/invoices/{invoice_id}/qr.svg",
     response_class=SvgImageResponse,
-    responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS, InvoiceStateError),
+    responses=ErrorResponseDescriber().describe_error_responses(*PUBLIC_INVOICE_ERRORS, InvoiceStateError),
 )
 async def read_invoice_qr_code(
     invoice_id: InvoiceIdPath, *, invoice_service: InvoiceServiceDependency, kind: QrKind = QrKind.PAYMENT
@@ -364,7 +376,7 @@ async def read_invoice_qr_code(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/asset",
-    responses=describe_error_responses(
+    responses=ErrorResponseDescriber().describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         ChainKindNotSupportedError,
         InvoiceStateError,
@@ -387,7 +399,9 @@ async def choose_invoice_asset(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/quote",
-    responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS, InvoiceStateError, PriceUnavailableError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *PUBLIC_INVOICE_ERRORS, InvoiceStateError, PriceUnavailableError
+    ),
 )
 async def refresh_invoice_quote(
     invoice_id: InvoiceIdPath, *, invoice_service: InvoiceServiceDependency
@@ -398,7 +412,9 @@ async def refresh_invoice_quote(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/payment-checks",
-    responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS, InvoiceStateError, ServiceUnavailableError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *PUBLIC_INVOICE_ERRORS, InvoiceStateError, ServiceUnavailableError
+    ),
 )
 async def check_invoice_payment(
     invoice_id: InvoiceIdPath,
@@ -415,7 +431,9 @@ async def check_invoice_payment(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/refund-offer",
-    responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS, RefundNotAllowedError, PriceUnavailableError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *PUBLIC_INVOICE_ERRORS, RefundNotAllowedError, PriceUnavailableError
+    ),
 )
 async def create_refund_offer(
     invoice_id: InvoiceIdPath, *, invoice_service: InvoiceServiceDependency
@@ -426,7 +444,7 @@ async def create_refund_offer(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/refund-requests",
-    responses=describe_error_responses(
+    responses=ErrorResponseDescriber().describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         RefundSignatureInvalidError,
         RefundOfferNotFoundError,

@@ -21,10 +21,10 @@ from app.payments.invoices.invoice_payment_terms import find_chosen_chain_paymen
 from app.payments.invoices.models import InvoiceDepositDerived
 from app.payments.invoices.tables import Invoice, offered_assets_by_chain_of
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared import logging as log
 from app.shared.errors import InvalidInputError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 def find_offered_pair(
@@ -109,9 +109,8 @@ class InvoiceAssetChoice:
         )
         invoice.deposit_address = predicted.deposit_address
         invoice.latest_reading_block_number = predicted.latest_block_number
-        log.emit(
-            logger,
-            event=InvoiceDepositDerived(
+        logger.emit(
+            InvoiceDepositDerived(
                 invoice_id=invoice.id,
                 chain_key=chain.key,
                 deposit_address=predicted.deposit_address,

@@ -42,9 +42,9 @@ from app.payments.monero_wallets.models import (
 from app.payments.monero_wallets.repository import MoneroWalletRepository
 from app.payments.monero_wallets.secret_sealing import open_private_view_key, seal_private_view_key
 from app.payments.monero_wallets.tables import PRIMARY_ADDRESS_LENGTH, AccountMoneroWallet
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # A subaddress is 95 characters, and its first character names its network: network byte 42 on mainnet ("8"), 36 on
 # stagenet ("7") (https://docs.getmonero.org/public-address/subaddress/). A primary address ("4", "5") back from the
@@ -178,9 +178,8 @@ class MoneroWalletService:
             await self.raise_concurrent_wallet_change(
                 account_id, chain_key=chain_key, primary_address=primary_address, unique_violation=unique_violation
             )
-        log.emit(
-            logger,
-            event=models.MoneroWalletSet(
+        logger.emit(
+            models.MoneroWalletSet(
                 account_id=account_id,
                 chain_key=chain_key,
                 wallet_id=wallet.id,
@@ -227,9 +226,8 @@ class MoneroWalletService:
             await self.repository.confirm_lookahead(
                 wallet.id, confirmed_lookahead_minor_count=confirmed_lookahead_minor_count
             )
-            log.emit(
-                logger,
-                event=models.MoneroLookaheadConfirmed(
+            logger.emit(
+                models.MoneroLookaheadConfirmed(
                     wallet_id=wallet.id, confirmed_lookahead_minor_count=confirmed_lookahead_minor_count
                 ),
             )
@@ -276,9 +274,8 @@ class MoneroWalletService:
         wallet_value = present_wallet_value(wallet)
         unreceived_minor_gap = wallet_value.unreceived_minor_gap(last_received_minor)
         if wallet_value.is_past_lookahead_refusal(last_received_minor):
-            log.emit(
-                logger,
-                event=models.MoneroLookaheadRefused(
+            logger.emit(
+                models.MoneroLookaheadRefused(
                     wallet_id=wallet.id,
                     unreceived_minor_gap=unreceived_minor_gap,
                     confirmed_lookahead_minor_count=wallet_value.confirmed_lookahead_minor_count,
@@ -288,12 +285,11 @@ class MoneroWalletService:
                 "monero_wallet: too many unpaid subaddresses; widen the wallet lookahead"
             )
         subaddress_minor = await self.repository.take_next_minor(wallet.id)
-        log.emit(logger, event=models.MoneroSubaddressAllocated(wallet_id=wallet.id, subaddress_minor=subaddress_minor))
+        logger.emit(models.MoneroSubaddressAllocated(wallet_id=wallet.id, subaddress_minor=subaddress_minor))
         lookahead_warning = wallet_value.is_past_lookahead_warning(last_received_minor)
         if lookahead_warning:
-            log.emit(
-                logger,
-                event=models.MoneroLookaheadWarning(
+            logger.emit(
+                models.MoneroLookaheadWarning(
                     wallet_id=wallet.id,
                     unreceived_minor_gap=unreceived_minor_gap,
                     confirmed_lookahead_minor_count=wallet_value.confirmed_lookahead_minor_count,
@@ -335,6 +331,6 @@ class MoneroWalletService:
         if len(subaddress) != SUBADDRESS_LENGTH or not subaddress.startswith(
             SUBADDRESS_FIRST_CHARACTER_BY_NETWORK[wallet.network]
         ):
-            log.emit(logger, event=models.MoneroSubaddressRefused(wallet_id=wallet.id))
+            logger.emit(models.MoneroSubaddressRefused(wallet_id=wallet.id))
             raise MoneroSidecarUnavailableError("the Monero scanner answered something that is not a subaddress")
         return subaddress

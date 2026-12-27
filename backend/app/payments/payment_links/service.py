@@ -43,12 +43,12 @@ from app.payments.payment_links.models import (
 )
 from app.payments.payment_links.repository import PaymentLinkRepository
 from app.payments.payment_links.tables import PaymentLink, offered_assets_by_chain_of
-from app.shared import logging as log
-from app.shared.amounts import parse_decimal_amount
+from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.errors import InvalidInputError
-from app.shared.identifiers import generate_public_id
+from app.shared.identifiers import PublicIdGenerator
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 PAYMENT_LINKS_PER_ACCOUNT_PAGE = 100
 INVOICES_PER_PAYMENT_LINK_PAGE = 200
@@ -188,7 +188,7 @@ class PaymentLinkService:
             ):
                 raise FactoryNotDeployedError(f"no deposit factory is configured on {offered_chain_key} yet")
         currency = link_request.currency.value
-        amount = parse_decimal_amount(link_request.amount, field_name="amount")
+        amount = BaseUnitConverter().parse_decimal_amount(link_request.amount, field_name="amount")
         if amount != amount.quantize(Decimal("0.01")):
             raise InvalidInputError("amount: at most 2 decimals for a fiat currency")
         if amount < MINIMUM_FIAT_INVOICE_AMOUNT:
@@ -218,7 +218,7 @@ class PaymentLinkService:
             destination_address = monero_wallet.primary_address
         payment_link = await self.repository.insert_payment_link(
             PaymentLink(
-                id=generate_public_id("lnk_"),
+                id=PublicIdGenerator().generate_public_id("lnk_"),
                 account_id=account_id,
                 chain_key=chain.key,
                 assets=offered_symbols[chain.key],
@@ -233,11 +233,8 @@ class PaymentLinkService:
                 accuracy_percent=link_request.accuracy_percent,
             )
         )
-        log.emit(
-            logger,
-            event=PaymentLinkCreated(
-                payment_link_id=payment_link.id, chain_key=chain.key, quantity=payment_link.quantity
-            ),
+        logger.emit(
+            PaymentLinkCreated(payment_link_id=payment_link.id, chain_key=chain.key, quantity=payment_link.quantity),
         )
         return (
             await self.present_account(payment_link, counts=PaymentLinkInvoiceCounts(slots_held=0, paid=0)),
@@ -291,7 +288,7 @@ class PaymentLinkService:
         if payment_link.closed_at is None:
             payment_link.closed_at = datetime.now(UTC)
             await self.repository.session.flush()
-            log.emit(logger, event=PaymentLinkClosed(payment_link_id=payment_link.id))
+            logger.emit(PaymentLinkClosed(payment_link_id=payment_link.id))
         return await self.present_account(payment_link, counts=await self.count_invoices(payment_link))
 
     # The payer
@@ -316,9 +313,8 @@ class PaymentLinkService:
         # Counted under the row lock, after any earlier holder of it committed (READ COMMITTED reads afresh).
         counts = await self.count_invoices(payment_link)
         if counts.slots_held >= payment_link.quantity:
-            log.emit(
-                logger,
-                event=PaymentLinkSoldOutRefused(payment_link_id=payment_link.id, quantity=payment_link.quantity),
+            logger.emit(
+                PaymentLinkSoldOutRefused(payment_link_id=payment_link.id, quantity=payment_link.quantity),
             )
             raise PaymentLinkSoldOutError("sold out: every one of these is paid or being paid")
         invoice = await self.invoice_service.create_invoice(
@@ -339,9 +335,8 @@ class PaymentLinkService:
             ),
             client_ip_address=client_ip_address,
         )
-        log.emit(
-            logger,
-            event=PaymentLinkInvoiceCreated(
+        logger.emit(
+            PaymentLinkInvoiceCreated(
                 payment_link_id=payment_link.id,
                 invoice_id=invoice.id,
                 slots_held=counts.slots_held + 1,

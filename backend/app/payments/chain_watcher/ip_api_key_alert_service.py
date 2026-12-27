@@ -21,9 +21,9 @@ from app.payments.chain_watcher.operator_alert_recorder import (
     OperatorAlertRecorder,
 )
 from app.payments.sign_up_screening.ip_api_key_rejection_service import IpApiKeyRejectionService
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 IP_API_MESSAGE_MARKUP_PATTERN = re.compile(r"[\[\]<>`]")
 
@@ -47,7 +47,7 @@ class IpApiKeyAlertService:
         try:
             ip_api_message = await self.ip_api_key_rejection_service.find_recent_ip_api_key_rejection()
         except RedisError:
-            log.emit(logger, event=IpApiKeyRejectionUnreadable())
+            logger.emit(IpApiKeyRejectionUnreadable())
             return
         if ip_api_message is None:
             return

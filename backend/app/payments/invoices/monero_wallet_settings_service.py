@@ -39,10 +39,10 @@ from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.enums import MoneroNetwork
 from app.payments.monero_wallets.models import MoneroWalletValue
 from app.payments.monero_wallets.service import MoneroWalletService
-from app.shared import logging as log
 from app.shared.errors import AppError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 def hash_monero_wallet_change(chain_key: str, *, primary_address: str) -> str:
@@ -158,9 +158,8 @@ class MoneroWalletSettingsService:
                 requested_change_digest=hash_monero_wallet_change(chain_key, primary_address=primary_address),
             )
         except AppError as refusal:
-            log.emit(
-                logger,
-                event=account_models.PasskeyCeremonyRefused(ceremony="change_monero_wallet", reason=refusal.code),
+            logger.emit(
+                account_models.PasskeyCeremonyRefused(ceremony="change_monero_wallet", reason=refusal.code),
             )
             raise
         wallet = await self.monero_wallet_service.save_checked_wallet(

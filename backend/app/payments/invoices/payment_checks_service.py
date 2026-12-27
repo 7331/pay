@@ -48,11 +48,11 @@ from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, require_deposit_address
 from app.payments.invoices.transaction_readings import normalize_transaction_hash, read_chain_transaction
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared import logging as log
-from app.shared.amounts import format_base_units
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.errors import ServiceUnavailableError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 TRANSACTION_STATE_OUTCOMES = {
     ChainTransactionState.UNKNOWN: PaymentCheckOutcome.TRANSACTION_UNKNOWN,
@@ -100,9 +100,8 @@ class PaymentChecksService:
                 chain=self.invoice_service.chains_service.get_evm_chain(chain.key),
                 transaction_hash_text=transaction_hash_text,
             )
-        log.emit(
-            logger,
-            event=InvoicePaymentChecked(
+        logger.emit(
+            InvoicePaymentChecked(
                 invoice_id=invoice.id,
                 outcome=result.outcome.value,
                 with_transaction_hash=transaction_hash_text is not None,
@@ -112,7 +111,7 @@ class PaymentChecksService:
         return PaymentCheckResponse(
             outcome=result.outcome.value,
             asset_symbol=result.asset_symbol,
-            amount=format_base_units(result.amount_base_units, decimals=asset.decimals)
+            amount=DecimalAmountFormatter().format_base_units(result.amount_base_units, decimals=asset.decimals)
             if asset is not None and result.amount_base_units is not None
             else None,
             invoice=await self.invoice_service.read_public_invoice(invoice.id),

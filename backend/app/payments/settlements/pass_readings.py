@@ -18,9 +18,9 @@ from app.payments.settlements.enums import OperationStatus, OperatorKeyStatus
 from app.payments.settlements.models import PassBatchReadFailed, PassSingleReadFailed
 from app.payments.settlements.operation_transactions import SettlementPassReadings
 from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 SIGNING_STATUSES = {OperationStatus.PENDING, OperationStatus.WAITING_FOR_FLOAT}
 
@@ -37,13 +37,13 @@ async def read_batch_or_each[Value](
     try:
         return dict(zip(keys, await read_batch(keys), strict=True))
     except EvmRpcUnavailableError:
-        log.emit(logger, event=PassBatchReadFailed(read_name=read_name))
+        logger.emit(PassBatchReadFailed(read_name=read_name))
     values: dict[str, Value] = {}
     for key in keys:
         try:
             (values[key],) = await read_batch([key])
         except EvmRpcUnavailableError:
-            log.emit(logger, event=PassSingleReadFailed(read_name=read_name))
+            logger.emit(PassSingleReadFailed(read_name=read_name))
     return values
 
 
@@ -94,7 +94,7 @@ async def read_settlement_pass_readings(
         try:
             suggested_max_priority_fee_per_gas = await endpoint.read_max_priority_fee_per_gas()
         except EvmRpcUnavailableError:
-            log.emit(logger, event=PassBatchReadFailed(read_name="priority_fee"))
+            logger.emit(PassBatchReadFailed(read_name="priority_fee"))
             suggested_max_priority_fee_per_gas = chain.minimum_priority_fee_per_gas_wei
     return SettlementPassReadings(
         block_heads=block_heads,

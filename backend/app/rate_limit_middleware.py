@@ -35,10 +35,10 @@ from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.lifespan.dependencies import resources_of
 from app.lifespan.resources import ApiResources
 from app.payments.accounts.api_token_service import AccountApiTokenService, read_bearer_api_token
-from app.shared.client_network import hash_client_ipv6_48_network, hash_client_network
+from app.shared.client_network import ClientNetworkHasher
+from app.shared.error_responder import ErrorResponder
 from app.shared.errors import RateLimitedError
-from app.shared.exception_handlers import app_error_response
-from app.shared.request import read_client_ip_address
+from app.shared.request import RequestReader
 
 REQUESTS_PER_WINDOW_PER_IP = 120
 PUBLIC_WRITES_PER_WINDOW_PER_IP = 10
@@ -118,72 +118,6 @@ ACCOUNT_INVOICE_SCHEDULE_READ_PATH_PATTERN = re.compile(r"/api/v1/invoice-schedu
 ACCOUNT_INVOICE_SCHEDULE_ACTION_PATH_PATTERN = re.compile(r"/api/v1/invoice-schedules/[^/]+/(pause|resume|cancel)")
 
 
-def is_public_write_path(path: str) -> bool:
-    return (
-        path.startswith(PUBLIC_WRITE_PREFIX)
-        or path in PUBLIC_WRITE_PATHS
-        or ACCOUNT_PASSKEY_DELETION_PATH_PATTERN.fullmatch(path) is not None
-    )
-
-
-def is_api_token_route(method: str, *, path: str) -> bool:
-    """The routes an API token opens (the ones taking ``AccountOrApiTokenAccessDependency``): ``POST`` and ``GET`` of
-    ``/api/v1/invoices``, ``/api/v1/payment-links``, ``/api/v1/static-deposit-addresses`` and
-    ``/api/v1/invoice-schedules``, ``GET`` of one invoice, one link, one static deposit address, one schedule and its
-    invoices, the CSV export and ``/api/v1/events``, and ``POST`` of an invoice's cancel and accept-partial, a link's
-    close and a schedule's pause, resume and cancel."""
-    if path in API_TOKEN_CREATION_PATHS:
-        return method in {"GET", "POST"}
-    if method == "GET":
-        return (
-            path in {INVOICE_EXPORT_PATH, ACCOUNT_EVENTS_PATH}
-            or ACCOUNT_INVOICE_PATH_PATTERN.fullmatch(path) is not None
-            or ACCOUNT_PAYMENT_LINK_PATH_PATTERN.fullmatch(path) is not None
-            or STATIC_DEPOSIT_ADDRESS_PATH_PATTERN.fullmatch(path) is not None
-            or ACCOUNT_INVOICE_SCHEDULE_READ_PATH_PATTERN.fullmatch(path) is not None
-        )
-    return method == "POST" and (
-        ACCOUNT_INVOICE_ACTION_PATH_PATTERN.fullmatch(path) is not None
-        or ACCOUNT_PAYMENT_LINK_CLOSE_PATH_PATTERN.fullmatch(path) is not None
-        or ACCOUNT_INVOICE_SCHEDULE_ACTION_PATH_PATTERN.fullmatch(path) is not None
-    )
-
-
-async def find_api_token_account_id(request: Request, *, resources: ApiResources) -> int | None:
-    """The account of a valid bearer token on an API token route, else None (no token, another route, a bad token, or
-    Postgres unreachable)."""
-    if not is_api_token_route(request.method, path=request.url.path):
-        return None
-    api_token = read_bearer_api_token(request.headers.get("authorization"))
-    if api_token is None:
-        return None
-    try:
-        async with resources.database.session_factory() as session, session.begin():
-            return await AccountApiTokenService.on_session(session).find_api_token_account_id(api_token)
-    except (SQLAlchemyError, OSError):
-        return None
-
-
-async def seconds_until_public_write_admitted(
-    rate_limiter: RateLimiter,
-    *,
-    client_hash: str,
-    client_ipv6_48_hash: str | None,
-    public_writes_per_minute_per_ipv6_48: int,
-) -> int:
-    """Spends one public write of the client network's budget and, from IPv6, one of its /48's."""
-    retry_after_seconds = await rate_limiter.seconds_until_admitted(
-        f"public_write:{client_hash}", limit=PUBLIC_WRITES_PER_WINDOW_PER_IP, window_seconds=WINDOW_SECONDS
-    )
-    if retry_after_seconds == 0 and client_ipv6_48_hash is not None:
-        retry_after_seconds = await rate_limiter.seconds_until_admitted(
-            f"public_write_ipv6_48:{client_ipv6_48_hash}",
-            limit=public_writes_per_minute_per_ipv6_48,
-            window_seconds=WINDOW_SECONDS,
-        )
-    return retry_after_seconds
-
-
 class RateLimitRequestsMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -195,7 +129,7 @@ class RateLimitRequestsMiddleware:
         request = Request(scope)
         resources = resources_of(scope)
         rate_limiter = resources.rate_limiter
-        api_token_account_id = await find_api_token_account_id(request, resources=resources)
+        api_token_account_id = await self.find_api_token_account_id(request, resources=resources)
         if api_token_account_id is not None:
             retry_after_seconds = await rate_limiter.seconds_until_admitted(
                 f"api_token_account:{api_token_account_id}",
@@ -215,23 +149,25 @@ class RateLimitRequestsMiddleware:
                     window_seconds=WINDOW_SECONDS,
                 )
         else:
-            client_ip_address = read_client_ip_address(
+            client_ip_address = RequestReader().read_client_ip_address(
                 request, trusted_proxy_addresses=resources.trusted_proxy_addresses
             )
             ip_hash_salt = resources.invoice_wiring.screening_settings.ip_hash_salt.get_secret_value()
-            client_hash = hash_client_network(client_ip_address, salt=ip_hash_salt)
+            client_hash = ClientNetworkHasher().hash_client_network(client_ip_address, salt=ip_hash_salt)
             retry_after_seconds = await rate_limiter.seconds_until_admitted(
                 f"ip:{client_hash}", limit=REQUESTS_PER_WINDOW_PER_IP, window_seconds=WINDOW_SECONDS
             )
             if (
                 retry_after_seconds == 0
                 and request.method in PUBLIC_WRITE_METHODS
-                and is_public_write_path(scope["path"])
+                and self.is_public_write_path(scope["path"])
             ):
-                retry_after_seconds = await seconds_until_public_write_admitted(
+                retry_after_seconds = await self.seconds_until_public_write_admitted(
                     rate_limiter,
                     client_hash=client_hash,
-                    client_ipv6_48_hash=hash_client_ipv6_48_network(client_ip_address, salt=ip_hash_salt),
+                    client_ipv6_48_hash=ClientNetworkHasher().hash_client_ipv6_48_network(
+                        client_ip_address, salt=ip_hash_salt
+                    ),
                     public_writes_per_minute_per_ipv6_48=(
                         resources.invoice_wiring.invoice_settings.public_writes_per_minute_per_ipv6_48
                     ),
@@ -241,9 +177,72 @@ class RateLimitRequestsMiddleware:
                     f"invoice_export:{client_hash}", limit=INVOICE_EXPORTS_PER_WINDOW, window_seconds=WINDOW_SECONDS
                 )
         if retry_after_seconds > 0:
-            refusal = app_error_response(
+            refusal = ErrorResponder().app_error_response(
                 RateLimitedError("too many requests; slow down", retry_after_seconds=retry_after_seconds)
             )
             await refusal(scope, receive, send)
             return
         await self.app(scope, receive, send)
+
+    def is_public_write_path(self, path: str) -> bool:
+        return (
+            path.startswith(PUBLIC_WRITE_PREFIX)
+            or path in PUBLIC_WRITE_PATHS
+            or ACCOUNT_PASSKEY_DELETION_PATH_PATTERN.fullmatch(path) is not None
+        )
+
+    def is_api_token_route(self, method: str, *, path: str) -> bool:
+        """The routes an API token opens (the ones taking ``AccountOrApiTokenAccessDependency``): ``POST`` and ``GET`` of
+        ``/api/v1/invoices``, ``/api/v1/payment-links``, ``/api/v1/static-deposit-addresses`` and
+        ``/api/v1/invoice-schedules``, ``GET`` of one invoice, one link, one static deposit address, one schedule and its
+        invoices, the CSV export and ``/api/v1/events``, and ``POST`` of an invoice's cancel and accept-partial, a link's
+        close and a schedule's pause, resume and cancel."""
+        if path in API_TOKEN_CREATION_PATHS:
+            return method in {"GET", "POST"}
+        if method == "GET":
+            return (
+                path in {INVOICE_EXPORT_PATH, ACCOUNT_EVENTS_PATH}
+                or ACCOUNT_INVOICE_PATH_PATTERN.fullmatch(path) is not None
+                or ACCOUNT_PAYMENT_LINK_PATH_PATTERN.fullmatch(path) is not None
+                or STATIC_DEPOSIT_ADDRESS_PATH_PATTERN.fullmatch(path) is not None
+                or ACCOUNT_INVOICE_SCHEDULE_READ_PATH_PATTERN.fullmatch(path) is not None
+            )
+        return method == "POST" and (
+            ACCOUNT_INVOICE_ACTION_PATH_PATTERN.fullmatch(path) is not None
+            or ACCOUNT_PAYMENT_LINK_CLOSE_PATH_PATTERN.fullmatch(path) is not None
+            or ACCOUNT_INVOICE_SCHEDULE_ACTION_PATH_PATTERN.fullmatch(path) is not None
+        )
+
+    async def find_api_token_account_id(self, request: Request, *, resources: ApiResources) -> int | None:
+        """The account of a valid bearer token on an API token route, else None (no token, another route, a bad token, or
+        Postgres unreachable)."""
+        if not self.is_api_token_route(request.method, path=request.url.path):
+            return None
+        api_token = read_bearer_api_token(request.headers.get("authorization"))
+        if api_token is None:
+            return None
+        try:
+            async with resources.database.session_factory() as session, session.begin():
+                return await AccountApiTokenService.on_session(session).find_api_token_account_id(api_token)
+        except (SQLAlchemyError, OSError):
+            return None
+
+    async def seconds_until_public_write_admitted(
+        self,
+        rate_limiter: RateLimiter,
+        *,
+        client_hash: str,
+        client_ipv6_48_hash: str | None,
+        public_writes_per_minute_per_ipv6_48: int,
+    ) -> int:
+        """Spends one public write of the client network's budget and, from IPv6, one of its /48's."""
+        retry_after_seconds = await rate_limiter.seconds_until_admitted(
+            f"public_write:{client_hash}", limit=PUBLIC_WRITES_PER_WINDOW_PER_IP, window_seconds=WINDOW_SECONDS
+        )
+        if retry_after_seconds == 0 and client_ipv6_48_hash is not None:
+            retry_after_seconds = await rate_limiter.seconds_until_admitted(
+                f"public_write_ipv6_48:{client_ipv6_48_hash}",
+                limit=public_writes_per_minute_per_ipv6_48,
+                window_seconds=WINDOW_SECONDS,
+            )
+        return retry_after_seconds

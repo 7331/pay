@@ -9,22 +9,23 @@
 # CI's self-test, which requires every rule below to fire on them. Rule paths are unanchored (`app/**`, not `/app/**`):
 # a directory scan anchors a leading `/` at the git root.
 #
-# Paths: the logging module is app/shared/logging.py, the Resources classes are app/lifespan/resources.py's. Each
-# "existing violations" list names files that predate its rule. Those lists only shrink: a file is removed in the
-# change that fixes it, never added.
+# Paths: the logging module is app/shared/logging.py, its setup app/shared/logging_configurator.py; the Resources
+# classes are app/lifespan/resources.py's. Each "existing violations" list names files that predate its rule. Those
+# lists only shrink: a file is removed in the change that fixes it, never added.
 # Run: `uvx pre-commit run --hook-stage pre-push --all-files backend-house-rules`.
 
 rules:
   - id: typed-log-factory
     languages: [python]
     severity: ERROR
-    message: Application modules use app.shared.logging.get_logger.
+    message: Application modules log through app.shared.logging.EventLogger.
     paths:
       include:
         - app/**
         - semgrep/tests/typed_logging_bad.py
       exclude:
         - app/shared/logging.py
+        - app/shared/logging_configurator.py
     patterns:
       - pattern-either:
           - pattern: structlog.get_logger(...)
@@ -35,7 +36,7 @@ rules:
   - id: typed-log-emission
     languages: [python]
     severity: ERROR
-    message: Emit a LogEvent through app.shared.logging (log.emit, log.exception).
+    message: Emit a LogEvent through an app.shared.logging.EventLogger (logger.emit, logger.exception).
     paths:
       include:
         - app/**
@@ -47,13 +48,19 @@ rules:
       - metavariable-regex:
           metavariable: $METHOD
           regex: ^(debug|info|warning|warn|error|exception|critical|fatal|log|msg)$
-      - pattern-not: app.shared.logging.exception(...)
       - pattern-not: $TASK.exception()
+      # The typed logger's own method, and only that one: any other spelling above has no place on an EventLogger.
+      - pattern-not:
+          patterns:
+            - pattern: $LOGGER.exception(...)
+            - pattern-inside: |
+                $LOGGER = app.shared.logging.EventLogger(...)
+                ...
 
   - id: typed-log-context
     languages: [python]
     severity: ERROR
-    message: Bind log context through app.shared.logging.bound_log_context and its validated LogContext.
+    message: Bind log context through EventLogger.bound_log_context (app.shared.logging) and its validated LogContext.
     paths:
       include:
         - app/**
@@ -264,7 +271,6 @@ rules:
         - app/payments/invoices/deposit_recovery_service.py
         - app/payments/settlements/treasury_service.py
         - app/payments/sign_up_screening/store.py
-        - app/shared/logging.py
     patterns:
       - pattern-either:
           - pattern: isinstance($VALUE, $TYPE)

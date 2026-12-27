@@ -43,11 +43,11 @@ from app.payments.invoices.tables import Invoice
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.payments.price_quotes.service import PriceQuoteService
-from app.shared import logging as log
 from app.shared.errors import InvalidInputError, ServiceUnavailableError
-from app.shared.identifiers import generate_public_id
+from app.shared.identifiers import PublicIdGenerator
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 # The smallest fiat invoice is 1 USD; a EUR one is at least 1 EUR.
@@ -135,7 +135,7 @@ class InvoiceCreation:
         )
         is_fiat = new_invoice.currency in FIAT_CURRENCIES
         await self.check_invoice_amount_against_offer(new_invoice, offered=offered, is_fiat=is_fiat)
-        invoice_id = generate_public_id("inv_")
+        invoice_id = PublicIdGenerator().generate_public_id("inv_")
         invoice_salt = derive_invoice_salt(invoice_id, invoice_salt_seed=self.wiring.invoice_settings.invoice_salt_seed)
         payment_target, offered = await self.find_payment_target(
             new_invoice, offered=offered, invoice_salt=invoice_salt
@@ -162,11 +162,10 @@ class InvoiceCreation:
         await self.repository.insert_invoice(invoice)
         if invoice.asset_symbol is not None and is_fiat:
             await self.quote_whole_amount(invoice, asset=first_asset)
-        log.emit(logger, event=self.build_invoice_created_event(invoice, payment_target=payment_target))
+        logger.emit(self.build_invoice_created_event(invoice, payment_target=payment_target))
         if refreshed_invoice is not None:
-            log.emit(
-                logger,
-                event=InvoiceRefreshed(invoice_id=invoice.id, refreshed_from_invoice_id=refreshed_invoice.id),
+            logger.emit(
+                InvoiceRefreshed(invoice_id=invoice.id, refreshed_from_invoice_id=refreshed_invoice.id),
             )
         return invoice
 

@@ -24,7 +24,7 @@ from app.payments.chain_watcher.heartbeat_service import (
 from app.payments.chain_watcher.monero_service import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
 from app.payments.chains.configuration import read_enabled_chains
 from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
-from app.shared.logging import configure_logging
+from app.shared.logging_configurator import LoggingConfigurator
 
 
 def list_maximum_heartbeat_age_seconds_by_chain_key() -> dict[str, float]:
@@ -66,5 +66,5 @@ async def check_watcher_heartbeats() -> bool:
 
 if __name__ == "__main__":
     # Its own log lines (the Redis client's) are not health output.
-    configure_logging("WARNING")
+    LoggingConfigurator().configure_logging("WARNING")
     sys.exit(0 if asyncio.run(check_watcher_heartbeats()) else 1)

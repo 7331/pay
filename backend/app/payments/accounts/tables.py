@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
-from app.shared.identifiers import generate_public_id
+from app.shared.identifiers import PublicIdGenerator
 
 ADDRESS_LENGTH = 42
 USERNAME_MAXIMUM_LENGTH = 20
@@ -55,8 +55,8 @@ class AccountPasskey(Base):
     # The passkey's id on the wire (`pk_...`, migration 0036); the integer id stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: generate_public_id(ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX}')"),
+        default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX),
+        server_default=text(f"PublicIdGenerator().generate_public_id('{ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX}')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     # The authenticator's credential id (raw bytes); sign-in finds the passkey, and so the account, by it.
@@ -116,8 +116,8 @@ class AccountApiToken(Base):
     # The token's id on the wire (`tok_...`, migration 0036); the integer id stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: generate_public_id(ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX}')"),
+        default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX),
+        server_default=text(f"PublicIdGenerator().generate_public_id('{ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX}')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     # What the account calls it ("My shop"); shown in /settings.

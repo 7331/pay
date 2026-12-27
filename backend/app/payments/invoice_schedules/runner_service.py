@@ -23,10 +23,10 @@ from app.payments.invoice_schedules.models import (
 from app.payments.invoice_schedules.service import InvoiceScheduleService
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared import logging as log
 from app.shared.errors import AppError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS = 15
 SCHEDULES_PER_PASS = 20
@@ -73,17 +73,17 @@ class ScheduledInvoiceRunner:
             await self.record_failure(invoice_schedule_id, failure_code=refusal.code)
         except IntegrityError as conflict:
             if SCHEDULED_INVOICE_UNIQUE_INDEX not in str(conflict.orig):
-                log.exception(logger, event=ScheduledInvoiceFailedUnexpectedly(invoice_schedule_id=invoice_schedule_id))
+                logger.exception(ScheduledInvoiceFailedUnexpectedly(invoice_schedule_id=invoice_schedule_id))
                 await self.record_failure(invoice_schedule_id, failure_code=UNEXPECTED_FAILURE_CODE)
                 return
             # Another runner billed this period between the check and the insert. Backing off keeps a schedule whose
             # row disagrees with its invoices (moved back by hand) from hitting the index every pass; the next attempt
             # finds the period's invoice and moves on.
-            log.emit(logger, event=ScheduledInvoicePeriodAlreadyBilled(invoice_schedule_id=invoice_schedule_id))
+            logger.emit(ScheduledInvoicePeriodAlreadyBilled(invoice_schedule_id=invoice_schedule_id))
             await self.record_failure(invoice_schedule_id, failure_code=PERIOD_ALREADY_BILLED_FAILURE_CODE)
         # Broad on purpose: one schedule's crash (an RPC error that is not an AppError) must not stop the pass.
         except Exception:
-            log.exception(logger, event=ScheduledInvoiceFailedUnexpectedly(invoice_schedule_id=invoice_schedule_id))
+            logger.exception(ScheduledInvoiceFailedUnexpectedly(invoice_schedule_id=invoice_schedule_id))
             await self.record_failure(invoice_schedule_id, failure_code=UNEXPECTED_FAILURE_CODE)
 
     async def record_failure(self, invoice_schedule_id: str, *, failure_code: str) -> None:
@@ -96,9 +96,8 @@ class ScheduledInvoiceRunner:
             )
         if recorded is not None:
             period_index, consecutive_failure_count, retry_in_seconds = recorded
-            log.emit(
-                logger,
-                event=ScheduledInvoiceFailed(
+            logger.emit(
+                ScheduledInvoiceFailed(
                     invoice_schedule_id=invoice_schedule_id,
                     period_index=period_index,
                     failure_code=failure_code,

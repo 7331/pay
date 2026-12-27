@@ -36,10 +36,10 @@ from app.payments.accounts.models import MintedPasskeyEnrollmentLink, PasskeyEnr
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.service import AccountService, hash_secret_token
 from app.payments.accounts.tables import AccountPasskeyEnrollmentLink
-from app.shared import logging as log
 from app.shared.errors import AppError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 PASSKEY_ENROLLMENT_LINK_PATH = "/enroll-passkey"
 PASSKEY_ENROLLMENT_TOKEN_RANDOM_BYTES = 32
@@ -65,11 +65,8 @@ class PasskeyEnrollmentLinkService:
                 account_id=account.id, token_hash=hash_secret_token(token), expires_at=datetime.now(UTC) + lifetime
             )
         )
-        log.emit(
-            logger,
-            event=models.PasskeyEnrollmentLinkMinted(
-                account_id=account.id, passkey_enrollment_link_id=enrollment_link.id
-            ),
+        logger.emit(
+            models.PasskeyEnrollmentLinkMinted(account_id=account.id, passkey_enrollment_link_id=enrollment_link.id),
         )
         public_origin = self.account_service.relying_party.expected_origin
         return MintedPasskeyEnrollmentLink(
@@ -103,7 +100,7 @@ class PasskeyEnrollmentLinkService:
             if account is None:
                 raise PasskeyEnrollmentLinkUnknownError("this passkey link's account is gone")
         except AppError as refusal:
-            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="enroll_passkey", reason=refusal.code))
+            logger.emit(models.PasskeyCeremonyRefused(ceremony="enroll_passkey", reason=refusal.code))
             raise
         challenge = await self.account_service.store_new_challenge(
             purpose=ChallengePurpose.ENROLL_PASSKEY,
@@ -140,12 +137,11 @@ class PasskeyEnrollmentLinkService:
                 verified_registration, credential_json=credential_json, account_id=account.id, label=label
             )
         except AppError as refusal:
-            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="enroll_passkey", reason=refusal.code))
+            logger.emit(models.PasskeyCeremonyRefused(ceremony="enroll_passkey", reason=refusal.code))
             raise
         await self.repository.mark_passkey_enrollment_link_used(enrollment_link.id, used_at=datetime.now(UTC))
-        log.emit(
-            logger,
-            event=models.AccountPasskeyEnrolledByLink(
+        logger.emit(
+            models.AccountPasskeyEnrolledByLink(
                 account_id=account.id,
                 account_passkey_id=account_passkey.id,
                 passkey_enrollment_link_id=enrollment_link.id,

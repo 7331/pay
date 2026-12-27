@@ -81,9 +81,9 @@ from app.payments.settlements.runner_service import SettlementRunner
 from app.payments.sign_up_screening.configuration import read_screening_settings
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.payments.static_deposit_addresses.service import is_gateway_deposit_address
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 API_DATABASE_POOL_SIZE = 5
 # The API's side transaction engine: a fresh passkey check's consumption commits there (Database's docstring).
@@ -286,14 +286,12 @@ async def log_operator_account_problems(database: Database, *, operator_account_
     """Once at watcher start: a WARNING when ``PAY_OPERATOR_ACCOUNT_IDS`` is empty, and one for each id it lists that
     no account has."""
     if not operator_account_ids:
-        log.emit(logger, event=OperatorAccountNotConfigured(missing_setting="PAY_OPERATOR_ACCOUNT_IDS"))
+        logger.emit(OperatorAccountNotConfigured(missing_setting="PAY_OPERATOR_ACCOUNT_IDS"))
         return
     async with database.session_factory() as session:
         missing_account_ids = await AccountService.on_session(session).list_missing_account_ids(operator_account_ids)
     for missing_account_id in missing_account_ids:
-        log.emit(
-            logger, event=OperatorAccountNotFound(account_id=missing_account_id, setting="PAY_OPERATOR_ACCOUNT_IDS")
-        )
+        logger.emit(OperatorAccountNotFound(account_id=missing_account_id, setting="PAY_OPERATOR_ACCOUNT_IDS"))
 
 
 @asynccontextmanager
@@ -307,9 +305,8 @@ async def open_watcher_resources() -> AsyncGenerator[WatcherResources]:
         watched_chains = []
         for chain in invoice_wiring.chains_service.evm_chains:
             if chain.key not in invoice_wiring.factory_clients:
-                log.emit(
-                    logger,
-                    event=ChainNotReadyForWatching(
+                logger.emit(
+                    ChainNotReadyForWatching(
                         chain_key=chain.key, missing_setting=f"PAY_FACTORY_ADDRESS_{chain.key.upper()}"
                     ),
                 )
@@ -320,9 +317,8 @@ async def open_watcher_resources() -> AsyncGenerator[WatcherResources]:
 
         monero_watched_chains = invoice_wiring.chains_service.monero_chains
         if monero_watched_chains and not monero_sidecar_is_configured():
-            log.emit(
-                logger,
-                event=MoneroChainsIdle(
+            logger.emit(
+                MoneroChainsIdle(
                     chain_keys=[chain.key for chain in monero_watched_chains],
                     missing_setting="PAY_MONERO_SIDECAR_URL",
                 ),
@@ -460,7 +456,7 @@ async def run_process_loop(
         try:
             more_work_waiting = await run_pass() is False
         except Exception:
-            log.exception(logger, event=ProcessLoopPassFailed(loop_name=loop_name))
+            logger.exception(ProcessLoopPassFailed(loop_name=loop_name))
             more_work_waiting = False
         if not more_work_waiting:
             await asyncio.sleep(interval_seconds)
@@ -530,5 +526,5 @@ async def run_reported_loop(loop_name: str, *, run_loop: Callable[[], Awaitable[
     except asyncio.CancelledError:
         raise
     except BaseException:
-        log.exception(logger, event=ProcessLoopStopped(loop_name=loop_name))
+        logger.exception(ProcessLoopStopped(loop_name=loop_name))
         raise

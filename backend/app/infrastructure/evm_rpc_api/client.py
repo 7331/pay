@@ -53,9 +53,9 @@ from app.infrastructure.evm_rpc_api.models import (
     PendingTransaction,
     TransactionReceipt,
 )
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # Deployed at this address on Polygon and Amoy (checked 2026-10-09, PLAN.md section 1); a fork of Polygon has it.
 MULTICALL3_ADDRESS = to_checksum_address("0xcA11bde05977b3631167028862bE2a173976CA11")
@@ -415,11 +415,8 @@ class EvmRpcEndpoint:
             retry_after, now=datetime.now(UTC), default_pause_seconds=default_pause_seconds
         )
         self.rate_limited_until = max(self.rate_limited_until, time.monotonic() + pause_seconds)
-        log.emit(
-            logger,
-            event=EvmRpcEndpointRateLimited(
-                endpoint_host=urlsplit(self.rpc_url).hostname or "", pause_seconds=pause_seconds
-            ),
+        logger.emit(
+            EvmRpcEndpointRateLimited(endpoint_host=urlsplit(self.rpc_url).hostname or "", pause_seconds=pause_seconds),
         )
 
     def raise_transport_error(self, description: str, *, exc: Exception) -> None:

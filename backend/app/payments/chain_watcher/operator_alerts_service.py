@@ -41,9 +41,9 @@ from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import OperatorKeyFinding
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.runner_service import SettlementRunner
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # About 30 ticks on Polygon: a few RPC reads and indexed queries a minute.
 OPERATOR_ALERT_CHECK_INTERVAL_SECONDS = 60
@@ -97,7 +97,7 @@ class OperatorAlertService:
         try:
             await self.heartbeat_service.record_completed_tick(self.chain.key)
         except RedisError:
-            log.emit(logger, event=WatcherHeartbeatNotWritten(chain_key=self.chain.key))
+            logger.emit(WatcherHeartbeatNotWritten(chain_key=self.chain.key))
         now = time.monotonic()
         if (
             self.last_check_monotonic is not None
@@ -110,7 +110,7 @@ class OperatorAlertService:
             async with asyncio.timeout(OPERATOR_ALERT_CHECK_TIMEOUT_SECONDS):
                 await self.raise_operator_alerts(static_deposit_scan_findings=static_deposit_scan_findings)
         except Exception:
-            log.exception(logger, event=OperatorAlertCheckFailed(chain_key=self.chain.key))
+            logger.exception(OperatorAlertCheckFailed(chain_key=self.chain.key))
 
     async def maintain_operator_keys(self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads) -> None:
         # Broad on purpose, as above: the settlement pass after it must run whatever happens here.
@@ -123,7 +123,7 @@ class OperatorAlertService:
                         chain_key=self.chain.key,
                     )
         except Exception:
-            log.exception(logger, event=OperatorKeyMaintenanceFailed(chain_key=self.chain.key))
+            logger.exception(OperatorKeyMaintenanceFailed(chain_key=self.chain.key))
 
     async def raise_operator_alerts(self, *, static_deposit_scan_findings: list[ReconciliationFinding]) -> None:
         async with self.session_factory() as session:

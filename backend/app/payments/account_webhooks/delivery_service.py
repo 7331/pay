@@ -94,10 +94,10 @@ from app.payments.account_webhooks.service import AccountWebhookService, read_se
 from app.payments.account_webhooks.store import DiscordSendPauseStore
 from app.payments.account_webhooks.tables import AccountDiscordWebhook, AccountWebhookDelivery
 from app.payments.invoices.configuration import read_invoice_settings
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 from app.shared.sealed_bytes import SealedBytesUnreadableError
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 DELIVERY_INTERVAL_SECONDS = 2.0
 EVENTS_PER_CLAIM = 200
@@ -359,7 +359,7 @@ class AccountWebhookDeliveryService:
                     endpoint.encrypted_secret, account_id=endpoint.account_id, encryption_key=self.encryption_key
                 )
             except SealedBytesUnreadableError:
-                log.emit(logger, event=AccountWebhookDeliveryNotAttempted(account_id=endpoint.account_id))
+                logger.emit(AccountWebhookDeliveryNotAttempted(account_id=endpoint.account_id))
                 continue
             secrets_by_account_id[endpoint.account_id] = secret.get_secret_value()
             if endpoint.disabled_at is None:
@@ -394,7 +394,7 @@ class AccountWebhookDeliveryService:
                     encryption_key=self.discord_token_encryption_key,
                 )
             except SealedBytesUnreadableError:
-                log.emit(logger, event=AccountWebhookDeliveryNotAttempted(account_id=discord_webhook.account_id))
+                logger.emit(AccountWebhookDeliveryNotAttempted(account_id=discord_webhook.account_id))
                 continue
             targets[discord_webhook.account_id] = DiscordDeliveryTarget(
                 discord_webhook_id=discord_webhook.discord_webhook_id,
@@ -486,9 +486,8 @@ class AccountWebhookDeliveryService:
 def emit_delivery_attempted(
     delivery: AccountWebhookDelivery, *, outcome: AttemptOutcome, status: AccountWebhookDeliveryStatus
 ) -> None:
-    log.emit(
-        logger,
-        event=AccountWebhookDeliveryAttempted(
+    logger.emit(
+        AccountWebhookDeliveryAttempted(
             account_id=delivery.account_id,
             delivery_id=delivery.id,
             receiver_kind=delivery.receiver_kind,

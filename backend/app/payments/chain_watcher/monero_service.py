@@ -46,10 +46,9 @@ from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertReco
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.monero_readings_service import MoneroReadingsService
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared import logging as log
-from app.shared.logging import LogContext, bound_log_context
+from app.shared.logging import EventLogger, LogContext
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # The watcher counts as healthy on a Monero chain while the sidecar answered within this many poll intervals.
 MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS = 3
@@ -90,33 +89,30 @@ class MoneroChainWatcherService:
 
     async def run_tick(self) -> bool:
         """One pass; True: no more work is waiting."""
-        with bound_log_context(LogContext(chain_key=self.chain.key)):
+        with logger.bound_log_context(LogContext(chain_key=self.chain.key)):
             try:
                 chain_health = await self.wiring.monero_sidecar.read_chain_health(self.chain.key)
             except (MoneroSidecarError, MoneroSidecarInputRefusedError):
-                log.emit(logger, event=MoneroScannerUnreadable(chain_key=self.chain.key))
+                logger.emit(MoneroScannerUnreadable(chain_key=self.chain.key))
                 return True
             assessment = assess_monero_scanner_health(chain_health, chain=self.chain)
             if assessment.tick_is_stale:
-                log.emit(
-                    logger,
-                    event=MoneroScannerStalled(
+                logger.emit(
+                    MoneroScannerStalled(
                         chain_key=self.chain.key, seconds_since_tick=int(assessment.seconds_since_tick)
                     ),
                 )
                 return True
             wallets_are_unusable = assessment.unusable_wallet_count > 0
             if wallets_are_unusable:
-                log.emit(
-                    logger,
-                    event=MoneroWalletsUnusable(
+                logger.emit(
+                    MoneroWalletsUnusable(
                         chain_key=self.chain.key, unusable_wallet_count=assessment.unusable_wallet_count
                     ),
                 )
             if assessment.scan_is_behind:
-                log.emit(
-                    logger,
-                    event=MoneroScannerBehind(
+                logger.emit(
+                    MoneroScannerBehind(
                         chain_key=self.chain.key,
                         scanned_height=chain_health.scanned_height,
                         tip_height=chain_health.tip_height,
@@ -146,5 +142,5 @@ class MoneroChainWatcherService:
             try:
                 await self.heartbeat_service.record_completed_tick(self.chain.key)
             except RedisError:
-                log.emit(logger, event=WatcherHeartbeatNotWritten(chain_key=self.chain.key))
+                logger.emit(WatcherHeartbeatNotWritten(chain_key=self.chain.key))
         return True

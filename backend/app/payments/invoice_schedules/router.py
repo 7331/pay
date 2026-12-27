@@ -25,7 +25,7 @@ from app.payments.invoice_schedules.models import (
 from app.payments.invoices.errors import DestinationRefusedError, FactoryNotDeployedError
 from app.payments.invoices.offered_chains import FIAT_CURRENCIES
 from app.shared.errors import InvalidInputError, ServiceUnavailableError
-from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX
 
 invoice_schedules_router = APIRouter(prefix=API_PREFIX, tags=["invoice schedules"])
@@ -34,7 +34,7 @@ invoice_schedules_router = APIRouter(prefix=API_PREFIX, tags=["invoice schedules
 InvoiceScheduleIdPath = Annotated[str, Path(pattern=r"^sch_[1-9A-HJ-NP-Za-km-z]{22}$")]
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 INVOICE_SCHEDULE_READ_ERRORS = (InvalidInputError, InvoiceScheduleNotFoundError)
-INVOICE_SCHEDULE_CHANGE_ERROR_RESPONSES = describe_error_responses(
+INVOICE_SCHEDULE_CHANGE_ERROR_RESPONSES = ErrorResponseDescriber().describe_error_responses(
     *INVOICE_SCHEDULE_READ_ERRORS, OriginMismatchError, InvoiceScheduleStateError
 )
 
@@ -42,7 +42,7 @@ INVOICE_SCHEDULE_CHANGE_ERROR_RESPONSES = describe_error_responses(
 @invoice_schedules_router.post(
     "/invoice-schedules",
     status_code=201,
-    responses=describe_error_responses(
+    responses=ErrorResponseDescriber().describe_error_responses(
         InvalidInputError,
         DestinationRefusedError,
         ChainNotEnabledError,
@@ -87,7 +87,8 @@ async def list_invoice_schedules(
 
 
 @invoice_schedules_router.get(
-    "/invoice-schedules/{invoice_schedule_id}", responses=describe_error_responses(*INVOICE_SCHEDULE_READ_ERRORS)
+    "/invoice-schedules/{invoice_schedule_id}",
+    responses=ErrorResponseDescriber().describe_error_responses(*INVOICE_SCHEDULE_READ_ERRORS),
 )
 async def read_invoice_schedule(
     invoice_schedule_id: InvoiceScheduleIdPath,
@@ -104,7 +105,7 @@ async def read_invoice_schedule(
 
 @invoice_schedules_router.get(
     "/invoice-schedules/{invoice_schedule_id}/invoices",
-    responses=describe_error_responses(*INVOICE_SCHEDULE_READ_ERRORS),
+    responses=ErrorResponseDescriber().describe_error_responses(*INVOICE_SCHEDULE_READ_ERRORS),
 )
 async def list_invoice_schedule_invoices(
     invoice_schedule_id: InvoiceScheduleIdPath,

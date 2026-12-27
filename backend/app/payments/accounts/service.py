@@ -80,10 +80,10 @@ from app.payments.accounts.payout_address_checks import refuse_gateway_deposit_p
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.tables import Account, AccountPasskey, PasskeyChallenge
-from app.shared import logging as log
 from app.shared.errors import AppError, InvalidInputError, UnauthorizedError
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 ACCOUNT_SESSION_LIFETIME = timedelta(days=30)
 # W3C WebAuthn Level 3: the ceremony timeout's recommended default is 300,000 ms of a 300,000 to 600,000 ms range
@@ -302,7 +302,7 @@ class AccountService:
             gateway_deposit_address_check=gateway_deposit_address_check,
         )
         if await self.repository.username_exists(normalized_username):
-            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="sign_up", reason=UsernameTakenError.code))
+            logger.emit(models.PasskeyCeremonyRefused(ceremony="sign_up", reason=UsernameTakenError.code))
             raise UsernameTakenError("that username is taken; pick another")
         user_handle = secrets.token_bytes(USER_HANDLE_BYTES)
         challenge = await self.store_new_challenge(
@@ -344,9 +344,9 @@ class AccountService:
                 verified_registration, credential_json=credential_json, account_id=account.id, label=label
             )
         except AppError as refusal:
-            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="sign_up", reason=refusal.code))
+            logger.emit(models.PasskeyCeremonyRefused(ceremony="sign_up", reason=refusal.code))
             raise
-        log.emit(logger, event=models.AccountCreated(account_id=account.id, account_passkey_id=account_passkey.id))
+        logger.emit(models.AccountCreated(account_id=account.id, account_passkey_id=account_passkey.id))
         return await self.start_account_session(account, account_passkey=account_passkey)
 
     # ---- Fresh passkey checks: passkeys, payout address change, API tokens and webhooks ----
@@ -507,13 +507,12 @@ class AccountService:
             if account.payout_address == requested_payout_address:
                 raise InvalidInputError("payout_address: that is already your payout address")
         except AppError as refusal:
-            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="change_payout_address", reason=refusal.code))
+            logger.emit(models.PasskeyCeremonyRefused(ceremony="change_payout_address", reason=refusal.code))
             raise
         previous_payout_address = account.payout_address
         await self.repository.update_payout_address(account.id, payout_address=requested_payout_address)
-        log.emit(
-            logger,
-            event=models.AccountPayoutAddressChanged(account_id=account.id, account_passkey_id=account_passkey.id),
+        logger.emit(
+            models.AccountPayoutAddressChanged(account_id=account.id, account_passkey_id=account_passkey.id),
         )
         return PayoutAddressChange(
             previous_payout_address=previous_payout_address, payout_address=requested_payout_address
@@ -582,7 +581,7 @@ class AccountService:
             if credential.response.user_handle != account.passkey_user_handle:
                 raise PasskeyResponseInvalidError("the passkey's user handle is not its account's")
         except AppError as refusal:
-            log.emit(logger, event=models.PasskeyCeremonyRefused(ceremony="sign_in", reason=refusal.code))
+            logger.emit(models.PasskeyCeremonyRefused(ceremony="sign_in", reason=refusal.code))
             raise
         await self.repository.record_passkey_use(
             account_passkey.id, sign_count=verified_authentication.new_sign_count, used_at=datetime.now(UTC)
@@ -600,9 +599,8 @@ class AccountService:
             account_passkey_id=account_passkey.id,
             expires_at=now + ACCOUNT_SESSION_LIFETIME,
         )
-        log.emit(
-            logger,
-            event=models.AccountSignedInWithPasskey(
+        logger.emit(
+            models.AccountSignedInWithPasskey(
                 account_id=account.id, account_passkey_id=account_passkey.id, account_session_id=account_session.id
             ),
         )
@@ -632,7 +630,7 @@ class AccountService:
             hash_secret_token(session_token.get_secret_value())
         )
         if account_session_id is not None:
-            log.emit(logger, event=models.AccountSignedOut(account_session_id=account_session_id))
+            logger.emit(models.AccountSignedOut(account_session_id=account_session_id))
 
     # ---- The account check ----
 

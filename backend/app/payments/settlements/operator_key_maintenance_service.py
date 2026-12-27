@@ -96,10 +96,10 @@ from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
-from app.shared import logging as log
-from app.shared.amounts import format_base_units, format_base_units_for_reading
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 MAINTENANCE_INTERVAL_SECONDS = 60
 # executeAllowanceTransfer of a token through a Safe module: about 90k gas; headroom for a cold Safe.
@@ -436,7 +436,9 @@ class OperatorKeyMaintenanceService:
             key_state = next((state for state in readings.key_states if state.operator_address == address), None)
             key_reference = key_state.key_id if key_state is not None else "new"
             problem_suffix = f"{chain.key}:{key_reference}:{asset.symbol}"
-            balance_text = f"{format_base_units(balance, decimals=asset.decimals)} {asset.symbol}"
+            balance_text = (
+                f"{DecimalAmountFormatter().format_base_units(balance, decimals=asset.decimals)} {asset.symbol}"
+            )
             gas_cost = TOP_UP_GAS_ESTIMATE * readings.gas_price
             sender_address = choose_top_up_sender_address(
                 address,
@@ -548,13 +550,17 @@ class OperatorKeyMaintenanceService:
             held = readings.treasury_balances.get(asset.symbol)
             if needed == 0 or (held is not None and held >= needed):
                 continue
-            held_text = "unreadable" if held is None else format_base_units(held, decimals=asset.decimals)
+            held_text = (
+                "unreadable"
+                if held is None
+                else DecimalAmountFormatter().format_base_units(held, decimals=asset.decimals)
+            )
             held_reading_text = (
                 "an unreadable amount of"
                 if held is None
-                else format_base_units_for_reading(held, decimals=asset.decimals)
+                else DecimalAmountFormatter().format_base_units_for_reading(held, decimals=asset.decimals)
             )
-            needed_text = format_base_units(needed, decimals=asset.decimals)
+            needed_text = DecimalAmountFormatter().format_base_units(needed, decimals=asset.decimals)
             findings.append(
                 OperatorKeyFinding(
                     problem_key=f"treasury_low:{chain.key}:{asset.symbol}",
@@ -694,9 +700,8 @@ class OperatorKeyMaintenanceService:
                 await SettlementRepository(session=session).insert_operation(operation)
         except IntegrityError:
             return
-        log.emit(
-            logger,
-            event=KeyOperationRecorded(
+        logger.emit(
+            KeyOperationRecorded(
                 chain_key=operation.chain_key,
                 operation_id=operation.id,
                 kind=operation.kind.value,
@@ -716,7 +721,11 @@ class OperatorKeyMaintenanceService:
         addresses = list(dict.fromkeys([*self.key_addresses.all_addresses, *state_by_address]))
 
         def amount_text(amount: int | None, *, asset: AssetConfiguration) -> str:
-            return "unreadable" if amount is None else format_base_units(amount, decimals=asset.decimals)
+            return (
+                "unreadable"
+                if amount is None
+                else DecimalAmountFormatter().format_base_units(amount, decimals=asset.decimals)
+            )
 
         rows: list[OperatorKeyRow] = []
         for address in addresses:
