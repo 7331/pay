@@ -17,7 +17,8 @@ from pydantic import SecretStr
 
 from app.lifespan.dependencies import DatabaseSession
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
-from app.payments.accounts.api_token_service import AccountApiTokenService, read_bearer_api_token
+from app.payments.accounts.api_token_service import AccountApiTokenService
+from app.payments.accounts.bearer_api_token_reader import BearerApiTokenReader
 from app.payments.accounts.errors import BearerChallengedUnauthorizedError, CookieChallengedUnauthorizedError
 from app.payments.accounts.models import ACCOUNT_SESSION_COOKIE_NAME, AccountAccess, AccountApiTokenAccess
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
@@ -41,21 +42,21 @@ api_token_bearer_scheme = HTTPBearer(
 
 
 def get_account_service(session: DatabaseSession) -> AccountService:
-    return AccountService.on_session(session)
+    return AccountService(session)
 
 
 AccountServiceDependency = Annotated[AccountService, Depends(get_account_service)]
 
 
 def get_account_preferences_service(session: DatabaseSession) -> AccountPreferencesService:
-    return AccountPreferencesService.on_session(session)
+    return AccountPreferencesService(session)
 
 
 AccountPreferencesServiceDependency = Annotated[AccountPreferencesService, Depends(get_account_preferences_service)]
 
 
 def get_passkey_enrollment_link_service(session: DatabaseSession) -> PasskeyEnrollmentLinkService:
-    return PasskeyEnrollmentLinkService.on_session(session)
+    return PasskeyEnrollmentLinkService(session)
 
 
 PasskeyEnrollmentLinkServiceDependency = Annotated[
@@ -64,7 +65,7 @@ PasskeyEnrollmentLinkServiceDependency = Annotated[
 
 
 def get_account_passkey_service(session: DatabaseSession) -> AccountPasskeyService:
-    return AccountPasskeyService.on_session(session)
+    return AccountPasskeyService(session)
 
 
 AccountPasskeyServiceDependency = Annotated[AccountPasskeyService, Depends(get_account_passkey_service)]
@@ -112,7 +113,7 @@ OptionalAccountAccessDependency = Annotated[AccountAccess | None, Depends(find_o
 
 
 def get_account_api_token_service(session: DatabaseSession) -> AccountApiTokenService:
-    return AccountApiTokenService.on_session(session)
+    return AccountApiTokenService(session)
 
 
 AccountApiTokenServiceDependency = Annotated[AccountApiTokenService, Depends(get_account_api_token_service)]
@@ -134,7 +135,7 @@ async def require_account_or_api_token_access(
     else:
         # HTTPBearer returns None for a bare "Bearer" with no token too; that is still a bearer attempt, refused as
         # 401 api_token_invalid, never handed on to the cookie.
-        api_token = read_bearer_api_token(request.headers.get("authorization"))
+        api_token = BearerApiTokenReader().read_bearer_api_token(request.headers.get("authorization"))
     if api_token is not None:
         return await account_api_token_service.authenticate_api_token(api_token)
     try:

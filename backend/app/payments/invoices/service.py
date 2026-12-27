@@ -142,8 +142,8 @@ class InvoiceService:
             settlement_service=SettlementService.on_session(
                 session, operator_key_addresses=wiring.operator_key_addresses
             ),
-            account_event_service=AccountEventService.on_session(session),
-            account_preferences_service=AccountPreferencesService.on_session(session),
+            account_event_service=AccountEventService(session),
+            account_preferences_service=AccountPreferencesService(session),
             monero_wallet_service=MoneroWalletService.on_session(
                 session,
                 chains_service=wiring.chains_service,

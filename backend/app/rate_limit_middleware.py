@@ -34,7 +34,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.lifespan.dependencies import resources_of
 from app.lifespan.resources import ApiResources
-from app.payments.accounts.api_token_service import AccountApiTokenService, read_bearer_api_token
+from app.payments.accounts.api_token_service import AccountApiTokenService
+from app.payments.accounts.bearer_api_token_reader import BearerApiTokenReader
 from app.shared.client_network import ClientNetworkHasher
 from app.shared.error_responder import ErrorResponder
 from app.shared.errors import RateLimitedError
@@ -218,12 +219,12 @@ class RateLimitRequestsMiddleware:
         Postgres unreachable)."""
         if not self.is_api_token_route(request.method, path=request.url.path):
             return None
-        api_token = read_bearer_api_token(request.headers.get("authorization"))
+        api_token = BearerApiTokenReader().read_bearer_api_token(request.headers.get("authorization"))
         if api_token is None:
             return None
         try:
             async with resources.database.session_factory() as session, session.begin():
-                return await AccountApiTokenService.on_session(session).find_api_token_account_id(api_token)
+                return await AccountApiTokenService(session).find_api_token_account_id(api_token)
         except (SQLAlchemyError, OSError):
             return None
 

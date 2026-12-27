@@ -83,14 +83,12 @@ class OperatorAlertRecorder:
         if not due_findings:
             return OperatorAlertRecording(alerted_problem_keys=[], operator_account_found=None)
         async with self.session_factory() as session, session.begin():
-            account_event_service = AccountEventService.on_session(session)
+            account_event_service = AccountEventService(session)
             # The API's workers, the watcher and the CLI all record: the read of the problems and their writes must not
             # interleave between them (2026-10-13).
             await account_event_service.lock_operator_alert_recording()
             now = datetime.now(UTC)
-            account_id = await AccountService.on_session(session).find_operator_account_id(
-                self.operator_alert_account_id
-            )
+            account_id = await AccountService(session).find_operator_account_id(self.operator_alert_account_id)
             if account_id is None:
                 for finding in due_findings:
                     self.last_recorded_monotonic_by_problem_key[finding.problem_key] = now_monotonic

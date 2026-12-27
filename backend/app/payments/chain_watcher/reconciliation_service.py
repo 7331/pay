@@ -223,7 +223,7 @@ class ReconciliationService:
             settlement_service=SettlementService.on_session(
                 session, operator_key_addresses=wiring.operator_key_addresses
             ),
-            account_event_service=AccountEventService.on_session(session),
+            account_event_service=AccountEventService(session),
             wal_archiving_check_service=WalArchivingCheckService.on_session(session),
             static_deposit_readings_service=StaticDepositReadingsService.on_session(
                 session, redis=redis, wiring=wiring

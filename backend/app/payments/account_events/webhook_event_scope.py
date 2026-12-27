@@ -15,18 +15,21 @@ STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX = "static_address."
 WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE: tuple[str, ...] = (STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX,)
 
 
-def is_webhook_event(*, invoice_id: str | None, event_type: str) -> bool:
-    """The Python half: whether the webhook sends this event (``str.startswith`` of an empty tuple is False)."""
-    return invoice_id is not None or event_type.startswith(WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE)
+class WebhookEventScope:
+    """Decides which account events the account webhook sends and an API token may read: the same rule in Python and in
+    SQL."""
 
+    def is_webhook_event(self, *, invoice_id: str | None, event_type: str) -> bool:
+        """The Python half: whether the webhook sends this event (``str.startswith`` of an empty tuple is False)."""
+        return invoice_id is not None or event_type.startswith(WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE)
 
-def webhook_event_condition() -> ColumnElement[bool]:
-    """The SQL half of ``is_webhook_event``, for a query on ``account_events`` (``autoescape``: ``_`` and ``%`` in a
-    prefix match themselves, not any character)."""
-    return or_(
-        AccountEvent.invoice_id.is_not(None),
-        *(
-            AccountEvent.event_type.startswith(prefix, autoescape=True)
-            for prefix in WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE
-        ),
-    )
+    def build_webhook_event_condition(self) -> ColumnElement[bool]:
+        """The SQL half of ``is_webhook_event``, for a query on ``account_events`` (``autoescape``: ``_`` and ``%`` in a
+        prefix match themselves, not any character)."""
+        return or_(
+            AccountEvent.invoice_id.is_not(None),
+            *(
+                AccountEvent.event_type.startswith(prefix, autoescape=True)
+                for prefix in WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE
+            ),
+        )

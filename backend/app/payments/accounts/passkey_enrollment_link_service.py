@@ -18,7 +18,6 @@ made with a headless virtual passkey) has no other way back in.
 from datetime import UTC, datetime, timedelta
 import re
 import secrets
-from typing import Self
 
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,7 +33,8 @@ from app.payments.accounts.errors import (
 )
 from app.payments.accounts.models import MintedPasskeyEnrollmentLink, PasskeyEnrollment
 from app.payments.accounts.repository import AccountRepository
-from app.payments.accounts.service import AccountService, hash_secret_token
+from app.payments.accounts.secret_token_hasher import SecretTokenHasher
+from app.payments.accounts.service import AccountService
 from app.payments.accounts.tables import AccountPasskeyEnrollmentLink
 from app.shared.errors import AppError
 from app.shared.logging import EventLogger
@@ -47,13 +47,10 @@ PASSKEY_ENROLLMENT_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 class PasskeyEnrollmentLinkService:
-    def __init__(self, *, repository: AccountRepository, account_service: AccountService) -> None:
-        self.repository = repository
-        self.account_service = account_service
-
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(repository=AccountRepository(session=session), account_service=AccountService.on_session(session))
+    def __init__(self, session: AsyncSession) -> None:
+        self.repository = AccountRepository(session=session)
+        self.account_service = AccountService(session)
+        self.secret_token_hasher = SecretTokenHasher()
 
     async def mint_passkey_enrollment_link(self, username: str, *, lifetime: timedelta) -> MintedPasskeyEnrollmentLink:
         account = await self.repository.find_account_by_username(username.lower())
@@ -62,7 +59,9 @@ class PasskeyEnrollmentLinkService:
         token = secrets.token_urlsafe(PASSKEY_ENROLLMENT_TOKEN_RANDOM_BYTES)
         enrollment_link = await self.repository.replace_unused_passkey_enrollment_links(
             AccountPasskeyEnrollmentLink(
-                account_id=account.id, token_hash=hash_secret_token(token), expires_at=datetime.now(UTC) + lifetime
+                account_id=account.id,
+                token_hash=self.secret_token_hasher.hash_secret_token(token),
+                expires_at=datetime.now(UTC) + lifetime,
             )
         )
         logger.emit(
@@ -78,7 +77,9 @@ class PasskeyEnrollmentLinkService:
     async def find_usable_link(self, token: SecretStr, *, lock: bool) -> AccountPasskeyEnrollmentLink:
         token_text = token.get_secret_value()
         enrollment_link = (
-            await self.repository.find_passkey_enrollment_link(hash_secret_token(token_text), lock=lock)
+            await self.repository.find_passkey_enrollment_link(
+                self.secret_token_hasher.hash_secret_token(token_text), lock=lock
+            )
             if PASSKEY_ENROLLMENT_TOKEN_PATTERN.fullmatch(token_text)
             else None
         )

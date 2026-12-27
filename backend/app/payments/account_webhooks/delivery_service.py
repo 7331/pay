@@ -207,7 +207,7 @@ class AccountWebhookDeliveryService:
     async def deliver_account_webhooks(self) -> bool:
         """One webhook pass. False when it took a full batch, so the loop runs the next at once."""
         async with self.session_factory() as session, session.begin():
-            account_event_service = AccountEventService.on_session(session)
+            account_event_service = AccountEventService(session)
             claimed_event_count, account_events = await account_event_service.claim_account_events_for_webhooks(
                 limit=EVENTS_PER_CLAIM
             )

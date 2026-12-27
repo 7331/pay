@@ -10,11 +10,12 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from decimal import Decimal
 import logging
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, JsonValue, SecretStr, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.payments.accounts.enums import SupportContactKind
 from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
 from app.shared.logging import LogEvent
 from app.shared.models import ApiRequest, ApiResponse, SingleLineText
@@ -29,6 +30,14 @@ ACCOUNT_SESSION_COOKIE_NAME = "__Host-pay_account_session"
 # (2026-10-21). Built in the static deposit addresses domain and handed down by app/lifespan, as the domains below it
 # cannot import it. A plain Callable, as ``InvoiceCallbackUrlCheck``: InvoiceWiring (a pydantic model) holds it.
 GatewayDepositAddressCheck = Callable[[AsyncSession, str], Awaitable[bool]]
+
+
+class RelyingParty(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    relying_party_id: str
+    # scheme://host[:port], exactly as a browser writes it in clientDataJSON and the Origin header.
+    expected_origin: str
 
 
 class AccountAccess(BaseModel):
@@ -52,87 +61,6 @@ class AccountAccess(BaseModel):
     accuracy_percent_by_chain: dict[str, str]
     # As saved: an email address, a Telegram handle or an https link; None when unset.
     support_contact: str | None
-
-    # Keyword constructors, not model_copy(update=...), which neither ty nor Pydantic checks (semgrep
-    # no-model-copy-update).
-    def with_payout_address(self, payout_address: str) -> "AccountAccess":
-        """The same access after a payout address change."""
-        return AccountAccess(
-            account_id=self.account_id,
-            username=self.username,
-            payout_address=payout_address,
-            account_session_id=self.account_session_id,
-            account_passkey_id=self.account_passkey_id,
-            accepted_asset_symbols_by_chain=self.accepted_asset_symbols_by_chain,
-            confirmations_final_by_chain=self.confirmations_final_by_chain,
-            invoice_lifetime_seconds_by_chain=self.invoice_lifetime_seconds_by_chain,
-            accuracy_percent_by_chain=self.accuracy_percent_by_chain,
-            support_contact=self.support_contact,
-        )
-
-    def with_accepted_asset_symbols_by_chain(
-        self, accepted_asset_symbols_by_chain: dict[str, list[str]]
-    ) -> "AccountAccess":
-        """The same access after the accepted coins were saved."""
-        return AccountAccess(
-            account_id=self.account_id,
-            username=self.username,
-            payout_address=self.payout_address,
-            account_session_id=self.account_session_id,
-            account_passkey_id=self.account_passkey_id,
-            accepted_asset_symbols_by_chain=accepted_asset_symbols_by_chain,
-            confirmations_final_by_chain=self.confirmations_final_by_chain,
-            invoice_lifetime_seconds_by_chain=self.invoice_lifetime_seconds_by_chain,
-            accuracy_percent_by_chain=self.accuracy_percent_by_chain,
-            support_contact=self.support_contact,
-        )
-
-    def with_confirmations_final_by_chain(self, confirmations_final_by_chain: dict[str, int]) -> "AccountAccess":
-        """The same access after the XMR confirmations were saved."""
-        return AccountAccess(
-            account_id=self.account_id,
-            username=self.username,
-            payout_address=self.payout_address,
-            account_session_id=self.account_session_id,
-            account_passkey_id=self.account_passkey_id,
-            accepted_asset_symbols_by_chain=self.accepted_asset_symbols_by_chain,
-            confirmations_final_by_chain=confirmations_final_by_chain,
-            invoice_lifetime_seconds_by_chain=self.invoice_lifetime_seconds_by_chain,
-            accuracy_percent_by_chain=self.accuracy_percent_by_chain,
-            support_contact=self.support_contact,
-        )
-
-    def with_invoice_payment_terms_by_chain(
-        self, *, invoice_lifetime_seconds_by_chain: dict[str, int], accuracy_percent_by_chain: dict[str, str]
-    ) -> "AccountAccess":
-        """The same access after the per-chain payment windows and shortfalls were saved."""
-        return AccountAccess(
-            account_id=self.account_id,
-            username=self.username,
-            payout_address=self.payout_address,
-            account_session_id=self.account_session_id,
-            account_passkey_id=self.account_passkey_id,
-            accepted_asset_symbols_by_chain=self.accepted_asset_symbols_by_chain,
-            confirmations_final_by_chain=self.confirmations_final_by_chain,
-            invoice_lifetime_seconds_by_chain=invoice_lifetime_seconds_by_chain,
-            accuracy_percent_by_chain=accuracy_percent_by_chain,
-            support_contact=self.support_contact,
-        )
-
-    def with_support_contact(self, support_contact: str | None) -> "AccountAccess":
-        """The same access after the support contact was saved."""
-        return AccountAccess(
-            account_id=self.account_id,
-            username=self.username,
-            payout_address=self.payout_address,
-            account_session_id=self.account_session_id,
-            account_passkey_id=self.account_passkey_id,
-            accepted_asset_symbols_by_chain=self.accepted_asset_symbols_by_chain,
-            confirmations_final_by_chain=self.confirmations_final_by_chain,
-            invoice_lifetime_seconds_by_chain=self.invoice_lifetime_seconds_by_chain,
-            accuracy_percent_by_chain=self.accuracy_percent_by_chain,
-            support_contact=support_contact,
-        )
 
 
 class AccountApiTokenAccess(BaseModel):
@@ -220,11 +148,20 @@ class SellerSupportContact(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    kind: Literal["email", "telegram", "url"]
+    kind: SupportContactKind
     # What the contact reads as: the email address, `@name`, or the link.
     display_text: str
     # `mailto:...`, `https://t.me/name` or the https link itself; never another scheme.
     href: str
+
+
+class SignedPasskeyCredential(BaseModel):
+    """The one part of a browser's credential read before py_webauthn verifies it: the clientDataJSON, whose challenge
+    finds the stored one."""
+
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
+
+    client_data_json: StrictStr = Field(validation_alias=AliasPath("response", "clientDataJSON"))
 
 
 class MintedPasskeyEnrollmentLink(BaseModel):

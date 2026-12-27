@@ -88,7 +88,7 @@ class AccountDiscordWebhookService:
     def on_session(cls, session: AsyncSession) -> Self:
         return cls(
             repository=AccountWebhookRepository(session=session),
-            account_service=AccountService.on_session(session),
+            account_service=AccountService(session),
             encryption_key=derive_discord_webhook_token_encryption_key(read_invoice_settings().invoice_salt_seed),
         )
 

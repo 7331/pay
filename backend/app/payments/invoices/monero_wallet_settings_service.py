@@ -77,8 +77,8 @@ class MoneroWalletSettingsService:
                 monero_sidecar=wiring.monero_sidecar,
                 private_view_key_encryption_key=wiring.monero_private_view_key_encryption_key,
             ),
-            account_service=AccountService.on_session(session),
-            account_event_service=AccountEventService.on_session(session),
+            account_service=AccountService(session),
+            account_event_service=AccountEventService(session),
         )
 
     async def find_last_received_subaddress_minor(self, monero_wallet_id: int) -> int:

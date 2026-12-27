@@ -27,10 +27,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 import hashlib
 import secrets
-from typing import Self
 
-from eth_utils import is_address, to_checksum_address
-from pydantic import JsonValue, SecretStr
+from pydantic import JsonValue, SecretStr, ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from webauthn import (
@@ -57,7 +55,7 @@ from webauthn.helpers.structs import (
 from webauthn.registration.verify_registration_response import VerifiedRegistration
 
 from app.payments.accounts import models
-from app.payments.accounts.configuration import RELYING_PARTY_NAME, RelyingParty, read_relying_party
+from app.payments.accounts.configuration import RELYING_PARTY_NAME, read_relying_party
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.errors import (
     AccountSessionExpiredError,
@@ -71,14 +69,15 @@ from app.payments.accounts.errors import (
 )
 from app.payments.accounts.models import (
     AccountAccess,
-    AccountPasskeySummary,
     GatewayDepositAddressCheck,
     PayoutAddressChange,
+    SignedPasskeyCredential,
     StartedAccountSession,
 )
-from app.payments.accounts.payout_address_checks import refuse_gateway_deposit_payout_address
+from app.payments.accounts.payout_address_checker import PayoutAddressChecker
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.repository import AccountRepository
+from app.payments.accounts.secret_token_hasher import SecretTokenHasher
 from app.payments.accounts.tables import Account, AccountPasskey, PasskeyChallenge
 from app.shared.errors import AppError, InvalidInputError, UnauthorizedError
 from app.shared.logging import EventLogger
@@ -97,82 +96,42 @@ CEREMONY_TIMEOUT_MILLISECONDS = 300_000
 # https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential).
 MAXIMUM_CREDENTIAL_ID_BYTES = 1023
 USER_HANDLE_BYTES = 32
-ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 # Methods that change nothing; any other method on the cookie needs a matching Origin (CSRF, on top of SameSite).
 SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def hash_secret_token(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-def hash_challenge(challenge: bytes) -> str:
-    return hashlib.sha256(challenge).hexdigest()
-
-
-def normalize_payout_address(payout_address: str) -> str:
-    if not is_address(payout_address) or to_checksum_address(payout_address) == ZERO_ADDRESS:
-        raise InvalidInputError("payout_address: a 0x address money can be sent to is required")
-    return to_checksum_address(payout_address)
-
-
-def read_signed_challenge(credential_json: dict[str, JsonValue]) -> bytes:
-    """The challenge the authenticator signed, from the credential's clientDataJSON (verified again by py_webauthn).
-    A ceremony run in another origin's iframe (``crossOrigin`` true) is refused: no page here is framed, and W3C
-    WebAuthn Level 3 sections 7.1 and 7.2 accept one only where the Relying Party expects it
-    (https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion). py_webauthn 3.0.1 parses ``crossOrigin`` but does not
-    check it. A ``topOrigin`` comes only with ``crossOrigin`` true, so it is refused with it."""
-    response = credential_json.get("response")
-    client_data_text = response.get("clientDataJSON") if isinstance(response, dict) else None
-    if not isinstance(client_data_text, str):
-        raise PasskeyResponseInvalidError("the credential has no clientDataJSON")
-    try:
-        client_data = parse_client_data_json(base64url_to_bytes(client_data_text))
-    except (WebAuthnException, ValueError) as parse_error:
-        raise PasskeyResponseInvalidError("the credential's clientDataJSON is unreadable") from parse_error
-    if client_data.cross_origin is True:
-        raise PasskeyResponseInvalidError("the passkey prompt ran inside another site's page")
-    return client_data.challenge
-
-
-def present_account_passkey(
-    account_passkey: AccountPasskey, *, current_session_passkey_id: int | None
-) -> AccountPasskeySummary:
-    return AccountPasskeySummary(
-        account_passkey_public_id=account_passkey.public_id,
-        label=account_passkey.label,
-        created_at=account_passkey.created_at,
-        last_used_at=account_passkey.last_used_at,
-        used_by_current_session=account_passkey.id == current_session_passkey_id,
-    )
-
-
-def known_transports(transport_names: list[str]) -> list[AuthenticatorTransport]:
-    known_values = {transport.value for transport in AuthenticatorTransport}
-    return [AuthenticatorTransport(name) for name in transport_names if name in known_values]
-
-
 class AccountService:
-    def __init__(
-        self,
-        *,
-        repository: AccountRepository,
-        relying_party: RelyingParty,
-        account_preferences_service: AccountPreferencesService,
-    ) -> None:
-        self.repository = repository
-        self.relying_party = relying_party
-        self.account_preferences_service = account_preferences_service
+    def __init__(self, session: AsyncSession) -> None:
+        self.repository = AccountRepository(session=session)
+        self.relying_party = read_relying_party()
+        self.account_preferences_service = AccountPreferencesService(session)
+        self.payout_address_checker = PayoutAddressChecker(session)
+        self.secret_token_hasher = SecretTokenHasher()
 
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(
-            repository=AccountRepository(session=session),
-            relying_party=read_relying_party(),
-            account_preferences_service=AccountPreferencesService.on_session(session),
-        )
+    def hash_challenge(self, challenge: bytes) -> str:
+        return hashlib.sha256(challenge).hexdigest()
 
-    # ---- Challenges ----
+    def read_signed_challenge(self, credential_json: dict[str, JsonValue]) -> bytes:
+        """The challenge the authenticator signed, from the credential's clientDataJSON (verified again by
+        py_webauthn). A ceremony run in another origin's iframe (``crossOrigin`` true) is refused: no page here is
+        framed, and W3C WebAuthn Level 3 sections 7.1 and 7.2 accept one only where the Relying Party expects it
+        (https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion). py_webauthn 3.0.1 parses ``crossOrigin`` but
+        does not check it. A ``topOrigin`` comes only with ``crossOrigin`` true, so it is refused with it."""
+        try:
+            client_data_text = SignedPasskeyCredential.model_validate(credential_json).client_data_json
+        except ValidationError as shape_error:
+            raise PasskeyResponseInvalidError("the credential has no clientDataJSON") from shape_error
+        try:
+            client_data = parse_client_data_json(base64url_to_bytes(client_data_text))
+        except (WebAuthnException, ValueError) as parse_error:
+            raise PasskeyResponseInvalidError("the credential's clientDataJSON is unreadable") from parse_error
+        if client_data.cross_origin is True:
+            raise PasskeyResponseInvalidError("the passkey prompt ran inside another site's page")
+        return client_data.challenge
+
+    def list_known_transports(self, transport_names: list[str]) -> list[AuthenticatorTransport]:
+        known_values = {transport.value for transport in AuthenticatorTransport}
+        return [AuthenticatorTransport(name) for name in transport_names if name in known_values]
 
     async def store_new_challenge(
         self,
@@ -190,7 +149,7 @@ class AccountService:
         challenge = secrets.token_bytes(32)
         await self.repository.insert_challenge(
             PasskeyChallenge(
-                challenge_hash=hash_challenge(challenge),
+                challenge_hash=self.hash_challenge(challenge),
                 purpose=purpose.value,
                 expires_at=now + CHALLENGE_LIFETIME,
                 account_id=account_id,
@@ -206,9 +165,9 @@ class AccountService:
     async def consume_signed_challenge(
         self, credential_json: dict[str, JsonValue], *, purpose: ChallengePurpose
     ) -> tuple[bytes, PasskeyChallenge]:
-        challenge = read_signed_challenge(credential_json)
+        challenge = self.read_signed_challenge(credential_json)
         challenge_row = await self.repository.consume_unexpired_challenge(
-            hash_challenge(challenge), purpose=purpose.value, now=datetime.now(UTC)
+            self.hash_challenge(challenge), purpose=purpose.value, now=datetime.now(UTC)
         )
         if challenge_row is None:
             raise PasskeyChallengeExpiredError("the passkey prompt expired or was already used; try again")
@@ -278,14 +237,12 @@ class AccountService:
             ),
             exclude_credentials=[
                 PublicKeyCredentialDescriptor(
-                    id=account_passkey.credential_id, transports=known_transports(account_passkey.transports)
+                    id=account_passkey.credential_id, transports=self.list_known_transports(account_passkey.transports)
                 )
                 for account_passkey in existing_passkeys
             ],
         )
         return options_to_json_dict(options)
-
-    # ---- Sign-up (public) ----
 
     async def create_sign_up_options(
         self,
@@ -295,10 +252,9 @@ class AccountService:
         gateway_deposit_address_check: GatewayDepositAddressCheck,
     ) -> dict[str, JsonValue]:
         normalized_username = username.lower()
-        checksummed_payout_address = normalize_payout_address(payout_address)
-        await refuse_gateway_deposit_payout_address(
-            self.repository.session,
-            payout_address=checksummed_payout_address,
+        checksummed_payout_address = self.payout_address_checker.normalize_payout_address(payout_address)
+        await self.payout_address_checker.refuse_gateway_deposit_address(
+            checksummed_payout_address,
             gateway_deposit_address_check=gateway_deposit_address_check,
         )
         if await self.repository.username_exists(normalized_username):
@@ -349,8 +305,6 @@ class AccountService:
         logger.emit(models.AccountCreated(account_id=account.id, account_passkey_id=account_passkey.id))
         return await self.start_account_session(account, account_passkey=account_passkey)
 
-    # ---- Fresh passkey checks: passkeys, payout address change, API tokens and webhooks ----
-
     async def create_fresh_passkey_check_options(
         self,
         account_access: AccountAccess,
@@ -376,7 +330,7 @@ class AccountService:
             timeout=CEREMONY_TIMEOUT_MILLISECONDS,
             allow_credentials=[
                 PublicKeyCredentialDescriptor(
-                    id=account_passkey.credential_id, transports=known_transports(account_passkey.transports)
+                    id=account_passkey.credential_id, transports=self.list_known_transports(account_passkey.transports)
                 )
                 for account_passkey in account_passkeys
             ],
@@ -402,9 +356,9 @@ class AccountService:
         their own, committed at once: a refusal later in the request rolls back the change it was for, never the
         consumption, so an assertion answers once whatever happens after it. A refusal up to here consumes nothing
         (the row just expires); callers run every check that can refuse without a race before this one."""
-        challenge = read_signed_challenge(credential_json)
+        challenge = self.read_signed_challenge(credential_json)
         challenge_row = await self.repository.find_unexpired_challenge(
-            hash_challenge(challenge), purpose=purpose.value, now=datetime.now(UTC)
+            self.hash_challenge(challenge), purpose=purpose.value, now=datetime.now(UTC)
         )
         if challenge_row is None:
             raise PasskeyChallengeExpiredError("the passkey prompt expired or was already used; try again")
@@ -464,12 +418,11 @@ class AccountService:
         gateway_deposit_address_check: GatewayDepositAddressCheck,
     ) -> dict[str, JsonValue]:
         """Fresh passkey check options approving ``payout_address`` (checked as at sign-up, refused if unchanged)."""
-        requested_payout_address = normalize_payout_address(payout_address)
+        requested_payout_address = self.payout_address_checker.normalize_payout_address(payout_address)
         if requested_payout_address == account_access.payout_address:
             raise InvalidInputError("payout_address: that is already your payout address")
-        await refuse_gateway_deposit_payout_address(
-            self.repository.session,
-            payout_address=requested_payout_address,
+        await self.payout_address_checker.refuse_gateway_deposit_address(
+            requested_payout_address,
             gateway_deposit_address_check=gateway_deposit_address_check,
         )
         return await self.create_fresh_passkey_check_options(
@@ -489,13 +442,12 @@ class AccountService:
         """Changes the payout address once a ``change_payout`` passkey check made for this account and this address
         verifies (``verify_fresh_passkey_check``)."""
         try:
-            requested_payout_address = normalize_payout_address(payout_address)
+            requested_payout_address = self.payout_address_checker.normalize_payout_address(payout_address)
             # Before the passkey check, so the one refusal left after it is a change that landed meanwhile.
             if account_access.payout_address == requested_payout_address:
                 raise InvalidInputError("payout_address: that is already your payout address")
-            await refuse_gateway_deposit_payout_address(
-                self.repository.session,
-                payout_address=requested_payout_address,
+            await self.payout_address_checker.refuse_gateway_deposit_address(
+                requested_payout_address,
                 gateway_deposit_address_check=gateway_deposit_address_check,
             )
             account, account_passkey = await self.verify_fresh_passkey_check(
@@ -518,12 +470,10 @@ class AccountService:
             previous_payout_address=previous_payout_address, payout_address=requested_payout_address
         )
 
-    # ---- The operator's account (2026-10-12) ----
-
     async def find_operator_account_id(self, operator_alert_account_id: int | None) -> int | None:
-        """The account operator alerts go to: the first ``PAY_OPERATOR_ACCOUNT_IDS`` names, pinned by id because payout
-        addresses are not verified and anyone can sign up with the operator's. None when the list is empty or its first
-        id names no account."""
+        """The account operator alerts go to (2026-10-12): the first ``PAY_OPERATOR_ACCOUNT_IDS`` names, pinned by id
+        because payout addresses are not verified and anyone can sign up with the operator's. None when the list is
+        empty or its first id names no account."""
         if operator_alert_account_id is None:
             return None
         account = await self.repository.find_account(operator_alert_account_id)
@@ -533,8 +483,6 @@ class AccountService:
         """The given ids no account has, in the given order."""
         existing_account_ids = await self.repository.list_existing_account_ids(account_ids)
         return [account_id for account_id in account_ids if account_id not in existing_account_ids]
-
-    # ---- Sign-in (public) ----
 
     async def create_sign_in_options(self) -> dict[str, JsonValue]:
         challenge = await self.store_new_challenge(purpose=ChallengePurpose.SIGN_IN)
@@ -595,7 +543,7 @@ class AccountService:
         await self.repository.delete_expired_sessions(now=now)
         session_token = secrets.token_urlsafe(32)
         account_session = await self.repository.insert_session(
-            hash_secret_token(session_token),
+            self.secret_token_hasher.hash_secret_token(session_token),
             account_passkey_id=account_passkey.id,
             expires_at=now + ACCOUNT_SESSION_LIFETIME,
         )
@@ -627,12 +575,10 @@ class AccountService:
 
     async def sign_out(self, session_token: SecretStr) -> None:
         account_session_id = await self.repository.delete_session_by_token_hash(
-            hash_secret_token(session_token.get_secret_value())
+            self.secret_token_hasher.hash_secret_token(session_token.get_secret_value())
         )
         if account_session_id is not None:
             logger.emit(models.AccountSignedOut(account_session_id=account_session_id))
-
-    # ---- The account check ----
 
     async def authenticate_account(
         self, session_token: SecretStr | None, *, request_method: str, origin_header: str | None
@@ -642,7 +588,7 @@ class AccountService:
         if session_token is None:
             raise UnauthorizedError("sign in with your passkey")
         found = await self.repository.find_unexpired_session(
-            hash_secret_token(session_token.get_secret_value()), now=datetime.now(UTC)
+            self.secret_token_hasher.hash_secret_token(session_token.get_secret_value()), now=datetime.now(UTC)
         )
         if found is None:
             raise AccountSessionExpiredError("the sign-in expired or was ended; sign in with your passkey again")

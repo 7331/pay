@@ -10,14 +10,13 @@ creation and payer pages (PLAN.md section 7).
 """
 
 from decimal import Decimal
-from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts import models
 from app.payments.accounts.models import AccountAccess, SavedInvoicePaymentTerms, SellerSupportContact
 from app.payments.accounts.repository import AccountRepository
-from app.payments.accounts.support_contacts import normalize_support_contact, parse_support_contact
+from app.payments.accounts.support_contact_parser import SupportContactParser
 from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.configuration import read_enabled_chains
@@ -31,18 +30,10 @@ logger = EventLogger(__name__)
 
 
 class AccountPreferencesService:
-    def __init__(self, *, repository: AccountRepository, chains_service: ChainsService) -> None:
-        self.repository = repository
-        self.chains_service = chains_service
-
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(
-            repository=AccountRepository(session=session),
-            chains_service=ChainsService(chains=read_enabled_chains()),
-        )
-
-    # ---- Accepted coins ----
+    def __init__(self, session: AsyncSession) -> None:
+        self.repository = AccountRepository(session=session)
+        self.chains_service = ChainsService(chains=read_enabled_chains())
+        self.support_contact_parser = SupportContactParser()
 
     async def resolve_accepted_asset_symbols_by_chain(
         self, account_id: int, *, saved_by_chain: dict[str, list[str]]
@@ -58,8 +49,11 @@ class AccountPreferencesService:
             )
         resolved_by_chain: dict[str, list[str]] = {}
         for chain in self.chains_service.chains:
-            if isinstance(chain, MoneroChainConfiguration) and chain.key not in monero_wallet_chain_keys:
-                continue
+            match chain:
+                case MoneroChainConfiguration() if chain.key not in monero_wallet_chain_keys:
+                    continue
+                case _:
+                    pass
             saved_symbols = ChainFactsService().order_accepted_asset_symbols(
                 chain, asset_symbols=saved_by_chain.get(chain.key, [])
             )
@@ -76,11 +70,13 @@ class AccountPreferencesService:
         normalized_by_chain: dict[str, list[str]] = {}
         for chain_key, asset_symbols in accepted_asset_symbols_by_chain.items():
             chain = self.chains_service.get_chain(chain_key)
-            if (
-                isinstance(chain, MoneroChainConfiguration)
-                and chain.key not in account_access.accepted_asset_symbols_by_chain
-            ):
-                raise InvalidInputError(f"accepted_assets_by_chain.{chain_key}: set a Monero wallet in settings first")
+            match chain:
+                case MoneroChainConfiguration() if chain.key not in account_access.accepted_asset_symbols_by_chain:
+                    raise InvalidInputError(
+                        f"accepted_assets_by_chain.{chain_key}: set a Monero wallet in settings first"
+                    )
+                case _:
+                    pass
             for asset_symbol in asset_symbols:
                 self.chains_service.get_asset(chain.key, symbol=asset_symbol)
             normalized_symbols = ChainFactsService().order_accepted_asset_symbols(chain, asset_symbols=asset_symbols)
@@ -98,16 +94,14 @@ class AccountPreferencesService:
             )
         return {**account_access.accepted_asset_symbols_by_chain, **normalized_by_chain}
 
-    # ---- Confirmations before final ----
-
     def resolve_confirmations_final_by_chain(self, *, saved_by_chain: dict[str, int]) -> dict[str, int]:
         """The enabled Monero chains' counts: the saved one where the account set it, nothing where it did not (the
         payer pages and the settings sheet then stand at the chain's ``chains.toml`` default). A saved key of a chain
         that is not enabled here is left out (kept in the row)."""
         return {
             chain.key: saved_by_chain[chain.key]
-            for chain in self.chains_service.chains
-            if isinstance(chain, MoneroChainConfiguration) and chain.key in saved_by_chain
+            for chain in self.chains_service.monero_chains
+            if chain.key in saved_by_chain
         }
 
     async def save_confirmations_final_by_chain(
@@ -119,9 +113,13 @@ class AccountPreferencesService:
         normalized_by_chain: dict[str, int | None] = {}
         for chain_key, confirmations_final in confirmations_final_by_chain.items():
             chain = self.chains_service.get_chain(chain_key)
-            if not isinstance(chain, MoneroChainConfiguration):
-                raise InvalidInputError(f"confirmations_final_by_chain.{chain_key}: only a Monero chain takes a count")
-            normalized_by_chain[chain.key] = confirmations_final
+            match chain:
+                case MoneroChainConfiguration():
+                    normalized_by_chain[chain.key] = confirmations_final
+                case _:
+                    raise InvalidInputError(
+                        f"confirmations_final_by_chain.{chain_key}: only a Monero chain takes a count"
+                    )
         if normalized_by_chain:
             await self.repository.merge_confirmations_final_by_chain(
                 account_access.account_id, confirmations_final_by_chain=normalized_by_chain
@@ -137,8 +135,6 @@ class AccountPreferencesService:
     async def find_saved_confirmations_final_by_chain(self, account_id: int) -> dict[str, int]:
         """The account's saved counts as saved, for an invoice's creation: the caller decides the chain default."""
         return await self.repository.find_confirmations_final_by_chain(account_id)
-
-    # ---- Payment window and accepted shortfall ----
 
     def resolve_saved_values_of_enabled_chains[SavedValue](
         self, saved_by_chain: dict[str, SavedValue]
@@ -203,11 +199,9 @@ class AccountPreferencesService:
             },
         )
 
-    # ---- Support contact ----
-
     async def save_support_contact(self, account_access: AccountAccess, *, support_contact: str | None) -> str | None:
         """Saves the contact (empty clears it); answers what is saved now."""
-        normalized_support_contact = normalize_support_contact(support_contact)
+        normalized_support_contact = self.support_contact_parser.normalize_support_contact(support_contact)
         await self.repository.update_support_contact(
             account_access.account_id, support_contact=normalized_support_contact
         )
@@ -223,4 +217,4 @@ class AccountPreferencesService:
         if account_id is None:
             return None
         support_contact = await self.repository.find_support_contact(account_id)
-        return parse_support_contact(support_contact) if support_contact else None
+        return self.support_contact_parser.parse_support_contact(support_contact) if support_contact else None
