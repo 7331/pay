@@ -669,7 +669,7 @@ def present_public_payments(snapshot: InvoiceSnapshot) -> list[InvoicePublicPaym
 def present_seller_support_contact(contact: SellerSupportContact | None) -> InvoiceSellerSupportContact | None:
     if contact is None:
         return None
-    return InvoiceSellerSupportContact(kind=contact.kind, display_text=contact.display_text, href=contact.href)
+    return InvoiceSellerSupportContact(kind=contact.kind.value, display_text=contact.display_text, href=contact.href)
 
 
 def present_public_invoice(snapshot: InvoiceSnapshot) -> InvoicePublicResponse:

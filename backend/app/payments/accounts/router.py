@@ -13,6 +13,7 @@ from fastapi import APIRouter, Path, Response
 from pydantic import JsonValue
 
 from app.lifespan.dependencies import ClientIpAddressDependency, ResourcesDependency
+from app.payments.accounts.account_access_updater import AccountAccessUpdater
 from app.payments.accounts.dependencies import (
     ACCOUNT_SESSION_COOKIE_NAME,
     AccountAccessDependency,
@@ -208,17 +209,21 @@ async def update_current_account(
         accepted_asset_symbols_by_chain = await account_preferences_service.save_accepted_asset_symbols(
             account_access, accepted_asset_symbols_by_chain=update_request.accepted_assets_by_chain
         )
-        account_access = account_access.with_accepted_asset_symbols_by_chain(accepted_asset_symbols_by_chain)
+        account_access = AccountAccessUpdater().replace_accepted_asset_symbols_by_chain(
+            account_access, accepted_asset_symbols_by_chain=accepted_asset_symbols_by_chain
+        )
     if "support_contact" in update_request.model_fields_set:
         support_contact = await account_preferences_service.save_support_contact(
             account_access, support_contact=update_request.support_contact
         )
-        account_access = account_access.with_support_contact(support_contact)
+        account_access = AccountAccessUpdater().replace_support_contact(account_access, support_contact=support_contact)
     if update_request.confirmations_final_by_chain is not None:
         confirmations_final_by_chain = await account_preferences_service.save_confirmations_final_by_chain(
             account_access, confirmations_final_by_chain=update_request.confirmations_final_by_chain
         )
-        account_access = account_access.with_confirmations_final_by_chain(confirmations_final_by_chain)
+        account_access = AccountAccessUpdater().replace_confirmations_final_by_chain(
+            account_access, confirmations_final_by_chain=confirmations_final_by_chain
+        )
     if (
         update_request.invoice_lifetime_seconds_by_chain is not None
         or update_request.accuracy_percent_by_chain is not None
@@ -231,7 +236,8 @@ async def update_current_account(
             invoice_lifetime_seconds_by_chain=update_request.invoice_lifetime_seconds_by_chain or {},
             accuracy_percent_by_chain=update_request.accuracy_percent_by_chain or {},
         )
-        account_access = account_access.with_invoice_payment_terms_by_chain(
+        account_access = AccountAccessUpdater().replace_invoice_payment_terms_by_chain(
+            account_access,
             invoice_lifetime_seconds_by_chain=invoice_lifetime_seconds_by_chain,
             accuracy_percent_by_chain=accuracy_percent_by_chain,
         )

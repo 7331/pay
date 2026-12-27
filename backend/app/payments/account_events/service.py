@@ -15,15 +15,15 @@ enrollment link and records ``account.passkey_enrolled_by_link`` (2026-10-15), h
 import binascii
 from datetime import datetime
 import re
-from typing import Self
 
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.payments.account_events.account_event_presenter import AccountEventPresenter
 from app.payments.account_events.enums import AccountEventType
-from app.payments.account_events.models import AccountEventPageResponse, AccountEventResponse, ClaimedAccountEvent
+from app.payments.account_events.models import AccountEventPageResponse, ClaimedAccountEvent
 from app.payments.account_events.repository import AccountEventRepository
-from app.payments.account_events.tables import AccountEvent, OperatorAlertProblem
+from app.payments.account_events.tables import OperatorAlertProblem
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
 from app.payments.accounts.models import (
     AccountAccess,
@@ -46,61 +46,35 @@ LARGEST_ACCOUNT_EVENT_ID = 2**63 - 1
 INVALID_CURSOR_MESSAGE = "cursor: not a cursor this API returned"
 
 
-def decode_legacy_account_event_cursor(cursor: str) -> int:
-    try:
-        cursor_text = UrlSafeBase64CursorDecoder().decode_url_safe_base64_cursor(cursor)
-    except (ValueError, binascii.Error) as exc:
-        raise InvalidInputError(INVALID_CURSOR_MESSAGE) from exc
-    event_id_text = cursor_text.removeprefix(LEGACY_ACCOUNT_EVENT_CURSOR_PREFIX)
-    is_event_id = event_id_text != cursor_text and event_id_text.isascii() and event_id_text.isdecimal()
-    if not is_event_id or not 1 <= int(event_id_text) <= LARGEST_ACCOUNT_EVENT_ID:
-        raise InvalidInputError(INVALID_CURSOR_MESSAGE)
-    return int(event_id_text)
-
-
-def present_account_event(account_event: AccountEvent) -> AccountEventResponse:
-    return AccountEventResponse(
-        id=account_event.public_id,
-        type=account_event.event_type,
-        invoice_id=account_event.invoice_id,
-        created_at=account_event.created_at,
-        data=account_event.data,
-    )
-
-
 class AccountEventService:
-    def __init__(
-        self,
-        *,
-        repository: AccountEventRepository,
-        account_service: AccountService,
-        account_passkey_service: AccountPasskeyService,
-        passkey_enrollment_link_service: PasskeyEnrollmentLinkService,
-    ) -> None:
-        self.repository = repository
-        self.account_service = account_service
-        self.account_passkey_service = account_passkey_service
-        self.passkey_enrollment_link_service = passkey_enrollment_link_service
-
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(
-            repository=AccountEventRepository(session=session),
-            account_service=AccountService.on_session(session),
-            account_passkey_service=AccountPasskeyService.on_session(session),
-            passkey_enrollment_link_service=PasskeyEnrollmentLinkService.on_session(session),
-        )
+    def __init__(self, session: AsyncSession) -> None:
+        self.repository = AccountEventRepository(session=session)
+        self.account_service = AccountService(session)
+        self.account_passkey_service = AccountPasskeyService(session)
+        self.passkey_enrollment_link_service = PasskeyEnrollmentLinkService(session)
+        self.account_event_presenter = AccountEventPresenter()
 
     async def record_account_event(
         self, invoice_id: str | None, *, account_id: int | None, event_type: str, data: JsonValue
     ) -> None:
         await self.repository.insert_account_event(invoice_id, account_id=account_id, event_type=event_type, data=data)
 
+    def decode_legacy_account_event_cursor(self, cursor: str) -> int:
+        try:
+            cursor_text = UrlSafeBase64CursorDecoder().decode_url_safe_base64_cursor(cursor)
+        except (ValueError, binascii.Error) as error:
+            raise InvalidInputError(INVALID_CURSOR_MESSAGE) from error
+        event_id_text = cursor_text.removeprefix(LEGACY_ACCOUNT_EVENT_CURSOR_PREFIX)
+        is_event_id = event_id_text != cursor_text and event_id_text.isascii() and event_id_text.isdecimal()
+        if not is_event_id or not 1 <= int(event_id_text) <= LARGEST_ACCOUNT_EVENT_ID:
+            raise InvalidInputError(INVALID_CURSOR_MESSAGE)
+        return int(event_id_text)
+
     async def resolve_account_event_cursor(self, account_id: int, *, cursor: str) -> int:
         """The internal id the page starts below: an ``evt_`` cursor of one of this account's events, or the legacy
         base64 form; 400 for anything else, an unknown or another account's event included."""
         if not ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(cursor):
-            return decode_legacy_account_event_cursor(cursor)
+            return self.decode_legacy_account_event_cursor(cursor)
         account_event_id = await self.repository.find_account_event_id_by_public_id(account_id, public_id=cursor)
         if account_event_id is None:
             raise InvalidInputError(INVALID_CURSOR_MESSAGE)
@@ -120,7 +94,7 @@ class AccountEventService:
         )
         page_events = account_events[:page_size]
         return AccountEventPageResponse(
-            events=[present_account_event(account_event) for account_event in page_events],
+            events=[self.account_event_presenter.present_account_event(account_event) for account_event in page_events],
             next_cursor=page_events[-1].public_id if len(account_events) > page_size else None,
         )
 
@@ -164,7 +138,7 @@ class AccountEventService:
             ClaimedAccountEvent(
                 account_id=account_event.account_id,
                 account_event_id=account_event.id,
-                account_event_response=present_account_event(account_event),
+                account_event_response=self.account_event_presenter.present_account_event(account_event),
             )
             for account_event in claimed_events
             if account_event.account_id is not None

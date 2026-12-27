@@ -29,13 +29,18 @@ from pydantic import JsonValue, SecretStr
 
 from app.lifespan.dependencies import DatabaseSession, RedisDependency, ResourcesDependency
 from app.payments.account_events.errors import TooManyAccountEventStreamsError
-from app.payments.account_events.models import AccountEventPageResponse, AccountEventResponse
+from app.payments.account_events.models import (
+    AccountEventPageResponse,
+    AccountEventResponse,
+    AccountEventsCaughtUpResponse,
+)
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_events.stream_slot_store import (
     MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION,
     STREAM_SLOT_RENEW_INTERVAL_SECONDS,
     AccountEventStreamSlotStore,
 )
+from app.payments.accounts.account_access_updater import AccountAccessUpdater
 from app.payments.accounts.dependencies import (
     AccountAccessDependency,
     AccountOrApiTokenAccessDependency,
@@ -45,6 +50,7 @@ from app.payments.accounts.dependencies import (
 )
 from app.payments.accounts.models import (
     AccountAccess,
+    AccountApiTokenAccess,
     AccountPasskeyResponse,
     AccountSessionResponse,
     ChangePayoutAddressRequest,
@@ -66,7 +72,7 @@ account_events_router = APIRouter(prefix=API_PREFIX)
 
 
 def get_account_event_service(session: DatabaseSession) -> AccountEventService:
-    return AccountEventService.on_session(session)
+    return AccountEventService(session)
 
 
 AccountEventServiceDependency = Annotated[AccountEventService, Depends(get_account_event_service)]
@@ -96,12 +102,17 @@ async def list_account_events(
     account webhook sends: never ``operator.alert`` or an ``account.*`` event, which name the operator's problems or
     the account's addresses."""
     # One rule for the token's list and the webhook: webhook_event_scope.py.
+    match account_access:
+        case AccountAccess():
+            webhook_events_only = False
+        case AccountApiTokenAccess():
+            webhook_events_only = True
     response.headers.update(NO_STORE_HEADERS)
     return await account_event_service.list_account_events_page(
         account_access.account_id,
         cursor=cursor,
         page_size=limit,
-        webhook_events_only=not isinstance(account_access, AccountAccess),
+        webhook_events_only=webhook_events_only,
     )
 
 
@@ -161,10 +172,11 @@ async def stream_account_events(
         account_session_id=account_access.account_session_id,
         last_event_public_id=last_event_id,
     ):
-        if isinstance(item, AccountEventResponse):
-            yield ServerSentEvent(data=item, event="account_event", id=str(item.id))
-        else:
-            yield ServerSentEvent(data=item, event="caught_up", retry=RECONNECT_DELAY_MILLISECONDS)
+        match item:
+            case AccountEventResponse():
+                yield ServerSentEvent(data=item, event="account_event", id=str(item.id))
+            case AccountEventsCaughtUpResponse():
+                yield ServerSentEvent(data=item, event="caught_up", retry=RECONNECT_DELAY_MILLISECONDS)
 
 
 @account_events_router.post("/accounts/current/payout-address-change-options", tags=["accounts"])
@@ -205,7 +217,11 @@ async def change_payout_address(
         credential_json=change_request.credential,
         gateway_deposit_address_check=resources.invoice_wiring.gateway_deposit_address_check,
     )
-    return present_account_session_response(account_access.with_payout_address(payout_address_change.payout_address))
+    return present_account_session_response(
+        AccountAccessUpdater().replace_payout_address(
+            account_access, payout_address=payout_address_change.payout_address
+        )
+    )
 
 
 @account_events_router.post("/account-passkeys/addition-options", tags=["passkeys"])

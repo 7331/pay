@@ -291,7 +291,7 @@ async def log_operator_account_problems(database: Database, *, operator_account_
         logger.emit(OperatorAccountNotConfigured(missing_setting="PAY_OPERATOR_ACCOUNT_IDS"))
         return
     async with database.session_factory() as session:
-        missing_account_ids = await AccountService.on_session(session).list_missing_account_ids(operator_account_ids)
+        missing_account_ids = await AccountService(session).list_missing_account_ids(operator_account_ids)
     for missing_account_id in missing_account_ids:
         logger.emit(OperatorAccountNotFound(account_id=missing_account_id, setting="PAY_OPERATOR_ACCOUNT_IDS"))
 

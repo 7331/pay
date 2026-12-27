@@ -478,7 +478,7 @@ async def mint_passkey_enrollment_link(username: str, *, lifetime: timedelta) ->
             database.session_factory() as session,
             session.begin(),
         ):
-            minted_link = await PasskeyEnrollmentLinkService.on_session(session).mint_passkey_enrollment_link(
+            minted_link = await PasskeyEnrollmentLinkService(session).mint_passkey_enrollment_link(
                 username, lifetime=lifetime
             )
     except AppError as error:

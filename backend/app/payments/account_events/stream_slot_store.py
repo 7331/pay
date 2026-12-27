@@ -47,14 +47,13 @@ return 1
 """
 
 
-def account_session_stream_slots_key(account_session_id: int) -> str:
-    return RedisKeyBuilder().build("account_events", "v1", "stream_slots", account_session_id)
-
-
 class AccountEventStreamSlotStore:
     def __init__(self, *, client: Redis) -> None:
         self.client = client
         self.script = client.register_script(CLAIM_OR_RENEW_STREAM_SLOT_LUA)
+
+    def build_stream_slots_key(self, account_session_id: int) -> str:
+        return RedisKeyBuilder().build("account_events", "v1", "stream_slots", account_session_id)
 
     async def claim_stream_slot(self, account_session_id: int, *, stream_slot_id: str) -> bool:
         """Takes one of the session's stream slots: False when all are held."""
@@ -65,14 +64,14 @@ class AccountEventStreamSlotStore:
 
     async def release_stream_slot(self, account_session_id: int, *, stream_slot_id: str) -> None:
         try:
-            await self.client.zrem(account_session_stream_slots_key(account_session_id), stream_slot_id)
+            await self.client.zrem(self.build_stream_slots_key(account_session_id), stream_slot_id)
         except (RedisError, TimeoutError):
             logger.emit(AccountEventStreamSlotsUnavailable(step="release"))
 
     async def run_slot_script(self, account_session_id: int, *, stream_slot_id: str, claim: bool, step: str) -> bool:
         try:
             slot_held = await self.script(
-                keys=[account_session_stream_slots_key(account_session_id)],
+                keys=[self.build_stream_slots_key(account_session_id)],
                 args=[
                     stream_slot_id,
                     STREAM_SLOT_LEASE_SECONDS * 1000,

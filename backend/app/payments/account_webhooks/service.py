@@ -33,7 +33,7 @@ from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.account_events.models import ClaimedAccountEvent
-from app.payments.account_events.webhook_event_scope import is_webhook_event
+from app.payments.account_events.webhook_event_scope import WebhookEventScope
 from app.payments.account_webhooks import models
 from app.payments.account_webhooks.configuration import read_webhook_allow_private_hosts
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason, AccountWebhookReceiverKind
@@ -122,7 +122,7 @@ class AccountWebhookService:
     def on_session(cls, session: AsyncSession) -> Self:
         return cls(
             repository=AccountWebhookRepository(session=session),
-            account_service=AccountService.on_session(session),
+            account_service=AccountService(session),
             encryption_key=derive_webhook_secret_encryption_key(read_invoice_settings().invoice_salt_seed),
             allow_private_hosts=read_webhook_allow_private_hosts(),
         )
@@ -319,14 +319,14 @@ class AccountWebhookService:
         return present_delivery(delivery)
 
     async def queue_claimed_account_events(self, account_events: list[ClaimedAccountEvent]) -> None:
-        """Queues each event the webhook sends (``is_webhook_event``, the same rule an API token reads events by) whose
+        """Queues each event the webhook sends (``WebhookEventScope``, the same rule an API token reads events by) whose
         account set its webhook before it and no 410 disabled it (the endpoint rows locked for share, so a disabling
         waits and then fails these too); ``account.*`` and ``operator.alert`` are not part of the webhook's contract
         (PLAN.md section 8.3). An invoice event also goes to its invoice's ``callback_url``, if it has one."""
         invoice_events = [
             account_event
             for account_event in account_events
-            if is_webhook_event(
+            if WebhookEventScope().is_webhook_event(
                 invoice_id=account_event.account_event_response.invoice_id,
                 event_type=account_event.account_event_response.type,
             )

@@ -1,9 +1,11 @@
-"""What a stored WebAuthn challenge may answer."""
+"""Closed sets of the accounts domain."""
 
 from enum import StrEnum
 
 
 class ChallengePurpose(StrEnum):
+    """What a stored WebAuthn challenge may answer."""
+
     # A new account: the challenge row carries the username, payout address and user handle asked for.
     SIGN_UP = "sign_up"
     # Another passkey for the signed-in account the challenge row names; made only once an `approve_passkey` check of
@@ -31,3 +33,11 @@ class ChallengePurpose(StrEnum):
     # A fresh passkey check approving the deletion of the passkey whose digest the row carries in
     # ``requested_change_digest``: a stolen session alone cannot delete the owner's passkeys and sessions.
     DELETE_PASSKEY = "delete_passkey"
+
+
+class SupportContactKind(StrEnum):
+    """What an account's support contact is, and so how a payer page links it."""
+
+    EMAIL = "email"
+    TELEGRAM = "telegram"
+    URL = "url"

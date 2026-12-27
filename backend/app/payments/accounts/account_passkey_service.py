@@ -18,7 +18,6 @@ re-authentication with an authenticator already bound to the account before addi
 """
 
 import hashlib
-from typing import Self
 
 from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,32 +31,39 @@ from app.payments.accounts.errors import (
 )
 from app.payments.accounts.models import AccountAccess, AccountPasskeySummary
 from app.payments.accounts.repository import AccountRepository
-from app.payments.accounts.service import AccountService, present_account_passkey
+from app.payments.accounts.service import AccountService
+from app.payments.accounts.tables import AccountPasskey
 from app.shared.errors import AppError
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
 
 
-def hash_passkey_deletion(account_passkey_id: int) -> str:
-    """What a ``delete_passkey`` challenge approves: SHA-256 hex of ``account_passkey|<id>``."""
-    return hashlib.sha256(f"account_passkey|{account_passkey_id}".encode()).hexdigest()
-
-
 class AccountPasskeyService:
-    def __init__(self, *, repository: AccountRepository, account_service: AccountService) -> None:
-        self.repository = repository
-        self.account_service = account_service
+    def __init__(self, session: AsyncSession) -> None:
+        self.repository = AccountRepository(session=session)
+        self.account_service = AccountService(session)
 
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(repository=AccountRepository(session=session), account_service=AccountService.on_session(session))
+    def hash_passkey_deletion(self, account_passkey_id: int) -> str:
+        """What a ``delete_passkey`` challenge approves: SHA-256 hex of ``account_passkey|<id>``."""
+        return hashlib.sha256(f"account_passkey|{account_passkey_id}".encode()).hexdigest()
 
-    # ---- List and rename (session only) ----
+    def summarize_account_passkey(
+        self, account_passkey: AccountPasskey, *, current_session_passkey_id: int | None
+    ) -> AccountPasskeySummary:
+        return AccountPasskeySummary(
+            account_passkey_public_id=account_passkey.public_id,
+            label=account_passkey.label,
+            created_at=account_passkey.created_at,
+            last_used_at=account_passkey.last_used_at,
+            used_by_current_session=account_passkey.id == current_session_passkey_id,
+        )
 
     async def list_passkeys(self, account_access: AccountAccess) -> list[AccountPasskeySummary]:
         return [
-            present_account_passkey(account_passkey, current_session_passkey_id=account_access.account_passkey_id)
+            self.summarize_account_passkey(
+                account_passkey, current_session_passkey_id=account_access.account_passkey_id
+            )
             for account_passkey in await self.repository.list_account_passkeys(account_access.account_id)
         ]
 
@@ -69,9 +75,9 @@ class AccountPasskeyService:
         )
         if account_passkey is None:
             raise AccountPasskeyNotFoundError(f"no passkey {account_passkey_public_id} on this account")
-        return present_account_passkey(account_passkey, current_session_passkey_id=account_access.account_passkey_id)
-
-    # ---- Another passkey, behind a fresh passkey check ----
+        return self.summarize_account_passkey(
+            account_passkey, current_session_passkey_id=account_access.account_passkey_id
+        )
 
     async def create_add_passkey_approval_options(self, account_access: AccountAccess) -> dict[str, JsonValue]:
         """Fresh passkey check options approving a new passkey for this account."""
@@ -127,9 +133,9 @@ class AccountPasskeyService:
         logger.emit(
             models.AccountPasskeyAdded(account_id=account_access.account_id, account_passkey_id=account_passkey.id),
         )
-        return present_account_passkey(account_passkey, current_session_passkey_id=account_access.account_passkey_id)
-
-    # ---- Deleting a passkey, behind a fresh passkey check ----
+        return self.summarize_account_passkey(
+            account_passkey, current_session_passkey_id=account_access.account_passkey_id
+        )
 
     async def refuse_passkey_deletion(self, account_access: AccountAccess, *, account_passkey_public_id: str) -> int:
         """The internal id of the account's passkey with that public id; refuses one this account does not hold, and
@@ -164,7 +170,7 @@ class AccountPasskeyService:
         return await self.account_service.create_fresh_passkey_check_options(
             account_access,
             purpose=ChallengePurpose.DELETE_PASSKEY,
-            requested_change_digest=hash_passkey_deletion(account_passkey_id),
+            requested_change_digest=self.hash_passkey_deletion(account_passkey_id),
         )
 
     async def delete_passkey(
@@ -182,7 +188,7 @@ class AccountPasskeyService:
                 account_access,
                 purpose=ChallengePurpose.DELETE_PASSKEY,
                 credential_json=credential_json,
-                requested_change_digest=hash_passkey_deletion(account_passkey_id),
+                requested_change_digest=self.hash_passkey_deletion(account_passkey_id),
             )
             await self.refuse_passkey_deletion(account_access, account_passkey_public_id=account_passkey_public_id)
             if not await self.repository.delete_account_passkey(
