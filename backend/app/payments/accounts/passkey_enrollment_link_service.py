@@ -18,28 +18,25 @@ made with a headless virtual passkey) has no other way back in.
 from datetime import UTC, datetime, timedelta
 import re
 import secrets
-from typing import Self
 
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException
 
-from app.payments.accounts import log_events
+from app.payments.accounts import models
 from app.payments.accounts.enums import ChallengePurpose
-from app.payments.accounts.errors import (
-    AccountNotFoundError,
-    PasskeyChallengeExpiredError,
-    PasskeyEnrollmentLinkExpiredError,
-    PasskeyEnrollmentLinkUnknownError,
-    PasskeyEnrollmentLinkUsedError,
-)
-from app.payments.accounts.models import AccountPasskeyEnrollmentLink
+from app.payments.accounts.models import MintedPasskeyEnrollmentLink, PasskeyEnrollment
 from app.payments.accounts.repository import AccountRepository
-from app.payments.accounts.service import AccountService, hash_secret_token
-from app.payments.accounts.types import MintedPasskeyEnrollmentLink, PasskeyEnrollment
-from app.shared import logging as log
-from app.shared.errors import AppError
+from app.payments.accounts.secret_token_hasher import SecretTokenHasher
+from app.payments.accounts.service import AccountService
+from app.payments.accounts.tables import AccountPasskeyEnrollmentLink
+from app.payments.chains.service import ChainsService
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.api_refusal_reader import ApiRefusalReader
+from app.shared.enums import ApiErrorCode
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 PASSKEY_ENROLLMENT_LINK_PATH = "/enroll-passkey"
 PASSKEY_ENROLLMENT_TOKEN_RANDOM_BYTES = 32
@@ -47,29 +44,27 @@ PASSKEY_ENROLLMENT_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 class PasskeyEnrollmentLinkService:
-    def __init__(self, *, repository: AccountRepository, account_service: AccountService) -> None:
-        self.repository = repository
-        self.account_service = account_service
-
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(repository=AccountRepository(session=session), account_service=AccountService.on_session(session))
+    def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
+        self.repository = AccountRepository(session=session)
+        self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
+        self.secret_token_hasher = SecretTokenHasher()
 
     async def mint_passkey_enrollment_link(self, username: str, *, lifetime: timedelta) -> MintedPasskeyEnrollmentLink:
         account = await self.repository.find_account_by_username(username.lower())
         if account is None:
-            raise AccountNotFoundError(f"no account is called {username.lower()}")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.ACCOUNT_NOT_FOUND, message=f"no account is called {username.lower()}"
+            )
         token = secrets.token_urlsafe(PASSKEY_ENROLLMENT_TOKEN_RANDOM_BYTES)
         enrollment_link = await self.repository.replace_unused_passkey_enrollment_links(
             AccountPasskeyEnrollmentLink(
-                account_id=account.id, token_hash=hash_secret_token(token), expires_at=datetime.now(UTC) + lifetime
+                account_id=account.id,
+                token_hash=self.secret_token_hasher.hash_secret_token(token),
+                expires_at=datetime.now(UTC) + lifetime,
             )
         )
-        log.emit(
-            logger,
-            event=log_events.PasskeyEnrollmentLinkMinted(
-                account_id=account.id, passkey_enrollment_link_id=enrollment_link.id
-            ),
+        logger.emit(
+            models.PasskeyEnrollmentLinkMinted(account_id=account.id, passkey_enrollment_link_id=enrollment_link.id),
         )
         public_origin = self.account_service.relying_party.expected_origin
         return MintedPasskeyEnrollmentLink(
@@ -81,18 +76,26 @@ class PasskeyEnrollmentLinkService:
     async def find_usable_link(self, token: SecretStr, *, lock: bool) -> AccountPasskeyEnrollmentLink:
         token_text = token.get_secret_value()
         enrollment_link = (
-            await self.repository.find_passkey_enrollment_link(hash_secret_token(token_text), lock=lock)
+            await self.repository.find_passkey_enrollment_link(
+                self.secret_token_hasher.hash_secret_token(token_text), lock=lock
+            )
             if PASSKEY_ENROLLMENT_TOKEN_PATTERN.fullmatch(token_text)
             else None
         )
         if enrollment_link is None:
-            raise PasskeyEnrollmentLinkUnknownError(
-                "this passkey link is not valid; check it was copied whole, or ask for a new one"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.PASSKEY_ENROLLMENT_LINK_UNKNOWN,
+                message="this passkey link is not valid; check it was copied whole, or ask for a new one",
             )
         if enrollment_link.used_at is not None:
-            raise PasskeyEnrollmentLinkUsedError("this passkey link was already used; ask for a new one")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.PASSKEY_ENROLLMENT_LINK_USED,
+                message="this passkey link was already used; ask for a new one",
+            )
         if enrollment_link.expires_at <= datetime.now(UTC):
-            raise PasskeyEnrollmentLinkExpiredError("this passkey link has expired; ask for a new one")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.PASSKEY_ENROLLMENT_LINK_EXPIRED, message="this passkey link has expired; ask for a new one"
+            )
         return enrollment_link
 
     async def create_enrollment_options(self, token: SecretStr) -> dict[str, JsonValue]:
@@ -101,9 +104,15 @@ class PasskeyEnrollmentLinkService:
             enrollment_link = await self.find_usable_link(token, lock=False)
             account = await self.repository.find_account(enrollment_link.account_id)
             if account is None:
-                raise PasskeyEnrollmentLinkUnknownError("this passkey link's account is gone")
-        except AppError as refusal:
-            log.emit(logger, event=log_events.PasskeyCeremonyRefused(ceremony="enroll_passkey", reason=refusal.code))
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.PASSKEY_ENROLLMENT_LINK_UNKNOWN, message="this passkey link's account is gone"
+                )
+        except HTTPException as refusal:
+            logger.emit(
+                models.PasskeyCeremonyRefused(
+                    ceremony="enroll_passkey", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                )
+            )
             raise
         challenge = await self.account_service.store_new_challenge(
             purpose=ChallengePurpose.ENROLL_PASSKEY,
@@ -131,21 +140,28 @@ class PasskeyEnrollmentLinkService:
                 challenge_row.account_id != enrollment_link.account_id
                 or challenge_row.requested_change_digest != enrollment_link.token_hash
             ):
-                raise PasskeyChallengeExpiredError("the passkey prompt was for another link; try again")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.PASSKEY_CHALLENGE_EXPIRED, message="the passkey prompt was for another link; try again"
+                )
             account = await self.repository.find_account(enrollment_link.account_id)
             if account is None:
-                raise PasskeyEnrollmentLinkUnknownError("this passkey link's account is gone")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.PASSKEY_ENROLLMENT_LINK_UNKNOWN, message="this passkey link's account is gone"
+                )
             verified_registration = self.account_service.verify_new_passkey(credential_json, challenge=challenge)
             account_passkey = await self.account_service.insert_verified_passkey(
                 verified_registration, credential_json=credential_json, account_id=account.id, label=label
             )
-        except AppError as refusal:
-            log.emit(logger, event=log_events.PasskeyCeremonyRefused(ceremony="enroll_passkey", reason=refusal.code))
+        except HTTPException as refusal:
+            logger.emit(
+                models.PasskeyCeremonyRefused(
+                    ceremony="enroll_passkey", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                )
+            )
             raise
         await self.repository.mark_passkey_enrollment_link_used(enrollment_link.id, used_at=datetime.now(UTC))
-        log.emit(
-            logger,
-            event=log_events.AccountPasskeyEnrolledByLink(
+        logger.emit(
+            models.AccountPasskeyEnrolledByLink(
                 account_id=account.id,
                 account_passkey_id=account_passkey.id,
                 passkey_enrollment_link_id=enrollment_link.id,

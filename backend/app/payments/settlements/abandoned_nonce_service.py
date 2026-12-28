@@ -27,16 +27,20 @@ from eth_typing import HexStr
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient, EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.payments.chains.types import EvmChainConfiguration
-from app.payments.settlements.errors import OperatorKeyHasAbandonedNoncesError
-from app.payments.settlements.log_events import AbandonedNonceFillBroadcast
-from app.payments.settlements.operation_transactions import native_transfer_gas_limit_of, raised_fee
+from app.infrastructure.evm_rpc_api.client import EvmRpcClient
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.models import EvmChainConfiguration
+from app.payments.settlements.models import AbandonedNonceFillBroadcast
+from app.payments.settlements.operation_fee_service import OperationFeeService
+from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.repository import SettlementRepository
-from app.shared import logging as log
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 type SessionFactory = Callable[[], AsyncSession]
 
@@ -56,6 +60,8 @@ class AbandonedNonceService:
         self.chain = chain
         self.session_factory = session_factory
         self.rpc_client = rpc_client
+        self.operation_fee_service = OperationFeeService()
+        self.operation_gas_service = OperationGasService()
 
     async def read_latest_transaction_count(self, operator_address: str) -> int:
         (latest_transaction_count,) = await self.rpc_client.read_highest_transaction_counts(
@@ -80,15 +86,16 @@ class AbandonedNonceService:
         return [nonce for nonce in range(latest_transaction_count, next_nonce) if nonce not in held_nonces]
 
     async def refuse_when_abandoned_nonces(self, operator_address: str) -> None:
-        """Raises ``OperatorKeyHasAbandonedNoncesError`` naming the nonces and the command that fills them."""
+        """Refuses with ``operator_key_has_abandoned_nonces``, naming the nonces and the command that fills them."""
         abandoned_nonces = await self.find_abandoned_nonces(operator_address)
         if not abandoned_nonces:
             return
-        raise OperatorKeyHasAbandonedNoncesError(
-            f"nonces {', '.join(str(nonce) for nonce in abandoned_nonces)} of {operator_address} were handed out but "
+        raise ApiRefusalBuilder().build(
+            ApiErrorCode.OPERATOR_KEY_HAS_ABANDONED_NONCES,
+            message=f"nonces {', '.join(str(nonce) for nonce in abandoned_nonces)} of {operator_address} were handed out but "
             "never used (its sweeps or top-ups ended while it was frozen); every later transaction would wait behind "
             f"them. Fill them first: `operator fill-abandoned-nonces --chain {self.chain.key} --address "
-            f"{operator_address}`, then run this again"
+            f"{operator_address}`, then run this again",
         )
 
     async def fill_abandoned_nonces(self, account: LocalAccount) -> list[AbandonedNonceFill]:
@@ -99,19 +106,21 @@ class AbandonedNonceService:
 
         async def read_fee_inputs(endpoint: EvmRpcEndpoint) -> tuple[int, int, int]:
             block_heads = await endpoint.read_block_heads()
-            # The node's estimate, since a rollup's includes the L1 data fee (``native_transfer_gas_limit_of``).
+            # The node's estimate, since a rollup's includes the L1 data fee (``OperationGasService``).
             estimated_gas = await endpoint.estimate_gas(
                 sender_address=account.address, target_address=account.address, call_data=b"", value=0
             )
             return (
                 block_heads.latest.base_fee_per_gas,
                 await endpoint.read_max_priority_fee_per_gas(),
-                native_transfer_gas_limit_of(estimated_gas),
+                self.operation_gas_service.compute_native_transfer_gas_limit(estimated_gas),
             )
 
         base_fee_per_gas, suggested_priority_fee, gas_limit = await self.rpc_client.call_with_failover(read_fee_inputs)
-        fee_cap = self.chain.maximum_fee_per_gas_wei
-        current_priority_fee = min(max(suggested_priority_fee, self.chain.minimum_priority_fee_per_gas_wei), fee_cap)
+        fee_cap = ChainFactsService().get_maximum_fee_per_gas_wei(self.chain)
+        current_priority_fee = min(
+            max(suggested_priority_fee, ChainFactsService().get_minimum_priority_fee_per_gas_wei(self.chain)), fee_cap
+        )
         current_max_fee = min(2 * base_fee_per_gas + current_priority_fee, fee_cap)
         fills: list[AbandonedNonceFill] = []
         for nonce in abandoned_nonces:
@@ -122,8 +131,13 @@ class AbandonedNonceService:
             max_fee, priority_fee = current_max_fee, current_priority_fee
             if previous_fees is not None:
                 previous_max_fee, previous_priority_fee = previous_fees
-                priority_fee = min(raised_fee(previous_priority_fee, current=current_priority_fee), fee_cap)
-                max_fee = min(max(raised_fee(previous_max_fee, current=current_max_fee), priority_fee), fee_cap)
+                priority_fee = min(
+                    self.operation_fee_service.raise_fee(previous_priority_fee, current=current_priority_fee), fee_cap
+                )
+                max_fee = min(
+                    max(self.operation_fee_service.raise_fee(previous_max_fee, current=current_max_fee), priority_fee),
+                    fee_cap,
+                )
             signed = account.sign_transaction(
                 {
                     "type": 2,
@@ -140,7 +154,9 @@ class AbandonedNonceService:
             for endpoint in self.rpc_client.endpoints:
                 try:
                     await endpoint.send_raw_transaction(bytes(signed.raw_transaction))
-                except EvmRpcUnavailableError:
+                except ConnectionError as error:
+                    if not EvmRpcFailureReader().is_unavailable(error):
+                        raise
                     continue
                 accepting_endpoints += 1
             fill = AbandonedNonceFill(
@@ -148,9 +164,8 @@ class AbandonedNonceService:
                 transaction_hash="0x" + bytes(signed.hash).hex(),
                 accepting_endpoints=accepting_endpoints,
             )
-            log.emit(
-                logger,
-                event=AbandonedNonceFillBroadcast(
+            logger.emit(
+                AbandonedNonceFillBroadcast(
                     chain_key=self.chain.key,
                     operator_address=account.address,
                     nonce=nonce,

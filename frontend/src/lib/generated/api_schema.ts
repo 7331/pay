@@ -4,7 +4,31 @@
  */
 
 export interface paths {
-    "/api/v1/account-api-tokens": {
+    "/api/v1/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Account
+         * @description The signed-in account's settings: per network, the coins its invoices start with ticked, the payment window and
+         *     accepted shortfall they take when their maker sets none and, on a Monero network, the confirmations they count final
+         *     at; and the support contact its payers see. Only the fields sent change. Answers the session view as ``GET
+         *     /sessions/current`` would after the change. The payout address is not here: it changes only behind a fresh passkey
+         *     check (``PUT /account/payout-address``).
+         */
+        patch: operations["update_account"];
+        trace?: never;
+    };
+    "/api/v1/account/api-tokens": {
         parameters: {
             query?: never;
             header?: never;
@@ -25,7 +49,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-api-tokens/creation-options": {
+    "/api/v1/account/api-tokens/creation-options": {
         parameters: {
             query?: never;
             header?: never;
@@ -45,7 +69,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-api-tokens/{account_api_token_id}": {
+    "/api/v1/account/api-tokens/{account_api_token_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -65,7 +89,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-discord-webhook": {
+    "/api/v1/account/discord-webhook": {
         parameters: {
             query?: never;
             header?: never;
@@ -84,7 +108,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-discord-webhook/change-options": {
+    "/api/v1/account/discord-webhook/change-options": {
         parameters: {
             query?: never;
             header?: never;
@@ -104,7 +128,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-discord-webhook/operator-alert-repeat": {
+    "/api/v1/account/discord-webhook/operator-alert-repeat": {
         parameters: {
             query?: never;
             header?: never;
@@ -121,7 +145,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-discord-webhook/test-messages": {
+    "/api/v1/account/discord-webhook/test-messages": {
         parameters: {
             query?: never;
             header?: never;
@@ -138,7 +162,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-monero-wallet": {
+    "/api/v1/account/monero-wallet": {
         parameters: {
             query?: never;
             header?: never;
@@ -147,13 +171,13 @@ export interface paths {
         };
         /**
          * Read Account Monero Wallet
-         * @description The enabled Monero chains and the account's wallet of ``chain_key`` (the first Monero chain when left out), or
+         * @description The enabled Monero chains and the account's wallet of ``chain_id`` (the first Monero chain when left out), or
          *     null; never the view key.
          */
         get: operations["read_account_monero_wallet"];
         /**
          * Set Account Monero Wallet
-         * @description Sets the account's wallet of ``chain_key`` once the scanner accepts the address and view key and the passkey
+         * @description Sets the account's wallet of ``chain_id`` once the scanner accepts the address and view key and the passkey
          *     check made for this wallet verifies. Invoices already made keep their wallet.
          */
         put: operations["set_account_monero_wallet"];
@@ -164,7 +188,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-monero-wallet/change-options": {
+    "/api/v1/account/monero-wallet/change-options": {
         parameters: {
             query?: never;
             header?: never;
@@ -184,7 +208,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-monero-wallet/lookahead-confirmations": {
+    "/api/v1/account/monero-wallet/lookahead-confirmations": {
         parameters: {
             query?: never;
             header?: never;
@@ -204,7 +228,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-passkeys": {
+    "/api/v1/account/passkeys": {
         parameters: {
             query?: never;
             header?: never;
@@ -225,7 +249,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-passkeys/addition-options": {
+    "/api/v1/account/passkeys/addition-options": {
         parameters: {
             query?: never;
             header?: never;
@@ -246,7 +270,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-passkeys/registration-options": {
+    "/api/v1/account/passkeys/registration-options": {
         parameters: {
             query?: never;
             header?: never;
@@ -258,7 +282,7 @@ export interface paths {
         /**
          * Create Add Passkey Options
          * @description Registration options (``PublicKeyCredentialCreationOptionsJSON``) for one more passkey, once the check from
-         *     ``POST /account-passkeys/addition-options`` verifies.
+         *     ``POST /account/passkeys/addition-options`` verifies.
          */
         post: operations["create_add_passkey_options"];
         delete?: never;
@@ -267,7 +291,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-passkeys/{account_passkey_id}": {
+    "/api/v1/account/passkeys/{account_passkey_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -284,7 +308,7 @@ export interface paths {
         patch: operations["rename_account_passkey"];
         trace?: never;
     };
-    "/api/v1/account-passkeys/{account_passkey_id}/deletion": {
+    "/api/v1/account/passkeys/{account_passkey_id}/deletion": {
         parameters: {
             query?: never;
             header?: never;
@@ -305,7 +329,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-passkeys/{account_passkey_id}/deletion-options": {
+    "/api/v1/account/passkeys/{account_passkey_id}/deletion-options": {
         parameters: {
             query?: never;
             header?: never;
@@ -326,7 +350,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-webhook": {
+    "/api/v1/account/payout-address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change Payout Address
+         * @description Changes the payout address once the passkey check verifies, records ``account.payout_address_changed`` and
+         *     answers the session view. Existing invoices keep their destination.
+         */
+        put: operations["change_payout_address"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/payout-address/change-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Payout Address Change Options
+         * @description WebAuthn request options (``PublicKeyCredentialRequestOptionsJSON``) for the passkey check that approves this
+         *     new payout address: only the account's passkeys, user verification required, a challenge for this account and
+         *     this address only, single use, 10 minutes.
+         */
+        post: operations["create_payout_address_change_options"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/webhook": {
         parameters: {
             query?: never;
             header?: never;
@@ -337,7 +404,7 @@ export interface paths {
         get: operations["read_account_webhook"];
         /**
          * Set Account Webhook
-         * @description Sets or changes the URL once the passkey check from ``POST /account-webhook/change-options`` verifies, turning
+         * @description Sets or changes the URL once the passkey check from ``POST /account/webhook/change-options`` verifies, turning
          *     a webhook disabled by a 410 back on. The first set answers ``secret``, once.
          */
         put: operations["set_account_webhook"];
@@ -349,7 +416,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-webhook/change-options": {
+    "/api/v1/account/webhook/change-options": {
         parameters: {
             query?: never;
             header?: never;
@@ -369,7 +436,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-webhook/deliveries/{delivery_id}/resend": {
+    "/api/v1/account/webhook/deliveries/{delivery_id}/resend": {
         parameters: {
             query?: never;
             header?: never;
@@ -386,7 +453,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-webhook/secret-rotation": {
+    "/api/v1/account/webhook/secret-rotation": {
         parameters: {
             query?: never;
             header?: never;
@@ -407,7 +474,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account-webhook/test-events": {
+    "/api/v1/account/webhook/test-events": {
         parameters: {
             query?: never;
             header?: never;
@@ -439,74 +506,6 @@ export interface paths {
          *     session cookie and answers the session.
          */
         post: operations["sign_up"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/accounts/current": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Update Current Account
-         * @description The signed-in account's settings: the coins its invoices start with ticked, per chain, the confirmations its
-         *     XMR invoices count final at, per Monero chain, the payment window and accepted shortfall its invoices take per
-         *     chain when their maker sets none, and the support contact its payers see. Only
-         *     the fields sent change. Answers the session view as ``GET /sessions/current`` would after the change. The payout
-         *     address is not here: it changes only behind a fresh passkey check
-         *     (``PUT /accounts/current/payout-address``).
-         */
-        patch: operations["update_current_account"];
-        trace?: never;
-    };
-    "/api/v1/accounts/current/payout-address": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Change Payout Address
-         * @description Changes the payout address once the passkey check verifies, records ``account.payout_address_changed`` and
-         *     answers the session view. Existing invoices keep their destination.
-         */
-        put: operations["change_payout_address"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/accounts/current/payout-address-change-options": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create Payout Address Change Options
-         * @description WebAuthn request options (``PublicKeyCredentialRequestOptionsJSON``) for the passkey check that approves this
-         *     new payout address: only the account's passkeys, user verification required, a challenge for this account and
-         *     this address only, single use, 10 minutes.
-         */
-        post: operations["create_payout_address_change_options"];
         delete?: never;
         options?: never;
         head?: never;
@@ -546,6 +545,51 @@ export interface paths {
          * @description Every chain a new invoice can go to, with its coins and the ones a new invoice starts with ticked.
          */
         get: operations["list_chains"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deposit-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deposit Addresses
+         * @description Newest first; ``customer_reference`` gives 0 or 1 per network, ``customer_reference_prefix`` those
+         *     starting with it; not both.
+         */
+        get: operations["list_deposit_addresses"];
+        put?: never;
+        /**
+         * Create Deposit Address
+         * @description The account's permanent address for the customer on the network; repeating it answers the one already made.
+         */
+        post: operations["create_deposit_address"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deposit-addresses/{deposit_address_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Deposit Address
+         * @description With its newest 100 payments; another account's is 404.
+         */
+        get: operations["read_deposit_address"];
         put?: never;
         post?: never;
         delete?: never;
@@ -598,128 +642,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/invoice-schedules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Invoice Schedules
-         * @description At most 100: active and paused ones first, then newest first.
-         */
-        get: operations["list_invoice_schedules"];
-        put?: never;
-        /**
-         * Create Invoice Schedule
-         * @description The account's schedule, by session or API token. Made in the browser at a fiat amount, each offered chain's
-         *     coins become the account's starting coins there, as a fiat invoice's do; a server's schedules change no setting.
-         */
-        post: operations["create_invoice_schedule"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/invoice-schedules/{invoice_schedule_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read Invoice Schedule */
-        get: operations["read_invoice_schedule"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/invoice-schedules/{invoice_schedule_id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Cancel Invoice Schedule
-         * @description Ends the schedule; invoices already made run their course.
-         */
-        post: operations["cancel_invoice_schedule"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/invoice-schedules/{invoice_schedule_id}/invoices": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Invoice Schedule Invoices
-         * @description The schedule's invoices, newest period first, at most 200.
-         */
-        get: operations["list_invoice_schedule_invoices"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/invoice-schedules/{invoice_schedule_id}/pause": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Pause Invoice Schedule
-         * @description Stops making invoices; a period that starts while paused is never billed.
-         */
-        post: operations["pause_invoice_schedule"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/invoice-schedules/{invoice_schedule_id}/resume": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Resume Invoice Schedule
-         * @description Bills again from the next period still to come, not one missed while paused.
-         */
-        post: operations["resume_invoice_schedule"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/invoices": {
         parameters: {
             query?: never;
@@ -729,7 +651,7 @@ export interface paths {
         };
         /**
          * List Account Invoices
-         * @description By session or API token. ``order_id`` narrows it to the one invoice made with it (0 or 1 items),
+         * @description Newest first, by session or API token. ``order_id`` narrows it to the one invoice made with it (0 or 1 items),
          *     ``order_id_prefix`` to those whose ``order_id`` starts with it (paged); not both.
          */
         get: operations["list_account_invoices"];
@@ -739,10 +661,10 @@ export interface paths {
          * @description The account's invoice, by its session or its API token. A repeated ``order_id`` answers the
          *     invoice made with it. Made in the browser, a fiat one's coins become the account's starting coins (a
          *     coin amount's single coin was no pick, so it saves nothing); a server's invoices change no
-         *     setting. With no network field it offers every enabled EVM chain; with no coin field a fiat invoice takes the
-         *     account's saved coins on each chain and a coin amount its own coin, so ``amount`` and ``currency`` alone make an
-         *     invoice. ``lifetime_seconds`` and ``accuracy_percent`` apply to every offered chain; left out, each chain takes the
-         *     account's saved default for it, else the server's (30 minutes, 1%).
+         *     setting. Without ``accepted_assets`` it offers every enabled EVM network, in the account's saved coins there or, for
+         *     a coin price, that coin, so ``price`` alone makes an invoice. ``lifetime_seconds`` and
+         *     ``underpayment_tolerance_percent`` apply to every offered network; left out, each network takes the account's saved
+         *     default for it, else the server's (30 minutes, 1%).
          */
         post: operations["create_account_invoice"];
         delete?: never;
@@ -793,7 +715,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/invoices/{invoice_id}/accept-partial": {
+    "/api/v1/invoices/{invoice_id}/accept-partial-payment": {
         parameters: {
             query?: never;
             header?: never;
@@ -842,7 +764,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create Account Refund */
+        /**
+         * Create Account Refund
+         * @description By session only: back to an address that paid the invoice, at most what is refundable to it, from the operator's
+         *     float. Only on an overpaid or underpaid invoice paid to the operator.
+         */
         post: operations["create_account_refund"];
         delete?: never;
         options?: never;
@@ -898,7 +824,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Payment Links */
+        /**
+         * List Payment Links
+         * @description Newest first, by session or API token.
+         */
         get: operations["list_payment_links"];
         put?: never;
         /**
@@ -920,7 +849,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read Payment Link */
+        /**
+         * Read Payment Link
+         * @description By session or API token; another account's link is 404.
+         */
         get: operations["read_payment_link"];
         put?: never;
         post?: never;
@@ -950,6 +882,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/payment-links/{payment_link_id}/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Payment Link Invoices
+         * @description The invoices payers made from the link, newest first.
+         */
+        get: operations["list_payment_link_invoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/invoices": {
         parameters: {
             query?: never;
@@ -961,9 +913,9 @@ export interface paths {
         put?: never;
         /**
          * Create Public Invoice
-         * @description Anyone's USD invoice on every enabled EVM chain with a factory (or the ``chains`` or ``assets_by_chain`` named),
-         *     in the ticked assets or else every asset of each; the payer picks the chain and coin. Signed out the receiver
-         *     address is required; signed in it defaults to the account's payout address, the invoice is the
+         * @description Anyone's USD invoice on the networks ``accepted_assets`` names, or else every enabled EVM network, in the coins
+         *     ticked on each or else every coin of it; the payer picks the network and coin. Signed out the receiver address is
+         *     required; signed in it defaults to the account's payout address, the invoice is the
          *     account's and each offered chain's coins become the account's starting coins there, and each offered chain takes the
          *     account's saved payment window and shortfall for it (else the server's: 30 minutes, 1%).
          */
@@ -991,26 +943,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/public/invoices/{invoice_id}/asset": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Choose Invoice Asset
-         * @description The payer's pick of a coin on a chain: starts the quote and the payment window.
-         */
-        post: operations["choose_invoice_asset"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/public/invoices/{invoice_id}/payment-checks": {
         parameters: {
             query?: never;
@@ -1026,6 +958,26 @@ export interface paths {
          *     write; records only what the chain proves and never credits the invoice.
          */
         post: operations["check_invoice_payment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/invoices/{invoice_id}/payment-option": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose Invoice Payment Option
+         * @description The payer's pick of a coin on a network: starts the quote and the payment window.
+         */
+        post: operations["choose_invoice_payment_option"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1072,7 +1024,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/public/invoices/{invoice_id}/refund-offer": {
+    "/api/v1/public/invoices/{invoice_id}/refund-offers": {
         parameters: {
             query?: never;
             header?: never;
@@ -1082,10 +1034,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create Refund Offer
+         * Create Refund Offers
          * @description A message per refundable sender, to sign with the wallet that paid; each offer is short-lived.
          */
-        post: operations["create_refund_offer"];
+        post: operations["create_refund_offers"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1169,6 +1121,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Schedules
+         * @description Newest first, by session or API token.
+         */
+        get: operations["list_schedules"];
+        put?: never;
+        /**
+         * Create Schedule
+         * @description The account's schedule, by session or API token. Made in the browser at a fiat amount, each offered chain's
+         *     coins become the account's starting coins there, as a fiat invoice's do; a server's schedules change no setting.
+         */
+        post: operations["create_schedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/{schedule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Schedule */
+        get: operations["read_schedule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/{schedule_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Schedule
+         * @description Ends the schedule; invoices already made run their course.
+         */
+        post: operations["cancel_schedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/{schedule_id}/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Schedule Invoices
+         * @description The schedule's invoices, newest period first.
+         */
+        get: operations["list_schedule_invoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/{schedule_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause Schedule
+         * @description Stops making invoices; a period that starts while paused is never billed.
+         */
+        post: operations["pause_schedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/{schedule_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Schedule
+         * @description Bills again from the next period still to come, not one missed while paused.
+         */
+        post: operations["resume_schedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -1227,57 +1301,13 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/static-deposit-addresses": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Static Deposit Addresses
-         * @description Newest first, 50 a page; ``customer_reference`` gives 0 or 1 per chain, ``customer_reference_prefix`` those
-         *     starting with it; not both.
-         */
-        get: operations["list_static_deposit_addresses"];
-        put?: never;
-        /**
-         * Create Static Deposit Address
-         * @description The account's permanent address for the customer on the chain; repeating it answers the one already made.
-         */
-        post: operations["create_static_deposit_address"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/static-deposit-addresses/{static_deposit_address_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read Static Deposit Address
-         * @description With its newest 100 payments; another account's is 404.
-         */
-        get: operations["read_static_deposit_address"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         AccountApiTokenListResponse: {
-            api_tokens: components["schemas"]["AccountApiTokenResponse"][];
+            items: components["schemas"]["AccountApiTokenResponse"][];
+            next_cursor: string | null;
         };
         AccountApiTokenResponse: {
             /** Format: date-time */
@@ -1285,6 +1315,28 @@ export interface components {
             id: string;
             last_used_at: string | null;
             name: string;
+        };
+        /**
+         * @description One network's settings: a field left out keeps its saved value, and null clears it back to the server's default.
+         *     ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is refused, null too.
+         */
+        AccountChainSettingsRequest: {
+            accepted_assets?: string[];
+            invoice_lifetime_seconds?: number | null;
+            required_confirmations?: number | null;
+            underpayment_tolerance_percent?: number | string | null;
+        };
+        /**
+         * @description What the account's invoices take on one network when their maker names nothing else. A null
+         *     ``underpayment_tolerance_percent``, ``invoice_lifetime_seconds`` or, on a Monero network, ``required_confirmations``
+         *     stands at the server's default, which ``GET /chains`` lists per network. ``required_confirmations`` is always null on
+         *     any other network, and ``accepted_assets`` is null only on a Monero network the account has no wallet on.
+         */
+        AccountChainSettingsResponse: {
+            accepted_assets: string[] | null;
+            invoice_lifetime_seconds: number | null;
+            required_confirmations: number | null;
+            underpayment_tolerance_percent: string | null;
         };
         /** @description The account's Discord webhook as /settings shows it: never the URL or its token. */
         AccountDiscordWebhookResponse: {
@@ -1302,50 +1354,43 @@ export interface components {
          *     there is none.
          */
         AccountEventPageResponse: {
-            events: components["schemas"]["AccountEventResponse"][];
+            items: components["schemas"]["AccountEventResponse"][];
             next_cursor: string | null;
         };
         AccountEventResponse: {
             /** Format: date-time */
             created_at: string;
+            /** @description What the event is about, as it stood then. An event about an invoice: `invoice`, the InvoiceAccountResponse. A deposit address: `deposit_address`, the DepositAddressResponse without its payments, and the `payment` (DepositAddressPayment) or `sweep` (`transaction_hash`, `status`) the event is about. `account.payout_address_changed`: `previous_payout_address` and `payout_address`. `account.monero_wallet_set`: `chain_id`. `operator.alert`: `kind`, `message`, `problem_key`, `chain_id`, `invoice_id`, `first_seen_at` and `is_reminder`. The other account events: nothing. */
             data: components["schemas"]["JsonValue"];
             id: string;
             invoice_id: string | null;
             type: components["schemas"]["AccountEventType"];
         };
         /**
-         * @description What an account event is about: an invoice (``invoice.*``, ``refund.*``, ``schedule.invoice_created``), a static
-         *     deposit address (``static_address.*``), the account itself (``account.*``) or the operator (``operator.alert``).
+         * @description What an account event is about: an invoice (``invoice.*``, ``refund.*``, ``schedule.invoice_created``), a deposit
+         *     address (``deposit_address.*``), the account itself (``account.*``) or the operator (``operator.alert``).
          * @enum {string}
          */
-        AccountEventType: "invoice.payment_detected" | "invoice.seen" | "invoice.payment_held" | "invoice.underpaid" | "invoice.paid" | "invoice.overpaid" | "invoice.expired" | "invoice.cancelled" | "invoice.swept" | "invoice.sweep_failed" | "invoice.late_payment" | "invoice.stray_payment" | "invoice.refunded" | "refund.waiting_for_float" | "refund.needs_owner" | "schedule.invoice_created" | "static_address.payment_received" | "static_address.stray_payment" | "static_address.swept" | "static_address.sweep_failed" | "account.payout_address_changed" | "account.monero_wallet_set" | "account.passkey_enrolled_by_link" | "account.passkey_added" | "account.passkey_deleted" | "operator.alert";
+        AccountEventType: "invoice.payment_detected" | "invoice.seen" | "invoice.payment_held" | "invoice.underpaid" | "invoice.paid" | "invoice.overpaid" | "invoice.expired" | "invoice.cancelled" | "invoice.swept" | "invoice.sweep_failed" | "invoice.late_payment" | "invoice.stray_payment" | "invoice.refunded" | "refund.waiting_for_float" | "refund.needs_owner" | "schedule.invoice_created" | "deposit_address.payment_received" | "deposit_address.stray_payment" | "deposit_address.swept" | "deposit_address.sweep_failed" | "account.payout_address_changed" | "account.monero_wallet_set" | "account.passkey_enrolled_by_link" | "account.passkey_added" | "account.passkey_deleted" | "operator.alert";
         AccountPasskeyListResponse: {
-            passkeys: components["schemas"]["AccountPasskeyResponse"][];
+            items: components["schemas"]["AccountPasskeyResponse"][];
+            next_cursor: string | null;
         };
         AccountPasskeyResponse: {
             /** Format: date-time */
             created_at: string;
             id: string;
+            is_current_session: boolean;
             label: string;
             last_used_at: string | null;
-            used_by_current_session: boolean;
         };
         AccountRefundRequest: {
             amount: string;
-            sender: string;
+            to_address: string;
         };
         AccountSessionResponse: {
-            accepted_assets_by_chain: {
-                [key: string]: string[];
-            };
-            accuracy_percent_by_chain: {
-                [key: string]: string;
-            };
-            confirmations_final_by_chain: {
-                [key: string]: number;
-            };
-            invoice_lifetime_seconds_by_chain: {
-                [key: string]: number;
+            chain_settings: {
+                [key: string]: components["schemas"]["AccountChainSettingsResponse"];
             };
             payout_address: string;
             support_contact: string | null;
@@ -1368,13 +1413,13 @@ export interface components {
         /** @enum {string} */
         AccountWebhookFailureReason: "http_status" | "timeout" | "connection_failed" | "unresolvable_host" | "refused_address" | "no_webhook" | "rate_limited" | "discord_webhook_deleted" | "discord_refused_message" | "discord_thread_required" | "receiver_gone";
         AccountWebhookResponse: {
-            deliveries: components["schemas"]["AccountWebhookDeliveryResponse"][];
             disabled_at: string | null;
+            latest_deliveries: components["schemas"]["AccountWebhookDeliveryResponse"][];
             url: string | null;
         };
         AssetRateResponse: {
-            asset: string;
-            chain: string;
+            asset_symbol: string;
+            chain_id: string;
             eur: string | null;
             usd: string | null;
         };
@@ -1390,11 +1435,13 @@ export interface components {
          * @enum {string}
          */
         ChainKind: "evm" | "monero";
+        /** @description Every chain at once: ``next_cursor`` is always null. */
         ChainListResponse: {
-            chains: components["schemas"]["ListedChainResponse"][];
+            items: components["schemas"]["ListedChainResponse"][];
+            next_cursor: string | null;
         };
         /**
-         * @description PUT /accounts/current/payout-address: the same address and `credential.toJSON()` of the PublicKeyCredential
+         * @description PUT /account/payout-address: the same address and `credential.toJSON()` of the PublicKeyCredential
          *     that navigator.credentials.get() returned for those options.
          */
         ChangePayoutAddressRequest: {
@@ -1405,26 +1452,29 @@ export interface components {
         };
         /** @description The answer to setting the URL or rotating the secret. */
         ChangedAccountWebhookResponse: {
-            deliveries: components["schemas"]["AccountWebhookDeliveryResponse"][];
             disabled_at: string | null;
+            latest_deliveries: components["schemas"]["AccountWebhookDeliveryResponse"][];
             secret: string | null;
             url: string | null;
         };
-        /** @description The payer's pick: a coin on a chain. ``chain`` may be left out only when the coin is offered on one chain. */
-        ChooseAssetRequest: {
-            asset: string;
-            chain?: string | null;
+        /**
+         * @description The payer's pick: a coin on a network. ``chain_id`` may be left out only when the coin is offered on one
+         *     network.
+         */
+        ChoosePaymentOptionRequest: {
+            asset_symbol: string;
+            chain_id?: string | null;
         };
         /**
-         * @description ``POST /account-monero-wallet/lookahead-confirmations``: the receiver ran ``set subaddress-lookahead 50:1000``
+         * @description ``POST /account/monero-wallet/lookahead-confirmations``: the receiver ran ``set subaddress-lookahead 50:1000``
          *     in this chain's wallet.
          */
         ConfirmMoneroLookaheadRequest: {
-            chain_key: string;
+            chain_id: string;
         };
         /**
-         * @description POST /account-api-tokens: the token's name and `credential.toJSON()` of the PublicKeyCredential that
-         *     navigator.credentials.get() returned for `POST /account-api-tokens/creation-options`.
+         * @description POST /account/api-tokens: the token's name and `credential.toJSON()` of the PublicKeyCredential that
+         *     navigator.credentials.get() returned for `POST /account/api-tokens/creation-options`.
          */
         CreateApiTokenRequest: {
             credential: {
@@ -1432,19 +1482,21 @@ export interface components {
             };
             name: string;
         };
-        CreateInvoiceRequest: {
-            accuracy_percent?: number | string | null;
+        CreateDepositAddressRequest: {
             /** @default false */
             allow_contract_destination: boolean;
-            amount: string;
-            assets?: string[] | null;
-            assets_by_chain?: {
-                [key: string]: string[];
+            asset_symbols?: string[] | null;
+            chain_id?: string | null;
+            customer_reference: string;
+        };
+        CreateInvoiceRequest: {
+            /** @description The networks the payer picks from, in order, each with its coins, or null for the network's default coins: the account's saved ones, or on a coin-priced invoice that coin. Left out or null, every enabled EVM network with its default coins. A coin-priced invoice takes exactly one network and that one coin. */
+            accepted_assets?: {
+                [key: string]: string[] | null;
             } | null;
+            /** @default false */
+            allow_contract_destination: boolean;
             callback_url?: string | null;
-            chain?: string | null;
-            chains?: string[] | null;
-            currency: string;
             destination_address?: string | null;
             lifetime_seconds?: number | null;
             metadata?: {
@@ -1453,33 +1505,70 @@ export interface components {
             /** @default  */
             note: string;
             order_id?: string | null;
+            price: components["schemas"]["InvoicePriceRequest"];
             /** @default false */
-            refresh_expired: boolean;
+            replace_expired: boolean;
             return_url?: string | null;
             success_url?: string | null;
             underpaid_open_until?: string | null;
+            underpayment_tolerance_percent?: number | string | null;
         };
         /**
-         * @description ``POST /invoices``' fields for every invoice (no ``order_id``, ``refresh_expired`` or
-         *     ``underpaid_open_until``: each invoice gets its own order id, and an absolute time would not repeat), plus when.
+         * @description The payer's pick: a coin on a network. ``chain_id`` may be left out only when the coin is offered on one
+         *     network.
          */
-        CreateInvoiceScheduleRequest: {
-            accuracy_percent?: number | string | null;
+        CreatePaymentLinkInvoiceRequest: {
+            asset_symbol: string;
+            chain_id?: string | null;
+        };
+        CreatePaymentLinkRequest: {
+            /** @description The networks the payer picks from, in order, each with its coins, or null for the account's saved coins there. Left out or null, every enabled EVM network with the account's saved coins. */
+            accepted_assets?: {
+                [key: string]: string[] | null;
+            } | null;
             /** @default false */
             allow_contract_destination: boolean;
-            amount: string;
-            assets?: string[] | null;
-            assets_by_chain?: {
-                [key: string]: string[];
+            destination_address?: string | null;
+            lifetime_seconds?: number | null;
+            /** @default  */
+            note: string;
+            price: components["schemas"]["PaymentLinkPriceRequest"];
+            quantity: number;
+            return_url?: string | null;
+            underpayment_tolerance_percent?: number | string | null;
+        };
+        /**
+         * @description `/`'s one-tap invoice: a USD amount in the coins the maker ticked on each network, or with no
+         *     ``accepted_assets`` in every coin of every enabled EVM network with a deposit factory. Signed out the receiver
+         *     address is required; signed in it defaults to the account's payout address. No webhook, no metadata, no order
+         *     id.
+         */
+        CreatePublicInvoiceRequest: {
+            /** @description The networks the payer picks from, in order, each with its coins, or null for every coin of the network. Left out or null, every enabled EVM network with every coin. */
+            accepted_assets?: {
+                [key: string]: string[] | null;
             } | null;
+            destination_address?: string | null;
+            /** @default  */
+            note: string;
+            price: components["schemas"]["PublicInvoicePriceRequest"];
+        };
+        /**
+         * @description ``POST /invoices``' fields for every invoice (no ``order_id``, ``replace_expired`` or
+         *     ``underpaid_open_until``: each invoice gets its own order id, and an absolute time would not repeat), plus when.
+         */
+        CreateScheduleRequest: {
+            /** @description The networks the payer picks from, in order, each with its coins, or null for the network's default coins: the account's saved ones, or on a coin-priced invoice that coin. Left out or null, every enabled EVM network with its default coins. A coin-priced invoice takes exactly one network and that one coin. */
+            accepted_assets?: {
+                [key: string]: string[] | null;
+            } | null;
+            /** @default false */
+            allow_contract_destination: boolean;
             callback_url?: string | null;
-            chain?: string | null;
-            chains?: string[] | null;
-            currency: string;
             destination_address?: string | null;
             ends_after_invoice_count?: number | null;
             ends_at?: string | null;
-            interval: components["schemas"]["InvoiceScheduleInterval"];
+            interval: components["schemas"]["ScheduleInterval"];
             lifetime_seconds?: number | null;
             metadata?: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -1487,57 +1576,11 @@ export interface components {
             /** @default  */
             note: string;
             order_id_prefix?: string | null;
+            price: components["schemas"]["InvoicePriceRequest"];
             return_url?: string | null;
             starts_at?: string | null;
             success_url?: string | null;
-        };
-        /** @description The payer's pick: ``chain`` may be left out only when the coin is offered on one chain. */
-        CreatePaymentLinkInvoiceRequest: {
-            asset: string;
-            chain?: string | null;
-        };
-        CreatePaymentLinkRequest: {
-            accuracy_percent?: number | string | null;
-            /** @default false */
-            allow_contract_destination: boolean;
-            amount: string;
-            assets?: string[] | null;
-            assets_by_chain?: {
-                [key: string]: string[];
-            } | null;
-            chain?: string | null;
-            chains?: string[] | null;
-            currency: components["schemas"]["FiatCurrency"];
-            destination_address?: string | null;
-            lifetime_seconds?: number | null;
-            /** @default  */
-            note: string;
-            quantity: number;
-            return_url?: string | null;
-        };
-        /**
-         * @description `/`'s one-tap invoice: a USD amount on every enabled EVM chain with a deposit factory (or the ``chains`` named),
-         *     in the assets the maker ticked (every asset of each chain when ``assets`` is left out); a chain with none of the
-         *     ticked assets is left out of the default. Signed out the receiver address is required; signed in it defaults to
-         *     the account's payout address. No webhook, no metadata, no order id.
-         */
-        CreatePublicInvoiceRequest: {
-            amount_usd: string;
-            assets?: string[] | null;
-            assets_by_chain?: {
-                [key: string]: string[];
-            } | null;
-            chains?: string[] | null;
-            destination_address?: string | null;
-            /** @default  */
-            note: string;
-        };
-        CreateStaticDepositAddressRequest: {
-            /** @default false */
-            allow_contract_destination: boolean;
-            assets?: string[] | null;
-            chain?: string | null;
-            customer_reference: string;
+            underpayment_tolerance_percent?: number | string | null;
         };
         CreatedAccountApiTokenResponse: {
             /** Format: date-time */
@@ -1546,6 +1589,39 @@ export interface components {
             last_used_at: string | null;
             name: string;
             token: string;
+        };
+        DepositAddressPageResponse: {
+            items: components["schemas"]["DepositAddressResponse"][];
+            next_cursor: string | null;
+        };
+        DepositAddressPayment: {
+            amount: string;
+            asset_price_usd: string | null;
+            asset_symbol: string;
+            block_number: number;
+            /** Format: date-time */
+            created_at: string;
+            from_address: string | null;
+            id: string;
+            is_credited: boolean;
+            transaction_hash: string | null;
+            uncredited_reason: "wrong_coin" | null;
+            value_usd: string | null;
+        };
+        DepositAddressResponse: {
+            address: string;
+            asset_symbols: string[];
+            chain: components["schemas"]["InvoiceChain"];
+            /** Format: date-time */
+            created_at: string;
+            customer_reference: string;
+            destination_address: string;
+            id: string;
+            is_sweep_blocked: boolean;
+            last_payment_at: string | null;
+            payment_count: number;
+            payments: components["schemas"]["DepositAddressPayment"][];
+            total_received_usd: string;
         };
         /** @description The enrollment link's token with the new passkey's name and credential, as when adding a passkey. */
         EnrollPasskeyRequest: {
@@ -1561,14 +1637,17 @@ export interface components {
             message: string;
         };
         /**
-         * @description The fiat currencies an invoice, a quantity link or a schedule can be priced in.
-         * @enum {string}
+         * @description What is asked is worth this in USD and EUR; the one it is priced in is exact, any other null while no feed
+         *     answers.
          */
-        FiatCurrency: "USD" | "EUR";
+        EstimatedValue: {
+            eur: string | null;
+            usd: string | null;
+        };
         /**
          * @description `credential.toJSON()` of what navigator.credentials.get() returned for a fresh passkey check's options:
-         *     `POST /account-passkeys/registration-options` (from `POST /account-passkeys/addition-options`) and
-         *     `POST /account-passkeys/{id}/deletion` (from `POST /account-passkeys/{id}/deletion-options`).
+         *     `POST /account/passkeys/registration-options` (from `POST /account/passkeys/addition-options`) and
+         *     `POST /account/passkeys/{id}/deletion` (from `POST /account/passkeys/{id}/deletion-options`).
          */
         FreshPasskeyCheckRequest: {
             credential: {
@@ -1576,123 +1655,123 @@ export interface components {
             };
         };
         InvoiceAccountResponse: {
-            /** @description The accepted shortfall in percent. On an invoice whose payer still picks among several networks it is provisional (the first network's) and becomes the picked network's on the pick. */
-            accuracy_percent: string;
             amount_due: string | null;
             amount_received: string | null;
             amount_remaining: string | null;
             asset: components["schemas"]["ChainAsset"] | null;
-            assets: string[];
             callback_url: string | null;
-            chain: components["schemas"]["InvoiceChain"];
+            chain: components["schemas"]["InvoiceChain"] | null;
             confirmations: number | null;
-            confirmations_final: number | null;
             /** Format: date-time */
             created_at: string;
             deposit_address: string | null;
             destination_address: string;
+            estimated_value: components["schemas"]["EstimatedValue"];
             /** @description When the payment window closes. On an invoice whose payer still picks among several networks it is provisional (the longest window offered) and restarts with the picked network's window on the pick. */
             expires_at: string | null;
-            fiat: components["schemas"]["InvoiceFiat"];
+            has_late_payment: boolean;
             id: string;
-            invoice_schedule_id: string | null;
-            invoice_schedule_period_start: string | null;
-            late_payment: boolean;
+            is_partial_payment_accepted: boolean;
+            is_payment_seen: boolean;
+            is_sweep_blocked: boolean;
             metadata: {
                 [key: string]: components["schemas"]["JsonValue"];
             } | null;
-            monero: components["schemas"]["InvoiceMoneroDetails"] | null;
             note: string;
             order_id: string | null;
             paid_at: string | null;
-            partial: boolean;
             payment_link_id: string | null;
             payment_options: components["schemas"]["PaymentOption"][];
             payment_uri: string | null;
             payments: components["schemas"]["InvoicePublicPayment"][];
+            price: components["schemas"]["InvoicePrice"];
             quote: components["schemas"]["InvoiceQuote"] | null;
-            refreshed_from_invoice_id: string | null;
-            refreshed_into_invoice_id: string | null;
             refund_offer: components["schemas"]["InvoiceRefundOffer"];
             refunds: components["schemas"]["InvoiceRefund"][];
+            replaced_by_invoice_id: string | null;
+            replaces_invoice_id: string | null;
+            required_confirmations: number | null;
             return_url: string | null;
-            seen: boolean;
+            schedule_id: string | null;
+            schedule_period_start: string | null;
             seller_support_contact: components["schemas"]["InvoiceSellerSupportContact"] | null;
             status: components["schemas"]["InvoiceStatus"];
             stray_payments: components["schemas"]["InvoicePublicStrayPayment"][];
             success_url: string | null;
-            sweep_blocked: boolean;
             sweeps: components["schemas"]["InvoiceSweep"][];
             underpaid_open_until: string | null;
+            /** @description The accepted shortfall in percent. On an invoice whose payer still picks among several networks it is provisional (the first network's) and becomes the picked network's on the pick. */
+            underpayment_tolerance_percent: string;
             /** Format: date-time */
             updated_at: string;
             url: string;
         };
-        /** @description A chain as an invoice, a quantity link, a payment option or a customer address names it. */
+        /** @description A chain as an invoice, a payment option or a deposit address names it. */
         InvoiceChain: {
-            chain_id: number | null;
-            confirmations_final: number | null;
+            evm_chain_id: number | null;
             expected_finality_seconds: number;
             explorer_url: string;
-            key: string;
+            id: string;
             kind: components["schemas"]["ChainKind"];
             name: string;
-        };
-        /** @description ``currency`` and ``amount`` are null for a crypto invoice; ``usd`` and ``eur`` null only when no feed answers. */
-        InvoiceFiat: {
-            amount: string | null;
-            currency: string | null;
-            eur: string | null;
-            usd: string | null;
-        };
-        /** @description What only a Monero invoice has; the account sees it, the payer sees the confirmations. */
-        InvoiceMoneroDetails: {
-            confirmations: number;
-            confirmations_final: number;
+            required_confirmations: number | null;
         };
         InvoicePageResponse: {
-            invoices: components["schemas"]["InvoiceAccountResponse"][];
+            items: components["schemas"]["InvoiceAccountResponse"][];
             next_cursor: string | null;
+        };
+        /**
+         * @description What was asked: an amount in ``USD`` or ``EUR``, or in a coin by its symbol. ``amount`` is null only for a coin the
+         *     gateway no longer lists.
+         */
+        InvoicePrice: {
+            amount: string | null;
+            currency: string;
+        };
+        /** @description What an invoice asks: an amount in ``USD`` or ``EUR``, or in a coin by its symbol (in any case). */
+        InvoicePriceRequest: {
+            amount: string;
+            currency: string;
         };
         InvoicePublicPayment: {
             amount: string;
             block_number: number;
-            final: boolean;
-            sender: string | null;
-            tx_hash: string | null;
+            from_address: string | null;
+            is_final: boolean;
+            transaction_hash: string | null;
         };
         InvoicePublicResponse: {
             amount_due: string | null;
             amount_received: string | null;
             amount_remaining: string | null;
             asset: components["schemas"]["ChainAsset"] | null;
-            assets: string[];
-            chain: components["schemas"]["InvoiceChain"];
+            chain: components["schemas"]["InvoiceChain"] | null;
             confirmations: number | null;
-            confirmations_final: number | null;
             /** Format: date-time */
             created_at: string;
             deposit_address: string | null;
+            estimated_value: components["schemas"]["EstimatedValue"];
             /** @description When the payment window closes. On an invoice whose payer still picks among several networks it is provisional (the longest window offered) and restarts with the picked network's window on the pick. */
             expires_at: string | null;
-            fiat: components["schemas"]["InvoiceFiat"];
+            has_late_payment: boolean;
             id: string;
-            late_payment: boolean;
+            is_partial_payment_accepted: boolean;
+            is_payment_seen: boolean;
+            is_sweep_blocked: boolean;
             note: string;
-            partial: boolean;
             payment_options: components["schemas"]["PaymentOption"][];
             payment_uri: string | null;
             payments: components["schemas"]["InvoicePublicPayment"][];
+            price: components["schemas"]["InvoicePrice"];
             quote: components["schemas"]["InvoiceQuote"] | null;
             refund_offer: components["schemas"]["InvoiceRefundOffer"];
             refunds: components["schemas"]["InvoiceRefund"][];
+            required_confirmations: number | null;
             return_url: string | null;
-            seen: boolean;
             seller_support_contact: components["schemas"]["InvoiceSellerSupportContact"] | null;
             status: components["schemas"]["InvoiceStatus"];
             stray_payments: components["schemas"]["InvoicePublicStrayPayment"][];
             success_url: string | null;
-            sweep_blocked: boolean;
             sweeps: components["schemas"]["InvoiceSweep"][];
             underpaid_open_until: string | null;
             /** Format: date-time */
@@ -1701,18 +1780,18 @@ export interface components {
         };
         /**
          * @description Money in an asset the invoice did not ask for, seen while it was live: never counted, swept to the receiver with
-         *     the rest. ``sender`` and ``tx_hash`` are null when no transaction explains it (a contract sent
+         *     the rest. ``from_address`` and ``transaction_hash`` are null when no transaction explains it (a contract sent
          *     it).
          */
         InvoicePublicStrayPayment: {
             amount: string;
             asset_symbol: string;
             block_number: number;
-            final: boolean;
+            from_address: string | null;
+            is_final: boolean;
+            is_swept: boolean;
             refund_handling: components["schemas"]["StrayRefundHandling"];
-            sender: string | null;
-            swept: boolean;
-            tx_hash: string | null;
+            transaction_hash: string | null;
         };
         InvoiceQuote: {
             asset_price_usd: string;
@@ -1722,63 +1801,15 @@ export interface components {
         InvoiceRefund: {
             amount: string;
             asset_symbol: string | null;
-            recipient: string | null;
             status: components["schemas"]["OperationStatus"];
-            tx_hash: string | null;
+            to_address: string | null;
+            transaction_hash: string | null;
         };
         InvoiceRefundOffer: {
-            available: boolean;
-            reason: components["schemas"]["RefundUnavailableReason"] | null;
+            is_available: boolean;
             senders: components["schemas"]["RefundOfferSender"][];
+            unavailable_reason: components["schemas"]["RefundUnavailableReason"] | null;
         };
-        /** @enum {string} */
-        InvoiceScheduleInterval: "daily" | "weekly" | "monthly";
-        InvoiceScheduleInvoiceListResponse: {
-            invoices: components["schemas"]["InvoiceAccountResponse"][];
-        };
-        InvoiceScheduleListResponse: {
-            invoice_schedules: components["schemas"]["InvoiceScheduleResponse"][];
-        };
-        InvoiceScheduleResponse: {
-            accuracy_percent: string | null;
-            amount: string;
-            assets: string[];
-            assets_by_chain: {
-                [key: string]: string[];
-            } | null;
-            callback_url: string | null;
-            chains: string[];
-            /** Format: date-time */
-            created_at: string;
-            created_invoice_count: number;
-            currency: string;
-            destination_address: string;
-            ended_at: string | null;
-            ends_after_invoice_count: number | null;
-            ends_at: string | null;
-            id: string;
-            interval: components["schemas"]["InvoiceScheduleInterval"];
-            last_failure_at: string | null;
-            last_failure_code: string | null;
-            last_invoice_created_at: string | null;
-            lifetime_seconds: number | null;
-            metadata: {
-                [key: string]: components["schemas"]["JsonValue"];
-            } | null;
-            next_period_start: string | null;
-            note: string;
-            order_id_prefix: string;
-            paused_at: string | null;
-            return_url: string | null;
-            /** Format: date-time */
-            starts_at: string;
-            status: components["schemas"]["InvoiceScheduleStatus"];
-            success_url: string | null;
-            /** Format: date-time */
-            updated_at: string;
-        };
-        /** @enum {string} */
-        InvoiceScheduleStatus: "active" | "paused" | "cancelled" | "completed";
         /** @description How the payer reaches the seller: never the username. */
         InvoiceSellerSupportContact: {
             display_text: string;
@@ -1796,7 +1827,7 @@ export interface components {
             amount: string | null;
             asset_symbol: string | null;
             status: components["schemas"]["InvoiceSweepStatus"];
-            tx_hash: string | null;
+            transaction_hash: string | null;
         };
         /**
          * @description A sweep as an invoice shows it: ``final`` once its transfer is in a final block; while under way the status of
@@ -1808,20 +1839,20 @@ export interface components {
         /** @description One entry of ``GET /chains``: the chain, its coins and the ones a new invoice starts with ticked. */
         ListedChainResponse: {
             assets: components["schemas"]["ChainAsset"][];
-            chain_id: number | null;
-            confirmations_final: number | null;
             default_accepted_assets: string[];
-            default_accuracy_percent: string;
             default_invoice_lifetime_seconds: number;
+            default_underpayment_tolerance_percent: string;
+            evm_chain_id: number | null;
             expected_finality_seconds: number;
             explorer_url: string;
-            key: string;
+            id: string;
             kind: components["schemas"]["ChainKind"];
             name: string;
+            required_confirmations: number | null;
         };
         /** @description An enabled Monero chain an account can set a wallet on. */
         MoneroChainSummary: {
-            key: string;
+            id: string;
             name: string;
             network: components["schemas"]["MoneroNetwork"];
         };
@@ -1832,24 +1863,24 @@ export interface components {
         MoneroNetwork: "mainnet" | "stagenet";
         /** @description The account's active wallet of one Monero chain; never the view key. */
         MoneroWallet: {
-            chain_key: string;
+            chain_id: string;
             confirmed_lookahead_minor_count: number;
             /** Format: date-time */
             created_at: string;
-            lookahead_warning: boolean;
+            has_lookahead_warning: boolean;
             network: components["schemas"]["MoneroNetwork"];
             primary_address: string;
             unreceived_minor_gap: number;
         };
         /**
-         * @description ``POST /account-monero-wallet/change-options``: the wallet the passkey check approves; the ``PUT`` that carries
+         * @description ``POST /account/monero-wallet/change-options``: the wallet the passkey check approves; the ``PUT`` that carries
          *     the assertion must name the same one.
          */
         MoneroWalletChangeOptionsRequest: {
-            chain_key: string;
+            chain_id: string;
             primary_address: string;
         };
-        /** @description ``GET`` and ``PUT /account-monero-wallet`` and ``POST /account-monero-wallet/lookahead-confirmations``. */
+        /** @description ``GET`` and ``PUT /account/monero-wallet`` and ``POST /account/monero-wallet/lookahead-confirmations``. */
         MoneroWalletSettingsResponse: {
             monero_chains: components["schemas"]["MoneroChainSummary"][];
             wallet: components["schemas"]["MoneroWallet"] | null;
@@ -1896,60 +1927,42 @@ export interface components {
             outcome: components["schemas"]["PaymentCheckOutcome"];
         };
         PaymentLinkAccountResponse: {
-            accuracy_percent: string | null;
-            assets: string[];
-            chain: components["schemas"]["InvoiceChain"];
             closed_at: string | null;
             /** Format: date-time */
             created_at: string;
             destination_address: string;
-            fiat: components["schemas"]["InvoiceFiat"];
+            estimated_value: components["schemas"]["EstimatedValue"];
             id: string;
             lifetime_seconds: number | null;
             note: string;
             paid_count: number;
             payment_options: components["schemas"]["PaymentOption"][];
+            price: components["schemas"]["InvoicePrice"];
             quantity: number;
             return_url: string | null;
             slots_held: number;
             slots_left: number;
             status: components["schemas"]["PaymentLinkStatus"];
+            underpayment_tolerance_percent: string | null;
             url: string;
         };
-        PaymentLinkDetailResponse: {
-            accuracy_percent: string | null;
-            assets: string[];
-            chain: components["schemas"]["InvoiceChain"];
-            closed_at: string | null;
-            /** Format: date-time */
-            created_at: string;
-            destination_address: string;
-            fiat: components["schemas"]["InvoiceFiat"];
-            id: string;
-            invoices: components["schemas"]["InvoiceAccountResponse"][];
-            lifetime_seconds: number | null;
-            note: string;
-            paid_count: number;
-            payment_options: components["schemas"]["PaymentOption"][];
-            quantity: number;
-            return_url: string | null;
-            slots_held: number;
-            slots_left: number;
-            status: components["schemas"]["PaymentLinkStatus"];
-            url: string;
+        PaymentLinkPageResponse: {
+            items: components["schemas"]["PaymentLinkAccountResponse"][];
+            next_cursor: string | null;
         };
-        PaymentLinkListResponse: {
-            payment_links: components["schemas"]["PaymentLinkAccountResponse"][];
+        /** @description What each payer's invoice asks, in ``USD`` or ``EUR`` (in any case): a coin-priced link is not offered. */
+        PaymentLinkPriceRequest: {
+            amount: string;
+            currency: string;
         };
         PaymentLinkPublicResponse: {
-            assets: string[];
-            chain: components["schemas"]["InvoiceChain"];
             /** Format: date-time */
             created_at: string;
-            fiat: components["schemas"]["InvoiceFiat"];
+            estimated_value: components["schemas"]["EstimatedValue"];
             id: string;
             note: string;
             payment_options: components["schemas"]["PaymentOption"][];
+            price: components["schemas"]["InvoicePrice"];
             quantity: number;
             slots_left: number;
             status: components["schemas"]["PaymentLinkStatus"];
@@ -1967,55 +1980,108 @@ export interface components {
             asset: components["schemas"]["ChainAsset"];
             chain: components["schemas"]["InvoiceChain"];
         };
-        /** @description POST /accounts/current/payout-address-change-options: the address the passkey check will approve. */
+        /** @description POST /account/payout-address/change-options: the address the passkey check will approve. */
         PayoutAddressChangeOptionsRequest: {
             payout_address: string;
+        };
+        /** @description What a public invoice asks, in USD only. */
+        PublicInvoicePriceRequest: {
+            amount: string;
+            /** @constant */
+            currency: "USD";
         };
         /**
          * @description ``payment`` encodes the EIP-681 URI; ``address`` only the deposit address, for wallets that read no more.
          * @enum {string}
          */
         QrKind: "payment" | "address";
+        /** @description Every rate at once: ``next_cursor`` is always null. */
         RateListResponse: {
-            rates: components["schemas"]["AssetRateResponse"][];
+            items: components["schemas"]["AssetRateResponse"][];
+            next_cursor: string | null;
         };
         RefundOfferItemResponse: {
             amount: string;
-            asset: string;
+            asset_symbol: string;
             /** Format: date-time */
             expires_at: string;
             message: string;
             nonce: string;
-            sender: string;
+            to_address: string;
         };
+        /** @description Every offer at once: ``next_cursor`` is always null. */
         RefundOfferListResponse: {
-            offers: components["schemas"]["RefundOfferItemResponse"][];
+            items: components["schemas"]["RefundOfferItemResponse"][];
+            next_cursor: string | null;
         };
         RefundOfferSender: {
             amount: string;
-            sender: string;
+            from_address: string;
         };
         RefundRequestRequest: {
             nonce: string;
             signature: string;
         };
         /**
-         * @description Why ``refund_offer.available`` is false.
+         * @description Why ``refund_offer.is_available`` is false.
          * @enum {string}
          */
         RefundUnavailableReason: "not_overpaid" | "receiver_settles" | "payment_window_open" | "below_minimum" | "price_unavailable" | "unknown_sender" | "contract_sender" | "refund_in_progress" | "already_refunded";
-        /** @description PATCH /account-passkeys/{id}: the passkey's new name. */
+        /** @description PATCH /account/passkeys/{id}: the passkey's new name. */
         RenameAccountPasskeyRequest: {
             label: string;
         };
-        /** @description POST /account-webhook/secret-rotation: `credential.toJSON()` of the passkey check. */
+        /** @description POST /account/webhook/secret-rotation: `credential.toJSON()` of the passkey check. */
         RotateAccountWebhookSecretRequest: {
             credential: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
         };
+        /** @enum {string} */
+        ScheduleInterval: "daily" | "weekly" | "monthly";
+        SchedulePageResponse: {
+            items: components["schemas"]["ScheduleResponse"][];
+            next_cursor: string | null;
+        };
+        ScheduleResponse: {
+            accepted_assets: {
+                [key: string]: string[];
+            };
+            callback_url: string | null;
+            /** Format: date-time */
+            created_at: string;
+            created_invoice_count: number;
+            destination_address: string;
+            ended_at: string | null;
+            ends_after_invoice_count: number | null;
+            ends_at: string | null;
+            id: string;
+            interval: components["schemas"]["ScheduleInterval"];
+            last_failure_at: string | null;
+            last_failure_code: string | null;
+            last_invoice_created_at: string | null;
+            lifetime_seconds: number | null;
+            metadata: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+            next_period_start: string | null;
+            note: string;
+            order_id_prefix: string;
+            paused_at: string | null;
+            price: components["schemas"]["InvoicePrice"];
+            return_url: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            status: components["schemas"]["ScheduleStatus"];
+            success_url: string | null;
+            underpayment_tolerance_percent: string | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @enum {string} */
+        ScheduleStatus: "active" | "paused" | "cancelled" | "completed";
         /**
-         * @description POST /account-webhook/test-events: ``webhook.test`` (a message) or one of the invoice or static deposit address
+         * @description POST /account/webhook/test-events: ``webhook.test`` (a message) or one of the invoice or deposit address
          *     event types, sent with a sample. Left out (no body), ``webhook.test``.
          */
         SendTestWebhookEventRequest: {
@@ -2023,8 +2089,8 @@ export interface components {
             event_type: components["schemas"]["WebhookTestEventType"];
         };
         /**
-         * @description PUT /account-discord-webhook: the channel webhook's URL (Discord's "Copy Webhook URL") and `credential.toJSON()`
-         *     of the passkey check from `POST /account-discord-webhook/change-options`.
+         * @description PUT /account/discord-webhook: the channel webhook's URL (Discord's "Copy Webhook URL") and `credential.toJSON()`
+         *     of the passkey check from `POST /account/discord-webhook/change-options`.
          */
         SetAccountDiscordWebhookRequest: {
             credential: {
@@ -2033,8 +2099,8 @@ export interface components {
             url: string;
         };
         /**
-         * @description PUT /account-webhook: the URL and `credential.toJSON()` of the passkey check from
-         *     `POST /account-webhook/change-options`.
+         * @description PUT /account/webhook: the URL and `credential.toJSON()` of the passkey check from
+         *     `POST /account/webhook/change-options`.
          */
         SetAccountWebhookRequest: {
             credential: {
@@ -2043,11 +2109,11 @@ export interface components {
             url: string;
         };
         /**
-         * @description ``PUT /account-monero-wallet``: the wallet and ``credential.toJSON()`` of the passkey check from ``POST
-         *     /account-monero-wallet/change-options``.
+         * @description ``PUT /account/monero-wallet``: the wallet and ``credential.toJSON()`` of the passkey check from ``POST
+         *     /account/monero-wallet/change-options``.
          */
         SetMoneroWalletRequest: {
-            chain_key: string;
+            chain_id: string;
             credential: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
@@ -2056,11 +2122,11 @@ export interface components {
             private_view_key: string;
         };
         /**
-         * @description PUT /account-discord-webhook/operator-alert-repeat: hours between reminders of a lasting operator alert, 0 for
+         * @description PUT /account/discord-webhook/operator-alert-repeat: hours between reminders of a lasting operator alert, 0 for
          *     none (alert once per problem).
          */
         SetOperatorAlertRepeatRequest: {
-            repeat_hours: number;
+            operator_alert_repeat_hours: number;
         };
         SignInWithPasskeyRequest: {
             credential: {
@@ -2071,39 +2137,6 @@ export interface components {
             payout_address: string;
             username: string;
         };
-        StaticDepositAddressListResponse: {
-            next_cursor: string | null;
-            static_deposit_addresses: components["schemas"]["StaticDepositAddressResponse"][];
-        };
-        StaticDepositAddressPayment: {
-            amount: string;
-            amount_usd: string | null;
-            asset_price_usd: string | null;
-            asset_symbol: string;
-            block_number: number;
-            /** Format: date-time */
-            created_at: string;
-            credited: boolean;
-            id: string;
-            sender: string | null;
-            tx_hash: string | null;
-            uncredited_reason: "wrong_coin" | null;
-        };
-        StaticDepositAddressResponse: {
-            assets: string[];
-            chain: components["schemas"]["InvoiceChain"];
-            /** Format: date-time */
-            created_at: string;
-            customer_reference: string;
-            deposit_address: string;
-            destination_address: string;
-            id: string;
-            last_payment_at: string | null;
-            payment_count: number;
-            payments: components["schemas"]["StaticDepositAddressPayment"][];
-            received_usd: string;
-            sweep_blocked: boolean;
-        };
         /**
          * @description What becomes of a stray payment:
          *     ``automatic`` goes back to its sender from the float once final (its refund shows in ``refunds``);
@@ -2112,33 +2145,21 @@ export interface components {
          * @enum {string}
          */
         StrayRefundHandling: "automatic" | "receiver_settles" | "owner_settles" | "below_minimum";
-        /**
-         * @description PATCH /accounts/current: only the fields sent change. A chain left out of `accepted_assets_by_chain` keeps its
-         *     saved coins.
-         */
-        UpdateCurrentAccountRequest: {
-            accepted_assets_by_chain?: {
-                [key: string]: string[];
-            } | null;
-            accuracy_percent_by_chain?: {
-                [key: string]: number | string | null;
-            } | null;
-            confirmations_final_by_chain?: {
-                [key: string]: number | null;
-            } | null;
-            invoice_lifetime_seconds_by_chain?: {
-                [key: string]: number | null;
+        /** @description PATCH /account: only the fields sent change. */
+        UpdateAccountRequest: {
+            chain_settings?: {
+                [key: string]: components["schemas"]["AccountChainSettingsRequest"];
             } | null;
             support_contact?: string | null;
         };
         /**
          * @description What "Send test event" can send: ``webhook.test`` (a message), or a sample of each event an EVM invoice of an
-         *     account or a static deposit address can get. Left out: the Monero-only
+         *     account or a deposit address can get. Left out: the Monero-only
          *     ``invoice.seen`` and ``invoice.payment_held``, and the refund events, which only invoices paying the operator's
          *     own address get.
          * @enum {string}
          */
-        WebhookTestEventType: "webhook.test" | "invoice.payment_detected" | "invoice.underpaid" | "invoice.paid" | "invoice.overpaid" | "invoice.expired" | "invoice.cancelled" | "invoice.swept" | "invoice.sweep_failed" | "invoice.late_payment" | "invoice.stray_payment" | "schedule.invoice_created" | "static_address.payment_received" | "static_address.stray_payment" | "static_address.swept" | "static_address.sweep_failed";
+        WebhookTestEventType: "webhook.test" | "invoice.payment_detected" | "invoice.underpaid" | "invoice.paid" | "invoice.overpaid" | "invoice.expired" | "invoice.cancelled" | "invoice.swept" | "invoice.sweep_failed" | "invoice.late_payment" | "invoice.stray_payment" | "schedule.invoice_created" | "deposit_address.payment_received" | "deposit_address.stray_payment" | "deposit_address.swept" | "deposit_address.sweep_failed";
     };
     responses: {
         /** @description Signed in, but not allowed: a session's change sent from another origin, for one. */
@@ -2191,6 +2212,34 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    update_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSessionResponse"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
     list_api_tokens: {
         parameters: {
             query?: never;
@@ -2440,7 +2489,7 @@ export interface operations {
     read_account_monero_wallet: {
         parameters: {
             query?: {
-                chain_key?: string | null;
+                chain_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -2822,6 +2871,64 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    change_payout_address: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePayoutAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSessionResponse"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    create_payout_address_change_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PayoutAddressChangeOptionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["JsonValue"];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
     read_account_webhook: {
         parameters: {
             query?: never;
@@ -3026,92 +3133,6 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
-    update_current_account: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateCurrentAccountRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AccountSessionResponse"];
-                };
-            };
-            400: components["responses"]["ValidationFailed"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    change_payout_address: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChangePayoutAddressRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AccountSessionResponse"];
-                };
-            };
-            400: components["responses"]["ValidationFailed"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    create_payout_address_change_options: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PayoutAddressChangeOptionsRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: components["schemas"]["JsonValue"];
-                    };
-                };
-            };
-            400: components["responses"]["ValidationFailed"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            429: components["responses"]["RateLimited"];
-        };
-    };
     create_sign_up_options: {
         parameters: {
             query?: never;
@@ -3156,6 +3177,147 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChainListResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    list_deposit_addresses: {
+        parameters: {
+            query?: {
+                chain_id?: string | null;
+                customer_reference?: string | null;
+                customer_reference_prefix?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepositAddressPageResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`, `chain_not_enabled`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    create_deposit_address: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDepositAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepositAddressResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`, `destination_refused`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Codes: `origin_mismatch`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `deposit_address_limit_reached`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            /** @description Codes: `factory_not_deployed`, `service_unavailable`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_deposit_address: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deposit_address_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepositAddressResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Codes: `deposit_address_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -3212,361 +3374,14 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
-    list_invoice_schedules: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InvoiceScheduleListResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    create_invoice_schedule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateInvoiceScheduleRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InvoiceScheduleResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`, `destination_refused`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `too_many_invoice_schedules`, `order_id_prefix_taken`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            429: components["responses"]["RateLimited"];
-            /** @description Codes: `factory_not_deployed`, `service_unavailable`. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    read_invoice_schedule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                invoice_schedule_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InvoiceScheduleResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Codes: `invoice_schedule_not_found`. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    cancel_invoice_schedule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                invoice_schedule_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InvoiceScheduleResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_schedule_not_found`. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_schedule_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    list_invoice_schedule_invoices: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                invoice_schedule_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InvoiceScheduleInvoiceListResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Codes: `invoice_schedule_not_found`. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    pause_invoice_schedule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                invoice_schedule_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InvoiceScheduleResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_schedule_not_found`. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_schedule_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    resume_invoice_schedule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                invoice_schedule_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InvoiceScheduleResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_schedule_not_found`. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_schedule_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            429: components["responses"]["RateLimited"];
-        };
-    };
     list_account_invoices: {
         parameters: {
             query?: {
                 status?: components["schemas"]["InvoiceStatus"] | null;
-                cursor?: string | null;
                 order_id?: string | null;
                 order_id_prefix?: string | null;
+                limit?: number;
+                cursor?: string | null;
             };
             header?: never;
             path?: never;
@@ -3637,7 +3452,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Codes: `invoice_not_refreshable`, `monero_wallet_missing`, `monero_wallet_change_conflict`, `monero_lookahead_exhausted`. */
+            /** @description Codes: `invoice_not_replaceable`, `monero_wallet_missing`, `monero_wallet_change_conflict`, `monero_lookahead_exhausted`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3984,7 +3799,10 @@ export interface operations {
     };
     list_payment_links: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3997,7 +3815,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaymentLinkListResponse"];
+                    "application/json": components["schemas"]["PaymentLinkPageResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -4083,7 +3910,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaymentLinkDetailResponse"];
+                    "application/json": components["schemas"]["PaymentLinkAccountResponse"];
                 };
             };
             /** @description Codes: `validation_error`. */
@@ -4147,6 +3974,51 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Codes: `payment_link_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    list_payment_link_invoices: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                payment_link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoicePageResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             /** @description Codes: `payment_link_not_found`. */
             404: {
                 headers: {
@@ -4253,69 +4125,6 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
-    choose_invoice_asset: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                invoice_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChooseAssetRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InvoicePublicResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`, `chain_kind_not_supported`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_not_found`. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            429: components["responses"]["RateLimited"];
-            /** @description Codes: `factory_not_deployed`, `price_unavailable`, `service_unavailable`. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     check_invoice_payment: {
         parameters: {
             query?: never;
@@ -4369,6 +4178,69 @@ export interface operations {
             };
             429: components["responses"]["RateLimited"];
             /** @description Codes: `service_unavailable`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    choose_invoice_payment_option: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChoosePaymentOptionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoicePublicResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`, `chain_kind_not_supported`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `invoice_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `invoice_state_conflict`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            /** @description Codes: `factory_not_deployed`, `price_unavailable`, `service_unavailable`. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4490,7 +4362,7 @@ export interface operations {
             };
         };
     };
-    create_refund_offer: {
+    create_refund_offers: {
         parameters: {
             query?: never;
             header?: never;
@@ -4737,6 +4609,369 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    list_schedules: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulePageResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    create_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`, `destination_refused`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Codes: `origin_mismatch`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `too_many_schedules`, `order_id_prefix_taken`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            /** @description Codes: `factory_not_deployed`, `service_unavailable`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Codes: `schedule_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    cancel_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Codes: `origin_mismatch`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `schedule_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `schedule_state_conflict`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    list_schedule_invoices: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoicePageResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Codes: `schedule_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    pause_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Codes: `origin_mismatch`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `schedule_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `schedule_state_conflict`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    resume_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleResponse"];
+                };
+            };
+            /** @description Codes: `validation_error`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Codes: `origin_mismatch`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `schedule_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Codes: `schedule_state_conflict`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
     sign_in_with_passkey: {
         parameters: {
             query?: never;
@@ -4825,146 +5060,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    list_static_deposit_addresses: {
-        parameters: {
-            query?: {
-                chain?: string | null;
-                customer_reference?: string | null;
-                customer_reference_prefix?: string | null;
-                cursor?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StaticDepositAddressListResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`, `chain_not_enabled`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["RateLimited"];
-        };
-    };
-    create_static_deposit_address: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateStaticDepositAddressRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StaticDepositAddressResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`, `destination_refused`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `static_deposit_address_limit_reached`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            429: components["responses"]["RateLimited"];
-            /** @description Codes: `factory_not_deployed`, `service_unavailable`. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    read_static_deposit_address: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                static_deposit_address_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StaticDepositAddressResponse"];
-                };
-            };
-            /** @description Codes: `validation_error`. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Codes: `static_deposit_address_not_found`. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             429: components["responses"]["RateLimited"];
         };
     };

@@ -11,11 +11,11 @@ import time
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.log_events import RequestHandled
-from app.shared import logging as log
-from app.shared.request import route_template
+from app.models import RequestHandled
+from app.shared.logging import EventLogger
+from app.shared.request import RequestReader
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 
 class RequestLogMiddleware:
@@ -31,13 +31,12 @@ class RequestLogMiddleware:
 
         async def send_logged(message: Message) -> None:
             if message["type"] == "http.response.start":
-                log.emit(
-                    logger,
-                    event=RequestHandled(
+                logger.emit(
+                    RequestHandled(
                         method=request.method,
-                        route=route_template(request),
+                        route=RequestReader().route_template(request),
                         status=message["status"],
-                        duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                        duration_milliseconds=round((time.perf_counter() - started) * 1000, 1),
                     ),
                 )
             await send(message)

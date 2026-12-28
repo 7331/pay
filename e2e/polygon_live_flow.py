@@ -341,14 +341,14 @@ def create_invoice(request_body: dict, *, refundable: bool) -> dict:
 
 
 def create_pol_invoice(amount: str, *, note: str, refundable: bool = False, **fields: object) -> dict:
-    request_body = {"amount": amount, "currency": "POL", "chain": CHAIN_KEY, "assets": ["POL"], "note": note,
-                    "destination_address": operator.address, **fields}  # fmt: skip
+    request_body = {"price": {"amount": amount, "currency": "POL"}, "accepted_assets": {CHAIN_KEY: ["POL"]},
+                    "note": note, "destination_address": operator.address, **fields}  # fmt: skip
     return create_invoice(request_body, refundable=refundable)
 
 
 def create_token_invoice(amount: str, symbol: str, *, note: str, refundable: bool = False) -> dict:
-    request_body = {"amount": amount, "currency": symbol, "chain": CHAIN_KEY, "assets": [symbol], "note": note,
-                    "destination_address": operator.address}  # fmt: skip
+    request_body = {"price": {"amount": amount, "currency": symbol}, "accepted_assets": {CHAIN_KEY: [symbol]},
+                    "note": note, "destination_address": operator.address}  # fmt: skip
     return create_invoice(request_body, refundable=refundable)
 
 
@@ -380,8 +380,8 @@ def is_paid_and_swept(invoice: dict) -> bool:
 
 def request_signed_refund(invoice_id: str, *, signer: LocalAccount) -> httpx.Response:
     """Ask for the payer's offer and sign it with ``signer`` (the payer, or someone pretending to be)."""
-    offers = http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offer").json()["offers"]
-    offer = next(item for item in offers if item["sender"] == payer.address)
+    offers = http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offers").json()["items"]
+    offer = next(item for item in offers if item["to_address"] == payer.address)
     signature = Account.sign_message(encode_defunct(text=offer["message"]), private_key=signer.key).signature
     request_body = {"nonce": offer["nonce"], "signature": "0x" + signature.hex().removeprefix("0x")}
     return http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-requests", json=request_body)
@@ -539,7 +539,7 @@ def scenario_speed_up() -> dict[str, object]:
     check(read_receipt(held_back_hash) is None, "the held-back payment mined")
     replacement_hash = send_native(payer, to=deposit_address, value_wei=to_wei("0.6"), nonce=nonce)
     invoice = wait_for_invoice(invoice["id"], description="paid and swept", condition=is_paid_and_swept)
-    payment_hashes = [payment["tx_hash"] for payment in invoice["payments"]]
+    payment_hashes = [payment["transaction_hash"] for payment in invoice["payments"]]
     check(payment_hashes == [replacement_hash], f"payments {payment_hashes}, expected only {replacement_hash}")
     check(invoice["amount_received"] == "0.6", f"received {invoice['amount_received']}")
     check(read_receipt(held_back_hash) is None, "the replaced payment has a receipt")
@@ -561,7 +561,10 @@ def scenario_cancel_then_pay() -> dict[str, object]:
     check(read_native_balance(deposit_address) == 0, "the deposit holds money after the cancel")
     payment_hash = send_native(payer, to=deposit_address, value_wei=to_wei("0.6"))
     invoice = wait_for_invoice(invoice["id"], description="paid and swept", condition=is_paid_and_swept)
-    check([payment["tx_hash"] for payment in invoice["payments"]] == [payment_hash], f"payments {invoice['payments']}")
+    check(
+        [payment["transaction_hash"] for payment in invoice["payments"]] == [payment_hash],
+        f"payments {invoice['payments']}",
+    )
     return {"invoice": invoice["id"], "abandoned": held_back_hash, "abandoned_broadcast": held_back_answers,
             "cancel": cancel_hash, "payment": payment_hash}  # fmt: skip
 
@@ -574,7 +577,7 @@ def scenario_late_payment_swept() -> dict[str, object]:
     late_hash = send_native(payer, to=invoice["deposit_address"], value_wei=to_wei("0.6"))
     invoice = wait_for_invoice(
         invoice["id"], description="late payment swept", timeout_seconds=RESCAN_WAIT_SECONDS,
-        condition=lambda current: current["late_payment"] and len(current["sweeps"]) >= 2 and is_swept_final(current),
+        condition=lambda current: current["has_late_payment"] and len(current["sweeps"]) >= 2 and is_swept_final(current),
     )  # fmt: skip
     return {"invoice": invoice["id"], "late_payment": late_hash, "sweeps": invoice["sweeps"]}
 
@@ -651,7 +654,7 @@ def settle_abandoned_refund(invoice_id: str, *, operation_id: int, nonce_taking_
     invoice = wait_for_invoice(invoice_id, description="needs_owner", timeout_seconds=NEEDS_OWNER_WAIT_SECONDS,
                                condition=lambda current: current["refunds"][-1]["status"] == "needs_owner")  # fmt: skip
     check(
-        not invoice["refund_offer"]["available"],
+        not invoice["refund_offer"]["is_available"],
         f"needs_owner must keep the amount reserved: {invoice['refund_offer']}",
     )
     excess_pol = Decimal(invoice["refunds"][-1]["amount"])
@@ -667,7 +670,7 @@ def settle_abandoned_refund(invoice_id: str, *, operation_id: int, nonce_taking_
     time.sleep(10)  # a few watcher ticks: no automatic second refund to a sender that had one
     invoice = read_invoice(invoice_id)
     check(len(invoice["refunds"]) == 1, f"an automatic second refund followed mark-unpaid: {invoice['refunds']}")
-    check(invoice["refund_offer"]["available"], "the freed amount is not offered again")
+    check(invoice["refund_offer"]["is_available"], "the freed amount is not offered again")
     wrong_signer_reply = request_signed_refund(invoice_id, signer=Account.create())
     check(wrong_signer_reply.status_code == 400, f"a wrong signer got {wrong_signer_reply.status_code}")
     payer_balance_before = read_native_balance(payer.address)
@@ -692,7 +695,7 @@ def scenario_two_senders_split_one_invoice() -> dict[str, object]:
     check(invoice["amount_remaining"] == "0.3", f"remaining {invoice['amount_remaining']}")
     second_hash = send_native(second_payer, to=invoice["deposit_address"], value_wei=to_wei("0.3"))
     invoice = wait_for_invoice(invoice["id"], description="paid and swept", condition=is_paid_and_swept)
-    senders = {payment["tx_hash"]: payment["sender"] for payment in invoice["payments"]}
+    senders = {payment["transaction_hash"]: payment["from_address"] for payment in invoice["payments"]}
     check(senders == {first_hash: payer.address, second_hash: second_payer.address}, f"payments {invoice['payments']}")
     check(len(invoice["sweeps"]) == 1, f"sweeps {invoice['sweeps']}")
     return {"invoice": invoice["id"], "payments": invoice["payments"]}
@@ -722,22 +725,29 @@ def scenario_one_contract_call_pays_two_invoices() -> dict[str, object]:
 def scenario_accuracy_boundary_then_accept_partial() -> dict[str, object]:
     """1% accuracy: 0.594 of 0.6 POL (a wallet or exchange keeping a fee) is paid; 0.5939 is underpaid, then the account
     accepts it as partial and it sweeps."""
-    inside = create_pol_invoice("0.6", note="live e2e: inside the accuracy buffer", accuracy_percent="1")
-    outside = create_pol_invoice("0.6", note="live e2e: outside the accuracy buffer", accuracy_percent="1")
+    inside = create_pol_invoice("0.6", note="live e2e: inside the accuracy buffer", underpayment_tolerance_percent="1")
+    outside = create_pol_invoice(
+        "0.6", note="live e2e: outside the accuracy buffer", underpayment_tolerance_percent="1"
+    )
     send_native(payer, to=inside["deposit_address"], value_wei=to_wei("0.594"))
     send_native(payer, to=outside["deposit_address"], value_wei=to_wei("0.5939"))
     inside = wait_for_invoice(inside["id"], description="paid and swept", condition=is_paid_and_swept)
     outside = wait_for_invoice(
         outside["id"], description="underpaid", condition=lambda current: current["status"] == "underpaid"
     )
-    check(not inside["partial"], "a payment inside the buffer is flagged partial")
+    check(not inside["is_partial_payment_accepted"], "a payment inside the buffer is flagged partial")
     check(not outside["sweeps"], f"an underpaid deposit was swept: {outside['sweeps']}")
-    reply = http_client.post(f"{API_URL}/invoices/{outside['id']}/accept-partial", headers=account_headers)
-    check(reply.status_code == 200, f"accept-partial: {reply.status_code} {reply.text}")
+    reply = http_client.post(f"{API_URL}/invoices/{outside['id']}/accept-partial-payment", headers=account_headers)
+    check(reply.status_code == 200, f"accept-partial-payment: {reply.status_code} {reply.text}")
     outside = wait_for_invoice(outside["id"], description="partial paid and swept", condition=is_paid_and_swept)
-    check(outside["partial"] and outside["amount_received"] == "0.5939", f"partial {outside['partial']}")
-    second_accept = http_client.post(f"{API_URL}/invoices/{outside['id']}/accept-partial", headers=account_headers)
-    check(second_accept.status_code == 409, f"a second accept-partial got {second_accept.status_code}")
+    check(
+        outside["is_partial_payment_accepted"] and outside["amount_received"] == "0.5939",
+        f"partial {outside['is_partial_payment_accepted']}",
+    )
+    second_accept = http_client.post(
+        f"{API_URL}/invoices/{outside['id']}/accept-partial-payment", headers=account_headers
+    )
+    check(second_accept.status_code == 409, f"a second accept-partial-payment got {second_accept.status_code}")
     return {"inside": inside["id"], "outside": outside["id"], "outside_sweeps": outside["sweeps"]}
 
 
@@ -759,7 +769,7 @@ def scenario_cancel_while_a_payment_is_in_flight() -> dict[str, object]:
     check(cancel_reply.status_code == 200, f"cancel: {cancel_reply.status_code} {cancel_reply.text}")
     invoice = wait_for_invoice(
         invoice["id"], description="late money swept", timeout_seconds=RESCAN_WAIT_SECONDS,
-        condition=lambda current: current["late_payment"] and is_swept_final(current),
+        condition=lambda current: current["has_late_payment"] and is_swept_final(current),
     )  # fmt: skip
     check(invoice["status"] == "cancelled", f"status {invoice['status']}")
     return {"invoice": invoice["id"], "cancel": "won", "sweeps": invoice["sweeps"]}
@@ -795,8 +805,13 @@ def scenario_three_inputs_from_one_address() -> dict[str, object]:
     else:
         invoice = wait_for_invoice(invoice["id"], description="paid and swept", condition=is_paid_and_swept)
         check(not invoice["refunds"], f"an excess under the minimum was refunded: {invoice['refunds']}")
-    check([payment["tx_hash"] for payment in invoice["payments"]] == input_hashes, f"payments {invoice['payments']}")
-    check({payment["sender"] for payment in invoice["payments"]} == {payer.address}, "an input attributed elsewhere")
+    check(
+        [payment["transaction_hash"] for payment in invoice["payments"]] == input_hashes,
+        f"payments {invoice['payments']}",
+    )
+    check(
+        {payment["from_address"] for payment in invoice["payments"]} == {payer.address}, "an input attributed elsewhere"
+    )
     check(invoice["amount_received"] == "0.75" and [sweep["amount"] for sweep in invoice["sweeps"]] == ["0.75"],
           f"received {invoice['amount_received']}, sweeps {invoice['sweeps']}")  # fmt: skip
     return {
@@ -851,7 +866,7 @@ def scenario_payment_with_too_little_gas_is_not_credited() -> dict[str, object]:
         condition=lambda current: is_paid_and_swept(current)
         and sum(Decimal(sweep["amount"] or "0") for sweep in current["sweeps"]) == Decimal("0.6"),
     )  # fmt: skip
-    payment_hashes = [payment["tx_hash"] for payment in invoice["payments"]]
+    payment_hashes = [payment["transaction_hash"] for payment in invoice["payments"]]
     check(payment_hashes == [first_hash, top_up_hash], f"payments {invoice['payments']}")
     check(invoice["amount_received"] == "0.6", f"received {invoice['amount_received']}")
     return {"invoice": invoice["id"], "third_party_sweep": third_party_sweep_hash, "reverted": reverting_hash,
@@ -864,7 +879,10 @@ def scenario_usdc_paid_exactly() -> dict[str, object]:
     invoice = create_token_invoice("1", "USDC", note="live e2e: USDC paid exactly")
     payment_hash = send_token(payer, "USDC", to=invoice["deposit_address"], base_units=to_token_units("1"))
     invoice = wait_for_invoice(invoice["id"], description="paid and swept", condition=is_paid_and_swept)
-    check([payment["tx_hash"] for payment in invoice["payments"]] == [payment_hash], f"payments {invoice['payments']}")
+    check(
+        [payment["transaction_hash"] for payment in invoice["payments"]] == [payment_hash],
+        f"payments {invoice['payments']}",
+    )
     check(invoice["amount_received"] == "1" and [sweep["amount"] for sweep in invoice["sweeps"]] == ["1"],
           f"received {invoice['amount_received']}, sweeps {invoice['sweeps']}")  # fmt: skip
     return {"invoice": invoice["id"], "payment": payment_hash, "sweeps": invoice["sweeps"]}
@@ -882,7 +900,7 @@ def scenario_usdt_underpaid_then_topped_up() -> dict[str, object]:
     check(not invoice["sweeps"], f"an underpaid deposit was swept: {invoice['sweeps']}")
     top_up_hash = send_token(payer, "USDT", to=invoice["deposit_address"], base_units=to_token_units("0.6"))
     invoice = wait_for_invoice(invoice["id"], description="paid and swept", condition=is_paid_and_swept)
-    check([payment["tx_hash"] for payment in invoice["payments"]] == [first_hash, top_up_hash],
+    check([payment["transaction_hash"] for payment in invoice["payments"]] == [first_hash, top_up_hash],
           f"payments {invoice['payments']}")  # fmt: skip
     check([sweep["amount"] for sweep in invoice["sweeps"]] == ["1"], f"sweeps {invoice['sweeps']}")
     return {"invoice": invoice["id"], "payments": [first_hash, top_up_hash], "sweeps": invoice["sweeps"]}
@@ -907,7 +925,7 @@ def scenario_usdc_overpaid_refunded_by_itself() -> dict[str, object]:
         before=payer_balance_before - to_token_units("2"), expected_change=excess_units,
     )  # fmt: skip
     check(refunded_units == excess_units, f"the payer got {refunded_units} base units back, expected 1.5 USDC")
-    check([(refund["amount"], refund["recipient"]) for refund in invoice["refunds"]] == [("1.5", payer.address)],
+    check([(refund["amount"], refund["to_address"]) for refund in invoice["refunds"]] == [("1.5", payer.address)],
           f"refunds {invoice['refunds']}")  # fmt: skip
     check([sweep["amount"] for sweep in invoice["sweeps"]] == ["2"], f"sweeps {invoice['sweeps']}")
     return {"invoice": invoice["id"], "payment": payment_hash, "refunds": invoice["refunds"],
@@ -936,31 +954,41 @@ def scenario_sweep_survives_a_watcher_crash() -> dict[str, object]:
 def scenario_bad_input_never_errors_500() -> dict[str, object]:
     """Malformed and hostile bodies get a 4xx, never a 5xx."""
     base = {
-        "amount": "1",
-        "currency": "POL",
-        "chain": CHAIN_KEY,
-        "assets": ["POL"],
+        "price": {"amount": "1", "currency": "POL"},
+        "accepted_assets": {CHAIN_KEY: ["POL"]},
         "destination_address": operator.address,
     }
     cases = {
-        "zero": {**base, "amount": "0"},
-        "negative": {**base, "amount": "-1"},
-        "exponent": {**base, "amount": "1e3"},
-        "beyond_decimals": {**base, "amount": "1.0000000000000000001"},
-        "huge_crypto": {**base, "amount": "9" * 39},
-        "huge_fiat": {**base, "currency": "USD", "amount": "9" * 30},
-        "fiat_three_decimals": {**base, "currency": "USD", "amount": "1.005"},
-        "unknown_asset": {**base, "assets": ["DOGE"], "currency": "DOGE"},
-        "unknown_chain": {**base, "chain": "ethereum"},
-        "asset_currency_mismatch": {**base, "currency": "USDC"},
-        "accuracy_too_high": {**base, "accuracy_percent": "5.01"},
+        "zero": {**base, "price": {"amount": "0", "currency": "POL"}},
+        "negative": {**base, "price": {"amount": "-1", "currency": "POL"}},
+        "exponent": {**base, "price": {"amount": "1e3", "currency": "POL"}},
+        "beyond_decimals": {**base, "price": {"amount": "1.0000000000000000001", "currency": "POL"}},
+        "huge_crypto": {**base, "price": {"amount": "9" * 39, "currency": "POL"}},
+        "huge_fiat": {**base, "price": {"amount": "9" * 30, "currency": "USD"}},
+        "fiat_three_decimals": {**base, "price": {"amount": "1.005", "currency": "USD"}},
+        "unknown_asset": {
+            **base,
+            "price": {"amount": "1", "currency": "DOGE"},
+            "accepted_assets": {CHAIN_KEY: ["DOGE"]},
+        },
+        "unknown_chain": {**base, "accepted_assets": {"ethereum": ["POL"]}},
+        "no_accepted_assets": {**base, "accepted_assets": {}},
+        "asset_currency_mismatch": {**base, "price": {"amount": "1", "currency": "USDC"}},
+        "underpayment_tolerance_too_high": {**base, "underpayment_tolerance_percent": "5.01"},
         "lifetime_too_short": {**base, "lifetime_seconds": 299},
         "destination_not_an_address": {**base, "destination_address": "0x123"},
         "destination_zero_address": {**base, "destination_address": "0x" + "0" * 40},
         "note_too_long": {**base, "note": "x" * 501},
-        "below_minimum_sweep": {**base, "amount": "0.4"},
-        "fiat_below_one_dollar": {**base, "currency": "USD", "amount": "0.99"},
+        "below_minimum_sweep": {**base, "price": {"amount": "0.4", "currency": "POL"}},
+        "fiat_below_one_dollar": {**base, "price": {"amount": "0.99", "currency": "USD"}},
         "webhook_url_is_unknown": {**base, "webhook_url": "https://example.com/hook"},
+        "accuracy_percent_is_unknown": {**base, "accuracy_percent": "1"},
+        "price_outside_its_object": {
+            "amount": "1",
+            "currency": "POL",
+            "accepted_assets": {CHAIN_KEY: ["POL"]},
+            "destination_address": operator.address,
+        },
     }
     statuses = {}
     for name, request_body in cases.items():
@@ -973,10 +1001,16 @@ def scenario_bad_input_never_errors_500() -> dict[str, object]:
             "/public/invoices/inv_doesnotexist0000000000/refund-requests",
             {"nonce": "z", "signature": "0x"},
         ),
-        "refund_unknown_invoice": ("/public/invoices/inv_doesnotexist0000000000/refund-offer", {}),
-        "asset_unknown_invoice": ("/public/invoices/inv_doesnotexist0000000000/asset", {"asset": "POL"}),
-        "public_without_receiver": ("/public/invoices", {"amount_usd": "5"}),
-        "public_below_one_dollar": ("/public/invoices", {"amount_usd": "0.5", "destination_address": operator.address}),
+        "refund_unknown_invoice": ("/public/invoices/inv_doesnotexist0000000000/refund-offers", {}),
+        "payment_option_unknown_invoice": (
+            "/public/invoices/inv_doesnotexist0000000000/payment-option",
+            {"asset_symbol": "POL"},
+        ),
+        "public_without_receiver": ("/public/invoices", {"price": {"amount": "5", "currency": "USD"}}),
+        "public_below_one_dollar": (
+            "/public/invoices",
+            {"price": {"amount": "0.5", "currency": "USD"}, "destination_address": operator.address},
+        ),
     }
     for name, (route, request_body) in public_cases.items():
         statuses[name] = http_client.post(f"{API_URL}{route}", json=request_body).status_code
@@ -1088,17 +1122,17 @@ def read_public_invoice(invoice_id: str) -> dict:
 
 
 def choose_invoice_coin(invoice: dict, *, symbol: str) -> dict:
-    """The invoice with ``symbol`` on this chain as its coin: picked through ``POST /public/invoices/{id}/asset`` as
-    the payer page does while the invoice waits for a pick; refused when it already asks another coin."""
+    """The invoice with ``symbol`` on this chain as its coin: picked through ``POST /public/invoices/{id}/payment-option``
+    as the payer page does while the invoice waits for a pick; refused when it already asks another coin."""
     if invoice["status"] == "awaiting_asset":
-        offered_pairs = {(option["chain"]["key"], option["asset"]["symbol"]) for option in invoice["payment_options"]}
+        offered_pairs = {(option["chain"]["id"], option["asset"]["symbol"]) for option in invoice["payment_options"]}
         check((CHAIN_KEY, symbol) in offered_pairs, f"{invoice['id']} does not offer {symbol} on {CHAIN_KEY}: "
                                                     f"{sorted(offered_pairs)}")  # fmt: skip
-        reply = http_client.post(f"{API_URL}/public/invoices/{invoice['id']}/asset",
-                                 json={"asset": symbol, "chain": CHAIN_KEY})  # fmt: skip
+        reply = http_client.post(f"{API_URL}/public/invoices/{invoice['id']}/payment-option",
+                                 json={"asset_symbol": symbol, "chain_id": CHAIN_KEY})  # fmt: skip
         check(reply.status_code == 200, f"pick {symbol}: {reply.status_code} {reply.text}")
         invoice = reply.json()
-    asked_pair = (invoice["chain"]["key"], (invoice["asset"] or {}).get("symbol"))
+    asked_pair = (invoice["chain"]["id"], (invoice["asset"] or {}).get("symbol"))
     check(asked_pair == (CHAIN_KEY, symbol), f"{invoice['id']} asks {asked_pair[1]} on {asked_pair[0]}, not {symbol}")
     check(bool(invoice["deposit_address"]), f"{invoice['id']} has no deposit address")
     return invoice

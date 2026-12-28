@@ -1,6 +1,6 @@
 import { Badge } from "@/components/ui/badge"
 import type { InvoiceStatus } from "@/lib/api_types"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const statusLabels: Record<InvoiceStatus, string> = {
   // "Unpaid", not "Open": the toast's action button sits beside the badges.
@@ -21,7 +21,7 @@ const statusClassNames: Partial<Record<InvoiceStatus, string>> = {
   underpaid: "bg-warning/15 text-warning",
 }
 
-// `paymentIsSeen`: a Monero payment is in the pool or in a block but not credited yet (the Invoice resource's `seen`),
+// `paymentIsSeen`: a Monero payment is in the pool or in a block but not credited yet (the invoice's `is_payment_seen`),
 // so the badge says what the payer page already says instead of "Unpaid".
 export function InvoiceStatusBadge({ invoiceStatus, paymentIsSeen = false }: { invoiceStatus: InvoiceStatus; paymentIsSeen?: boolean }) {
   const statusIsUnpaid = invoiceStatus === "awaiting_payment" || invoiceStatus === "awaiting_asset"

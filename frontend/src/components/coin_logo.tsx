@@ -1,7 +1,7 @@
 // A coin's logo from /static/coin_logos/<symbol lowercased>.png (committed with the coin list), with the symbol's
 // initials as the fallback, so a coin without a file still looks deliberate.
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 // A coin whose symbol differs from its logo file's: USDT0 (Arbitrum's USDT) wears Tether's. ETH has no alias: the WETH
 // file is a "WETH" word badge, not the Ethereum diamond, so ETH shows its initials until a real logo is committed.

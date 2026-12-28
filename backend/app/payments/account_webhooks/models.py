@@ -1,155 +1,325 @@
-"""An account's webhook, its Discord webhook and the messages sent to them (migrations 0015
-and 0018; PLAN.md sections 8.3 and 8.4)."""
+"""Read types of the account webhook domain's delivery loop.
+
+Wire bodies of the account webhook and Discord webhook routes.
+
+Typed log records of account webhooks and Discord webhooks. Ids, types, codes and the receiver's host only: never
+the URL's path or query, a body, a secret or a Discord webhook's token.
+"""
 
 from datetime import datetime
+import logging
 
-from sqlalchemy import (
-    BigInteger,
-    DateTime,
-    ForeignKey,
-    Identity,
-    Index,
-    Integer,
-    LargeBinary,
-    SmallInteger,
-    String,
-    Text,
-    UniqueConstraint,
-    func,
-    text,
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
+
+from app.payments.account_webhooks.enums import (
+    AccountDiscordWebhookStatus,
+    AccountWebhookDeliveryStatus,
+    AccountWebhookFailureReason,
+    WebhookTestEventType,
 )
-from sqlalchemy.orm import Mapped, mapped_column
-
-from app.infrastructure.postgres.base import Base
-from app.shared.identifiers import generate_public_id
-
-WEBHOOK_URL_MAXIMUM_LENGTH = 2048
-ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX = "whd_"
-DISCORD_WEBHOOK_ID_MAXIMUM_LENGTH = 32
-# A week: a reminder rarer than that is no reminder.
-OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM = 168
+from app.payments.account_webhooks.tables import OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM, WEBHOOK_URL_MAXIMUM_LENGTH
+from app.shared.logging import LogEvent
+from app.shared.models import ApiRequest, ApiResponse
 
 
-class AccountWebhookEndpoint(Base):
-    """At most one per account."""
+class LocalForkWebhookSwitches(BaseModel):
+    """The fork e2e's test-only settings; off on every other deployment (configuration.py)."""
 
-    __tablename__ = "account_webhook_endpoints"
+    model_config = ConfigDict(frozen=True)
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), unique=True)
-    # https (http only with PAY_WEBHOOK_ALLOW_PRIVATE_HOSTS, the e2e stack); never logged.
-    url: Mapped[str] = mapped_column(String(WEBHOOK_URL_MAXIMUM_LENGTH))
-    # The `whsec_...` secret, AES-GCM sealed under a key derived from PAY_INVOICE_SALT_SEED (secret_encryption.py):
-    # recoverable, since every delivery is signed with it, but useless in a dump without the seed.
-    encrypted_secret: Mapped[bytes] = mapped_column(LargeBinary)
-    # Set when the receiver answered 410 Gone (Standard Webhooks: disable the endpoint and stop sending): nothing is
-    # queued or sent until the account sets the URL again (migration 0019).
-    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    allow_private_hosts: bool
+    # Where Discord messages go instead of Discord; empty: to Discord.
+    e2e_discord_api_base_url: str
 
 
-class AccountDiscordWebhook(Base):
-    """At most one per account (2026-10-13): a Discord channel's "Execute Webhook" URL, stored as its parts."""
+class AttemptOutcome(BaseModel):
+    """What one claimed delivery came to in a pass."""
 
-    __tablename__ = "account_discord_webhooks"
-    __table_args__ = (
-        # Discord's rate limits are per webhook, so one account at a time may use a webhook (2026-10-13).
-        Index("uq_account_discord_webhooks_discord_webhook_id", "discord_webhook_id", unique=True),
-    )
+    model_config = ConfigDict(frozen=True)
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), unique=True)
-    # The webhook's snowflake id: not a secret (it addresses nothing without the token), shown in /settings.
-    discord_webhook_id: Mapped[str] = mapped_column(String(DISCORD_WEBHOOK_ID_MAXIMUM_LENGTH))
-    # The webhook's token, which alone lets anyone post to the channel: AES-GCM sealed like a webhook secret
-    # (secret_encryption.py, its own HKDF info); never logged or answered.
-    encrypted_discord_webhook_token: Mapped[bytes] = mapped_column(LargeBinary)
-    # The thread messages go to (`?thread_id=` of the pasted URL): a forum or media channel's webhook takes a message
-    # only into a thread (migration 0019). None: the webhook's channel itself.
-    discord_thread_id: Mapped[str | None] = mapped_column(String(DISCORD_WEBHOOK_ID_MAXIMUM_LENGTH))
-    # Set when Discord answered 404, Unknown Webhook or Invalid Webhook Token (JSON code 10015 or 50027): nothing is
-    # queued or sent until it is set again.
-    deleted_in_discord_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The account's Discord messages are not claimed before this: after a spent rate-limit bucket or a 429, and until
-    # a failed message's retry, so none overtakes an earlier one. Set to when the last pass ended otherwise, which
-    # puts the least recently sent accounts first. None: never sent yet.
-    next_discord_send_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # While a delivery pass has the account's messages out: the end of its lease, so one pass at a time sends them. A
-    # pass records only while it still equals the value its claim set (a late pass changes nothing). None: no pass.
-    discord_send_lease_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # How often an operator alert that lasts is raised again, in hours; 0: once per problem
-    # (migration 0031). Read only on the operator's account; without a Discord webhook nothing repeats.
-    operator_alert_repeat_hours: Mapped[int] = mapped_column(SmallInteger, server_default=text("1"))
+    delivered: bool
+    response_status: int | None
+    failure_reason: AccountWebhookFailureReason | None
+    receiver_host: str
+    # Set for a Discord 429 (its `retry_after`): when it is due again, outside the schedule.
+    retry_at: datetime | None = None
+    # A webhook receiver's `Retry-After` on a failure, capped: the scheduled retry goes no earlier than this.
+    retry_not_before: datetime | None = None
 
 
-class AccountWebhookDelivery(Base):
-    """One message to an account's webhook or Discord webhook: an invoice event, or a test. Retried on its schedule
-    until a 2xx."""
+class DiscordMessageAnswer(BaseModel):
+    """What one Discord message came to, read from Discord's answer without waiting on anything: what the pass must
+    still tell Redis (the invalid request count, a pause of every send) is done after the sends' timeout, so the
+    timeout cannot cancel it and lose the outcome."""
 
-    __tablename__ = "account_webhook_deliveries"
-    __table_args__ = (
-        # An event is queued once per receiver kind however often it is claimed.
-        UniqueConstraint(
-            "account_event_id",
-            "receiver_kind",
-            name="uq_account_webhook_deliveries_account_event_id_receiver_kind",
-        ),
-        Index("ix_account_webhook_deliveries_account_id_id", "account_id", "id"),
-        Index("ux_account_webhook_deliveries_public_id", "public_id", unique=True),
-        # The webhook claim: due pending rows of one kind, oldest due first.
-        Index(
-            "ix_account_webhook_deliveries_pending_kind_next_attempt_at",
-            "receiver_kind",
-            "next_attempt_at",
-            postgresql_where=text("status = 'pending'"),
-        ),
-        # The Discord claim: an account's due pending messages.
-        Index(
-            "ix_account_webhook_deliveries_pending_account_kind_next_attempt",
-            "account_id",
-            "receiver_kind",
-            "next_attempt_at",
-            postgresql_where=text("status = 'pending'"),
-        ),
-    )
+    model_config = ConfigDict(frozen=True)
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # The delivery's id on the wire (`whd_...`, migration 0036): its resend path; the integer id stays internal.
-    public_id: Mapped[str] = mapped_column(
-        String(26),
-        default=lambda: generate_public_id(ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX}')"),
-    )
-    account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"))
-    # The event it carries; None for a test.
-    account_event_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("account_events.id", ondelete="CASCADE")
-    )
-    # AccountWebhookReceiverKind: the account's webhook, its Discord webhook (2026-10-13) or an invoice's own
-    # ``callback_url`` (2026-10-21).
-    receiver_kind: Mapped[str] = mapped_column(String(16), server_default=text("'standard_webhook'"))
-    # An invoice callback's URL, fixed when queued (migration 0032); None for the other kinds, which read their
-    # account's current URL at send time. Never logged.
-    receiver_url: Mapped[str | None] = mapped_column(String(WEBHOOK_URL_MAXIMUM_LENGTH))
-    # The `webhook-id` header: the account event's public id (`evt_...`), or `test_...`; the same on every attempt and
-    # resend. A Discord message's is `discord_` plus the event's public id or `discord_test_...` (never sent, only
-    # unique). Rows queued before migration 0036 keep the integer event id they were first sent with.
-    webhook_message_id: Mapped[str] = mapped_column(String(64), unique=True)
-    event_type: Mapped[str] = mapped_column(String(64))
-    # The exact JSON body sent (and, to a webhook, signed) on every attempt; never logged.
-    body: Mapped[str] = mapped_column(Text)
-    # AccountWebhookDeliveryStatus.
-    status: Mapped[str] = mapped_column(String(16))
-    # Every attempt made, resends included (shown in /settings).
-    attempt_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    # Failures since it was queued or last resent: picks the next delay of the retry schedule.
-    scheduled_failure_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    # When a pending delivery is due; while an attempt is out, the end of its lease, and its outcome is recorded only
-    # while it still equals that (a late pass changes nothing).
-    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_response_status: Mapped[int | None] = mapped_column(Integer)
-    # AccountWebhookFailureReason of the last failed attempt; None after a success.
-    last_failure_reason: Mapped[str | None] = mapped_column(String(64))
-    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # When it was queued or last resent: a Discord 429 later than the retry schedule's span from here fails it.
-    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    outcome: AttemptOutcome
+    # When the account's next message may go (a spent bucket's reset or a 429's `retry_after`); None: at once.
+    rate_limit_hold_until: datetime | None
+    # A 401, 403 or 429 not scoped `shared`: counts toward Discord's invalid request limit (store.py).
+    counts_as_invalid_request: bool = False
+    # A global or unexplained 429: every account's sends pause this long, for this reason (store.py).
+    sending_pause_seconds: float | None = None
+    sending_pause_reason: str | None = None
+
+
+class AccountDiscordSendResult(BaseModel):
+    """What one account's claimed Discord messages came to in a pass: an outcome for each one sent, in order; the
+    ones after them were held back unsent."""
+
+    model_config = ConfigDict(frozen=True)
+
+    attempted_outcomes: list[AttemptOutcome]
+    # Discord's rate limit for the webhook: a spent bucket's reset or a 429's `retry_after`. None: none known.
+    rate_limit_hold_until: datetime | None
+
+
+class StandardWebhookDeliveryTarget(BaseModel):
+    """A claimed webhook delivery's URL and secret, read in the claim's transaction."""
+
+    model_config = ConfigDict(frozen=True)
+
+    url: str
+    secret: str
+
+
+class DiscordDeliveryTarget(BaseModel):
+    """A claimed Discord message's webhook, its token opened, read in the claim's transaction."""
+
+    model_config = ConfigDict(frozen=True)
+
+    discord_webhook_id: str
+    discord_webhook_token: SecretStr
+    discord_thread_id: str | None
+
+
+class CheckedReceiverAddress(BaseModel):
+    """A webhook URL resolved and checked: connect to ``request_url`` (the checked IP), send ``host_header``, verify
+    TLS against ``hostname``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    request_url: str
+    host_header: str
+    hostname: str
+    scheme: str
+
+
+class DiscordWebhookAddress(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    discord_webhook_id: str
+    discord_webhook_token: SecretStr
+    discord_thread_id: str | None
+
+
+class DiscordErrorBody(BaseModel):
+    """The parts read from the JSON object Discord answers a refused message with, each as it came: a part missing or of
+    another type is the reader's to judge (discord_answer_reader.py)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: object = None
+    retry_after: object = None
+    is_global: object = Field(default=None, alias="global")
+
+
+class SetAccountWebhookRequest(ApiRequest):
+    """PUT /account/webhook: the URL and `credential.toJSON()` of the passkey check from
+    `POST /account/webhook/change-options`."""
+
+    url: str = Field(min_length=1, max_length=WEBHOOK_URL_MAXIMUM_LENGTH)
+    credential: dict[str, JsonValue]
+
+
+class RotateAccountWebhookSecretRequest(ApiRequest):
+    """POST /account/webhook/secret-rotation: `credential.toJSON()` of the passkey check."""
+
+    credential: dict[str, JsonValue]
+
+
+class SendTestWebhookEventRequest(ApiRequest):
+    """POST /account/webhook/test-events: ``webhook.test`` (a message) or one of the invoice or deposit address
+    event types, sent with a sample. Left out (no body), ``webhook.test``."""
+
+    event_type: WebhookTestEventType = WebhookTestEventType.WEBHOOK_TEST
+
+
+class AccountWebhookDeliveryResponse(ApiResponse):
+    # `whd_...`: names the delivery in its resend path.
+    id: str
+    # The `webhook-id` header it is sent with: the event's id (`evt_...`), or `test_...` for a test.
+    webhook_id: str
+    event_type: str
+    status: AccountWebhookDeliveryStatus
+    attempt_count: int
+    # Pending only: when the next attempt goes.
+    next_attempt_at: datetime | None
+    last_response_status: int | None
+    # Why the last attempt failed; the discord_* reasons and rate_limited are a Discord message's. Null after a 2xx.
+    last_failure_reason: AccountWebhookFailureReason | None
+    created_at: datetime
+
+
+class AccountWebhookResponse(ApiResponse):
+    # null: no webhook set.
+    url: str | None
+    # When the receiver answered 410 Gone and sending stopped; null while it is on. Setting the URL again clears it.
+    disabled_at: datetime | None
+    # The newest 20 deliveries, newest first.
+    latest_deliveries: list[AccountWebhookDeliveryResponse]
+
+
+class ChangedAccountWebhookResponse(AccountWebhookResponse):
+    """The answer to setting the URL or rotating the secret."""
+
+    # `whsec_...`, set only when this change made a new secret (the first URL set, every rotation); never shown again.
+    secret: str | None
+
+
+class SetAccountDiscordWebhookRequest(ApiRequest):
+    """PUT /account/discord-webhook: the channel webhook's URL (Discord's "Copy Webhook URL") and `credential.toJSON()`
+    of the passkey check from `POST /account/discord-webhook/change-options`."""
+
+    url: str = Field(min_length=1, max_length=WEBHOOK_URL_MAXIMUM_LENGTH)
+    credential: dict[str, JsonValue]
+
+
+class AccountDiscordWebhookResponse(ApiResponse):
+    """The account's Discord webhook as /settings shows it: never the URL or its token."""
+
+    # The webhook's id (the number in its URL); null: none set.
+    discord_webhook_id: str | None
+    # The thread messages go to (`?thread_id=` of the pasted URL, for a forum or media channel); null: the channel.
+    discord_thread_id: str | None = None
+    # deleted_in_discord: Discord answered 404, Unknown Webhook or Invalid Webhook Token and sending stopped. Null: none
+    # set.
+    status: AccountDiscordWebhookStatus | None
+    deleted_in_discord_at: datetime | None
+    # The newest message queued to it (a test or an invoice event), to show whether it went out.
+    latest_message: AccountWebhookDeliveryResponse | None
+    # On the operator's account with a webhook set: how often an operator alert that lasts is raised again, in hours,
+    # 0 for never. Null on every other account (it gets no operator alerts) or without a webhook.
+    operator_alert_repeat_hours: int | None = None
+
+
+class SetOperatorAlertRepeatRequest(ApiRequest):
+    """PUT /account/discord-webhook/operator-alert-repeat: hours between reminders of a lasting operator alert, 0 for
+    none (alert once per problem)."""
+
+    operator_alert_repeat_hours: int = Field(ge=0, le=OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM)
+
+
+class AccountWebhookSet(LogEvent):
+    message = "Account webhook URL set after a fresh passkey check"
+    operation = "account_webhook"
+    account_id: int
+    # True when this made the webhook's first secret.
+    new_secret: bool
+
+
+class AccountWebhookSecretRotated(LogEvent):
+    message = "Account webhook secret rotated after a fresh passkey check"
+    operation = "account_webhook"
+    account_id: int
+
+
+class AccountWebhookRemoved(LogEvent):
+    message = "Account webhook removed; its pending deliveries failed"
+    operation = "account_webhook"
+    account_id: int
+
+
+class AccountWebhookDisabledByReceiver(LogEvent):
+    level = logging.WARNING
+    message = "The webhook receiver answered 410 Gone: the account's webhook is disabled; its pending deliveries failed"
+    operation = "account_webhook"
+    account_id: int
+
+
+class AccountWebhookDeliveryQueued(LogEvent):
+    message = "A webhook delivery was queued"
+    operation = "account_webhook_delivery"
+    account_id: int
+    delivery_id: int
+    event_type: str
+    # `event`, `test` or `resend`.
+    cause: str
+
+
+class AccountWebhookAttemptCrashed(LogEvent):
+    level = logging.ERROR
+    message = "A webhook attempt raised unexpectedly; that delivery is recorded as failed and retried"
+    operation = "account_webhook_delivery"
+    account_id: int
+    delivery_id: int
+
+
+class AccountWebhookDeliveryAttempted(LogEvent):
+    message = "A webhook delivery attempt finished"
+    operation = "account_webhook_delivery"
+    account_id: int
+    delivery_id: int
+    # standard_webhook or discord.
+    receiver_kind: str
+    event_type: str
+    attempt_count: int
+    receiver_host: str
+    delivered: bool
+    response_status: int | None
+    # AccountWebhookFailureReason; None when delivered.
+    failure_reason: str | None
+    # pending (a retry is scheduled), delivered or failed.
+    status: str
+
+
+class AccountWebhookDeliveryNotAttempted(LogEvent):
+    level = logging.WARNING
+    message = "An account's webhook secret or Discord webhook token does not open under this seed; its deliveries fail"
+    operation = "account_webhook_delivery"
+    account_id: int
+
+
+class AccountDiscordWebhookSet(LogEvent):
+    message = "Account Discord webhook set after a fresh passkey check"
+    operation = "account_discord_webhook"
+    account_id: int
+
+
+class AccountDiscordOperatorAlertRepeatSet(LogEvent):
+    message = "Operator account's alert reminder cadence set"
+    operation = "account_discord_webhook"
+    account_id: int
+    repeat_hours: int
+
+
+class AccountDiscordWebhookRemoved(LogEvent):
+    message = "Account Discord webhook removed; its pending messages failed"
+    operation = "account_discord_webhook"
+    account_id: int
+
+
+class AccountDiscordWebhookDeletedInDiscord(LogEvent):
+    level = logging.WARNING
+    message = "Discord answered 404, Unknown Webhook or Invalid Webhook Token: the account's Discord webhook is gone"
+    operation = "account_discord_webhook"
+    account_id: int
+    response_status: int
+
+
+class DiscordSendsPaused(LogEvent):
+    level = logging.WARNING
+    message = "Every account's Discord sends paused"
+    operation = "account_discord_webhook"
+    # global_rate_limit, rate_limit_without_json_body or invalid_request_budget (store.py).
+    reason: str
+    pause_seconds: int
+
+
+class DiscordSendPauseUnavailable(LogEvent):
+    level = logging.WARNING
+    message = "Discord send pauses could not reach Redis; sends go on unpaused"
+    operation = "account_discord_webhook"
+    # read, pause or count.
+    step: str

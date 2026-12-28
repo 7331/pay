@@ -3,34 +3,21 @@
     "id": "inv_89ABCDEFGHJKLMNPQRSTUV",
     "url": "https://pay.7331.org/i/inv_89ABCDEFGHJKLMNPQRSTUV",
     "status": "awaiting_asset",
-    "partial": false,
-    "late_payment": false,
-    "sweep_blocked": false,
-    "chain": {
-      "key": "polygon",
-      "name": "Polygon",
-      "kind": "evm",
-      "chain_id": 137,
-      "explorer_url": "https://polygonscan.com",
-      "expected_finality_seconds": 5,
-      "confirmations_final": null
-    },
+    "is_partial_payment_accepted": false,
+    "has_late_payment": false,
+    "is_sweep_blocked": false,
+    "chain": null,
     "asset": null,
-    "assets": [
-      "POL",
-      "USDC",
-      "USDT"
-    ],
     "payment_options": [
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "POL",
@@ -42,13 +29,13 @@
       },
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDC",
@@ -60,13 +47,13 @@
       },
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDT",
@@ -81,62 +68,63 @@
     "amount_due": null,
     "amount_received": null,
     "amount_remaining": null,
-    "fiat": {
-      "currency": "USD",
+    "price": {
       "amount": "5.00",
+      "currency": "USD"
+    },
+    "estimated_value": {
       "usd": "5.00",
-      "eur": "4.45"
+      "eur": "4.62"
     },
     "quote": null,
     "note": "",
     "return_url": null,
     "success_url": null,
-    "expires_at": "2026-10-23T12:30:24Z",
+    "expires_at": "2026-10-23T12:29:59Z",
     "underpaid_open_until": null,
     "payment_uri": null,
     "payments": [],
     "sweeps": [],
     "refunds": [],
     "refund_offer": {
-      "available": false,
-      "reason": "not_overpaid",
+      "is_available": false,
+      "unavailable_reason": "not_overpaid",
       "senders": []
     },
     "stray_payments": [],
-    "seen": false,
+    "is_payment_seen": false,
     "confirmations": null,
-    "confirmations_final": null,
+    "required_confirmations": null,
     "seller_support_contact": null,
-    "created_at": "2026-10-23T12:00:24Z",
-    "updated_at": "2026-10-23T12:00:24Z",
+    "created_at": "2026-10-23T11:59:59Z",
+    "updated_at": "2026-10-23T11:59:59Z",
     "destination_address": "0x0101010101010101010101010101010101010101",
     "order_id": null,
     "metadata": null,
-    "accuracy_percent": "1",
+    "underpayment_tolerance_percent": "1",
     "payment_link_id": null,
-    "invoice_schedule_id": null,
-    "invoice_schedule_period_start": null,
+    "schedule_id": null,
+    "schedule_period_start": null,
     "paid_at": null,
     "callback_url": null,
-    "refreshed_from_invoice_id": null,
-    "refreshed_into_invoice_id": null,
-    "monero": null
+    "replaces_invoice_id": null,
+    "replaced_by_invoice_id": null
   },
-  "choose_payment_pair": {
+  "choose_payment_option": {
     "id": "inv_89ABCDEFGHJKLMNPQRSTUV",
     "url": "https://pay.7331.org/i/inv_89ABCDEFGHJKLMNPQRSTUV",
     "status": "awaiting_payment",
-    "partial": false,
-    "late_payment": false,
-    "sweep_blocked": false,
+    "is_partial_payment_accepted": false,
+    "has_late_payment": false,
+    "is_sweep_blocked": false,
     "chain": {
-      "key": "polygon",
+      "id": "polygon",
       "name": "Polygon",
       "kind": "evm",
-      "chain_id": 137,
+      "evm_chain_id": 137,
       "explorer_url": "https://polygonscan.com",
       "expected_finality_seconds": 5,
-      "confirmations_final": null
+      "required_confirmations": null
     },
     "asset": {
       "symbol": "USDC",
@@ -144,65 +132,62 @@
       "decimals": 6,
       "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
     },
-    "assets": [
-      "POL",
-      "USDC",
-      "USDT"
-    ],
     "payment_options": [],
     "deposit_address": "0x0202020202020202020202020202020202020202",
     "amount_due": "5",
     "amount_received": "0",
     "amount_remaining": "5",
-    "fiat": {
-      "currency": "USD",
+    "price": {
       "amount": "5.00",
+      "currency": "USD"
+    },
+    "estimated_value": {
       "usd": "5.00",
-      "eur": "4.45"
+      "eur": "4.62"
     },
     "quote": {
       "asset_price_usd": "1",
-      "expires_at": "2026-10-23T12:30:30Z"
+      "expires_at": "2026-10-23T12:29:59Z"
     },
     "note": "",
     "return_url": null,
     "success_url": null,
-    "expires_at": "2026-10-23T12:30:30Z",
+    "expires_at": "2026-10-23T12:29:59Z",
     "underpaid_open_until": null,
     "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0202020202020202020202020202020202020202&uint256=5000000",
     "payments": [],
     "sweeps": [],
     "refunds": [],
     "refund_offer": {
-      "available": false,
-      "reason": "not_overpaid",
+      "is_available": false,
+      "unavailable_reason": "not_overpaid",
       "senders": []
     },
     "stray_payments": [],
-    "seen": false,
+    "is_payment_seen": false,
     "confirmations": null,
-    "confirmations_final": null,
+    "required_confirmations": null,
     "seller_support_contact": null,
-    "created_at": "2026-10-23T12:00:24Z",
-    "updated_at": "2026-10-23T12:00:30Z"
+    "created_at": "2026-10-23T11:59:59Z",
+    "updated_at": "2026-10-23T11:59:59Z"
   },
   "find_order": {
-    "invoices": [
+    "items": [
       {
         "id": "inv_FGHJKLMNPQRSTUVWXYZabc",
         "url": "https://pay.7331.org/i/inv_FGHJKLMNPQRSTUVWXYZabc",
         "status": "paid",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
+        "is_partial_payment_accepted": false,
+        "has_late_payment": false,
+        "is_sweep_blocked": false,
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDC",
@@ -210,42 +195,41 @@
           "decimals": 6,
           "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
         },
-        "assets": [
-          "USDC"
-        ],
         "payment_options": [],
         "deposit_address": "0x0303030303030303030303030303030303030303",
         "amount_due": "5",
         "amount_received": "5",
         "amount_remaining": "0",
-        "fiat": {
-          "currency": "USD",
+        "price": {
           "amount": "5.00",
+          "currency": "USD"
+        },
+        "estimated_value": {
           "usd": "5.00",
-          "eur": "4.45"
+          "eur": "4.62"
         },
         "quote": {
           "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:29:07Z"
+          "expires_at": "2026-10-23T12:29:51Z"
         },
         "note": "Premium plan, 1 month",
         "return_url": null,
         "success_url": null,
-        "expires_at": "2026-10-23T12:29:07Z",
+        "expires_at": "2026-10-23T12:29:51Z",
         "underpaid_open_until": null,
         "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0303030303030303030303030303030303030303&uint256=0",
         "payments": [
           {
-            "tx_hash": "0x0101010101010101010101010101010101010101010101010101010101010101",
-            "sender": "0x0404040404040404040404040404040404040404",
+            "transaction_hash": "0x0101010101010101010101010101010101010101010101010101010101010101",
+            "from_address": "0x0404040404040404040404040404040404040404",
             "amount": "5",
             "block_number": 95954602,
-            "final": true
+            "is_final": true
           }
         ],
         "sweeps": [
           {
-            "tx_hash": "0x0202020202020202020202020202020202020202020202020202020202020202",
+            "transaction_hash": "0x0202020202020202020202020202020202020202020202020202020202020202",
             "asset_symbol": "USDC",
             "amount": "5",
             "status": "final"
@@ -253,52 +237,51 @@
         ],
         "refunds": [],
         "refund_offer": {
-          "available": false,
-          "reason": "not_overpaid",
+          "is_available": false,
+          "unavailable_reason": "not_overpaid",
           "senders": []
         },
         "stray_payments": [],
-        "seen": false,
+        "is_payment_seen": false,
         "confirmations": null,
-        "confirmations_final": null,
+        "required_confirmations": null,
         "seller_support_contact": null,
-        "created_at": "2026-10-23T11:59:07Z",
-        "updated_at": "2026-10-23T11:59:17Z",
+        "created_at": "2026-10-23T11:59:51Z",
+        "updated_at": "2026-10-23T11:59:56Z",
         "destination_address": "0x0101010101010101010101010101010101010101",
         "order_id": "customer-77:order-1042",
         "metadata": {
           "customer_id": 77
         },
-        "accuracy_percent": "1",
+        "underpayment_tolerance_percent": "1",
         "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": "2026-10-23T11:59:12Z",
+        "schedule_id": null,
+        "schedule_period_start": null,
+        "paid_at": "2026-10-23T11:59:56Z",
         "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "replaces_invoice_id": null,
+        "replaced_by_invoice_id": null
       }
     ],
     "next_cursor": null
   },
   "list_customer_invoices": {
-    "invoices": [
+    "items": [
       {
         "id": "inv_FGHJKLMNPQRSTUVWXYZabc",
         "url": "https://pay.7331.org/i/inv_FGHJKLMNPQRSTUVWXYZabc",
         "status": "paid",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
+        "is_partial_payment_accepted": false,
+        "has_late_payment": false,
+        "is_sweep_blocked": false,
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDC",
@@ -306,42 +289,41 @@
           "decimals": 6,
           "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
         },
-        "assets": [
-          "USDC"
-        ],
         "payment_options": [],
         "deposit_address": "0x0303030303030303030303030303030303030303",
         "amount_due": "5",
         "amount_received": "5",
         "amount_remaining": "0",
-        "fiat": {
-          "currency": "USD",
+        "price": {
           "amount": "5.00",
+          "currency": "USD"
+        },
+        "estimated_value": {
           "usd": "5.00",
-          "eur": "4.45"
+          "eur": "4.62"
         },
         "quote": {
           "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:29:07Z"
+          "expires_at": "2026-10-23T12:29:51Z"
         },
         "note": "Premium plan, 1 month",
         "return_url": null,
         "success_url": null,
-        "expires_at": "2026-10-23T12:29:07Z",
+        "expires_at": "2026-10-23T12:29:51Z",
         "underpaid_open_until": null,
         "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0303030303030303030303030303030303030303&uint256=0",
         "payments": [
           {
-            "tx_hash": "0x0101010101010101010101010101010101010101010101010101010101010101",
-            "sender": "0x0404040404040404040404040404040404040404",
+            "transaction_hash": "0x0101010101010101010101010101010101010101010101010101010101010101",
+            "from_address": "0x0404040404040404040404040404040404040404",
             "amount": "5",
             "block_number": 95954602,
-            "final": true
+            "is_final": true
           }
         ],
         "sweeps": [
           {
-            "tx_hash": "0x0202020202020202020202020202020202020202020202020202020202020202",
+            "transaction_hash": "0x0202020202020202020202020202020202020202020202020202020202020202",
             "asset_symbol": "USDC",
             "amount": "5",
             "status": "final"
@@ -349,45 +331,44 @@
         ],
         "refunds": [],
         "refund_offer": {
-          "available": false,
-          "reason": "not_overpaid",
+          "is_available": false,
+          "unavailable_reason": "not_overpaid",
           "senders": []
         },
         "stray_payments": [],
-        "seen": false,
+        "is_payment_seen": false,
         "confirmations": null,
-        "confirmations_final": null,
+        "required_confirmations": null,
         "seller_support_contact": null,
-        "created_at": "2026-10-23T11:59:07Z",
-        "updated_at": "2026-10-23T11:59:17Z",
+        "created_at": "2026-10-23T11:59:51Z",
+        "updated_at": "2026-10-23T11:59:56Z",
         "destination_address": "0x0101010101010101010101010101010101010101",
         "order_id": "customer-77:order-1042",
         "metadata": {
           "customer_id": 77
         },
-        "accuracy_percent": "1",
+        "underpayment_tolerance_percent": "1",
         "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": "2026-10-23T11:59:12Z",
+        "schedule_id": null,
+        "schedule_period_start": null,
+        "paid_at": "2026-10-23T11:59:56Z",
         "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "replaces_invoice_id": null,
+        "replaced_by_invoice_id": null
       }
     ],
     "next_cursor": null
   },
   "list_chains": {
-    "chains": [
+    "items": [
       {
-        "key": "polygon",
+        "id": "polygon",
         "name": "Polygon",
         "kind": "evm",
-        "chain_id": 137,
+        "evm_chain_id": 137,
         "explorer_url": "https://polygonscan.com",
         "expected_finality_seconds": 5,
-        "confirmations_final": null,
+        "required_confirmations": null,
         "assets": [
           {
             "symbol": "POL",
@@ -456,110 +437,86 @@
           "USDT"
         ],
         "default_invoice_lifetime_seconds": 1800,
-        "default_accuracy_percent": "1"
+        "default_underpayment_tolerance_percent": "1"
       }
-    ]
+    ],
+    "next_cursor": null
   },
   "cancel_invoice": {
     "id": "inv_NPQRSTUVWXYZabcdefghij",
     "url": "https://pay.7331.org/i/inv_NPQRSTUVWXYZabcdefghij",
     "status": "cancelled",
-    "partial": false,
-    "late_payment": false,
-    "sweep_blocked": false,
-    "chain": {
-      "key": "polygon",
-      "name": "Polygon",
-      "kind": "evm",
-      "chain_id": 137,
-      "explorer_url": "https://polygonscan.com",
-      "expected_finality_seconds": 5,
-      "confirmations_final": null
-    },
+    "is_partial_payment_accepted": false,
+    "has_late_payment": false,
+    "is_sweep_blocked": false,
+    "chain": null,
     "asset": null,
-    "assets": [
-      "POL",
-      "USDC",
-      "USDT"
-    ],
     "payment_options": [],
     "deposit_address": null,
     "amount_due": null,
     "amount_received": null,
     "amount_remaining": null,
-    "fiat": {
-      "currency": "USD",
+    "price": {
       "amount": "5.00",
+      "currency": "USD"
+    },
+    "estimated_value": {
       "usd": "5.00",
-      "eur": "4.45"
+      "eur": "4.62"
     },
     "quote": null,
     "note": "",
     "return_url": null,
     "success_url": null,
-    "expires_at": "2026-10-23T12:30:30Z",
+    "expires_at": "2026-10-23T12:29:59Z",
     "underpaid_open_until": null,
     "payment_uri": null,
     "payments": [],
     "sweeps": [],
     "refunds": [],
     "refund_offer": {
-      "available": false,
-      "reason": "not_overpaid",
+      "is_available": false,
+      "unavailable_reason": "not_overpaid",
       "senders": []
     },
     "stray_payments": [],
-    "seen": false,
+    "is_payment_seen": false,
     "confirmations": null,
-    "confirmations_final": null,
+    "required_confirmations": null,
     "seller_support_contact": null,
-    "created_at": "2026-10-23T12:00:30Z",
-    "updated_at": "2026-10-23T12:00:30Z",
+    "created_at": "2026-10-23T11:59:59Z",
+    "updated_at": "2026-10-23T11:59:59Z",
     "destination_address": "0x0101010101010101010101010101010101010101",
     "order_id": null,
     "metadata": null,
-    "accuracy_percent": "1",
+    "underpayment_tolerance_percent": "1",
     "payment_link_id": null,
-    "invoice_schedule_id": null,
-    "invoice_schedule_period_start": null,
+    "schedule_id": null,
+    "schedule_period_start": null,
     "paid_at": null,
     "callback_url": null,
-    "refreshed_from_invoice_id": null,
-    "refreshed_into_invoice_id": null,
-    "monero": null
+    "replaces_invoice_id": null,
+    "replaced_by_invoice_id": null
   },
-  "refresh_expired_order": {
+  "replace_expired_order": {
     "id": "inv_VWXYZabcdefghijkmnopqr",
     "url": "https://pay.7331.org/i/inv_VWXYZabcdefghijkmnopqr",
     "status": "awaiting_asset",
-    "partial": false,
-    "late_payment": false,
-    "sweep_blocked": false,
-    "chain": {
-      "key": "polygon",
-      "name": "Polygon",
-      "kind": "evm",
-      "chain_id": 137,
-      "explorer_url": "https://polygonscan.com",
-      "expected_finality_seconds": 5,
-      "confirmations_final": null
-    },
+    "is_partial_payment_accepted": false,
+    "has_late_payment": false,
+    "is_sweep_blocked": false,
+    "chain": null,
     "asset": null,
-    "assets": [
-      "POL",
-      "USDC",
-      "USDT"
-    ],
     "payment_options": [
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "POL",
@@ -571,13 +528,13 @@
       },
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDC",
@@ -589,13 +546,13 @@
       },
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDT",
@@ -610,79 +567,67 @@
     "amount_due": null,
     "amount_received": null,
     "amount_remaining": null,
-    "fiat": {
-      "currency": "USD",
+    "price": {
       "amount": "5.00",
+      "currency": "USD"
+    },
+    "estimated_value": {
       "usd": "5.00",
-      "eur": "4.45"
+      "eur": "4.62"
     },
     "quote": null,
     "note": "",
     "return_url": null,
     "success_url": null,
-    "expires_at": "2026-10-23T12:30:34Z",
+    "expires_at": "2026-10-23T12:29:59Z",
     "underpaid_open_until": null,
     "payment_uri": null,
     "payments": [],
     "sweeps": [],
     "refunds": [],
     "refund_offer": {
-      "available": false,
-      "reason": "not_overpaid",
+      "is_available": false,
+      "unavailable_reason": "not_overpaid",
       "senders": []
     },
     "stray_payments": [],
-    "seen": false,
+    "is_payment_seen": false,
     "confirmations": null,
-    "confirmations_final": null,
+    "required_confirmations": null,
     "seller_support_contact": null,
-    "created_at": "2026-10-23T12:00:32Z",
-    "updated_at": "2026-10-23T12:00:32Z",
+    "created_at": "2026-10-23T11:59:59Z",
+    "updated_at": "2026-10-23T11:59:59Z",
     "destination_address": "0x0101010101010101010101010101010101010101",
     "order_id": "order-1042",
     "metadata": null,
-    "accuracy_percent": "1",
+    "underpayment_tolerance_percent": "1",
     "payment_link_id": null,
-    "invoice_schedule_id": null,
-    "invoice_schedule_period_start": null,
+    "schedule_id": null,
+    "schedule_period_start": null,
     "paid_at": null,
     "callback_url": null,
-    "refreshed_from_invoice_id": "inv_cdefghijkmnopqrstuvwxy",
-    "refreshed_into_invoice_id": null,
-    "monero": null
+    "replaces_invoice_id": "inv_cdefghijkmnopqrstuvwxy",
+    "replaced_by_invoice_id": null
   },
   "shop_links_and_callback": {
     "id": "inv_jkmnopqrstuvwxyz123456",
     "url": "https://pay.7331.org/i/inv_jkmnopqrstuvwxyz123456",
     "status": "awaiting_asset",
-    "partial": false,
-    "late_payment": false,
-    "sweep_blocked": false,
-    "chain": {
-      "key": "polygon",
-      "name": "Polygon",
-      "kind": "evm",
-      "chain_id": 137,
-      "explorer_url": "https://polygonscan.com",
-      "expected_finality_seconds": 5,
-      "confirmations_final": null
-    },
+    "is_partial_payment_accepted": false,
+    "has_late_payment": false,
+    "is_sweep_blocked": false,
+    "chain": null,
     "asset": null,
-    "assets": [
-      "POL",
-      "USDC",
-      "USDT"
-    ],
     "payment_options": [
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "POL",
@@ -694,13 +639,13 @@
       },
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDC",
@@ -712,13 +657,13 @@
       },
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDT",
@@ -733,195 +678,176 @@
     "amount_due": null,
     "amount_received": null,
     "amount_remaining": null,
-    "fiat": {
-      "currency": "USD",
+    "price": {
       "amount": "5.00",
+      "currency": "USD"
+    },
+    "estimated_value": {
       "usd": "5.00",
-      "eur": "4.45"
+      "eur": "4.62"
     },
     "quote": null,
     "note": "",
     "return_url": "https://shop.example/cart",
     "success_url": "https://shop.example/thanks",
-    "expires_at": "2026-10-23T12:30:34Z",
+    "expires_at": "2026-10-23T12:29:59Z",
     "underpaid_open_until": null,
     "payment_uri": null,
     "payments": [],
     "sweeps": [],
     "refunds": [],
     "refund_offer": {
-      "available": false,
-      "reason": "not_overpaid",
+      "is_available": false,
+      "unavailable_reason": "not_overpaid",
       "senders": []
     },
     "stray_payments": [],
-    "seen": false,
+    "is_payment_seen": false,
     "confirmations": null,
-    "confirmations_final": null,
+    "required_confirmations": null,
     "seller_support_contact": null,
-    "created_at": "2026-10-23T12:00:34Z",
-    "updated_at": "2026-10-23T12:00:34Z",
+    "created_at": "2026-10-23T11:59:59Z",
+    "updated_at": "2026-10-23T11:59:59Z",
     "destination_address": "0x0101010101010101010101010101010101010101",
     "order_id": "order-1043",
     "metadata": null,
-    "accuracy_percent": "1",
+    "underpayment_tolerance_percent": "1",
     "payment_link_id": null,
-    "invoice_schedule_id": null,
-    "invoice_schedule_period_start": null,
+    "schedule_id": null,
+    "schedule_period_start": null,
     "paid_at": null,
     "callback_url": "https://shop.example/pay-events",
-    "refreshed_from_invoice_id": null,
-    "refreshed_into_invoice_id": null,
-    "monero": null
+    "replaces_invoice_id": null,
+    "replaced_by_invoice_id": null
   },
   "list_invoice_events": {
-    "events": [
+    "items": [
       {
         "id": "evt_rstuvwxyz123456789ABCD",
         "type": "invoice.expired",
         "invoice_id": "inv_cdefghijkmnopqrstuvwxy",
-        "created_at": "2026-10-23T12:00:31Z",
+        "created_at": "2026-10-23T11:59:59Z",
         "data": {
-          "id": "inv_cdefghijkmnopqrstuvwxy",
-          "url": "https://pay.7331.org/i/inv_cdefghijkmnopqrstuvwxy",
-          "fiat": {
-            "eur": "4.45",
-            "usd": "5.00",
-            "amount": "5.00",
-            "currency": "USD"
-          },
-          "note": "",
-          "seen": false,
-          "asset": null,
-          "chain": {
-            "key": "polygon",
-            "kind": "evm",
-            "name": "Polygon",
-            "chain_id": 137,
-            "explorer_url": "https://polygonscan.com",
-            "confirmations_final": null,
-            "expected_finality_seconds": 5
-          },
-          "quote": null,
-          "assets": [
-            "POL",
-            "USDC",
-            "USDT"
-          ],
-          "monero": null,
-          "status": "expired",
-          "sweeps": [],
-          "paid_at": null,
-          "partial": false,
-          "refunds": [],
-          "metadata": null,
-          "order_id": "order-1042",
-          "payments": [],
-          "amount_due": null,
-          "created_at": "2026-10-23T12:00:30Z",
-          "expires_at": "2026-10-23T12:00:29Z",
-          "return_url": null,
-          "updated_at": "2026-10-23T12:00:31Z",
-          "payment_uri": null,
-          "success_url": null,
-          "callback_url": null,
-          "late_payment": false,
-          "refund_offer": {
-            "reason": "not_overpaid",
-            "senders": [],
-            "available": false
-          },
-          "confirmations": null,
-          "sweep_blocked": false,
-          "stray_payments": [],
-          "amount_received": null,
-          "deposit_address": null,
-          "payment_link_id": null,
-          "payment_options": [],
-          "accuracy_percent": "1",
-          "amount_remaining": null,
-          "confirmations_final": null,
-          "destination_address": "0x0101010101010101010101010101010101010101",
-          "invoice_schedule_id": null,
-          "underpaid_open_until": null,
-          "seller_support_contact": null,
-          "refreshed_from_invoice_id": null,
-          "refreshed_into_invoice_id": null,
-          "invoice_schedule_period_start": null
+          "invoice": {
+            "id": "inv_cdefghijkmnopqrstuvwxy",
+            "url": "https://pay.7331.org/i/inv_cdefghijkmnopqrstuvwxy",
+            "note": "",
+            "asset": null,
+            "chain": null,
+            "price": {
+              "amount": "5.00",
+              "currency": "USD"
+            },
+            "quote": null,
+            "status": "expired",
+            "sweeps": [],
+            "paid_at": null,
+            "refunds": [],
+            "metadata": null,
+            "order_id": "order-1042",
+            "payments": [],
+            "amount_due": null,
+            "created_at": "2026-10-23T10:59:59Z",
+            "expires_at": "2026-10-23T11:29:59Z",
+            "return_url": null,
+            "updated_at": "2026-10-23T11:59:59Z",
+            "payment_uri": null,
+            "schedule_id": null,
+            "success_url": null,
+            "callback_url": null,
+            "refund_offer": {
+              "senders": [],
+              "is_available": false,
+              "unavailable_reason": "not_overpaid"
+            },
+            "confirmations": null,
+            "stray_payments": [],
+            "amount_received": null,
+            "deposit_address": null,
+            "estimated_value": {
+              "eur": "4.62",
+              "usd": "5.00"
+            },
+            "is_payment_seen": false,
+            "payment_link_id": null,
+            "payment_options": [],
+            "amount_remaining": null,
+            "has_late_payment": false,
+            "is_sweep_blocked": false,
+            "destination_address": "0x0101010101010101010101010101010101010101",
+            "replaces_invoice_id": null,
+            "underpaid_open_until": null,
+            "schedule_period_start": null,
+            "replaced_by_invoice_id": null,
+            "required_confirmations": null,
+            "seller_support_contact": null,
+            "is_partial_payment_accepted": false,
+            "underpayment_tolerance_percent": "1"
+          }
         }
       },
       {
         "id": "evt_yz123456789ABCDEFGHJKL",
         "type": "invoice.cancelled",
         "invoice_id": "inv_NPQRSTUVWXYZabcdefghij",
-        "created_at": "2026-10-23T12:00:30Z",
+        "created_at": "2026-10-23T11:59:59Z",
         "data": {
-          "id": "inv_NPQRSTUVWXYZabcdefghij",
-          "url": "https://pay.7331.org/i/inv_NPQRSTUVWXYZabcdefghij",
-          "fiat": {
-            "eur": "4.45",
-            "usd": "5.00",
-            "amount": "5.00",
-            "currency": "USD"
-          },
-          "note": "",
-          "seen": false,
-          "asset": null,
-          "chain": {
-            "key": "polygon",
-            "kind": "evm",
-            "name": "Polygon",
-            "chain_id": 137,
-            "explorer_url": "https://polygonscan.com",
-            "confirmations_final": null,
-            "expected_finality_seconds": 5
-          },
-          "quote": null,
-          "assets": [
-            "POL",
-            "USDC",
-            "USDT"
-          ],
-          "monero": null,
-          "status": "cancelled",
-          "sweeps": [],
-          "paid_at": null,
-          "partial": false,
-          "refunds": [],
-          "metadata": null,
-          "order_id": null,
-          "payments": [],
-          "amount_due": null,
-          "created_at": "2026-10-23T12:00:30Z",
-          "expires_at": "2026-10-23T12:30:30Z",
-          "return_url": null,
-          "updated_at": "2026-10-23T12:00:30Z",
-          "payment_uri": null,
-          "success_url": null,
-          "callback_url": null,
-          "late_payment": false,
-          "refund_offer": {
-            "reason": "not_overpaid",
-            "senders": [],
-            "available": false
-          },
-          "confirmations": null,
-          "sweep_blocked": false,
-          "stray_payments": [],
-          "amount_received": null,
-          "deposit_address": null,
-          "payment_link_id": null,
-          "payment_options": [],
-          "accuracy_percent": "1",
-          "amount_remaining": null,
-          "confirmations_final": null,
-          "destination_address": "0x0101010101010101010101010101010101010101",
-          "invoice_schedule_id": null,
-          "underpaid_open_until": null,
-          "seller_support_contact": null,
-          "refreshed_from_invoice_id": null,
-          "refreshed_into_invoice_id": null,
-          "invoice_schedule_period_start": null
+          "invoice": {
+            "id": "inv_NPQRSTUVWXYZabcdefghij",
+            "url": "https://pay.7331.org/i/inv_NPQRSTUVWXYZabcdefghij",
+            "note": "",
+            "asset": null,
+            "chain": null,
+            "price": {
+              "amount": "5.00",
+              "currency": "USD"
+            },
+            "quote": null,
+            "status": "cancelled",
+            "sweeps": [],
+            "paid_at": null,
+            "refunds": [],
+            "metadata": null,
+            "order_id": null,
+            "payments": [],
+            "amount_due": null,
+            "created_at": "2026-10-23T11:59:59Z",
+            "expires_at": "2026-10-23T12:29:59Z",
+            "return_url": null,
+            "updated_at": "2026-10-23T11:59:59Z",
+            "payment_uri": null,
+            "schedule_id": null,
+            "success_url": null,
+            "callback_url": null,
+            "refund_offer": {
+              "senders": [],
+              "is_available": false,
+              "unavailable_reason": "not_overpaid"
+            },
+            "confirmations": null,
+            "stray_payments": [],
+            "amount_received": null,
+            "deposit_address": null,
+            "estimated_value": {
+              "eur": "4.62",
+              "usd": "5.00"
+            },
+            "is_payment_seen": false,
+            "payment_link_id": null,
+            "payment_options": [],
+            "amount_remaining": null,
+            "has_late_payment": false,
+            "is_sweep_blocked": false,
+            "destination_address": "0x0101010101010101010101010101010101010101",
+            "replaces_invoice_id": null,
+            "underpaid_open_until": null,
+            "schedule_period_start": null,
+            "replaced_by_invoice_id": null,
+            "required_confirmations": null,
+            "seller_support_contact": null,
+            "is_partial_payment_accepted": false,
+            "underpayment_tolerance_percent": "1"
+          }
         }
       }
     ],
@@ -933,29 +859,16 @@
     "status": "open",
     "quantity": 10,
     "slots_left": 10,
-    "chain": {
-      "key": "polygon",
-      "name": "Polygon",
-      "kind": "evm",
-      "chain_id": 137,
-      "explorer_url": "https://polygonscan.com",
-      "expected_finality_seconds": 5,
-      "confirmations_final": null
-    },
-    "assets": [
-      "USDC",
-      "POL"
-    ],
     "payment_options": [
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDC",
@@ -967,13 +880,13 @@
       },
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "POL",
@@ -984,17 +897,19 @@
         "amount": "53.6395"
       }
     ],
-    "fiat": {
-      "currency": "USD",
+    "price": {
       "amount": "5.00",
+      "currency": "USD"
+    },
+    "estimated_value": {
       "usd": "5.00",
-      "eur": "4.45"
+      "eur": "4.62"
     },
     "note": "",
-    "created_at": "2026-10-23T12:00:34Z",
+    "created_at": "2026-10-23T11:59:59Z",
     "destination_address": "0x0101010101010101010101010101010101010101",
     "lifetime_seconds": null,
-    "accuracy_percent": null,
+    "underpayment_tolerance_percent": null,
     "return_url": null,
     "slots_held": 0,
     "paid_count": 0,
@@ -1006,29 +921,16 @@
     "status": "closed",
     "quantity": 10,
     "slots_left": 0,
-    "chain": {
-      "key": "polygon",
-      "name": "Polygon",
-      "kind": "evm",
-      "chain_id": 137,
-      "explorer_url": "https://polygonscan.com",
-      "expected_finality_seconds": 5,
-      "confirmations_final": null
-    },
-    "assets": [
-      "USDC",
-      "POL"
-    ],
     "payment_options": [
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDC",
@@ -1040,13 +942,13 @@
       },
       {
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "POL",
@@ -1057,108 +959,110 @@
         "amount": "53.6395"
       }
     ],
-    "fiat": {
-      "currency": "USD",
+    "price": {
       "amount": "5.00",
+      "currency": "USD"
+    },
+    "estimated_value": {
       "usd": "5.00",
-      "eur": "4.45"
+      "eur": "4.62"
     },
     "note": "",
-    "created_at": "2026-10-23T12:00:34Z",
+    "created_at": "2026-10-23T11:59:59Z",
     "destination_address": "0x0101010101010101010101010101010101010101",
     "lifetime_seconds": null,
-    "accuracy_percent": null,
+    "underpayment_tolerance_percent": null,
     "return_url": null,
     "slots_held": 0,
     "paid_count": 0,
-    "closed_at": "2026-10-23T12:00:34Z"
+    "closed_at": "2026-10-23T11:59:59Z"
   },
-  "create_static_deposit_address": {
+  "create_deposit_address": {
     "id": "sda_DEFGHJKLMNPQRSTUVWXYZa",
     "customer_reference": "customer-77",
     "chain": {
-      "key": "polygon",
+      "id": "polygon",
       "name": "Polygon",
       "kind": "evm",
-      "chain_id": 137,
+      "evm_chain_id": 137,
       "explorer_url": "https://polygonscan.com",
       "expected_finality_seconds": 5,
-      "confirmations_final": null
+      "required_confirmations": null
     },
-    "assets": [
+    "asset_symbols": [
       "USDC"
     ],
-    "deposit_address": "0x0505050505050505050505050505050505050505",
+    "address": "0x0505050505050505050505050505050505050505",
     "destination_address": "0x0101010101010101010101010101010101010101",
-    "sweep_blocked": false,
-    "received_usd": "0.00",
+    "is_sweep_blocked": false,
+    "total_received_usd": "0.00",
     "payment_count": 0,
     "last_payment_at": null,
-    "created_at": "2026-10-23T12:00:34Z",
+    "created_at": "2026-10-23T11:59:59Z",
     "payments": []
   },
-  "read_static_deposit_address": {
+  "read_deposit_address": {
     "id": "sda_DEFGHJKLMNPQRSTUVWXYZa",
     "customer_reference": "customer-77",
     "chain": {
-      "key": "polygon",
+      "id": "polygon",
       "name": "Polygon",
       "kind": "evm",
-      "chain_id": 137,
+      "evm_chain_id": 137,
       "explorer_url": "https://polygonscan.com",
       "expected_finality_seconds": 5,
-      "confirmations_final": null
+      "required_confirmations": null
     },
-    "assets": [
+    "asset_symbols": [
       "USDC"
     ],
-    "deposit_address": "0x0505050505050505050505050505050505050505",
+    "address": "0x0505050505050505050505050505050505050505",
     "destination_address": "0x0101010101010101010101010101010101010101",
-    "sweep_blocked": false,
-    "received_usd": "5.00",
+    "is_sweep_blocked": false,
+    "total_received_usd": "5.00",
     "payment_count": 1,
-    "last_payment_at": "2026-10-23T12:01:09Z",
-    "created_at": "2026-10-23T12:00:34Z",
+    "last_payment_at": "2026-10-23T11:59:59Z",
+    "created_at": "2026-10-23T11:59:59Z",
     "payments": [
       {
-        "id": "sdp_EFGHJKLMNPQRSTUVWXYZab",
+        "id": "sdp_LMNPQRSTUVWXYZabcdefgh",
         "asset_symbol": "USDC",
         "amount": "5",
-        "amount_usd": "5.00",
+        "value_usd": "5.00",
         "asset_price_usd": "1.000000000000000000",
-        "credited": true,
+        "is_credited": true,
         "uncredited_reason": null,
-        "tx_hash": "0x0303030303030303030303030303030303030303030303030303030303030303",
-        "sender": "0x0404040404040404040404040404040404040404",
+        "transaction_hash": "0x0303030303030303030303030303030303030303030303030303030303030303",
+        "from_address": "0x0404040404040404040404040404040404040404",
         "block_number": 95954688,
-        "created_at": "2026-10-23T12:01:09Z"
+        "created_at": "2026-10-23T11:59:59Z"
       }
     ]
   },
-  "list_static_deposit_addresses": {
-    "static_deposit_addresses": [
+  "list_deposit_addresses": {
+    "items": [
       {
         "id": "sda_DEFGHJKLMNPQRSTUVWXYZa",
         "customer_reference": "customer-77",
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
-        "assets": [
+        "asset_symbols": [
           "USDC"
         ],
-        "deposit_address": "0x0505050505050505050505050505050505050505",
+        "address": "0x0505050505050505050505050505050505050505",
         "destination_address": "0x0101010101010101010101010101010101010101",
-        "sweep_blocked": false,
-        "received_usd": "5.00",
+        "is_sweep_blocked": false,
+        "total_received_usd": "5.00",
         "payment_count": 1,
-        "last_payment_at": "2026-10-23T12:01:09Z",
-        "created_at": "2026-10-23T12:00:34Z",
+        "last_payment_at": "2026-10-23T11:59:59Z",
+        "created_at": "2026-10-23T11:59:59Z",
         "payments": []
       }
     ],
@@ -1168,17 +1072,17 @@
     "id": "inv_FGHJKLMNPQRSTUVWXYZabc",
     "url": "https://pay.7331.org/i/inv_FGHJKLMNPQRSTUVWXYZabc",
     "status": "paid",
-    "partial": false,
-    "late_payment": false,
-    "sweep_blocked": false,
+    "is_partial_payment_accepted": false,
+    "has_late_payment": false,
+    "is_sweep_blocked": false,
     "chain": {
-      "key": "polygon",
+      "id": "polygon",
       "name": "Polygon",
       "kind": "evm",
-      "chain_id": 137,
+      "evm_chain_id": 137,
       "explorer_url": "https://polygonscan.com",
       "expected_finality_seconds": 5,
-      "confirmations_final": null
+      "required_confirmations": null
     },
     "asset": {
       "symbol": "USDC",
@@ -1186,42 +1090,41 @@
       "decimals": 6,
       "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
     },
-    "assets": [
-      "USDC"
-    ],
     "payment_options": [],
     "deposit_address": "0x0303030303030303030303030303030303030303",
     "amount_due": "5",
     "amount_received": "5",
     "amount_remaining": "0",
-    "fiat": {
-      "currency": "USD",
+    "price": {
       "amount": "5.00",
+      "currency": "USD"
+    },
+    "estimated_value": {
       "usd": "5.00",
-      "eur": "4.45"
+      "eur": "4.62"
     },
     "quote": {
       "asset_price_usd": "1",
-      "expires_at": "2026-10-23T12:29:07Z"
+      "expires_at": "2026-10-23T12:29:51Z"
     },
     "note": "Premium plan, 1 month",
     "return_url": null,
     "success_url": null,
-    "expires_at": "2026-10-23T12:29:07Z",
+    "expires_at": "2026-10-23T12:29:51Z",
     "underpaid_open_until": null,
     "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0303030303030303030303030303030303030303&uint256=0",
     "payments": [
       {
-        "tx_hash": "0x0101010101010101010101010101010101010101010101010101010101010101",
-        "sender": "0x0404040404040404040404040404040404040404",
+        "transaction_hash": "0x0101010101010101010101010101010101010101010101010101010101010101",
+        "from_address": "0x0404040404040404040404040404040404040404",
         "amount": "5",
         "block_number": 95954602,
-        "final": true
+        "is_final": true
       }
     ],
     "sweeps": [
       {
-        "tx_hash": "0x0202020202020202020202020202020202020202020202020202020202020202",
+        "transaction_hash": "0x0202020202020202020202020202020202020202020202020202020202020202",
         "asset_symbol": "USDC",
         "amount": "5",
         "status": "final"
@@ -1229,1122 +1132,1122 @@
     ],
     "refunds": [],
     "refund_offer": {
-      "available": false,
-      "reason": "not_overpaid",
+      "is_available": false,
+      "unavailable_reason": "not_overpaid",
       "senders": []
     },
     "stray_payments": [],
-    "seen": false,
+    "is_payment_seen": false,
     "confirmations": null,
-    "confirmations_final": null,
+    "required_confirmations": null,
     "seller_support_contact": null,
-    "created_at": "2026-10-23T11:59:07Z",
-    "updated_at": "2026-10-23T11:59:15Z",
+    "created_at": "2026-10-23T11:59:51Z",
+    "updated_at": "2026-10-23T11:59:56Z",
     "destination_address": "0x0101010101010101010101010101010101010101",
     "order_id": "customer-77:order-1042",
     "metadata": {
       "customer_id": 77
     },
-    "accuracy_percent": "1",
+    "underpayment_tolerance_percent": "1",
     "payment_link_id": null,
-    "invoice_schedule_id": null,
-    "invoice_schedule_period_start": null,
-    "paid_at": "2026-10-23T11:59:12Z",
+    "schedule_id": null,
+    "schedule_period_start": null,
+    "paid_at": "2026-10-23T11:59:56Z",
     "callback_url": null,
-    "refreshed_from_invoice_id": null,
-    "refreshed_into_invoice_id": null,
-    "monero": null
+    "replaces_invoice_id": null,
+    "replaced_by_invoice_id": null
   },
   "list_rates": {
-    "rates": [
+    "items": [
       {
-        "chain": "polygon",
-        "asset": "POL",
+        "chain_id": "polygon",
+        "asset_symbol": "POL",
         "usd": "0.093215",
-        "eur": "0.08294847"
+        "eur": "0.08611085"
       },
       {
-        "chain": "polygon",
-        "asset": "USDC",
+        "chain_id": "polygon",
+        "asset_symbol": "USDC",
         "usd": "1",
-        "eur": "0.8898618"
+        "eur": "0.92378753"
       },
       {
-        "chain": "polygon",
-        "asset": "USDT",
+        "chain_id": "polygon",
+        "asset_symbol": "USDT",
         "usd": "1",
-        "eur": "0.8898618"
+        "eur": "0.92378753"
       },
       {
-        "chain": "polygon",
-        "asset": "USDC.e",
+        "chain_id": "polygon",
+        "asset_symbol": "USDC.e",
         "usd": "1",
-        "eur": "0.8898618"
+        "eur": "0.92378753"
       },
       {
-        "chain": "polygon",
-        "asset": "WETH",
+        "chain_id": "polygon",
+        "asset_symbol": "WETH",
         "usd": "2437.6148",
-        "eur": "2169.14030451"
+        "eur": "2251.83815242"
       },
       {
-        "chain": "polygon",
-        "asset": "WBTC",
-        "usd": "82846.21585855",
-        "eur": "73721.68313672"
+        "chain_id": "polygon",
+        "asset_symbol": "WBTC",
+        "usd": "82846.21",
+        "eur": "76532.29561201"
       },
       {
-        "chain": "polygon",
-        "asset": "DAI",
+        "chain_id": "polygon",
+        "asset_symbol": "DAI",
         "usd": "1",
-        "eur": "0.8898618"
+        "eur": "0.92378753"
       },
       {
-        "chain": "polygon",
-        "asset": "LINK",
-        "usd": "12.312009",
-        "eur": "10.95598655"
+        "chain_id": "polygon",
+        "asset_symbol": "LINK",
+        "usd": "12.312",
+        "eur": "11.37367206"
       },
       {
-        "chain": "polygon",
-        "asset": "AAVE",
-        "usd": "150.24160939",
-        "eur": "133.69426964"
+        "chain_id": "polygon",
+        "asset_symbol": "AAVE",
+        "usd": "150.2416",
+        "eur": "138.7913164"
       },
       {
-        "chain": "polygon",
-        "asset": "UNI",
-        "usd": "7.27766751",
-        "eur": "6.47611834"
+        "chain_id": "polygon",
+        "asset_symbol": "UNI",
+        "usd": "7.2776",
+        "eur": "6.72295612"
       }
-    ]
+    ],
+    "next_cursor": null
   },
-  "invoice_export_csv": "row_kind,occurred_at,invoice_id,invoice_created_at,order_id,invoice_status,partial,late_payment,note,fiat_currency,fiat_amount,chain,asset,amount_due,amount_received,destination_address,deposit_address,paid_at,payment_link_id,row_status,row_asset,row_amount,asset_price_usd,transaction_hash,block_number,from_address,to_address\r\ninvoice,2026-10-23T11:59:07Z,inv_FGHJKLMNPQRSTUVWXYZabc,2026-10-23T11:59:07Z,customer-77:order-1042,paid,false,false,\"Premium plan, 1 month\",USD,5.00,polygon,USDC,5,5,0x0101010101010101010101010101010101010101,0x0303030303030303030303030303030303030303,2026-10-23T11:59:12Z,,,,,,,,,\r\npayment,2026-10-23T11:57:54Z,inv_FGHJKLMNPQRSTUVWXYZabc,2026-10-23T11:59:07Z,customer-77:order-1042,paid,false,false,\"Premium plan, 1 month\",USD,5.00,polygon,USDC,5,5,0x0101010101010101010101010101010101010101,0x0303030303030303030303030303030303030303,2026-10-23T11:59:12Z,,final,USDC,5,,0x0101010101010101010101010101010101010101010101010101010101010101,95954602,0x0404040404040404040404040404040404040404,0x0303030303030303030303030303030303030303\r\nsweep,2026-10-23T11:59:15Z,inv_FGHJKLMNPQRSTUVWXYZabc,2026-10-23T11:59:07Z,customer-77:order-1042,paid,false,false,\"Premium plan, 1 month\",USD,5.00,polygon,USDC,5,5,0x0101010101010101010101010101010101010101,0x0303030303030303030303030303030303030303,2026-10-23T11:59:12Z,,final,USDC,5,,0x0202020202020202020202020202020202020202020202020202020202020202,95954606,0x0303030303030303030303030303030303030303,0x0101010101010101010101010101010101010101\r\n",
+  "invoice_export_csv": "row_kind,occurred_at,invoice_id,invoice_created_at,order_id,invoice_status,is_partial_payment_accepted,has_late_payment,note,price_currency,price_amount,chain_id,asset_symbol,amount_due,amount_received,destination_address,deposit_address,paid_at,payment_link_id,row_status,row_asset_symbol,row_amount,asset_price_usd,transaction_hash,block_number,from_address,to_address\r\ninvoice,2026-10-23T11:59:51Z,inv_FGHJKLMNPQRSTUVWXYZabc,2026-10-23T11:59:51Z,customer-77:order-1042,paid,false,false,\"Premium plan, 1 month\",USD,5.00,polygon,USDC,5,5,0x0101010101010101010101010101010101010101,0x0303030303030303030303030303030303030303,2026-10-23T11:59:56Z,,,,,,,,,\r\npayment,2026-10-23T11:59:56Z,inv_FGHJKLMNPQRSTUVWXYZabc,2026-10-23T11:59:51Z,customer-77:order-1042,paid,false,false,\"Premium plan, 1 month\",USD,5.00,polygon,USDC,5,5,0x0101010101010101010101010101010101010101,0x0303030303030303030303030303030303030303,2026-10-23T11:59:56Z,,final,USDC,5,1,0x0101010101010101010101010101010101010101010101010101010101010101,95954602,0x0404040404040404040404040404040404040404,0x0303030303030303030303030303030303030303\r\nsweep,2026-10-23T11:59:59Z,inv_FGHJKLMNPQRSTUVWXYZabc,2026-10-23T11:59:51Z,customer-77:order-1042,paid,false,false,\"Premium plan, 1 month\",USD,5.00,polygon,USDC,5,5,0x0101010101010101010101010101010101010101,0x0303030303030303030303030303030303030303,2026-10-23T11:59:56Z,,final,USDC,5,,0x0202020202020202020202020202020202020202020202020202020202020202,95954606,0x0303030303030303030303030303030303030303,0x0101010101010101010101010101010101010101\r\n",
   "test_webhook_event": {
-    "id": "whd_LMNPQRSTUVWXYZabcdefgh",
-    "webhook_id": "test_TUVWXYZabcdefghijkmnop",
+    "id": "whd_TUVWXYZabcdefghijkmnop",
+    "webhook_id": "test_abcdefghijkmnopqrstuvw",
     "event_type": "webhook.test",
     "status": "pending",
     "attempt_count": 0,
-    "next_attempt_at": "2026-10-23T11:59:16Z",
+    "next_attempt_at": "2026-10-23T11:59:59Z",
     "last_response_status": null,
     "last_failure_reason": null,
-    "created_at": "2026-10-23T11:59:16Z"
+    "created_at": "2026-10-23T11:59:59Z"
   },
   "webhook_events": {
     "webhook.test": {
       "type": "webhook.test",
-      "timestamp": "2026-10-23T11:59:16Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
         "message": "A test event from pay-7331."
       },
-      "test": true
+      "is_test": true
     },
     "invoice.payment_detected": {
       "type": "invoice.payment_detected",
-      "timestamp": "2026-10-23T11:59:16Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "confirming",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "0",
-        "amount_remaining": "5",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:16Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:16Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
-        "payments": [
-          {
-            "tx_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
-            "sender": "0x0707070707070707070707070707070707070707",
-            "amount": "5",
-            "block_number": 78000000,
-            "final": false
-          }
-        ],
-        "sweeps": [],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "receiver_settles",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:16Z",
-        "updated_at": "2026-10-23T11:59:16Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": null,
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "confirming",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "0",
+          "amount_remaining": "5",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
+          "payments": [
+            {
+              "transaction_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
+              "from_address": "0x0707070707070707070707070707070707070707",
+              "amount": "5",
+              "block_number": 78000000,
+              "is_final": false
+            }
+          ],
+          "sweeps": [],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "receiver_settles",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": null,
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "invoice.underpaid": {
       "type": "invoice.underpaid",
-      "timestamp": "2026-10-23T11:59:16Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "underpaid",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "2.5",
-        "amount_remaining": "2.5",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:16Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:16Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=2500000",
-        "payments": [
-          {
-            "tx_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
-            "sender": "0x0707070707070707070707070707070707070707",
-            "amount": "2.5",
-            "block_number": 78000000,
-            "final": true
-          }
-        ],
-        "sweeps": [],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "receiver_settles",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:16Z",
-        "updated_at": "2026-10-23T11:59:16Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": null,
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "underpaid",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "2.5",
+          "amount_remaining": "2.5",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=2500000",
+          "payments": [
+            {
+              "transaction_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
+              "from_address": "0x0707070707070707070707070707070707070707",
+              "amount": "2.5",
+              "block_number": 78000000,
+              "is_final": true
+            }
+          ],
+          "sweeps": [],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "receiver_settles",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": null,
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "invoice.paid": {
       "type": "invoice.paid",
-      "timestamp": "2026-10-23T11:59:16Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "paid",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "5",
-        "amount_remaining": "0",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:16Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:16Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=0",
-        "payments": [
-          {
-            "tx_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
-            "sender": "0x0707070707070707070707070707070707070707",
-            "amount": "5",
-            "block_number": 78000000,
-            "final": true
-          }
-        ],
-        "sweeps": [],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "not_overpaid",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:16Z",
-        "updated_at": "2026-10-23T11:59:16Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": "2026-10-23T11:57:16Z",
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "paid",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "5",
+          "amount_remaining": "0",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=0",
+          "payments": [
+            {
+              "transaction_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
+              "from_address": "0x0707070707070707070707070707070707070707",
+              "amount": "5",
+              "block_number": 78000000,
+              "is_final": true
+            }
+          ],
+          "sweeps": [],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "not_overpaid",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": "2026-10-23T11:57:59Z",
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "invoice.overpaid": {
       "type": "invoice.overpaid",
-      "timestamp": "2026-10-23T11:59:16Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "overpaid",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "6",
-        "amount_remaining": "0",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:16Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:16Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=0",
-        "payments": [
-          {
-            "tx_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
-            "sender": "0x0707070707070707070707070707070707070707",
-            "amount": "6",
-            "block_number": 78000000,
-            "final": true
-          }
-        ],
-        "sweeps": [],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "receiver_settles",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:16Z",
-        "updated_at": "2026-10-23T11:59:16Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": "2026-10-23T11:57:16Z",
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "overpaid",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "6",
+          "amount_remaining": "0",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=0",
+          "payments": [
+            {
+              "transaction_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
+              "from_address": "0x0707070707070707070707070707070707070707",
+              "amount": "6",
+              "block_number": 78000000,
+              "is_final": true
+            }
+          ],
+          "sweeps": [],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "receiver_settles",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": "2026-10-23T11:57:59Z",
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "invoice.expired": {
       "type": "invoice.expired",
-      "timestamp": "2026-10-23T11:59:18Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "expired",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "0",
-        "amount_remaining": "5",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:18Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:18Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
-        "payments": [],
-        "sweeps": [],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "receiver_settles",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:18Z",
-        "updated_at": "2026-10-23T11:59:18Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": null,
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "expired",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "0",
+          "amount_remaining": "5",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
+          "payments": [],
+          "sweeps": [],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "receiver_settles",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": null,
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "invoice.cancelled": {
       "type": "invoice.cancelled",
-      "timestamp": "2026-10-23T11:59:23Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "cancelled",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "0",
-        "amount_remaining": "5",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:23Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:23Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
-        "payments": [],
-        "sweeps": [],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "receiver_settles",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:23Z",
-        "updated_at": "2026-10-23T11:59:23Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": null,
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "cancelled",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "0",
+          "amount_remaining": "5",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
+          "payments": [],
+          "sweeps": [],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "receiver_settles",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": null,
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "invoice.swept": {
       "type": "invoice.swept",
-      "timestamp": "2026-10-23T11:59:29Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "paid",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "5",
-        "amount_remaining": "0",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:29Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:29Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=0",
-        "payments": [
-          {
-            "tx_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
-            "sender": "0x0707070707070707070707070707070707070707",
-            "amount": "5",
-            "block_number": 78000000,
-            "final": true
-          }
-        ],
-        "sweeps": [
-          {
-            "tx_hash": "0x0505050505050505050505050505050505050505050505050505050505050505",
-            "asset_symbol": "USDC",
-            "amount": "5",
-            "status": "final"
-          }
-        ],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "not_overpaid",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:29Z",
-        "updated_at": "2026-10-23T11:59:29Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": "2026-10-23T11:57:29Z",
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "paid",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "5",
+          "amount_remaining": "0",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=0",
+          "payments": [
+            {
+              "transaction_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
+              "from_address": "0x0707070707070707070707070707070707070707",
+              "amount": "5",
+              "block_number": 78000000,
+              "is_final": true
+            }
+          ],
+          "sweeps": [
+            {
+              "transaction_hash": "0x0505050505050505050505050505050505050505050505050505050505050505",
+              "asset_symbol": "USDC",
+              "amount": "5",
+              "status": "final"
+            }
+          ],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "not_overpaid",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": "2026-10-23T11:57:59Z",
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "invoice.sweep_failed": {
       "type": "invoice.sweep_failed",
-      "timestamp": "2026-10-23T11:59:35Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "paid",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": true,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "5",
-        "amount_remaining": "0",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:35Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:35Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=0",
-        "payments": [
-          {
-            "tx_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
-            "sender": "0x0707070707070707070707070707070707070707",
-            "amount": "5",
-            "block_number": 78000000,
-            "final": true
-          }
-        ],
-        "sweeps": [
-          {
-            "tx_hash": "0x0505050505050505050505050505050505050505050505050505050505050505",
-            "asset_symbol": null,
-            "amount": null,
-            "status": "failed"
-          }
-        ],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "not_overpaid",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:35Z",
-        "updated_at": "2026-10-23T11:59:35Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": "2026-10-23T11:57:35Z",
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "paid",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": true,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "5",
+          "amount_remaining": "0",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=0",
+          "payments": [
+            {
+              "transaction_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
+              "from_address": "0x0707070707070707070707070707070707070707",
+              "amount": "5",
+              "block_number": 78000000,
+              "is_final": true
+            }
+          ],
+          "sweeps": [
+            {
+              "transaction_hash": "0x0505050505050505050505050505050505050505050505050505050505050505",
+              "asset_symbol": null,
+              "amount": null,
+              "status": "failed"
+            }
+          ],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "not_overpaid",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": "2026-10-23T11:57:59Z",
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "invoice.late_payment": {
       "type": "invoice.late_payment",
-      "timestamp": "2026-10-23T11:59:41Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "expired",
-        "partial": false,
-        "late_payment": true,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "0",
-        "amount_remaining": "5",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:41Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:41Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
-        "payments": [],
-        "sweeps": [
-          {
-            "tx_hash": null,
-            "asset_symbol": null,
-            "amount": null,
-            "status": "pending"
-          }
-        ],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "receiver_settles",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:41Z",
-        "updated_at": "2026-10-23T11:59:41Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": null,
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "expired",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": true,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "0",
+          "amount_remaining": "5",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
+          "payments": [],
+          "sweeps": [
+            {
+              "transaction_hash": null,
+              "asset_symbol": null,
+              "amount": null,
+              "status": "pending"
+            }
+          ],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "receiver_settles",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": null,
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "invoice.stray_payment": {
       "type": "invoice.stray_payment",
-      "timestamp": "2026-10-23T11:59:47Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "awaiting_payment",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "0",
-        "amount_remaining": "5",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T12:17:47Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T12:17:47Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
-        "payments": [],
-        "sweeps": [],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "receiver_settles",
-          "senders": []
-        },
-        "stray_payments": [
-          {
-            "asset_symbol": "POL",
-            "amount": "12.5",
-            "sender": "0x0707070707070707070707070707070707070707",
-            "tx_hash": "0x0606060606060606060606060606060606060606060606060606060606060606",
-            "block_number": 78000000,
-            "final": true,
-            "swept": false,
-            "refund_handling": "receiver_settles"
-          }
-        ],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:47Z",
-        "updated_at": "2026-10-23T11:59:47Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-order-1042",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": null,
-        "invoice_schedule_period_start": null,
-        "paid_at": null,
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "awaiting_payment",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "0",
+          "amount_remaining": "5",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T12:17:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T12:17:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
+          "payments": [],
+          "sweeps": [],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "receiver_settles",
+            "senders": []
+          },
+          "stray_payments": [
+            {
+              "asset_symbol": "POL",
+              "amount": "12.5",
+              "from_address": "0x0707070707070707070707070707070707070707",
+              "transaction_hash": "0x0606060606060606060606060606060606060606060606060606060606060606",
+              "block_number": 78000000,
+              "is_final": true,
+              "is_swept": false,
+              "refund_handling": "receiver_settles"
+            }
+          ],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-order-1042",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": null,
+          "schedule_period_start": null,
+          "paid_at": null,
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
     "schedule.invoice_created": {
       "type": "schedule.invoice_created",
-      "timestamp": "2026-10-23T11:59:53Z",
+      "timestamp": "2026-10-23T11:59:59Z",
       "data": {
-        "id": "inv_TestSampLe7e57SampLe7e",
-        "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
-        "status": "awaiting_payment",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
-        "chain": {
-          "key": "polygon",
-          "name": "Polygon",
-          "kind": "evm",
-          "chain_id": 137,
-          "explorer_url": "https://polygonscan.com",
-          "expected_finality_seconds": 5,
-          "confirmations_final": null
-        },
-        "asset": {
-          "symbol": "USDC",
-          "name": "USD Coin",
-          "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
-        },
-        "assets": [
-          "USDC"
-        ],
-        "payment_options": [],
-        "deposit_address": "0x0606060606060606060606060606060606060606",
-        "amount_due": "5",
-        "amount_received": "0",
-        "amount_remaining": "5",
-        "fiat": {
-          "currency": "USD",
-          "amount": "5.00",
-          "usd": "5.00",
-          "eur": "4.30"
-        },
-        "quote": {
-          "asset_price_usd": "1",
-          "expires_at": "2026-10-23T23:47:53Z"
-        },
-        "note": "Test event: nothing was paid",
-        "return_url": null,
-        "success_url": null,
-        "expires_at": "2026-10-23T23:47:53Z",
-        "underpaid_open_until": null,
-        "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
-        "payments": [],
-        "sweeps": [],
-        "refunds": [],
-        "refund_offer": {
-          "available": false,
-          "reason": "receiver_settles",
-          "senders": []
-        },
-        "stray_payments": [],
-        "seen": false,
-        "confirmations": null,
-        "confirmations_final": null,
-        "seller_support_contact": null,
-        "created_at": "2026-10-23T11:47:53Z",
-        "updated_at": "2026-10-23T11:59:53Z",
-        "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "test-plan-77-20261022",
-        "metadata": {
-          "test": true,
-          "plan": "premium"
-        },
-        "accuracy_percent": "1",
-        "payment_link_id": null,
-        "invoice_schedule_id": "sch_TestSampLe7e57SampLe7e",
-        "invoice_schedule_period_start": "2026-10-23T11:47:53Z",
-        "paid_at": null,
-        "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "invoice": {
+          "id": "inv_TestSampLe7e57SampLe7e",
+          "url": "https://pay.7331.org/i/inv_TestSampLe7e57SampLe7e",
+          "status": "awaiting_payment",
+          "is_partial_payment_accepted": false,
+          "has_late_payment": false,
+          "is_sweep_blocked": false,
+          "chain": {
+            "id": "polygon",
+            "name": "Polygon",
+            "kind": "evm",
+            "evm_chain_id": 137,
+            "explorer_url": "https://polygonscan.com",
+            "expected_finality_seconds": 5,
+            "required_confirmations": null
+          },
+          "asset": {
+            "symbol": "USDC",
+            "name": "USD Coin",
+            "decimals": 6,
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          },
+          "payment_options": [],
+          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "amount_due": "5",
+          "amount_received": "0",
+          "amount_remaining": "5",
+          "price": {
+            "amount": "5.00",
+            "currency": "USD"
+          },
+          "estimated_value": {
+            "usd": "5.00",
+            "eur": "4.30"
+          },
+          "quote": {
+            "asset_price_usd": "1",
+            "expires_at": "2026-10-23T23:47:59Z"
+          },
+          "note": "Test event: nothing was paid",
+          "return_url": null,
+          "success_url": null,
+          "expires_at": "2026-10-23T23:47:59Z",
+          "underpaid_open_until": null,
+          "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0606060606060606060606060606060606060606&uint256=5000000",
+          "payments": [],
+          "sweeps": [],
+          "refunds": [],
+          "refund_offer": {
+            "is_available": false,
+            "unavailable_reason": "receiver_settles",
+            "senders": []
+          },
+          "stray_payments": [],
+          "is_payment_seen": false,
+          "confirmations": null,
+          "required_confirmations": null,
+          "seller_support_contact": null,
+          "created_at": "2026-10-23T11:47:59Z",
+          "updated_at": "2026-10-23T11:59:59Z",
+          "destination_address": "0x0101010101010101010101010101010101010101",
+          "order_id": "test-plan-77-20261228",
+          "metadata": {
+            "test": true,
+            "plan": "premium"
+          },
+          "underpayment_tolerance_percent": "1",
+          "payment_link_id": null,
+          "schedule_id": "sch_TestSampLe7e57SampLe7e",
+          "schedule_period_start": "2026-10-23T11:47:59Z",
+          "paid_at": null,
+          "callback_url": null,
+          "replaces_invoice_id": null,
+          "replaced_by_invoice_id": null
+        }
       },
-      "test": true
+      "is_test": true
     },
-    "static_address.payment_received": {
-      "type": "static_address.payment_received",
+    "deposit_address.payment_received": {
+      "type": "deposit_address.payment_received",
       "timestamp": "2026-10-23T12:00:00Z",
       "data": {
-        "static_deposit_address": {
+        "deposit_address": {
           "id": "sda_TestSampLe7e57SampLe7e",
           "customer_reference": "test-customer-77",
           "chain": {
-            "key": "polygon",
+            "id": "polygon",
             "name": "Polygon",
             "kind": "evm",
-            "chain_id": 137,
+            "evm_chain_id": 137,
             "explorer_url": "https://polygonscan.com",
             "expected_finality_seconds": 5,
-            "confirmations_final": null
+            "required_confirmations": null
           },
-          "assets": [
+          "asset_symbols": [
             "USDC"
           ],
-          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "address": "0x0606060606060606060606060606060606060606",
           "destination_address": "0x0101010101010101010101010101010101010101",
-          "sweep_blocked": false,
-          "received_usd": "5",
+          "is_sweep_blocked": false,
+          "total_received_usd": "5",
           "payment_count": 1,
           "last_payment_at": "2026-10-23T11:58:00Z",
           "created_at": "2026-10-20T12:00:00Z",
@@ -2354,220 +2257,220 @@
           "id": "sdp_TestSampLe7e57SampLe7e",
           "asset_symbol": "USDC",
           "amount": "5",
-          "amount_usd": "5",
+          "value_usd": "5",
           "asset_price_usd": "1",
-          "credited": true,
+          "is_credited": true,
           "uncredited_reason": null,
-          "tx_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
-          "sender": "0x0707070707070707070707070707070707070707",
+          "transaction_hash": "0x0404040404040404040404040404040404040404040404040404040404040404",
+          "from_address": "0x0707070707070707070707070707070707070707",
           "block_number": 78000000,
           "created_at": "2026-10-23T11:58:00Z"
         }
       },
-      "test": true
+      "is_test": true
     },
-    "static_address.stray_payment": {
-      "type": "static_address.stray_payment",
-      "timestamp": "2026-10-23T12:00:06Z",
+    "deposit_address.stray_payment": {
+      "type": "deposit_address.stray_payment",
+      "timestamp": "2026-10-23T12:00:00Z",
       "data": {
-        "static_deposit_address": {
+        "deposit_address": {
           "id": "sda_TestSampLe7e57SampLe7e",
           "customer_reference": "test-customer-77",
           "chain": {
-            "key": "polygon",
+            "id": "polygon",
             "name": "Polygon",
             "kind": "evm",
-            "chain_id": 137,
+            "evm_chain_id": 137,
             "explorer_url": "https://polygonscan.com",
             "expected_finality_seconds": 5,
-            "confirmations_final": null
+            "required_confirmations": null
           },
-          "assets": [
+          "asset_symbols": [
             "USDC"
           ],
-          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "address": "0x0606060606060606060606060606060606060606",
           "destination_address": "0x0101010101010101010101010101010101010101",
-          "sweep_blocked": false,
-          "received_usd": "5",
+          "is_sweep_blocked": false,
+          "total_received_usd": "5",
           "payment_count": 2,
-          "last_payment_at": "2026-10-23T11:58:06Z",
-          "created_at": "2026-10-20T12:00:06Z",
+          "last_payment_at": "2026-10-23T11:58:00Z",
+          "created_at": "2026-10-20T12:00:00Z",
           "payments": []
         },
         "payment": {
           "id": "sdp_TestSampLe7e57StrayPay",
           "asset_symbol": "POL",
           "amount": "12.5",
-          "amount_usd": null,
+          "value_usd": null,
           "asset_price_usd": null,
-          "credited": false,
+          "is_credited": false,
           "uncredited_reason": "wrong_coin",
-          "tx_hash": null,
-          "sender": null,
+          "transaction_hash": null,
+          "from_address": null,
           "block_number": 78000000,
-          "created_at": "2026-10-23T11:58:06Z"
+          "created_at": "2026-10-23T11:58:00Z"
         }
       },
-      "test": true
+      "is_test": true
     },
-    "static_address.swept": {
-      "type": "static_address.swept",
-      "timestamp": "2026-10-23T12:00:12Z",
+    "deposit_address.swept": {
+      "type": "deposit_address.swept",
+      "timestamp": "2026-10-23T12:00:00Z",
       "data": {
-        "static_deposit_address": {
+        "deposit_address": {
           "id": "sda_TestSampLe7e57SampLe7e",
           "customer_reference": "test-customer-77",
           "chain": {
-            "key": "polygon",
+            "id": "polygon",
             "name": "Polygon",
             "kind": "evm",
-            "chain_id": 137,
+            "evm_chain_id": 137,
             "explorer_url": "https://polygonscan.com",
             "expected_finality_seconds": 5,
-            "confirmations_final": null
+            "required_confirmations": null
           },
-          "assets": [
+          "asset_symbols": [
             "USDC"
           ],
-          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "address": "0x0606060606060606060606060606060606060606",
           "destination_address": "0x0101010101010101010101010101010101010101",
-          "sweep_blocked": false,
-          "received_usd": "5",
+          "is_sweep_blocked": false,
+          "total_received_usd": "5",
           "payment_count": 1,
-          "last_payment_at": "2026-10-23T11:58:12Z",
-          "created_at": "2026-10-20T12:00:12Z",
+          "last_payment_at": "2026-10-23T11:58:00Z",
+          "created_at": "2026-10-20T12:00:00Z",
           "payments": []
         },
         "sweep": {
-          "tx_hash": "0x0505050505050505050505050505050505050505050505050505050505050505",
+          "transaction_hash": "0x0505050505050505050505050505050505050505050505050505050505050505",
           "status": "final"
         }
       },
-      "test": true
+      "is_test": true
     },
-    "static_address.sweep_failed": {
-      "type": "static_address.sweep_failed",
-      "timestamp": "2026-10-23T12:00:18Z",
+    "deposit_address.sweep_failed": {
+      "type": "deposit_address.sweep_failed",
+      "timestamp": "2026-10-23T12:00:00Z",
       "data": {
-        "static_deposit_address": {
+        "deposit_address": {
           "id": "sda_TestSampLe7e57SampLe7e",
           "customer_reference": "test-customer-77",
           "chain": {
-            "key": "polygon",
+            "id": "polygon",
             "name": "Polygon",
             "kind": "evm",
-            "chain_id": 137,
+            "evm_chain_id": 137,
             "explorer_url": "https://polygonscan.com",
             "expected_finality_seconds": 5,
-            "confirmations_final": null
+            "required_confirmations": null
           },
-          "assets": [
+          "asset_symbols": [
             "USDC"
           ],
-          "deposit_address": "0x0606060606060606060606060606060606060606",
+          "address": "0x0606060606060606060606060606060606060606",
           "destination_address": "0x0101010101010101010101010101010101010101",
-          "sweep_blocked": true,
-          "received_usd": "5",
+          "is_sweep_blocked": true,
+          "total_received_usd": "5",
           "payment_count": 1,
-          "last_payment_at": "2026-10-23T11:58:18Z",
-          "created_at": "2026-10-20T12:00:18Z",
+          "last_payment_at": "2026-10-23T11:58:00Z",
+          "created_at": "2026-10-20T12:00:00Z",
           "payments": []
         },
         "sweep": {
-          "tx_hash": "0x0505050505050505050505050505050505050505050505050505050505050505",
+          "transaction_hash": "0x0505050505050505050505050505050505050505050505050505050505050505",
           "status": "failed"
         }
       },
-      "test": true
+      "is_test": true
     }
   },
-  "create_invoice_schedule": {
+  "create_schedule": {
     "id": "sch_89ABCDEFGHJKLMNPQRSTUV",
     "status": "active",
     "interval": "monthly",
-    "starts_at": "2026-10-22T12:02:17Z",
+    "starts_at": "2026-10-22T11:59:59Z",
     "ends_after_invoice_count": 12,
     "ends_at": null,
-    "next_period_start": "2026-10-22T12:02:17Z",
+    "next_period_start": "2026-10-22T11:59:59Z",
     "created_invoice_count": 0,
     "last_invoice_created_at": null,
     "last_failure_code": null,
     "last_failure_at": null,
-    "amount": "5",
-    "currency": "USD",
-    "chains": [
-      "polygon"
-    ],
-    "assets": [
-      "USDC"
-    ],
-    "assets_by_chain": null,
+    "price": {
+      "amount": "5",
+      "currency": "USD"
+    },
+    "accepted_assets": {
+      "polygon": [
+        "USDC"
+      ]
+    },
     "destination_address": "0x0101010101010101010101010101010101010101",
     "note": "",
     "metadata": null,
     "order_id_prefix": "customer-77-premium",
     "lifetime_seconds": null,
-    "accuracy_percent": null,
+    "underpayment_tolerance_percent": null,
     "return_url": null,
     "success_url": null,
     "callback_url": null,
     "paused_at": null,
     "ended_at": null,
-    "created_at": "2026-10-22T12:02:17Z",
-    "updated_at": "2026-10-22T12:02:17Z"
+    "created_at": "2026-10-22T11:59:59Z",
+    "updated_at": "2026-10-22T11:59:59Z"
   },
-  "read_invoice_schedule": {
+  "read_schedule": {
     "id": "sch_89ABCDEFGHJKLMNPQRSTUV",
     "status": "active",
     "interval": "monthly",
-    "starts_at": "2026-10-22T12:02:17Z",
+    "starts_at": "2026-10-22T11:59:59Z",
     "ends_after_invoice_count": 12,
     "ends_at": null,
-    "next_period_start": "2026-11-22T12:02:17Z",
+    "next_period_start": "2026-11-22T11:59:59Z",
     "created_invoice_count": 1,
-    "last_invoice_created_at": "2026-10-22T12:02:21Z",
+    "last_invoice_created_at": "2026-10-22T11:59:59Z",
     "last_failure_code": null,
     "last_failure_at": null,
-    "amount": "5",
-    "currency": "USD",
-    "chains": [
-      "polygon"
-    ],
-    "assets": [
-      "USDC"
-    ],
-    "assets_by_chain": null,
+    "price": {
+      "amount": "5",
+      "currency": "USD"
+    },
+    "accepted_assets": {
+      "polygon": [
+        "USDC"
+      ]
+    },
     "destination_address": "0x0101010101010101010101010101010101010101",
     "note": "",
     "metadata": null,
     "order_id_prefix": "customer-77-premium",
     "lifetime_seconds": null,
-    "accuracy_percent": null,
+    "underpayment_tolerance_percent": null,
     "return_url": null,
     "success_url": null,
     "callback_url": null,
     "paused_at": null,
     "ended_at": null,
-    "created_at": "2026-10-22T12:02:17Z",
-    "updated_at": "2026-10-22T12:02:21Z"
+    "created_at": "2026-10-22T11:59:59Z",
+    "updated_at": "2026-10-22T11:59:59Z"
   },
-  "list_invoice_schedule_invoices": {
-    "invoices": [
+  "list_schedule_invoices": {
+    "items": [
       {
         "id": "inv_FGHJKLMNPQRSTUVWXYZabc",
         "url": "https://pay.7331.org/i/inv_FGHJKLMNPQRSTUVWXYZabc",
         "status": "awaiting_payment",
-        "partial": false,
-        "late_payment": false,
-        "sweep_blocked": false,
+        "is_partial_payment_accepted": false,
+        "has_late_payment": false,
+        "is_sweep_blocked": false,
         "chain": {
-          "key": "polygon",
+          "id": "polygon",
           "name": "Polygon",
           "kind": "evm",
-          "chain_id": 137,
+          "evm_chain_id": 137,
           "explorer_url": "https://polygonscan.com",
           "expected_finality_seconds": 5,
-          "confirmations_final": null
+          "required_confirmations": null
         },
         "asset": {
           "symbol": "USDC",
@@ -2575,61 +2478,60 @@
           "decimals": 6,
           "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
         },
-        "assets": [
-          "USDC"
-        ],
         "payment_options": [],
         "deposit_address": "0x0202020202020202020202020202020202020202",
         "amount_due": "5",
         "amount_received": "0",
         "amount_remaining": "5",
-        "fiat": {
-          "currency": "USD",
+        "price": {
           "amount": "5.00",
+          "currency": "USD"
+        },
+        "estimated_value": {
           "usd": "5.00",
-          "eur": "4.45"
+          "eur": "4.62"
         },
         "quote": {
           "asset_price_usd": "1",
-          "expires_at": "2026-10-23T00:02:21Z"
+          "expires_at": "2026-10-22T23:59:59Z"
         },
         "note": "",
         "return_url": null,
         "success_url": null,
-        "expires_at": "2026-10-23T00:02:21Z",
+        "expires_at": "2026-10-22T23:59:59Z",
         "underpaid_open_until": null,
         "payment_uri": "ethereum:0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359@137/transfer?address=0x0202020202020202020202020202020202020202&uint256=5000000",
         "payments": [],
         "sweeps": [],
         "refunds": [],
         "refund_offer": {
-          "available": false,
-          "reason": "not_overpaid",
+          "is_available": false,
+          "unavailable_reason": "not_overpaid",
           "senders": []
         },
         "stray_payments": [],
-        "seen": false,
+        "is_payment_seen": false,
         "confirmations": null,
-        "confirmations_final": null,
+        "required_confirmations": null,
         "seller_support_contact": null,
-        "created_at": "2026-10-22T12:02:21Z",
-        "updated_at": "2026-10-22T12:02:21Z",
+        "created_at": "2026-10-22T11:59:59Z",
+        "updated_at": "2026-10-22T11:59:59Z",
         "destination_address": "0x0101010101010101010101010101010101010101",
-        "order_id": "customer-77-premium-20261020",
+        "order_id": "customer-77-premium-20261022",
         "metadata": null,
-        "accuracy_percent": "1",
+        "underpayment_tolerance_percent": "1",
         "payment_link_id": null,
-        "invoice_schedule_id": "sch_89ABCDEFGHJKLMNPQRSTUV",
-        "invoice_schedule_period_start": "2026-10-22T12:02:17Z",
+        "schedule_id": "sch_89ABCDEFGHJKLMNPQRSTUV",
+        "schedule_period_start": "2026-10-22T11:59:59Z",
         "paid_at": null,
         "callback_url": null,
-        "refreshed_from_invoice_id": null,
-        "refreshed_into_invoice_id": null,
-        "monero": null
+        "replaces_invoice_id": null,
+        "replaced_by_invoice_id": null
       }
-    ]
+    ],
+    "next_cursor": null
   },
-  "pause_invoice_schedule": {
+  "pause_schedule": {
     "id": "sch_NPQRSTUVWXYZabcdefghij",
     "status": "paused",
     "interval": "daily",
@@ -2638,18 +2540,18 @@
     "ends_at": null,
     "next_period_start": null,
     "created_invoice_count": 2,
-    "last_invoice_created_at": "2026-10-22T12:01:06Z",
+    "last_invoice_created_at": "2026-10-22T12:00:00Z",
     "last_failure_code": null,
     "last_failure_at": null,
-    "amount": "5",
-    "currency": "USD",
-    "chains": [
-      "polygon"
-    ],
-    "assets": [
-      "USDC"
-    ],
-    "assets_by_chain": null,
+    "price": {
+      "amount": "5",
+      "currency": "USD"
+    },
+    "accepted_assets": {
+      "polygon": [
+        "USDC"
+      ]
+    },
     "destination_address": "0x0101010101010101010101010101010101010101",
     "note": "Premium plan, daily",
     "metadata": {
@@ -2657,16 +2559,16 @@
     },
     "order_id_prefix": "plan-77",
     "lifetime_seconds": null,
-    "accuracy_percent": null,
+    "underpayment_tolerance_percent": null,
     "return_url": null,
     "success_url": null,
     "callback_url": null,
-    "paused_at": "2026-10-22T12:01:06Z",
+    "paused_at": "2026-10-22T12:00:00Z",
     "ended_at": null,
     "created_at": "2026-10-22T12:00:00Z",
-    "updated_at": "2026-10-22T12:01:06Z"
+    "updated_at": "2026-10-22T12:00:00Z"
   },
-  "resume_invoice_schedule": {
+  "resume_schedule": {
     "id": "sch_NPQRSTUVWXYZabcdefghij",
     "status": "active",
     "interval": "daily",
@@ -2675,18 +2577,18 @@
     "ends_at": null,
     "next_period_start": "2026-10-23T12:00:00Z",
     "created_invoice_count": 2,
-    "last_invoice_created_at": "2026-10-22T12:01:06Z",
+    "last_invoice_created_at": "2026-10-22T12:00:00Z",
     "last_failure_code": null,
     "last_failure_at": null,
-    "amount": "5",
-    "currency": "USD",
-    "chains": [
-      "polygon"
-    ],
-    "assets": [
-      "USDC"
-    ],
-    "assets_by_chain": null,
+    "price": {
+      "amount": "5",
+      "currency": "USD"
+    },
+    "accepted_assets": {
+      "polygon": [
+        "USDC"
+      ]
+    },
     "destination_address": "0x0101010101010101010101010101010101010101",
     "note": "Premium plan, daily",
     "metadata": {
@@ -2694,16 +2596,16 @@
     },
     "order_id_prefix": "plan-77",
     "lifetime_seconds": null,
-    "accuracy_percent": null,
+    "underpayment_tolerance_percent": null,
     "return_url": null,
     "success_url": null,
     "callback_url": null,
     "paused_at": null,
     "ended_at": null,
     "created_at": "2026-10-22T12:00:00Z",
-    "updated_at": "2026-10-22T12:01:41Z"
+    "updated_at": "2026-10-22T12:00:00Z"
   },
-  "cancel_invoice_schedule": {
+  "cancel_schedule": {
     "id": "sch_NPQRSTUVWXYZabcdefghij",
     "status": "cancelled",
     "interval": "daily",
@@ -2712,18 +2614,18 @@
     "ends_at": null,
     "next_period_start": null,
     "created_invoice_count": 2,
-    "last_invoice_created_at": "2026-10-22T12:01:06Z",
+    "last_invoice_created_at": "2026-10-22T12:00:00Z",
     "last_failure_code": null,
     "last_failure_at": null,
-    "amount": "5",
-    "currency": "USD",
-    "chains": [
-      "polygon"
-    ],
-    "assets": [
-      "USDC"
-    ],
-    "assets_by_chain": null,
+    "price": {
+      "amount": "5",
+      "currency": "USD"
+    },
+    "accepted_assets": {
+      "polygon": [
+        "USDC"
+      ]
+    },
     "destination_address": "0x0101010101010101010101010101010101010101",
     "note": "Premium plan, daily",
     "metadata": {
@@ -2731,13 +2633,13 @@
     },
     "order_id_prefix": "plan-77",
     "lifetime_seconds": null,
-    "accuracy_percent": null,
+    "underpayment_tolerance_percent": null,
     "return_url": null,
     "success_url": null,
     "callback_url": null,
     "paused_at": null,
-    "ended_at": "2026-10-22T12:02:16Z",
+    "ended_at": "2026-10-22T12:00:00Z",
     "created_at": "2026-10-22T12:00:00Z",
-    "updated_at": "2026-10-22T12:02:16Z"
+    "updated_at": "2026-10-22T12:00:00Z"
   }
 }

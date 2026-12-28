@@ -30,11 +30,9 @@ spent.
 
 from datetime import datetime
 
-from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from pydantic import BaseModel, ConfigDict
 
-from app.payments.settlements.configuration import read_operator_private_key, read_sweeper_private_keys
 from app.payments.settlements.enums import OperatorKeyRole, OperatorKeyStatus
 
 
@@ -43,22 +41,6 @@ class OperatorKeyAddresses(BaseModel):
 
     refund_key_address: str
     sweeper_key_addresses: list[str]
-
-    @property
-    def all_addresses(self) -> list[str]:
-        return [self.refund_key_address, *self.sweeper_key_addresses]
-
-    @property
-    def sweep_candidate_addresses(self) -> list[str]:
-        """The keys a sweep may be signed by: the sweepers, or the refund key when there are none."""
-        return self.sweeper_key_addresses or [self.refund_key_address]
-
-    def role_of(self, address: str) -> OperatorKeyRole | None:
-        if address == self.refund_key_address:
-            return OperatorKeyRole.REFUND
-        if address in self.sweeper_key_addresses:
-            return OperatorKeyRole.SWEEPER
-        return None
 
 
 class OperatorKeyStateValue(BaseModel):
@@ -89,29 +71,3 @@ class OperatorKeyRing:
 
     def find_account(self, address: str) -> LocalAccount | None:
         return self.accounts_by_address.get(address)
-
-
-def read_operator_key_ring(chain_key: str) -> OperatorKeyRing | None:
-    """The chain's keys from its environment variables; None without a refund key."""
-    refund_private_key = read_operator_private_key(chain_key).get_secret_value()
-    if not refund_private_key:
-        return None
-    return OperatorKeyRing(
-        refund_account=Account.from_key(refund_private_key),
-        sweeper_accounts=[
-            Account.from_key(private_key.get_secret_value()) for private_key in read_sweeper_private_keys(chain_key)
-        ],
-    )
-
-
-def choose_sweep_key_address(
-    addresses: OperatorKeyAddresses, *, unusable_addresses: set[str], active_operation_counts: dict[str, int]
-) -> str | None:
-    """The usable sweep candidate with the fewest active operations, ties to the lowest address; else the refund key
-    when it is usable (the money waits in the deposit otherwise); None when no key may sign a sweep."""
-    usable = [address for address in addresses.sweep_candidate_addresses if address not in unusable_addresses]
-    if not usable and addresses.refund_key_address not in unusable_addresses:
-        usable = [addresses.refund_key_address]
-    if not usable:
-        return None
-    return min(usable, key=lambda address: (active_operation_counts.get(address, 0), address.lower()))

@@ -6,7 +6,7 @@ from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.invoices.enums import InvoiceStatus
-from app.payments.invoices.models import Invoice
+from app.payments.invoices.tables import Invoice
 
 
 class InvoiceCreationLimitRepository:

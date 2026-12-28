@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 
 from app.payments.chains.dependencies import ChainsServiceDependency
-from app.payments.chains.schemas import ChainListResponse
+from app.payments.chains.models import ChainListResponse
 from app.shared.path_params import API_PREFIX
 
 chains_router = APIRouter(prefix=API_PREFIX, tags=["chains"])

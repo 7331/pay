@@ -1,7 +1,7 @@
 [project]
 name = "pay-7331"
-version = "0.1.0"
-description = "Python client for the pay-7331 API: invoices, quantity links, customer addresses, events and webhooks"
+version = "0.2.0"
+description = "Python client for the pay-7331 API: invoices, payment links, deposit addresses, schedules, events and webhooks"
 readme = "README.md"
 # 3.10: Ubuntu 22.04 LTS still ships it, though python.org ended it on 2026-10-01
 # (https://devguide.python.org/versions/); Debian 12 ships 3.11. Current pydantic needs 3.10 too.

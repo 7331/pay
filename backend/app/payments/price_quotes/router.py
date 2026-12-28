@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response
 
 from app.lifespan.dependencies import DatabaseSession, RedisDependency, ResourcesDependency
-from app.payments.price_quotes.schemas import RateListResponse
+from app.payments.price_quotes.models import RateListResponse
 from app.payments.price_quotes.service import PriceQuoteService
 from app.shared.path_params import API_PREFIX
 
@@ -22,7 +22,7 @@ def get_price_quote_service(
     session: DatabaseSession, *, redis: RedisDependency, resources: ResourcesDependency
 ) -> PriceQuoteService:
     """The session opens no connection: a price read touches Redis and the feeds only."""
-    return PriceQuoteService.on_session(
+    return PriceQuoteService(
         session,
         redis=redis,
         chains_service=resources.invoice_wiring.chains_service,

@@ -9,6 +9,7 @@ import {
   shortenHexString,
 } from "@/lib/amount_formatting"
 import type { PublicInvoice } from "@/lib/api_types"
+import { formatPrice, invoiceIsPricedInMoney } from "@/lib/invoice_price"
 import { formatPayerDateTime, formatPayerList } from "@/lib/payer_formatting"
 import { readPayerStrings } from "@/lib/payer_language"
 import { invoiceWasRefunded, listInvoiceAssetRefunds, listRefundsUnderway } from "@/pages/invoice_payment/invoice_refund_rules"
@@ -17,7 +18,7 @@ import { millisecondsUntil } from "@/lib/time_formatting"
 export type InvoiceViewKind = "choose_coin" | "send_payment" | "price_lapsed" | "refund_underway" | "confirming" | "paid" | "closed"
 
 function quoteHasLapsed(invoice: PublicInvoice): boolean {
-  return Boolean(invoice.fiat.currency && invoice.quote && millisecondsUntil(invoice.quote.expires_at) <= 0)
+  return invoiceIsPricedInMoney(invoice) && invoice.quote !== null && millisecondsUntil(invoice.quote.expires_at) <= 0
 }
 
 function invoiceIsPayable(invoice: PublicInvoice): boolean {
@@ -36,21 +37,22 @@ function invoiceExpiredBeforeCoinChosen(invoice: PublicInvoice): boolean {
 // An XMR invoice (PLAN.md section 14): no injected wallet, no refund path, no stray money; the payer page says "Seen"
 // and counts confirmations instead.
 export function invoiceIsOnMonero(invoice: PublicInvoice): boolean {
-  return invoice.chain.kind === "monero"
+  return invoice.chain?.kind === "monero"
 }
 
 // Monero's block target is 120 s (`DIFFICULTY_TARGET_V2` in
 // https://github.com/monero-project/monero/blob/release-v0.18/src/cryptonote_config.h).
 const moneroBlockTargetMinutes = 2
 
-// A payment on its way to an XMR invoice that is still open for money: one in the pool (`seen`), or a credited top-up
-// short of final on an underpaid one. The page shows the confirming screen for it rather than the send screen, so the
-// payer does not send twice while it confirms. The watcher keeps the invoice from expiring meanwhile.
+// A payment on its way to an XMR invoice that is still open for money: one in the pool (`is_payment_seen`), or a
+// credited one short of final (`payments` lists only credited ones). The page shows the confirming screen for it rather
+// than the send screen, so the payer does not send twice while it confirms. The watcher keeps the invoice from expiring
+// meanwhile.
 function moneroPaymentIsOnItsWay(invoice: PublicInvoice): boolean {
   if (!invoiceIsOnMonero(invoice)) return false
   if (invoice.status !== "awaiting_payment" && invoice.status !== "underpaid") return false
-  if (invoice.seen) return true
-  return invoice.confirmations !== null && invoice.confirmations_final !== null && invoice.confirmations < invoice.confirmations_final
+  if (invoice.is_payment_seen) return true
+  return invoice.payments.some((payment) => !payment.is_final)
 }
 
 export interface MoneroConfirmationProgress {
@@ -61,20 +63,21 @@ export interface MoneroConfirmationProgress {
   arcFraction: number
   // Null while only seen: the pool row's amount is not on the wire.
   confirmations: number | null
-  confirmationsFinal: number | null
+  requiredConfirmations: number | null
 }
 
 export function describeMoneroConfirmationProgress(invoice: PublicInvoice): MoneroConfirmationProgress {
-  const { confirmations, confirmations_final: confirmationsFinal } = invoice
-  const isCredited = confirmations !== null && confirmationsFinal !== null && (invoice.status === "confirming" || confirmations < confirmationsFinal)
+  const { confirmations, required_confirmations: requiredConfirmations } = invoice
+  // `confirmations` reads 0 before a payment is credited too.
+  const isCredited = invoice.payments.length > 0 && confirmations !== null && requiredConfirmations !== null && (invoice.status === "confirming" || confirmations < requiredConfirmations)
   const payerStrings = readPayerStrings()
-  if (!isCredited) return { title: payerStrings.statusSeenOnMonero, arcFraction: 0.06, confirmations: null, confirmationsFinal: null }
-  const shownConfirmations = Math.min(confirmations, confirmationsFinal)
+  if (!isCredited) return { title: payerStrings.statusSeenOnMonero, arcFraction: 0.06, confirmations: null, requiredConfirmations: null }
+  const shownConfirmations = Math.min(confirmations, requiredConfirmations)
   return {
-    title: payerStrings.statusConfirmingCount(shownConfirmations, confirmationsFinal),
-    arcFraction: Math.min(Math.max(shownConfirmations / confirmationsFinal, 0.06), 0.94),
+    title: payerStrings.statusConfirmingCount(shownConfirmations, requiredConfirmations),
+    arcFraction: Math.min(Math.max(shownConfirmations / requiredConfirmations, 0.06), 0.94),
     confirmations: shownConfirmations,
-    confirmationsFinal,
+    requiredConfirmations,
   }
 }
 
@@ -82,8 +85,8 @@ export function describeMoneroConfirmationProgress(invoice: PublicInvoice): Mone
 export function describeMoneroConfirmingLine(invoice: PublicInvoice, amountSeenText: string): string {
   const payerStrings = readPayerStrings()
   const progress = describeMoneroConfirmationProgress(invoice)
-  if (progress.confirmations === null || progress.confirmationsFinal === null) return payerStrings.moneroInPool(moneroBlockTargetMinutes)
-  const blocksLeft = progress.confirmationsFinal - progress.confirmations
+  if (progress.confirmations === null || progress.requiredConfirmations === null) return payerStrings.moneroInPool(moneroBlockTargetMinutes)
+  const blocksLeft = progress.requiredConfirmations - progress.confirmations
   if (blocksLeft <= 0) return payerStrings.moneroFinalAnyMoment(amountSeenText)
   return payerStrings.moneroFinalInMinutes(amountSeenText, blocksLeft * moneroBlockTargetMinutes)
 }
@@ -152,15 +155,15 @@ function summarizeRefundOutcome(invoice: PublicInvoice, refunds: PublicInvoice["
   for (const refund of refunds) {
     if (!refundIsStuck(refund) && isPlainDecimalString(refund.amount)) movingBaseUnits += convertDecimalToBaseUnits(refund.amount, decimals)
   }
-  const recipients = new Set(refunds.flatMap((refund) => (refund.recipient ? [refund.recipient] : [])))
+  const recipients = new Set(refunds.flatMap((refund) => (refund.to_address ? [refund.to_address] : [])))
   const onlySentRefund = sentRefunds.length === 1 ? sentRefunds[0] : null
   return {
     state,
     amountText: `${formatDecimalForDisplay(convertBaseUnitsToDecimal(movingBaseUnits, decimals))} ${invoice.asset?.symbol ?? ""}`,
     recipientText: recipients.size === 1 ? shortenHexString([...recipients][0]) : readPayerStrings().walletsThatSentIt,
     refundTransactionUrl:
-      state === "sent" && recipients.size === 1 && onlySentRefund?.tx_hash
-        ? buildExplorerTransactionUrl(invoice.chain.explorer_url, onlySentRefund.tx_hash)
+      state === "sent" && recipients.size === 1 && onlySentRefund?.transaction_hash && invoice.chain
+        ? buildExplorerTransactionUrl(invoice.chain.explorer_url, onlySentRefund.transaction_hash)
         : null,
   }
 }
@@ -227,7 +230,7 @@ export function describeExtraOutcome(invoice: PublicInvoice): OutcomeSentence | 
     return plainSentence(payerStrings.extraGoingBackByItself(refundOutcome.amountText, refundOutcome.recipientText))
   }
   if (refundOutcome?.state === "stuck") return plainSentence(payerStrings.extraHeldUp)
-  switch (invoice.refund_offer.reason) {
+  switch (invoice.refund_offer.unavailable_reason) {
     case "receiver_settles":
     case "unknown_sender":
     case "contract_sender":
@@ -298,12 +301,12 @@ function summarizeStrayAmounts(invoice: PublicInvoice): { assetSymbol: string; a
 // One line about getting an underpayment back, or nothing.
 export function describeUnderpaidRefundLine(invoice: PublicInvoice): string {
   const refundOffer = invoice.refund_offer
-  if (refundOffer.available || invoice.status !== "underpaid") return ""
-  if (refundOffer.reason === "payment_window_open" && invoice.expires_at) {
+  if (refundOffer.is_available || invoice.status !== "underpaid") return ""
+  if (refundOffer.unavailable_reason === "payment_window_open" && invoice.expires_at) {
     return readPayerStrings().underpaidRefundFrom(formatPayerDateTime(invoice.expires_at))
   }
   // No price, so whether it is big enough to send back is unknown, not "too small" (2026-10-13).
-  if (refundOffer.reason === "price_unavailable") return readPayerStrings().underpaidRefundCantBeChecked
+  if (refundOffer.unavailable_reason === "price_unavailable") return readPayerStrings().underpaidRefundCantBeChecked
   return ""
 }
 
@@ -327,8 +330,8 @@ export function buildExplorerTransactionUrl(explorerUrl: string, transactionHash
 
 export function describeFiatEquivalents(invoice: PublicInvoice): string {
   const fiatParts: string[] = []
-  if (invoice.fiat.usd) fiatParts.push(formatFiatAmount(invoice.fiat.usd, "USD"))
-  if (invoice.fiat.eur) fiatParts.push(formatFiatAmount(invoice.fiat.eur, "EUR"))
+  if (invoice.estimated_value.usd) fiatParts.push(formatFiatAmount(invoice.estimated_value.usd, "USD"))
+  if (invoice.estimated_value.eur) fiatParts.push(formatFiatAmount(invoice.estimated_value.eur, "EUR"))
   return fiatParts.join(" · ")
 }
 
@@ -339,7 +342,7 @@ export function sumReceivedAndPendingAmount(invoice: PublicInvoice): string {
   if (decimals === undefined) return invoice.amount_received ?? "0"
   let totalBaseUnits = isPlainDecimalString(invoice.amount_received ?? "") ? convertDecimalToBaseUnits(invoice.amount_received as string, decimals) : 0n
   for (const payment of invoice.payments) {
-    if (!payment.final && isPlainDecimalString(payment.amount)) totalBaseUnits += convertDecimalToBaseUnits(payment.amount, decimals)
+    if (!payment.is_final && isPlainDecimalString(payment.amount)) totalBaseUnits += convertDecimalToBaseUnits(payment.amount, decimals)
   }
   if (totalBaseUnits === 0n && invoice.amount_due) return invoice.amount_due
   return convertBaseUnitsToDecimal(totalBaseUnits, decimals)
@@ -379,8 +382,9 @@ export function padDecimalsToSamePlaces(decimalTexts: string[]): string[] {
 
 // The invoice's own amount: its fiat amount, else its USD worth, else the crypto amount asked.
 export function describeInvoiceAskedAmount(invoice: PublicInvoice): string {
-  if (invoice.fiat.currency && invoice.fiat.amount) return formatFiatAmount(invoice.fiat.amount, invoice.fiat.currency)
-  if (invoice.fiat.usd) return formatFiatAmount(invoice.fiat.usd, "USD")
+  const priceText = invoiceIsPricedInMoney(invoice) ? formatPrice(invoice.price) : null
+  if (priceText !== null) return priceText
+  if (invoice.estimated_value.usd) return formatFiatAmount(invoice.estimated_value.usd, "USD")
   if (invoice.amount_due && invoice.asset) return `${formatAmountToSendForDisplay(invoice.amount_due)} ${invoice.asset.symbol}`
   return ""
 }

@@ -21,40 +21,36 @@ the newest old ones (2026-10-13). Losing the copy only means the next pass start
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import math
-import time
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import (
-    MULTICALL3_CHUNK_SIZE,
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.models import BlockHeads
+from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
 from app.payments.chain_watcher.enums import RescanTier
-from app.payments.chain_watcher.log_events import (
+from app.payments.chain_watcher.models import (
     DepositsRescanned,
+    OldRescanTierState,
     OldRescanTierStateUnavailable,
+    RescanPass,
+    RescanPassPosition,
     RescanSlowerThanInterval,
 )
-from app.payments.chain_watcher.store import OldRescanTierStateStore
-from app.payments.chain_watcher.types import OldRescanTierState, RescanPass, RescanPassPosition
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chain_watcher.old_rescan_tier_state_store import OldRescanTierStateStore
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.types import (
+from app.payments.invoices.models import (
     DepositCreationPosition,
     DepositCreationRange,
     DepositInCreationOrder,
     RescannedDeposit,
 )
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # A tier spreads one pass over this share of its interval worth of ticks: a tick takes longer than
 # `poll_interval_seconds`, so pacing for the whole interval would overrun it (2026-10-09).
@@ -88,9 +84,10 @@ class DepositRescanService:
         self.last_pass_started_at_timestamp_by_tier: dict[RescanTier, float] = {}
         # The old tier's Redis copy is read once, on this process's first rescan.
         self.old_rescan_tier_state_restored = False
+        self.multicall3_codec = Multicall3Codec()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
-        return ChainReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
+        return ChainReadingsService(session, redis=self.redis, wiring=self.wiring)
 
     def interval_seconds_of(self, tier: RescanTier) -> float:
         if tier is RescanTier.RECENT:
@@ -102,7 +99,7 @@ class DepositRescanService:
         starts every interval (or right after a pass that overran it)."""
         if not self.old_rescan_tier_state_restored:
             await self.restore_old_rescan_tier_state()
-        now = time.time()
+        now = datetime.now(UTC).timestamp()
         recent_pass = await self.find_or_start_pass(RescanTier.RECENT, now=now)
         old_pass = await self.find_or_start_pass(RescanTier.OLD, now=now)
         asset_count = len(self.chain.assets)
@@ -166,7 +163,7 @@ class DepositRescanService:
         try:
             state = await self.old_rescan_tier_state_store.find_old_rescan_tier_state(self.chain.key)
         except RedisError:
-            log.emit(logger, event=OldRescanTierStateUnavailable(chain_key=self.chain.key, redis_operation="read"))
+            logger.emit(OldRescanTierStateUnavailable(chain_key=self.chain.key, redis_operation="read"))
             return
         if state is None:
             return
@@ -193,7 +190,7 @@ class DepositRescanService:
                 ),
             )
         except RedisError:
-            log.emit(logger, event=OldRescanTierStateUnavailable(chain_key=self.chain.key, redis_operation="write"))
+            logger.emit(OldRescanTierStateUnavailable(chain_key=self.chain.key, redis_operation="write"))
 
     def creation_ranges_of(self, tier: RescanTier) -> list[DepositCreationRange]:
         """The tier's deposits as creation ranges, each served by an index (``ix_invoices_chain_key_open``,
@@ -236,9 +233,8 @@ class DepositRescanService:
             return len(deposits)
         pass_seconds = now - rescan_pass.started_at_timestamp
         interval_seconds = self.interval_seconds_of(rescan_pass.tier)
-        log.emit(
-            logger,
-            event=DepositsRescanned(
+        logger.emit(
+            DepositsRescanned(
                 chain_key=self.chain.key,
                 rescan_tier=rescan_pass.tier.value,
                 deposit_count=rescan_pass.deposits_read,
@@ -248,9 +244,8 @@ class DepositRescanService:
             ),
         )
         if pass_seconds > interval_seconds:
-            log.emit(
-                logger,
-                event=RescanSlowerThanInterval(
+            logger.emit(
+                RescanSlowerThanInterval(
                     chain_key=self.chain.key,
                     rescan_tier=rescan_pass.tier.value,
                     pass_seconds=round(pass_seconds, 1),
@@ -303,9 +298,11 @@ class DepositRescanService:
         self, endpoint: EvmRpcEndpoint, *, deposits: list[DepositInCreationOrder], block_heads: BlockHeads
     ) -> list[RescannedDeposit]:
         calls = [
-            encode_native_balance_call(deposit.deposit_address)
+            self.multicall3_codec.encode_native_balance_call(deposit.deposit_address)
             if asset.token_address is None
-            else encode_token_balance_call(asset.token_address, holder_address=deposit.deposit_address)
+            else self.multicall3_codec.encode_token_balance_call(
+                asset.token_address, holder_address=deposit.deposit_address
+            )
             for deposit in deposits
             for asset in self.chain.assets
         ]
@@ -318,7 +315,7 @@ class DepositRescanService:
             RescannedDeposit(
                 invoice_id=deposit.invoice_id,
                 balances_by_symbol={
-                    asset.symbol: decode_uint256(result.return_data) if result.succeeded else 0
+                    asset.symbol: self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else 0
                     for asset, result in zip(
                         self.chain.assets, results[index * asset_count : (index + 1) * asset_count], strict=True
                     )

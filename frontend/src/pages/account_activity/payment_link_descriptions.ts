@@ -1,8 +1,8 @@
-import { formatFiatAmount } from "@/lib/amount_formatting"
 import type { AccountPaymentLink } from "@/lib/api_types"
+import { formatPrice } from "@/lib/invoice_price"
 
 export function describePaymentLinkAmount(paymentLink: AccountPaymentLink): string {
-  return formatFiatAmount(paymentLink.fiat.amount, paymentLink.fiat.currency ?? "USD")
+  return formatPrice(paymentLink.price) ?? "Link"
 }
 
 // "Sold 3 of 10", plus how many hold a slot while they pay ("· 1 paying now").

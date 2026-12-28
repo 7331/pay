@@ -1,82 +1,165 @@
-"""Invoice schedules (PLAN.md section 18): one account's recurring invoice terms, from which the watcher makes one
-invoice per period as it comes due (``invoices.invoice_schedule_id`` and ``invoice_schedule_period_start``, unique
-together). Push only: each invoice is paid by its payer sending, like any other; nothing is stored that could take
-money."""
+"""Schedule request bodies and resources. Amounts are decimal strings.
+
+Typed log records of the invoice_schedules domain. Ids, codes and counts only; never a note, an address or a URL.
+"""
 
 from datetime import datetime
-from decimal import Decimal
+import logging
 
-from pydantic import JsonValue
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, text
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from pydantic import Field, JsonValue
 
-from app.infrastructure.postgres.base import Base
+from app.payments.chains.invoice_payment_terms import (
+    MAXIMUM_INVOICE_LIFETIME_SECONDS,
+    AccuracyPercent,
+    InvoiceLifetimeSeconds,
+)
+from app.payments.invoice_schedules.enums import ScheduleInterval, ScheduleStatus
+from app.payments.invoices.models import (
+    ACCEPTED_ASSETS_DESCRIPTION,
+    ADDRESS_PATTERN,
+    AcceptedAssets,
+    InvoiceMetadata,
+    InvoicePrice,
+    InvoicePriceRequest,
+    RequestTime,
+)
+from app.shared.logging import LogEvent
+from app.shared.models import ApiRequest, ApiResponse, IdentifierText, MultilineText, WebPageUrl
 
-ADDRESS_LENGTH = 42
+# The payer gets the link from the account's server, not at checkout, so where the schedule sets no window a scheduled
+# invoice waits the longest an invoice may (12 hours), whatever the account's per-network window says;
+# `replace_expired` on `POST /invoices` makes a new one after.
+DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS = MAXIMUM_INVOICE_LIFETIME_SECONDS
+# An order id is at most 128 characters: the prefix, a dash and eight digits of the day fit.
+MAXIMUM_ORDER_ID_PREFIX_LENGTH = 100
+MAXIMUM_ENDS_AFTER_INVOICE_COUNT = 10_000
 
 
-class InvoiceSchedule(Base):
-    __tablename__ = "invoice_schedules"
-    __table_args__ = (
-        Index("ix_invoice_schedules_account_id_created_at_id", "account_id", "created_at", "id"),
-        # The watcher's due query: active schedules by their next attempt.
-        Index(
-            "ix_invoice_schedules_next_attempt_at_active",
-            "next_attempt_at",
-            postgresql_where=text("status = 'active'"),
-        ),
-        CheckConstraint("status IN ('active', 'paused', 'cancelled', 'completed')", name="ck_invoice_schedules_status"),
-        CheckConstraint(
-            "billing_interval IN ('daily', 'weekly', 'monthly')", name="ck_invoice_schedules_billing_interval"
-        ),
-        CheckConstraint("ends_after_invoice_count IS NULL OR ends_at IS NULL", name="ck_invoice_schedules_one_end"),
+class CreateScheduleRequest(ApiRequest):
+    """``POST /invoices``' fields for every invoice (no ``order_id``, ``replace_expired`` or
+    ``underpaid_open_until``: each invoice gets its own order id, and an absolute time would not repeat), plus when."""
+
+    price: InvoicePriceRequest
+    # Resolved once, when the schedule is made: EVM networks only.
+    accepted_assets: AcceptedAssets | None = Field(default=None, description=ACCEPTED_ASSETS_DESCRIPTION)
+    destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
+    allow_contract_destination: bool = False
+    note: MultilineText = Field(default="", max_length=500)
+    metadata: InvoiceMetadata | None = None
+    # Each invoice's ``order_id`` is ``<order_id_prefix>-<YYYYMMDD>`` of its period's start (UTC); the schedule's id
+    # when left out.
+    order_id_prefix: IdentifierText | None = Field(
+        default=None, min_length=1, max_length=MAXIMUM_ORDER_ID_PREFIX_LENGTH
     )
+    # Every invoice's payment window and accepted shortfall. Window left out (or null): 12 hours, never the account's
+    # per-network window. Shortfall left out: the account's saved default for the invoice's network as it stands when
+    # the invoice is made, else 1%.
+    lifetime_seconds: InvoiceLifetimeSeconds | None = None
+    underpayment_tolerance_percent: AccuracyPercent | None = None
+    return_url: WebPageUrl | None = None
+    success_url: WebPageUrl | None = None
+    callback_url: str | None = Field(default=None, min_length=1, max_length=2048)
+    interval: ScheduleInterval
+    # The first period's start (a time without a zone is UTC); now when left out, so the first invoice comes at once.
+    starts_at: RequestTime | None = None
+    # At most one end: after this many invoices, or no period starting at or after this time. Neither: until cancelled.
+    ends_after_invoice_count: int | None = Field(default=None, ge=1, le=MAXIMUM_ENDS_AFTER_INVOICE_COUNT)
+    ends_at: RequestTime | None = None
 
-    # `sch_` and 22 base58 characters (app/shared/identifiers.py).
-    id: Mapped[str] = mapped_column(String(26), primary_key=True)
-    # None once its account is deleted: the schedule then makes nothing.
-    account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="SET NULL"))
-    status: Mapped[str] = mapped_column(String(16))
-    # The invoice terms, as ``POST /invoices`` takes them and resolved the same way when the schedule was made
-    # (``NewInvoice``): fixed on the schedule, so a later settings change moves none of its invoices.
-    amount: Mapped[str] = mapped_column(String(40))
-    # USD, EUR or a coin symbol.
-    currency: Mapped[str] = mapped_column(String(16))
-    chain_keys: Mapped[list[str]] = mapped_column(ARRAY(String(32)))
-    defaulted_chains: Mapped[bool] = mapped_column(Boolean)
-    assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
-    assets_by_chain: Mapped[dict[str, list[str]] | None] = mapped_column(JSONB)
-    # Checked when the schedule was made; a later payout address change does not move it (as a quantity link's).
-    destination_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
-    note: Mapped[str] = mapped_column(String(500), server_default=text("''"))
-    # "metadata" is reserved on declarative classes; the column keeps the API's name. Copied onto every invoice.
-    private_metadata: Mapped[dict[str, JsonValue] | None] = mapped_column("metadata", JSONB)
-    # Each invoice's order id is this, a dash and its period's start day (`plan-77-20261021`); the schedule's id when
-    # left out.
-    order_id_prefix: Mapped[str | None] = mapped_column(String(100))
-    # Null (migration 0037): each invoice takes the account's default for its chain when it is made, else the
-    # server's (12 hours, 1%).
-    lifetime_seconds: Mapped[int | None] = mapped_column(Integer)
-    accuracy_percent: Mapped[Decimal | None] = mapped_column(Numeric(4, 2))
-    return_url: Mapped[str | None] = mapped_column(String(2048))
-    success_url: Mapped[str | None] = mapped_column(String(2048))
-    callback_url: Mapped[str | None] = mapped_column(String(2048))
-    billing_interval: Mapped[str] = mapped_column(String(16))
-    # Period n starts n intervals after this (monthly: on this day of the month, clamped to the month's end), UTC.
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # At most one end: after this many invoices, or no period starting at or after this time.
-    ends_after_invoice_count: Mapped[int | None] = mapped_column(Integer)
-    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The first period not billed yet, and when the watcher next tries: that period's start, or later after a failure.
-    next_period_index: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    created_invoice_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    last_invoice_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The refusal code of the last failed attempt (``price_unavailable``, ``webhook_not_set``, ...), cleared by the next
-    # invoice made; failures in a row space the retries out.
-    last_failure_code: Mapped[str | None] = mapped_column(String(64))
-    last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    consecutive_failure_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+class ScheduleResponse(ApiResponse):
+    id: str
+    status: ScheduleStatus
+    interval: ScheduleInterval
+    starts_at: datetime
+    ends_after_invoice_count: int | None
+    ends_at: datetime | None
+    # The start of the next period to bill; null once ended (and while paused, until it is resumed).
+    next_period_start: datetime | None
+    created_invoice_count: int
+    last_invoice_created_at: datetime | None
+    # Why the last attempt made no invoice (an API error code, e.g. `price_unavailable`); null after a success.
+    last_failure_code: str | None
+    last_failure_at: datetime | None
+    price: InvoicePrice
+    # The networks and coins every invoice offers, in order, as resolved when the schedule was made.
+    accepted_assets: dict[str, list[str]]
+    destination_address: str
+    note: str
+    metadata: dict[str, JsonValue] | None
+    order_id_prefix: str
+    # As the schedule was made. Null window: 12 hours. Null shortfall: the account's default for the invoice's network,
+    # else 1% (each invoice's own `expires_at` and `underpayment_tolerance_percent` say what it got).
+    lifetime_seconds: int | None
+    underpayment_tolerance_percent: str | None
+    return_url: str | None
+    success_url: str | None
+    callback_url: str | None
+    paused_at: datetime | None
+    ended_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SchedulePageResponse(ApiResponse):
+    items: list[ScheduleResponse]
+    # Fetches the page after this one; null once there is none.
+    next_cursor: str | None
+
+
+class InvoiceScheduleCreated(LogEvent):
+    message = "Invoice schedule created"
+    operation = "invoice_schedule_create"
+    invoice_schedule_id: str
+    interval: str
+
+
+class InvoiceScheduleStatusChanged(LogEvent):
+    message = "Invoice schedule status changed by its account"
+    operation = "invoice_schedule_status"
+    invoice_schedule_id: str
+    previous_status: str
+    status: str
+
+
+class ScheduledInvoiceCreated(LogEvent):
+    message = "A schedule's period came due and its invoice was made"
+    operation = "scheduled_invoice_create"
+    invoice_schedule_id: str
+    invoice_id: str
+    period_index: int
+    # Periods that came due while nothing could bill them (the watcher was down, or attempts failed past the next
+    # period's start): never billed afterwards.
+    skipped_period_count: int
+
+
+class ScheduledInvoiceFailed(LogEvent):
+    level = logging.WARNING
+    message = "A schedule's due invoice could not be made; retried later"
+    operation = "scheduled_invoice_create"
+    invoice_schedule_id: str
+    period_index: int
+    failure_code: str
+    consecutive_failure_count: int
+    retry_in_seconds: int
+
+
+class ScheduledInvoiceFailedUnexpectedly(LogEvent):
+    level = logging.ERROR
+    message = "A schedule's due invoice failed with an unexpected error; retried later"
+    operation = "scheduled_invoice_create"
+    invoice_schedule_id: str
+
+
+class ScheduledInvoicePeriodAlreadyBilled(LogEvent):
+    level = logging.WARNING
+    message = "A schedule's due invoice hit the one-invoice-per-period index; another runner billed it, retried later"
+    operation = "scheduled_invoice_create"
+    invoice_schedule_id: str
+
+
+class InvoiceScheduleCompleted(LogEvent):
+    message = "Invoice schedule reached its end"
+    operation = "scheduled_invoice_create"
+    invoice_schedule_id: str
+    created_invoice_count: int

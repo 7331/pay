@@ -1,27 +1,19 @@
-// `/activity`'s "Links" tab (2026-10-11): the account's quantity links (loaded by the page,
-// use_account_payment_links.ts), each row "Sold 3 of 10", and a drawer per link with its payers and "Close link".
+// `/activity`'s "Links" tab (2026-10-11): the account's quantity links (loaded by the page), each row "Sold 3 of 10", and a drawer per link with its payers and "Close link".
 import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
+import type { PagedList } from "@/hooks/use_paged_list"
 import type { AccountPaymentLink } from "@/lib/api_types"
+import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
 import { describePaymentLinkAmount, describePaymentLinkSales } from "@/pages/account_activity/payment_link_descriptions"
 import { PaymentLinkDrawer } from "@/pages/account_activity/payment_link_drawer"
 import { PaymentLinkStatusBadge } from "@/pages/account_activity/payment_link_status_badge"
 
-export function AccountPaymentLinkList({
-  paymentLinks,
-  linkLoadError,
-  liveReloadCount,
-  onPaymentLinkChange,
-}: {
-  paymentLinks: AccountPaymentLink[] | null
-  linkLoadError: string
-  liveReloadCount: number
-  onPaymentLinkChange(nextPaymentLink: AccountPaymentLink): void
-}) {
+export function AccountPaymentLinkList({ paymentLinkList, liveReloadCount }: { paymentLinkList: PagedList<AccountPaymentLink>; liveReloadCount: number }) {
+  const { rows: paymentLinks, loadError: linkLoadError } = paymentLinkList
   const [openedPaymentLinkId, setOpenedPaymentLinkId] = useState<string | null>(null)
   const openedPaymentLink = paymentLinks?.find((paymentLink) => paymentLink.id === openedPaymentLinkId) ?? null
 
@@ -64,11 +56,12 @@ export function AccountPaymentLinkList({
           ))}
         </ItemGroup>
       )}
+      <LoadOlderButton id="load_older_payment_links_button" list={paymentLinkList} />
       <PaymentLinkDrawer
         paymentLink={openedPaymentLink}
-        reloadKey={liveReloadCount}
+        reloadCount={liveReloadCount}
         onClose={() => setOpenedPaymentLinkId(null)}
-        onPaymentLinkChange={onPaymentLinkChange}
+        onPaymentLinkChange={(nextPaymentLink) => paymentLinkList.changeRow(nextPaymentLink.id, () => nextPaymentLink)}
       />
     </>
   )

@@ -7,14 +7,13 @@
 // this invoice. Only an empty field means the default: minutes the browser could not read and a shortfall that is not a
 // number are field errors, and a decimal comma ("0,5") is read as a point.
 
-import { normalizeAccuracyPercentText } from "@/lib/accuracy_percent_text"
-import type { InvoiceScheduleInterval } from "@/lib/api_types"
+import { normalizeUnderpaymentTolerancePercentText } from "@/lib/underpayment_tolerance_percent_text"
+import type { ScheduleInterval } from "@/lib/api_types"
+import { isMoneyCurrency } from "@/lib/invoice_price"
 
-export const fiatCurrencyCodes = ["USD", "EUR"]
-
-// "Never" makes one invoice; the others make an invoice schedule (`POST /api/v1/invoice-schedules`, PLAN.md section
+// "Never" makes one invoice; the others make a schedule (`POST /api/v1/schedules`, PLAN.md section
 // 18) that makes a new one each day, week or month from now, for the account to send its payer (2026-10-21).
-export const repeatIntervalChoices: { value: "" | InvoiceScheduleInterval; label: string }[] = [
+export const repeatIntervalChoices: { value: "" | ScheduleInterval; label: string }[] = [
   { value: "", label: "Never" },
   { value: "daily", label: "Daily" },
   { value: "weekly", label: "Weekly" },
@@ -39,11 +38,11 @@ export interface InvoiceOptions {
   // 1 makes a one-off invoice; more makes a quantity link that many payers pay, each once (2026-10-11).
   payerQuantityText: string
   // "" for a one-off invoice.
-  repeatInterval: "" | InvoiceScheduleInterval
+  repeatInterval: "" | ScheduleInterval
   returnUrl: string
   // A `datetime-local` value, "" for no deadline.
   underpaidOpenUntilLocal: string
-  accuracyPercentText: string
+  underpaymentTolerancePercentText: string
   orderId: string
   metadataText: string
   allowContractDestination: boolean
@@ -57,7 +56,7 @@ export const defaultInvoiceOptions: InvoiceOptions = {
   repeatInterval: "",
   returnUrl: "",
   underpaidOpenUntilLocal: "",
-  accuracyPercentText: "",
+  underpaymentTolerancePercentText: "",
   orderId: "",
   metadataText: "",
   allowContractDestination: false,
@@ -69,7 +68,7 @@ export const invoiceOptionInputIds = {
   repeatInterval: "repeat_interval_never",
   lifetimeMinutes: "lifetime_minutes_input",
   returnUrl: "return_url_input",
-  accuracyPercent: "accuracy_percent_input",
+  underpaymentTolerancePercent: "underpayment_tolerance_percent_input",
   metadata: "metadata_input",
 } as const
 export type InvoiceOptionFieldName = keyof typeof invoiceOptionInputIds
@@ -77,20 +76,16 @@ export type InvoiceOptionFieldErrors = Partial<Record<InvoiceOptionFieldName, st
 
 export interface CheckedInvoiceOptions {
   payerQuantity: number
-  repeatInterval: InvoiceScheduleInterval | undefined
+  repeatInterval: ScheduleInterval | undefined
   // undefined for "Network default".
   lifetimeSeconds: number | undefined
-  accuracyPercent: number | undefined
+  underpaymentTolerancePercent: string | undefined
   // undefined for an empty field: JSON.stringify drops it, so it isn't sent.
   underpaidOpenUntil: string | undefined
   returnUrl: string | undefined
   orderId: string | undefined
   metadata: unknown
   allowContractDestination: true | undefined
-}
-
-export function currencyCodeIsCoin(currencyCode: string): boolean {
-  return !fiatCurrencyCodes.includes(currencyCode)
 }
 
 // A whole number from 1 to 1000, else null.
@@ -105,7 +100,7 @@ export function readPayerQuantity(payerQuantityText: string): number | null {
 function describePayerQuantityProblem(options: InvoiceOptions, payerQuantity: number | null): string {
   if (payerQuantity === null) return `A whole number from 1 to ${maximumPayerQuantity}.`
   if (payerQuantity === 1) return ""
-  if (currencyCodeIsCoin(options.currencyCode)) return "A link for several payers is priced in USD or EUR."
+  if (!isMoneyCurrency(options.currencyCode)) return "A link for several payers is priced in USD or EUR."
   if (options.orderId.trim() || options.metadataText.trim() || options.underpaidOpenUntilLocal) {
     return "Top-ups open until, order id and metadata are for one-off invoices only."
   }
@@ -139,11 +134,11 @@ export function checkInvoiceOptions(options: InvoiceOptions): {
   }
   const trimmedReturnUrl = options.returnUrl.trim()
   if (trimmedReturnUrl && !URL.canParse(trimmedReturnUrl)) fieldErrors.returnUrl = "That isn't a full link: start it with https://"
-  const accuracyPercentText = normalizeAccuracyPercentText(options.accuracyPercentText)
-  const accuracyPercentIsNetworkDefault = accuracyPercentText === ""
-  const accuracyPercent = Number(accuracyPercentText)
-  if (!accuracyPercentIsNetworkDefault && !(/^\d+(\.\d+)?$/.test(accuracyPercentText) && accuracyPercent >= 0 && accuracyPercent <= 5)) {
-    fieldErrors.accuracyPercent = "From 0 to 5 percent, or empty for the network default."
+  const underpaymentTolerancePercentText = normalizeUnderpaymentTolerancePercentText(options.underpaymentTolerancePercentText)
+  const underpaymentTolerancePercentIsNetworkDefault = underpaymentTolerancePercentText === ""
+  const underpaymentTolerancePercent = Number(underpaymentTolerancePercentText)
+  if (!underpaymentTolerancePercentIsNetworkDefault && !(/^\d+(\.\d+)?$/.test(underpaymentTolerancePercentText) && underpaymentTolerancePercent >= 0 && underpaymentTolerancePercent <= 5)) {
+    fieldErrors.underpaymentTolerancePercent = "From 0 to 5 percent, or empty for the network default."
   }
   let metadata: unknown = undefined
   if (options.metadataText.trim()) {
@@ -163,7 +158,7 @@ export function checkInvoiceOptions(options: InvoiceOptions): {
       payerQuantity,
       repeatInterval: options.repeatInterval || undefined,
       lifetimeSeconds: lifetimeMinutesIsNetworkDefault ? undefined : lifetimeMinutes * 60,
-      accuracyPercent: accuracyPercentIsNetworkDefault ? undefined : accuracyPercent,
+      underpaymentTolerancePercent: underpaymentTolerancePercentIsNetworkDefault ? undefined : underpaymentTolerancePercentText,
       underpaidOpenUntil: options.underpaidOpenUntilLocal ? new Date(options.underpaidOpenUntilLocal).toISOString() : undefined,
       returnUrl: trimmedReturnUrl || undefined,
       orderId: options.orderId.trim() || undefined,
@@ -187,8 +182,8 @@ export function summarizeChangedInvoiceOptions(options: InvoiceOptions): string[
   if (options.repeatInterval && repeatChoice) changedOptionWords.push(repeatChoice.label.toLowerCase())
   if (options.returnUrl.trim()) changedOptionWords.push("return link")
   if (options.underpaidOpenUntilLocal) changedOptionWords.push("top-ups deadline")
-  if (options.accuracyPercentText.trim() !== defaultInvoiceOptions.accuracyPercentText) {
-    changedOptionWords.push(`${options.accuracyPercentText.trim()}% shortfall`)
+  if (options.underpaymentTolerancePercentText.trim() !== defaultInvoiceOptions.underpaymentTolerancePercentText) {
+    changedOptionWords.push(`${options.underpaymentTolerancePercentText.trim()}% shortfall`)
   }
   if (options.orderId.trim()) changedOptionWords.push("order id")
   if (options.metadataText.trim()) changedOptionWords.push("metadata")

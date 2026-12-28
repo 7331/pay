@@ -8,80 +8,70 @@ The chain watcher's ``StaticDepositScanService`` reads balances and Transfer log
 - ``apply_readings`` locks the addresses (``FOR UPDATE``), works the rises out again, and records each as payment
   rows: the coin's unrecorded Transfer logs into it after its last scanned block, in chain order while they fit, then
   one row with no sender for the rest. Money in a coin the address takes is credited at the chain's price now (a
-  pegged stablecoin at the peg rule) with ``static_address.payment_received``; money in another configured coin is
-  ``wrong_coin`` with ``static_address.stray_payment``. Every final rise is recorded and announced: the chain cannot
+  pegged stablecoin at the peg rule) with ``deposit_address.payment_received``; money in another configured coin is
+  ``wrong_coin`` with ``deposit_address.stray_payment``. Every final rise is recorded and announced: the chain cannot
   be told to refuse money, so there is no disable (PLAN.md section 17). Recording money sets ``last_received_at``,
   which keeps the address in the scan's hot tier. An address whose credited coin has no price is left whole for the
   next pass (no price is no verdict).
 - Then each address holding at least a coin's ``minimum_sweep_amount`` gets a sweep unless one is active or it is
   ``sweep_blocked``. No float refunds exist here: a static address has no amount due, so no excess.
 - ``apply_sweep_outcome`` runs on the settlement runner's resolving transaction: ``final`` records
-  ``static_address.swept``; a failure (not a frozen key's) sets ``sweep_blocked`` and records
-  ``static_address.sweep_failed``.
+  ``deposit_address.swept``; a failure (not a frozen key's) sets ``sweep_blocked`` and records
+  ``deposit_address.sweep_failed``.
 """
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Self
 
 from pydantic import JsonValue
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.chains.types import AssetConfiguration, EvmChainConfiguration
+from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.price_quotes.types import ChainPrices
+from app.payments.price_quotes.models import ChainPrices
 from app.payments.settlements.enums import OperationStatus
-from app.payments.settlements.types import StaticDepositSweepOutcome
+from app.payments.settlements.models import StaticDepositSweepOutcome
+from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType, UncreditedReason
-from app.payments.static_deposit_addresses.errors import StaticDepositAddressNotFoundError
-from app.payments.static_deposit_addresses.log_events import (
-    StaticDepositPaymentRecorded,
-    StaticDepositSweepOutcomeApplied,
-    StaticDepositSweepRequestedByHand,
-)
-from app.payments.static_deposit_addresses.models import StaticDepositAddress, StaticDepositPayment
-from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
-from app.payments.static_deposit_addresses.schemas import StaticDepositAddressSweep
-from app.payments.static_deposit_addresses.service import StaticDepositAddressService
-from app.payments.static_deposit_addresses.types import (
+from app.payments.static_deposit_addresses.models import (
+    DepositAddressSweep,
     ScannedStaticDeposit,
+    StaticDepositPaymentRecorded,
     StaticDepositReading,
     StaticDepositRise,
     StaticDepositRiseSearch,
+    StaticDepositSweepOutcomeApplied,
+    StaticDepositSweepRequestedByHand,
     StaticDepositTransfer,
 )
-from app.shared import logging as log
-from app.shared.errors import InvalidInputError
+from app.payments.static_deposit_addresses.service import StaticDepositAddressService
+from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # A payment row no Transfer log explains.
 UNATTRIBUTED_LOG_INDEX = -1
 CENT = Decimal("0.01")
 
 
-def usd_value_of(amount_base_units: int, *, asset: AssetConfiguration, asset_price_usd: Decimal) -> Decimal:
-    return (Decimal(amount_base_units).scaleb(-asset.decimals) * asset_price_usd).quantize(CENT, rounding=ROUND_HALF_UP)
-
-
 class StaticDepositReadingsService:
-    def __init__(self, *, repository: StaticDepositAddressRepository, invoice_service: InvoiceService) -> None:
-        self.repository = repository
-        self.invoice_service = invoice_service
-        self.chains_service = invoice_service.chains_service
-        self.settlement_service = invoice_service.settlement_service
-        self.account_event_service = invoice_service.account_event_service
-        self.presenter = StaticDepositAddressService(repository=repository, invoice_service=invoice_service)
+    """Applies the watcher's readings of static deposit addresses: records and credits new money, asks for sweeps and
+    applies their outcomes, on one session."""
 
-    @classmethod
-    def on_session(cls, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> Self:
-        return cls(
-            repository=StaticDepositAddressRepository(session=session),
-            invoice_service=InvoiceService.on_session(session, redis=redis, wiring=wiring),
-        )
+    def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
+        self.invoice_service = InvoiceService(session, redis=redis, wiring=wiring)
+        self.chains_service = self.invoice_service.chains_service
+        self.settlement_service = self.invoice_service.settlement_service
+        self.account_event_service = self.invoice_service.account_event_service
+        self.presenter = StaticDepositAddressService(session, invoice_service=self.invoice_service)
+        self.repository = self.presenter.repository
 
     # The scan's pages
 
@@ -287,6 +277,13 @@ class StaticDepositReadingsService:
             if rise.asset_symbol in row.assets and (prices is None or rise.asset_symbol not in prices.asset_prices_usd)
         ]
 
+    def compute_usd_value(
+        self, amount_base_units: int, *, asset: AssetConfiguration, asset_price_usd: Decimal
+    ) -> Decimal:
+        return (Decimal(amount_base_units).scaleb(-asset.decimals) * asset_price_usd).quantize(
+            CENT, rounding=ROUND_HALF_UP
+        )
+
     async def record_rise(
         self,
         row: StaticDepositAddress,
@@ -317,7 +314,7 @@ class StaticDepositReadingsService:
                     amount_base_units=amount_base_units,
                     asset_price_usd=asset_price_usd,
                     amount_usd=(
-                        usd_value_of(amount_base_units, asset=asset, asset_price_usd=asset_price_usd)
+                        self.compute_usd_value(amount_base_units, asset=asset, asset_price_usd=asset_price_usd)
                         if asset_price_usd is not None
                         else None
                     ),
@@ -330,9 +327,8 @@ class StaticDepositReadingsService:
                 )
             )
             await self.repository.session.refresh(payment)
-            log.emit(
-                logger,
-                event=StaticDepositPaymentRecorded(
+            logger.emit(
+                StaticDepositPaymentRecorded(
                     static_deposit_address_id=row.id,
                     asset_symbol=asset.symbol,
                     credited=payment.credited,
@@ -364,12 +360,12 @@ class StaticDepositReadingsService:
         if row.account_id is None:
             return
         await self.repository.session.flush()
-        static_deposit_address_response = await self.presenter.present_with_totals(row, with_payments=False)
+        deposit_address_response = await self.presenter.present_with_totals(row, with_payments=False)
         await self.account_event_service.record_account_event(
             None,
             account_id=row.account_id,
             event_type=event_type.value,
-            data={"static_deposit_address": static_deposit_address_response.model_dump(mode="json"), **detail},
+            data={"deposit_address": deposit_address_response.model_dump(mode="json"), **detail},
         )
 
     async def request_sweep_when_held(
@@ -382,7 +378,7 @@ class StaticDepositReadingsService:
             return
         skipped_symbols = set(row.skipped_sweep_token_symbols)
         holds_sweepable_money = any(
-            reading.balances_by_symbol.get(asset.symbol, 0) >= asset.minimum_sweep_base_units
+            reading.balances_by_symbol.get(asset.symbol, 0) >= AssetFactsService().get_minimum_sweep_base_units(asset)
             for asset in chain.assets
             if asset.symbol not in skipped_symbols
         )
@@ -406,10 +402,10 @@ class StaticDepositReadingsService:
         """On the runner's resolving transaction: ``final`` tells the account it was swept;
         a failure that was not only a frozen key's blocks further sweeps and tells the account."""
         row = await self.repository.get_static_deposit_address(outcome.static_deposit_address_id, lock=True)
-        if row is None or outcome.is_sweep_for_another_key:
+        if row is None or OperationFactsService().is_static_deposit_sweep_for_another_key(outcome):
             return
-        static_deposit_address_sweep = StaticDepositAddressSweep(
-            tx_hash=outcome.transaction_hash, status=outcome.status.value
+        deposit_address_sweep = DepositAddressSweep(
+            transaction_hash=outcome.transaction_hash, status=outcome.status.value
         )
         match outcome.status:
             case OperationStatus.FINAL:
@@ -421,11 +417,10 @@ class StaticDepositReadingsService:
             case _:
                 return
         await self.record_event(
-            row, event_type=event_type, detail={"sweep": static_deposit_address_sweep.model_dump(mode="json")}
+            row, event_type=event_type, detail={"sweep": deposit_address_sweep.model_dump(mode="json")}
         )
-        log.emit(
-            logger,
-            event=StaticDepositSweepOutcomeApplied(
+        logger.emit(
+            StaticDepositSweepOutcomeApplied(
                 static_deposit_address_id=row.id, operation_id=outcome.operation_id, status=outcome.status.value
             ),
         )
@@ -442,12 +437,17 @@ class StaticDepositReadingsService:
         a sweep without them. False when one is already active."""
         row = await self.repository.get_static_deposit_address(static_deposit_address_id, lock=True)
         if row is None:
-            raise StaticDepositAddressNotFoundError("No static deposit address with that id.")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.DEPOSIT_ADDRESS_NOT_FOUND, message="No deposit address with that id."
+            )
         skipped_assets = [
             self.chains_service.get_asset(row.chain_key, symbol=symbol) for symbol in skipped_asset_symbols
         ]
         if any(asset.token_address is None for asset in skipped_assets):
-            raise InvalidInputError("skip-token: the contract always forwards the native coin; it cannot be skipped")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR,
+                message="skip-token: the contract always forwards the native coin; it cannot be skipped",
+            )
         kept_symbols = set() if clears_skipped_tokens else set(row.skipped_sweep_token_symbols)
         skipped_symbols = kept_symbols | {asset.symbol for asset in skipped_assets}
         chain = self.chains_service.get_evm_chain(row.chain_key)
@@ -465,5 +465,5 @@ class StaticDepositReadingsService:
                 if asset.symbol in skipped_symbols and asset.token_address is not None
             ],
         )
-        log.emit(logger, event=StaticDepositSweepRequestedByHand(static_deposit_address_id=row.id, recorded=recorded))
+        logger.emit(StaticDepositSweepRequestedByHand(static_deposit_address_id=row.id, recorded=recorded))
         return recorded

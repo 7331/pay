@@ -32,46 +32,41 @@ find (``operator_alerts_service.py``). Each check returns one summary line and i
 """
 
 from datetime import UTC, datetime, timedelta
-from typing import Self
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import (
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
-from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, Multicall3Call, Multicall3Result
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.account_events.service import AccountEventService
 from app.payments.chain_watcher.heartbeat_service import (
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
-from app.payments.chain_watcher.models import CursorStream
-from app.payments.chain_watcher.price_feed_reconciliation import check_price_feeds
+from app.payments.chain_watcher.holdings_describer import HoldingsDescriber
+from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chain_watcher.price_feed_reconciliation import PriceFeedReconciliationService
 from app.payments.chain_watcher.repository import ChainCursorRepository
-from app.payments.chain_watcher.static_deposit_reconciliation import (
-    check_static_deposit_balances,
-    describe_holdings,
-    find_static_deposit_sweep_findings,
-)
-from app.payments.chain_watcher.types import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chain_watcher.settlement_consistency import SettlementConsistencyFinder
+from app.payments.chain_watcher.static_deposit_reconciliation import StaticDepositReconciliationService
+from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chain_watcher.wal_archiving_check_service import WalArchivingCheckService
-from app.payments.chains.types import AssetConfiguration, ChainConfiguration, EvmChainConfiguration
-from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
+from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.models import ChainConfiguration, EvmChainConfiguration
+from app.payments.invoices.enums import InvoiceEventType
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
-from app.payments.invoices.types import InvoiceSettlementState
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.enums import OperationKind, OperationStatus
+from app.payments.settlements.models import OperationValue
+from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
 from app.payments.settlements.service import SettlementService
-from app.payments.settlements.types import OperationValue
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.amounts import format_base_units
-from app.shared.durations import describe_seconds
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.durations import DurationDescriber
 
 # Past it the watcher is not keeping up (catching up after a stall, or failing): 5 minutes of Polygon blocks (150), or
 # twice the chain's expected finality where that is longer, since `finalized` moves in jumps (Arbitrum's, of minutes of
@@ -92,151 +87,39 @@ OUTCOME_EVENT_TYPES: dict[tuple[OperationKind, OperationStatus], InvoiceEventTyp
 }
 
 
-def balance_call_of(asset: AssetConfiguration, *, holder_address: str) -> Multicall3Call:
-    if asset.token_address is None:
-        return encode_native_balance_call(holder_address)
-    return encode_token_balance_call(asset.token_address, holder_address=holder_address)
-
-
-def balance_of(result: Multicall3Result) -> int | None:
-    return decode_uint256(result.return_data) if result.succeeded else None
-
-
-def find_unapplied_failed_sweep_finding(
-    invoice_id: str,
-    *,
-    state: InvoiceSettlementState | None,
-    operations: list[OperationValue],
-    sweep_transactions_by_deposit: dict[str, set[str]],
-) -> ReconciliationFinding | None:
-    """A failed sweep on an invoice that is not ``sweep_blocked`` and has had no later sweep and no ``DepositSwept``
-    since: the failure looks unapplied. None for a blocked or a since swept one."""
-    if state is None or state.sweep_blocked:
-        return None  # A blocked sweep is the outgoing operations check's.
-    last_failed_sweep = max(
-        (
-            operation
-            for operation in operations
-            if operation.kind == OperationKind.SWEEP
-            and operation.status == OperationStatus.FAILED
-            and not operation.is_sweep_for_another_key
-        ),
-        key=lambda operation: operation.operation_id,
-    )
-    later_sweeps = [
-        operation
-        for operation in operations
-        if operation.kind == OperationKind.SWEEP and operation.operation_id > last_failed_sweep.operation_id
-    ]
-    # A DepositSwept from a transaction that is not an earlier sweep's: someone swept after the failure.
-    earlier_sweep_transactions = {
-        operation.transaction_hash
-        for operation in operations
-        if operation.kind == OperationKind.SWEEP
-        and operation.operation_id <= last_failed_sweep.operation_id
-        and operation.transaction_hash is not None
-    }
-    later_sweep_events = sweep_transactions_by_deposit.get(state.deposit_address, set()) - (earlier_sweep_transactions)
-    if later_sweeps or later_sweep_events:
-        return None
-    return ReconciliationFinding(
-        problem_key=f"sweep_failed_unblocked:{invoice_id}",
-        alert_kind=None,
-        invoice_id=invoice_id,
-        message=f"Sweep {last_failed_sweep.operation_id} of {invoice_id} failed, but the invoice is not "
-        "sweep_blocked and nothing swept its deposit since: the failure looks unapplied; check the "
-        f"deposit, then `sweep-invoice {invoice_id}`.",
-        columns={
-            "invoice": invoice_id,
-            "problem": "failed sweep, not blocked",
-            "detail": f"sweep {last_failed_sweep.operation_id} failed",
-        },
-    )
-
-
-def find_underpaid_refunded_in_full_finding(
-    invoice_id: str,
-    *,
-    chain: EvmChainConfiguration,
-    state: InvoiceSettlementState | None,
-    operations: list[OperationValue],
-) -> ReconciliationFinding | None:
-    """An underpaid invoice whose final refunds in its own asset moved at least what it received: the refund's cancel
-    looks missed. None otherwise."""
-    if state is None or state.status != InvoiceStatus.UNDERPAID.value or state.received_base_units <= 0:
-        return None
-    refunded_base_units = sum(
-        operation.moved_base_units if operation.moved_base_units is not None else operation.amount_base_units or 0
-        for operation in operations
-        if operation.kind == OperationKind.REFUND
-        and operation.status == OperationStatus.FINAL
-        and operation.asset_symbol == state.asset_symbol
-    )
-    if refunded_base_units < state.received_base_units:
-        return None
-    asset = chain.find_asset(state.asset_symbol or "")
-    decimals = asset.decimals if asset else 0
-    return ReconciliationFinding(
-        problem_key=f"underpaid_refunded:{invoice_id}",
-        alert_kind=None,
-        invoice_id=invoice_id,
-        message=f"{invoice_id} is still underpaid, but its final refunds moved "
-        f"{format_base_units(refunded_base_units, decimals=decimals)} of the "
-        f"{format_base_units(state.received_base_units, decimals=decimals)} {state.asset_symbol} it "
-        "received: the refund's cancel looks missed.",
-        columns={
-            "invoice": invoice_id,
-            "problem": "underpaid, refunded in full",
-            "detail": f"{format_base_units(refunded_base_units, decimals=decimals)} of "
-            f"{format_base_units(state.received_base_units, decimals=decimals)} {state.asset_symbol}",
-        },
-    )
-
-
 class ReconciliationService:
-    def __init__(
-        self,
-        *,
-        wiring: InvoiceWiring,
-        heartbeat_service: WatcherHeartbeatService,
-        cursor_repository: ChainCursorRepository,
-        invoice_reconciliation_service: InvoiceReconciliationService,
-        settlement_service: SettlementService,
-        account_event_service: AccountEventService,
-        wal_archiving_check_service: WalArchivingCheckService,
-        static_deposit_readings_service: StaticDepositReadingsService,
-    ) -> None:
+    def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
         self.wiring = wiring
-        self.heartbeat_service = heartbeat_service
-        self.cursor_repository = cursor_repository
-        self.invoice_reconciliation_service = invoice_reconciliation_service
-        self.settlement_service = settlement_service
-        self.account_event_service = account_event_service
-        self.wal_archiving_check_service = wal_archiving_check_service
-        self.static_deposit_readings_service = static_deposit_readings_service
-
-    @classmethod
-    def on_session(cls, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> Self:
-        return cls(
-            wiring=wiring,
-            heartbeat_service=WatcherHeartbeatService.on_redis(redis),
-            cursor_repository=ChainCursorRepository(session=session),
-            invoice_reconciliation_service=InvoiceReconciliationService.on_session(session),
-            settlement_service=SettlementService.on_session(
-                session, operator_key_addresses=wiring.operator_key_addresses
-            ),
-            account_event_service=AccountEventService.on_session(session),
-            wal_archiving_check_service=WalArchivingCheckService.on_session(session),
-            static_deposit_readings_service=StaticDepositReadingsService.on_session(
-                session, redis=redis, wiring=wiring
-            ),
+        self.heartbeat_service = WatcherHeartbeatService(redis)
+        self.cursor_repository = ChainCursorRepository(session=session)
+        self.invoice_reconciliation_service = InvoiceReconciliationService(session)
+        self.settlement_service = SettlementService(session, operator_key_addresses=wiring.operator_key_addresses)
+        self.account_event_service = AccountEventService(
+            session, public_base_url=wiring.public_base_url, chains_service=wiring.chains_service
         )
+        self.wal_archiving_check_service = WalArchivingCheckService(session)
+        self.static_deposit_reconciliation_service = StaticDepositReconciliationService(
+            settlement_service=self.settlement_service,
+            static_deposit_readings_service=StaticDepositReadingsService(session, redis=redis, wiring=wiring),
+        )
+        self.price_feed_reconciliation_service = PriceFeedReconciliationService()
+        self.settlement_consistency_finder = SettlementConsistencyFinder()
+        self.operator_key_assets_service = OperatorKeyAssetsService()
+        self.multicall3_codec = Multicall3Codec()
 
     async def run_every_check(self, chain: ChainConfiguration) -> list[ReconciliationCheckResult]:
         """``reconcile``: every check, the deposit balance read over every deposit included. A Monero chain has the
         price feeds and the database here; ``monero_reconciliation.py`` checks its scanner (PLAN.md section 14)."""
-        if not isinstance(chain, EvmChainConfiguration):
-            return [await self.check_price_feeds(chain), await self.wal_archiving_check_service.check_wal_archiving()]
+        match chain:
+            case EvmChainConfiguration():
+                return await self.run_every_evm_check(chain)
+            case _:
+                return [
+                    await self.check_price_feeds(chain),
+                    await self.wal_archiving_check_service.check_wal_archiving(),
+                ]
+
+    async def run_every_evm_check(self, chain: EvmChainConfiguration) -> list[ReconciliationCheckResult]:
         return [
             await self.check_watcher_progress(chain, include_heartbeat=True),
             await self.check_price_feeds(chain),
@@ -248,10 +131,9 @@ class ReconciliationService:
             await self.check_deferred_automatic_refunds(chain),
             await self.wal_archiving_check_service.check_wal_archiving(),
             await self.check_deposit_balances(chain),
-            await check_static_deposit_balances(
+            await self.static_deposit_reconciliation_service.check_static_deposit_balances(
                 chain,
                 rpc_client=self.wiring.rpc_clients[chain.key],
-                static_deposit_readings_service=self.static_deposit_readings_service,
                 chain_unreadable_finding=self.chain_unreadable_finding(chain, check_name="static_deposit_balances"),
             ),
         ]
@@ -267,6 +149,9 @@ class ReconciliationService:
             await self.wal_archiving_check_service.check_wal_archiving(),
         ]
 
+    def read_balance(self, result: Multicall3Result) -> int | None:
+        return self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else None
+
     # Watcher progress
 
     async def check_watcher_progress(
@@ -278,7 +163,9 @@ class ReconciliationService:
             block_heads = await self.wiring.rpc_clients[chain.key].call_with_failover(
                 lambda endpoint: endpoint.read_block_heads()
             )
-        except EvmRpcUnavailableError:
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable(error):
+                raise
             block_heads = None
             findings.append(self.chain_unreadable_finding(chain, check_name="watcher_progress"))
         applied_block_number = (await self.cursor_repository.read_cursors(chain.key)).get(CursorStream.FINALIZED_HEAD)
@@ -315,7 +202,7 @@ class ReconciliationService:
             summary_parts.append(
                 "no completed tick in the heartbeat"
                 if seconds_since_tick is None
-                else f"last completed tick {describe_seconds(seconds_since_tick)} ago"
+                else f"last completed tick {DurationDescriber().describe_seconds(seconds_since_tick)} ago"
             )
             if seconds_since_tick is None or seconds_since_tick > WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS:
                 findings.append(
@@ -329,7 +216,7 @@ class ReconciliationService:
                             "chain": chain.key,
                             "last tick": "none"
                             if seconds_since_tick is None
-                            else f"{describe_seconds(seconds_since_tick)} ago",
+                            else f"{DurationDescriber().describe_seconds(seconds_since_tick)} ago",
                         },
                     )
                 )
@@ -349,7 +236,9 @@ class ReconciliationService:
     # Price feeds
 
     async def check_price_feeds(self, chain: ChainConfiguration) -> ReconciliationCheckResult:
-        return await check_price_feeds(chain, chainlink_client=self.wiring.chainlink_clients[chain.key])
+        return await self.price_feed_reconciliation_service.check_price_feeds(
+            chain, chainlink_client=self.wiring.chainlink_clients[chain.key]
+        )
 
     # Outgoing operations
 
@@ -370,10 +259,8 @@ class ReconciliationService:
             static_deposit_findings,
             stuck_static_deposit_sweep_count,
             sweep_blocked_static_deposit_count,
-        ) = await find_static_deposit_sweep_findings(
+        ) = await self.static_deposit_reconciliation_service.find_static_deposit_sweep_findings(
             chain,
-            settlement_service=self.settlement_service,
-            static_deposit_readings_service=self.static_deposit_readings_service,
             now=now,
             stuck_after=stuck_after,
         )
@@ -397,8 +284,10 @@ class ReconciliationService:
                 )
             )
         for refund in refunds_needing_owner:
-            asset = chain.find_asset(refund.asset_symbol)
-            amount_text = format_base_units(refund.amount_base_units, decimals=asset.decimals if asset else 0)
+            asset = ChainFactsService().find_asset(chain, symbol=refund.asset_symbol)
+            amount_text = DecimalAmountFormatter().format_base_units(
+                refund.amount_base_units, decimals=asset.decimals if asset else 0
+            )
             waiting = refund.status == OperationStatus.WAITING_FOR_FLOAT.value
             findings.append(
                 ReconciliationFinding(
@@ -473,33 +362,47 @@ class ReconciliationService:
                     for symbol, count in waiting_count_by_symbol.items()
                 ],
             )
-        assets = [chain.native_asset, *(chain.find_asset(symbol) for symbol in sorted(needed_by_symbol))]
+        assets = [
+            ChainFactsService().get_native_asset(chain),
+            *(ChainFactsService().find_asset(chain, symbol=symbol) for symbol in sorted(needed_by_symbol)),
+        ]
         read_assets = list({asset.symbol: asset for asset in assets if asset is not None}.values())
-        balance_calls = [balance_call_of(asset, holder_address=operator_address) for asset in read_assets]
+        balance_calls = [
+            self.operator_key_assets_service.build_balance_call(asset, holder_address=operator_address)
+            for asset in read_assets
+        ]
 
         async def read_operator_balances(endpoint: EvmRpcEndpoint) -> list[Multicall3Result]:
             return await endpoint.aggregate3(balance_calls, block_hash=None)
 
         try:
             results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_operator_balances)
-        except (EvmRpcUnavailableError, EvmExecutionRevertedError):
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
+                raise
             return ReconciliationCheckResult(
                 check_name="operator_float",
                 summary=f"operator {operator_address}: balances not readable",
                 findings=[self.chain_unreadable_finding(chain, check_name="operator_float")],
             )
-        held_by_symbol = {asset.symbol: balance_of(result) for asset, result in zip(read_assets, results, strict=True)}
-        native = chain.native_asset
+        held_by_symbol = {
+            asset.symbol: self.read_balance(result) for asset, result in zip(read_assets, results, strict=True)
+        }
+        native = ChainFactsService().get_native_asset(chain)
         native_held = held_by_symbol.get(native.symbol)
         findings: list[ReconciliationFinding] = []
         for symbol, needed in sorted(needed_by_symbol.items()):
-            asset = chain.find_asset(symbol)
+            asset = ChainFactsService().find_asset(chain, symbol=symbol)
             decimals = asset.decimals if asset is not None else 0
             held = held_by_symbol.get(symbol)
             if held is not None and held >= needed:
                 continue
-            needed_text = f"{format_base_units(needed, decimals=decimals)} {symbol}"
-            held_text = "unreadable" if held is None else f"{format_base_units(held, decimals=decimals)} {symbol}"
+            needed_text = f"{DecimalAmountFormatter().format_base_units(needed, decimals=decimals)} {symbol}"
+            held_text = (
+                "unreadable"
+                if held is None
+                else f"{DecimalAmountFormatter().format_base_units(held, decimals=decimals)} {symbol}"
+            )
             findings.append(
                 ReconciliationFinding(
                     problem_key=f"float_low:{chain.key}:{symbol}",
@@ -518,7 +421,7 @@ class ReconciliationService:
         native_text = (
             "unreadable"
             if native_held is None
-            else f"{format_base_units(native_held, decimals=native.decimals)} {native.symbol}"
+            else f"{DecimalAmountFormatter().format_base_units(native_held, decimals=native.decimals)} {native.symbol}"
         )
         return ReconciliationCheckResult(
             check_name="operator_float",
@@ -617,7 +520,7 @@ class ReconciliationService:
         )
         findings: list[ReconciliationFinding] = []
         for invoice_id in invoice_ids_with_failed_sweep:
-            failed_sweep_finding = find_unapplied_failed_sweep_finding(
+            failed_sweep_finding = self.settlement_consistency_finder.find_unapplied_failed_sweep_finding(
                 invoice_id,
                 state=states_by_invoice.get(invoice_id),
                 operations=operations_by_invoice.get(invoice_id, []),
@@ -626,7 +529,7 @@ class ReconciliationService:
             if failed_sweep_finding is not None:
                 findings.append(failed_sweep_finding)
         for invoice_id in invoice_ids_with_final_refund:
-            underpaid_refunded_finding = find_underpaid_refunded_in_full_finding(
+            underpaid_refunded_finding = self.settlement_consistency_finder.find_underpaid_refunded_in_full_finding(
                 invoice_id,
                 chain=chain,
                 state=states_by_invoice.get(invoice_id),
@@ -647,8 +550,8 @@ class ReconciliationService:
         rows = await self.invoice_reconciliation_service.list_sender_less_stray_payments(chain.key)
         findings: list[ReconciliationFinding] = []
         for row in rows:
-            asset = chain.find_asset(row.asset_symbol)
-            amount_text = f"{format_base_units(row.amount_base_units, decimals=asset.decimals if asset else 0)} "
+            asset = ChainFactsService().find_asset(chain, symbol=row.asset_symbol)
+            amount_text = f"{DecimalAmountFormatter().format_base_units(row.amount_base_units, decimals=asset.decimals if asset else 0)} "
             amount_text += row.asset_symbol
             findings.append(
                 ReconciliationFinding(
@@ -683,11 +586,11 @@ class ReconciliationService:
                 alert_kind=None,
                 invoice_id=refund.invoice_id,
                 message=f"{refund.invoice_id}'s automatic refund has waited for a price for "
-                f"{describe_seconds((now - refund.deferred_since).total_seconds())}.",
+                f"{DurationDescriber().describe_seconds((now - refund.deferred_since).total_seconds())}.",
                 columns={
                     "invoice": refund.invoice_id,
                     "deferred since": refund.deferred_since.isoformat(),
-                    "waited": describe_seconds((now - refund.deferred_since).total_seconds()),
+                    "waited": DurationDescriber().describe_seconds((now - refund.deferred_since).total_seconds()),
                 },
             )
             for refund in deferred
@@ -713,7 +616,7 @@ class ReconciliationService:
                 break
             after_invoice_id = page[-1].invoice_id
         calls = [
-            balance_call_of(asset, holder_address=deposit.deposit_address)
+            self.operator_key_assets_service.build_balance_call(asset, holder_address=deposit.deposit_address)
             for deposit in deposits
             for asset in chain.assets
         ]
@@ -725,7 +628,9 @@ class ReconciliationService:
 
         try:
             block_heads, results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_finalized_balances)
-        except (EvmRpcUnavailableError, EvmExecutionRevertedError):
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
+                raise
             return ReconciliationCheckResult(
                 check_name="deposit_balances",
                 summary=f"{len(deposits)} deposits, balances not readable",
@@ -738,10 +643,10 @@ class ReconciliationService:
             for asset, result in zip(
                 chain.assets, results[index * asset_count : (index + 1) * asset_count], strict=True
             ):
-                balance = balance_of(result)
+                balance = self.read_balance(result)
                 if balance is None:
                     unreadable_invoice_ids.append(deposit.invoice_id)
-                elif balance > 0 and balance >= asset.minimum_sweep_base_units:
+                elif balance > 0 and balance >= AssetFactsService().get_minimum_sweep_base_units(asset):
                     held_by_invoice.setdefault(deposit.invoice_id, {})[asset.symbol] = balance
         invoice_ids = sorted(held_by_invoice)
         states = await self.invoice_reconciliation_service.list_settlement_states(invoice_ids)
@@ -750,7 +655,7 @@ class ReconciliationService:
         for state in states:
             if not state.payment_window_over or state.invoice_id in swept_invoice_ids:
                 continue
-            held_text = describe_holdings(chain, held_by_symbol=held_by_invoice[state.invoice_id])
+            held_text = HoldingsDescriber().describe_holdings(chain, held_by_symbol=held_by_invoice[state.invoice_id])
             findings.append(
                 ReconciliationFinding(
                     problem_key=f"deposit_unswept:{state.invoice_id}",

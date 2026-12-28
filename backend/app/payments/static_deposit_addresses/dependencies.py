@@ -12,7 +12,7 @@ from app.payments.static_deposit_addresses.service import StaticDepositAddressSe
 def get_static_deposit_address_service(
     session: DatabaseSession, *, invoice_service: InvoiceServiceDependency
 ) -> StaticDepositAddressService:
-    return StaticDepositAddressService.on_session(session, invoice_service=invoice_service)
+    return StaticDepositAddressService(session, invoice_service=invoice_service)
 
 
 StaticDepositAddressServiceDependency = Annotated[

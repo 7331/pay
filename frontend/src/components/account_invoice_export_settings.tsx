@@ -11,7 +11,7 @@ import { TemporalInput } from "@/components/temporal_input"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const invoiceExportPath = "/api/v1/invoices/export.csv"
 const millisecondsPerDay = 86_400_000

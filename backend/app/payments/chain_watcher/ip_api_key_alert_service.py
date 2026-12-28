@@ -15,16 +15,16 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.chain_watcher.log_events import IpApiKeyRejectionUnreadable
+from app.payments.chain_watcher.models import IpApiKeyRejectionUnreadable, ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import (
     IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
-from app.payments.chain_watcher.types import ReconciliationFinding
+from app.payments.chains.service import ChainsService
 from app.payments.sign_up_screening.ip_api_key_rejection_service import IpApiKeyRejectionService
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 IP_API_MESSAGE_MARKUP_PATTERN = re.compile(r"[\[\]<>`]")
 
@@ -35,11 +35,21 @@ type SessionFactory = Callable[[], AsyncSession]
 
 
 class IpApiKeyAlertService:
-    def __init__(self, *, redis: Redis, session_factory: SessionFactory, operator_alert_account_id: int | None) -> None:
-        self.ip_api_key_rejection_service = IpApiKeyRejectionService.on_redis(redis)
+    def __init__(
+        self,
+        *,
+        redis: Redis,
+        session_factory: SessionFactory,
+        operator_alert_account_id: int | None,
+        public_base_url: str,
+        chains_service: ChainsService,
+    ) -> None:
+        self.ip_api_key_rejection_service = IpApiKeyRejectionService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
             operator_alert_account_id=operator_alert_account_id,
+            public_base_url=public_base_url,
+            chains_service=chains_service,
             problem_cleared_after=IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
         )
 
@@ -48,7 +58,7 @@ class IpApiKeyAlertService:
         try:
             ip_api_message = await self.ip_api_key_rejection_service.find_recent_ip_api_key_rejection()
         except RedisError:
-            log.emit(logger, event=IpApiKeyRejectionUnreadable())
+            logger.emit(IpApiKeyRejectionUnreadable())
             return
         if ip_api_message is None:
             return

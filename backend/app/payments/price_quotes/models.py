@@ -1,31 +1,81 @@
-"""Quotes: a fiat amount converted to asset base units at Chainlink prices, live until ``expires_at``."""
+"""Price reads and quotes other domains use.
+
+``GET /api/v1/rates`` (2026-10-21): each enabled coin's price as the invoices are quoted at.
+
+Typed log records of price reads.
+"""
 
 from datetime import datetime
 from decimal import Decimal
+import logging
 
-from sqlalchemy import BigInteger, DateTime, Identity, Numeric, String
-from sqlalchemy.orm import Mapped, mapped_column
+from pydantic import BaseModel, ConfigDict
 
-from app.infrastructure.postgres.base import Base, BaseUnits
-
-PRICE_PRECISION = Numeric(38, 18)
+from app.shared.logging import LogEvent
+from app.shared.models import ApiResponse
 
 
-class PriceQuote(Base):
-    __tablename__ = "price_quotes"
+class ChainPrices(BaseModel):
+    """USD per whole unit of each asset and per euro, as the chain's feeds answered."""
 
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    invoice_id: Mapped[str] = mapped_column(String(26), index=True)
-    chain_key: Mapped[str] = mapped_column(String(32))
-    asset_symbol: Mapped[str] = mapped_column(String(16))
-    fiat_currency: Mapped[str] = mapped_column(String(3))
-    # USD per whole asset unit, USD per fiat unit (1 for USD) and USD per euro, as the feeds answered.
-    asset_price_usd: Mapped[Decimal] = mapped_column(PRICE_PRECISION)
-    fiat_price_usd: Mapped[Decimal] = mapped_column(PRICE_PRECISION)
-    eur_price_usd: Mapped[Decimal] = mapped_column(PRICE_PRECISION)
-    # The fiat amount the quote converted (the remainder for a fresh quote) and its asset amount, rounded up.
-    fiat_amount: Mapped[Decimal] = mapped_column(PRICE_PRECISION)
-    amount_base_units: Mapped[int] = mapped_column(BaseUnits)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # Set when a newer quote for the same invoice replaces it (one live quote at a time).
-    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    model_config = ConfigDict(frozen=True)
+
+    chain_key: str
+    asset_prices_usd: dict[str, Decimal]
+    eur_price_usd: Decimal
+
+
+class QuoteValue(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    quote_id: int
+    asset_symbol: str
+    fiat_currency: str
+    asset_price_usd: Decimal
+    fiat_price_usd: Decimal
+    eur_price_usd: Decimal
+    fiat_amount: Decimal
+    amount_base_units: int
+    created_at: datetime
+    expires_at: datetime
+    superseded_at: datetime | None
+
+
+class AssetRateResponse(ApiResponse):
+    # The same coin on two chains has a row (and a feed) on each.
+    chain_id: str
+    asset_symbol: str
+    # Decimal strings: USD per whole coin (a pegged stablecoin's 1 within 0.5% of the peg, never above 1 off it) and
+    # EUR per whole coin (that over the chain's EUR/USD feed, 8 decimals). Both null while the chain's feeds are stale
+    # or unreadable.
+    usd: str | None
+    eur: str | None
+
+
+class RateListResponse(ApiResponse):
+    """Every rate at once: ``next_cursor`` is always null."""
+
+    items: list[AssetRateResponse]
+    next_cursor: str | None
+
+
+class PriceFeedStale(LogEvent):
+    level = logging.WARNING
+    message = "A Chainlink feed answer is older than the chain allows"
+    operation = "price_read"
+    chain_key: str
+    feed_address: str
+    age_seconds: int
+
+
+class PriceFeedUnreadable(LogEvent):
+    level = logging.WARNING
+    message = "Chainlink feeds could not be read"
+    operation = "price_read"
+    chain_key: str
+
+
+class PriceCacheUnavailable(LogEvent):
+    level = logging.WARNING
+    message = "The price cache in Redis is unavailable; reading the feeds"
+    operation = "price_read"

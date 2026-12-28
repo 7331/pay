@@ -12,14 +12,12 @@ from app.payments.account_webhooks.enums import (
     AccountWebhookFailureReason,
     AccountWebhookReceiverKind,
 )
-from app.payments.account_webhooks.models import AccountDiscordWebhook, AccountWebhookDelivery, AccountWebhookEndpoint
+from app.payments.account_webhooks.tables import AccountDiscordWebhook, AccountWebhookDelivery, AccountWebhookEndpoint
 
 
 class AccountWebhookRepository:
     def __init__(self, *, session: AsyncSession) -> None:
         self.session = session
-
-    # ---- Endpoints ----
 
     async def find_endpoint(self, account_id: int) -> AccountWebhookEndpoint | None:
         return await self.session.scalar(
@@ -84,8 +82,6 @@ class AccountWebhookRepository:
             .returning(AccountWebhookEndpoint.id)
         )
         return result.scalar_one_or_none() is not None
-
-    # ---- Discord webhooks ----
 
     async def find_discord_webhook(self, account_id: int) -> AccountDiscordWebhook | None:
         return await self.session.scalar(
@@ -246,8 +242,6 @@ class AccountWebhookRepository:
             )
             .values(next_discord_send_at=next_discord_send_at, discord_send_lease_ends_at=None)
         )
-
-    # ---- Deliveries ----
 
     async def insert_delivery(
         self,
@@ -487,7 +481,7 @@ class AccountWebhookRepository:
     ) -> None:
         await self.session.execute(
             update(AccountWebhookDelivery)
-            .where(*still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
+            .where(*self.still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
             .values(
                 status=AccountWebhookDeliveryStatus.DELIVERED.value,
                 next_attempt_at=None,
@@ -509,7 +503,7 @@ class AccountWebhookRepository:
         """Counts the failure; ``next_attempt_at`` None ends the schedule (failed)."""
         await self.session.execute(
             update(AccountWebhookDelivery)
-            .where(*still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
+            .where(*self.still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
             .values(
                 status=(
                     AccountWebhookDeliveryStatus.PENDING if next_attempt_at else AccountWebhookDeliveryStatus.FAILED
@@ -527,7 +521,7 @@ class AccountWebhookRepository:
         """Discord's 429: pending until ``next_attempt_at`` (its ``retry_after``), the retry schedule untouched."""
         await self.session.execute(
             update(AccountWebhookDelivery)
-            .where(*still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
+            .where(*self.still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
             .values(
                 next_attempt_at=next_attempt_at,
                 last_response_status=response_status,
@@ -542,7 +536,7 @@ class AccountWebhookRepository:
         the pass ran out of time): due at ``next_attempt_at``, the claim's attempt uncounted."""
         await self.session.execute(
             update(AccountWebhookDelivery)
-            .where(*still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
+            .where(*self.still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
             .values(next_attempt_at=next_attempt_at, attempt_count=AccountWebhookDelivery.attempt_count - 1)
         )
 
@@ -553,18 +547,19 @@ class AccountWebhookRepository:
         (to the new one), the attempt counted, the retry schedule untouched."""
         await self.session.execute(
             update(AccountWebhookDelivery)
-            .where(*still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
+            .where(*self.still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
             .values(next_attempt_at=next_attempt_at, last_response_status=response_status)
         )
 
-
-def still_leased_to_this_pass(delivery_id: int, *, lease_ends_at: datetime) -> tuple[ColumnElement[bool], ...]:
-    """A pass records a claimed delivery's outcome only while it is still pending under the lease the claim set: not
-    once its webhook was removed or deleted in Discord (failed meanwhile, so a late outcome cannot make it pending
-    again and send it to the account's next webhook), resent, or claimed again by a later pass after the lease ran
-    out (that pass's outcome stands)."""
-    return (
-        AccountWebhookDelivery.id == delivery_id,
-        AccountWebhookDelivery.status == AccountWebhookDeliveryStatus.PENDING.value,
-        AccountWebhookDelivery.next_attempt_at == lease_ends_at,
-    )
+    def still_leased_to_this_pass(
+        self, delivery_id: int, *, lease_ends_at: datetime
+    ) -> tuple[ColumnElement[bool], ...]:
+        """A pass records a claimed delivery's outcome only while it is still pending under the lease the claim set: not
+        once its webhook was removed or deleted in Discord (failed meanwhile, so a late outcome cannot make it pending
+        again and send it to the account's next webhook), resent, or claimed again by a later pass after the lease ran
+        out (that pass's outcome stands)."""
+        return (
+            AccountWebhookDelivery.id == delivery_id,
+            AccountWebhookDelivery.status == AccountWebhookDeliveryStatus.PENDING.value,
+            AccountWebhookDelivery.next_attempt_at == lease_ends_at,
+        )

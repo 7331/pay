@@ -441,14 +441,46 @@ def to_base_units(amount_text: str, *, decimals: int) -> int:
 # ---- The API and the database ----
 
 
-def create_invoice(context: FlowContext, **fields: object) -> dict[str, object]:
-    """The account's invoice; the destination is the account's payout address (the operator's) unless given."""
+def create_invoice(
+    context: FlowContext, *, amount: str, currency: str, asset_symbols: list[str], **fields: object
+) -> dict[str, object]:
+    """The account's invoice on the fork's chain; the destination is the account's payout address (the operator's)
+    unless given. ``fields`` are the request's other fields by their own names."""
     reply = context.http_client.post(
-        f"{API_URL}/invoices", json={"chain": FORK_CHAIN_KEY, **fields}, headers=context.account_headers
+        f"{API_URL}/invoices",
+        json={
+            "price": {"amount": amount, "currency": currency},
+            "accepted_assets": {FORK_CHAIN_KEY: asset_symbols},
+            **fields,
+        },
+        headers=context.account_headers,
     )
     if reply.status_code != 201:
         raise FlowFailedError(f"create invoice: {reply.status_code} {reply.text}")
     return reply.json()
+
+
+def read_list_pages(
+    context: FlowContext, path: str, *, headers: dict[str, str], limit: int, page_count: int
+) -> list[dict[str, object]]:
+    """The first ``page_count`` pages of a list, each asked with the ``next_cursor`` of the page before it: every page
+    but a list's last is full and names the next one, and no item comes twice. Returns the items in the order read."""
+    items: list[dict[str, object]] = []
+    cursor: str | None = None
+    for page_number in range(1, page_count + 1):
+        query: dict[str, str | int] = {"limit": limit} if cursor is None else {"limit": limit, "cursor": cursor}
+        reply = context.http_client.get(f"{API_URL}{path}", params=query, headers=headers)
+        check(reply.status_code == 200, f"{path} page {page_number}: {reply.status_code} {reply.text[:200]}")
+        page = reply.json()
+        check(set(page) == {"items", "next_cursor"}, f"{path} answers {sorted(page)}")
+        items += page["items"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+        check(len(page["items"]) == limit, f"{path} page {page_number} holds {len(page['items'])} of {limit} items")
+    item_ids = [str(item["id"]) for item in items]
+    check(len(set(item_ids)) == len(item_ids), f"{path} lists an item on two pages: {item_ids}")
+    return items
 
 
 def read_invoice(context: FlowContext, invoice_id: str) -> dict[str, object]:

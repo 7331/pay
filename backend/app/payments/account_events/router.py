@@ -28,28 +28,29 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import JsonValue, SecretStr
 
 from app.lifespan.dependencies import DatabaseSession, RedisDependency, ResourcesDependency
-from app.payments.account_events.errors import TooManyAccountEventStreamsError
-from app.payments.account_events.schemas import AccountEventPageResponse, AccountEventResponse
+from app.payments.account_events.models import (
+    AccountEventPageResponse,
+    AccountEventResponse,
+    AccountEventsCaughtUpResponse,
+)
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_events.stream_slot_store import (
     MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION,
     STREAM_SLOT_RENEW_INTERVAL_SECONDS,
     AccountEventStreamSlotStore,
 )
+from app.payments.accounts.account_access_updater import AccountAccessUpdater
 from app.payments.accounts.dependencies import (
     AccountAccessDependency,
     AccountOrApiTokenAccessDependency,
     AccountPasskeyServiceDependency,
     AccountServiceDependency,
+    AccountSessionPresenterDependency,
     PasskeyEnrollmentLinkServiceDependency,
 )
-from app.payments.accounts.router import (
-    NO_STORE_HEADERS,
-    present_account_passkey_response,
-    present_account_session_response,
-    start_session_response,
-)
-from app.payments.accounts.schemas import (
+from app.payments.accounts.models import (
+    AccountAccess,
+    AccountApiTokenAccess,
     AccountPasskeyResponse,
     AccountSessionResponse,
     ChangePayoutAddressRequest,
@@ -59,14 +60,24 @@ from app.payments.accounts.schemas import (
     PasskeyEnrollmentOptionsRequest,
     PayoutAddressChangeOptionsRequest,
 )
-from app.payments.accounts.types import AccountAccess
+from app.payments.accounts.router import (
+    NO_STORE_HEADERS,
+    present_account_passkey_response,
+    start_session_response,
+)
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.path_params import API_PREFIX, AccountPasskeyIdPath
 
 account_events_router = APIRouter(prefix=API_PREFIX)
 
 
-def get_account_event_service(session: DatabaseSession) -> AccountEventService:
-    return AccountEventService.on_session(session)
+def get_account_event_service(session: DatabaseSession, *, resources: ResourcesDependency) -> AccountEventService:
+    return AccountEventService(
+        session,
+        public_base_url=resources.invoice_wiring.public_base_url,
+        chains_service=resources.chains_service,
+    )
 
 
 AccountEventServiceDependency = Annotated[AccountEventService, Depends(get_account_event_service)]
@@ -96,12 +107,17 @@ async def list_account_events(
     account webhook sends: never ``operator.alert`` or an ``account.*`` event, which name the operator's problems or
     the account's addresses."""
     # One rule for the token's list and the webhook: webhook_event_scope.py.
+    match account_access:
+        case AccountAccess():
+            webhook_events_only = False
+        case AccountApiTokenAccess():
+            webhook_events_only = True
     response.headers.update(NO_STORE_HEADERS)
     return await account_event_service.list_account_events_page(
         account_access.account_id,
         cursor=cursor,
         page_size=limit,
-        webhook_events_only=not isinstance(account_access, AccountAccess),
+        webhook_events_only=webhook_events_only,
     )
 
 
@@ -122,8 +138,9 @@ async def hold_account_event_stream_slot(
     stream_slot_id = secrets.token_hex(16)
     account_session_id = account_access.account_session_id
     if not await stream_slot_store.claim_stream_slot(account_session_id, stream_slot_id=stream_slot_id):
-        raise TooManyAccountEventStreamsError(
-            f"this session already has {MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION} event streams open; close one first"
+        raise ApiRefusalBuilder().build(
+            ApiErrorCode.TOO_MANY_EVENT_STREAMS,
+            message=f"this session already has {MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION} event streams open; close one first",
         )
     renewal_task = asyncio.create_task(
         renew_stream_slot_until_cancelled(
@@ -161,13 +178,14 @@ async def stream_account_events(
         account_session_id=account_access.account_session_id,
         last_event_public_id=last_event_id,
     ):
-        if isinstance(item, AccountEventResponse):
-            yield ServerSentEvent(data=item, event="account_event", id=str(item.id))
-        else:
-            yield ServerSentEvent(data=item, event="caught_up", retry=RECONNECT_DELAY_MILLISECONDS)
+        match item:
+            case AccountEventResponse():
+                yield ServerSentEvent(data=item, event="account_event", id=str(item.id))
+            case AccountEventsCaughtUpResponse():
+                yield ServerSentEvent(data=item, event="caught_up", retry=RECONNECT_DELAY_MILLISECONDS)
 
 
-@account_events_router.post("/accounts/current/payout-address-change-options", tags=["accounts"])
+@account_events_router.post("/account/payout-address/change-options", tags=["accounts"])
 async def create_payout_address_change_options(
     options_request: PayoutAddressChangeOptionsRequest,
     *,
@@ -187,13 +205,14 @@ async def create_payout_address_change_options(
     )
 
 
-@account_events_router.put("/accounts/current/payout-address", tags=["accounts"])
+@account_events_router.put("/account/payout-address", tags=["accounts"])
 async def change_payout_address(
     change_request: ChangePayoutAddressRequest,
     *,
     response: Response,
     account_access: AccountAccessDependency,
     account_event_service: AccountEventServiceDependency,
+    account_session_presenter: AccountSessionPresenterDependency,
     resources: ResourcesDependency,
 ) -> AccountSessionResponse:
     """Changes the payout address once the passkey check verifies, records ``account.payout_address_changed`` and
@@ -205,10 +224,14 @@ async def change_payout_address(
         credential_json=change_request.credential,
         gateway_deposit_address_check=resources.invoice_wiring.gateway_deposit_address_check,
     )
-    return present_account_session_response(account_access.with_payout_address(payout_address_change.payout_address))
+    return account_session_presenter.present_account_session(
+        AccountAccessUpdater().replace_payout_address(
+            account_access, payout_address=payout_address_change.payout_address
+        )
+    )
 
 
-@account_events_router.post("/account-passkeys/addition-options", tags=["passkeys"])
+@account_events_router.post("/account/passkeys/addition-options", tags=["passkeys"])
 async def create_add_passkey_approval_options(
     *,
     response: Response,
@@ -221,7 +244,7 @@ async def create_add_passkey_approval_options(
     return await account_passkey_service.create_add_passkey_approval_options(account_access)
 
 
-@account_events_router.post("/account-passkeys/registration-options", tags=["passkeys"])
+@account_events_router.post("/account/passkeys/registration-options", tags=["passkeys"])
 async def create_add_passkey_options(
     approval_request: FreshPasskeyCheckRequest,
     *,
@@ -230,14 +253,14 @@ async def create_add_passkey_options(
     account_passkey_service: AccountPasskeyServiceDependency,
 ) -> dict[str, JsonValue]:
     """Registration options (``PublicKeyCredentialCreationOptionsJSON``) for one more passkey, once the check from
-    ``POST /account-passkeys/addition-options`` verifies."""
+    ``POST /account/passkeys/addition-options`` verifies."""
     response.headers.update(NO_STORE_HEADERS)
     return await account_passkey_service.create_add_passkey_options(
         account_access, approval_credential_json=approval_request.credential
     )
 
 
-@account_events_router.post("/account-passkeys", status_code=201, tags=["passkeys"])
+@account_events_router.post("/account/passkeys", status_code=201, tags=["passkeys"])
 async def add_account_passkey(
     passkey_request: PasskeyCredentialRequest,
     *,
@@ -253,7 +276,7 @@ async def add_account_passkey(
     return present_account_passkey_response(summary)
 
 
-@account_events_router.post("/account-passkeys/{account_passkey_id}/deletion-options", tags=["passkeys"])
+@account_events_router.post("/account/passkeys/{account_passkey_id}/deletion-options", tags=["passkeys"])
 async def create_delete_passkey_options(
     account_passkey_id: AccountPasskeyIdPath,
     *,
@@ -269,7 +292,7 @@ async def create_delete_passkey_options(
     )
 
 
-@account_events_router.post("/account-passkeys/{account_passkey_id}/deletion", status_code=204, tags=["passkeys"])
+@account_events_router.post("/account/passkeys/{account_passkey_id}/deletion", status_code=204, tags=["passkeys"])
 async def delete_account_passkey(
     account_passkey_id: AccountPasskeyIdPath,
     *,
@@ -303,9 +326,14 @@ async def enroll_passkey_by_link(
     *,
     response: Response,
     account_event_service: AccountEventServiceDependency,
+    account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
     """Adds the passkey, uses up the link, records ``account.passkey_enrolled_by_link`` and sets the session cookie."""
     passkey_enrollment = await account_event_service.enroll_passkey_by_link(
         SecretStr(enroll_request.token), credential_json=enroll_request.credential, label=enroll_request.label
     )
-    return start_session_response(response, started_session=passkey_enrollment.started_session)
+    return start_session_response(
+        response,
+        started_session=passkey_enrollment.started_session,
+        account_session_presenter=account_session_presenter,
+    )

@@ -10,3 +10,10 @@ class RescanTier(StrEnum):
     RECENT = "recent"
     # Every other deposit ever made: every `old_deposit_rescan_interval_seconds`.
     OLD = "old"
+
+
+class HostOperatorAlertKind(StrEnum):
+    """What failed on the host (``host_operator_alerts.py``)."""
+
+    BACKUP_FAILED = "backup_failed"
+    BACKUP_RESTORE_DRILL_FAILED = "backup_restore_drill_failed"

@@ -8,18 +8,19 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.settlements.enums import OperationKind, OperationStatus
-from app.payments.settlements.models import (
+from app.payments.settlements.models import OPERATOR_KEY_FROZEN_FAILURE_REASON
+from app.payments.settlements.operation_facts_service import OperationFactsService
+from app.payments.settlements.tables import (
     OperatorKeyState,
     OperatorNonce,
     OutgoingAttempt,
     OutgoingOperation,
     RefundOffer,
 )
-from app.payments.settlements.types import OPERATOR_KEY_FROZEN_FAILURE_REASON
 
-ACTIVE_STATUSES = [status for status in OperationStatus if status.is_active]
+ACTIVE_STATUSES = [status for status in OperationStatus if OperationFactsService().is_active(status)]
 UNRESOLVED_SENDING_STATUSES = [OperationStatus.PENDING, OperationStatus.BROADCAST, OperationStatus.MINED]
-KEY_OPERATION_KINDS = [kind for kind in OperationKind if kind.is_key_operation]
+KEY_OPERATION_KINDS = [kind for kind in OperationKind if OperationFactsService().is_key_operation(kind)]
 
 
 class SettlementRepository:

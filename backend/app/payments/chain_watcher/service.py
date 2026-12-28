@@ -47,48 +47,42 @@ import asyncio
 from collections.abc import Callable
 from itertools import batched
 
-from eth_utils import to_checksum_address
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
-from app.infrastructure.evm_rpc_api.client import (
-    EvmRpcClient,
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
-from app.infrastructure.evm_rpc_api.errors import (
-    EvmLogBeyondHeadRefusedError,
-    EvmLogRangeRefusedError,
-)
-from app.infrastructure.evm_rpc_api.schemas import (
+from app.infrastructure.evm_rpc_api.client import EvmRpcClient
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
     BlockHeads,
     LogEntry,
     Multicall3Call,
     TransactionReceipt,
 )
-from app.payments.chain_watcher.canonical_payments import address_topic, find_canonical_payments
-from app.payments.chain_watcher.log_events import (
+from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
+from app.payments.chain_watcher.address_topic_encoder import AddressTopicEncoder
+from app.payments.chain_watcher.canonical_payments import CanonicalPaymentFinder
+from app.payments.chain_watcher.models import (
     FinalizedHeadWentBack,
     LogRangeNarrowed,
+    ResolvedFinality,
     TransferLogsStoppedAtFinalized,
     WatcherCatchingUp,
 )
-from app.payments.chain_watcher.models import CursorStream
-from app.payments.chain_watcher.native_attribution import attribute_native_payments
+from app.payments.chain_watcher.native_attribution import NativeAttributionService
 from app.payments.chain_watcher.operator_alerts_service import OperatorAlertService
 from app.payments.chain_watcher.repository import ChainCursorRepository
 from app.payments.chain_watcher.rescan_service import DepositRescanService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
-from app.payments.chain_watcher.types import ResolvedFinality
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chain_watcher.tables import CursorStream
+from app.payments.chain_watcher.token_transfer_attribution import TokenTransferAttributionService
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.types import (
-    AttributedPayment,
-    AttributedStrayPayment,
+from app.payments.invoices.models import (
     CanonicalTransactionPayments,
     DepositBalances,
     FinalPaymentBlock,
@@ -96,12 +90,11 @@ from app.payments.invoices.types import (
     WatchedDeposit,
 )
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
 from app.payments.settlements.runner_service import SettlementRunner
-from app.payments.settlements.service import TRANSFER_TOPIC
-from app.shared import logging as log
-from app.shared.logging import LogContext, bound_log_context
+from app.shared.logging import EventLogger, LogContext
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # The widest log read an endpoint starts with. The endpoints' own caps differ (chains.toml, measured 2026-10-12:
 # dRPC's free plan 101 blocks, Tenderly and QuickNode 10,000), so a refused range is halved while ticks stay on that
@@ -144,61 +137,6 @@ UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS = 120
 type SessionFactory = Callable[[], AsyncSession]
 
 
-def select_watched_token_transfer_entries(
-    log_entries_per_chunk: list[list[LogEntry]],
-    *,
-    invoice_and_own_token_by_deposit: dict[str, tuple[str, str | None]],
-    asset_symbol_by_token: dict[str, str],
-) -> list[tuple[str, int, LogEntry]]:
-    """The Transfer log entries of a configured token into a watched deposit with a nonzero amount, each with its
-    invoice id and amount, in the order read."""
-    transfer_entries: list[tuple[str, int, LogEntry]] = []
-    for log_entries in log_entries_per_chunk:
-        for entry in log_entries:
-            recipient = ("0x" + entry.topics[2][-40:]).lower()
-            invoice_and_own_token = invoice_and_own_token_by_deposit.get(recipient)
-            amount = int(entry.data, 16) if entry.data not in {"", "0x"} else 0
-            if invoice_and_own_token is None or entry.address.lower() not in asset_symbol_by_token or amount == 0:
-                continue
-            transfer_entries.append((invoice_and_own_token[0], amount, entry))
-    return transfer_entries
-
-
-def split_token_transfers_into_payments_and_stray_payments(
-    transfer_entries: list[tuple[str, int, LogEntry]],
-    *,
-    timestamp_by_block_number: dict[int, int],
-    invoice_and_own_token_by_deposit: dict[str, tuple[str, str | None]],
-    asset_symbol_by_token: dict[str, str],
-) -> tuple[list[AttributedPayment], list[AttributedStrayPayment]]:
-    """A transfer in the deposit's own token is a payment, one in any other configured token a stray payment
-    (INC-001)."""
-    payments: list[AttributedPayment] = []
-    stray_payments: list[AttributedStrayPayment] = []
-    for invoice_id, amount, entry in transfer_entries:
-        transfer = AttributedPayment(
-            invoice_id=invoice_id,
-            transaction_hash=entry.transaction_hash,
-            log_index=entry.log_index,
-            transaction_index=entry.transaction_index,
-            sender=to_checksum_address("0x" + entry.topics[1][-40:]),
-            amount_base_units=amount,
-            block_number=entry.block_number,
-            block_hash=entry.block_hash,
-            block_timestamp=timestamp_by_block_number[entry.block_number],
-        )
-        recipient = ("0x" + entry.topics[2][-40:]).lower()
-        if entry.address.lower() == invoice_and_own_token_by_deposit[recipient][1]:
-            payments.append(transfer)
-        else:
-            stray_payments.append(
-                AttributedStrayPayment(
-                    asset_symbol=asset_symbol_by_token[entry.address.lower()], **transfer.model_dump()
-                )
-            )
-    return payments, stray_payments
-
-
 class ChainWatcherService:
     def __init__(
         self,
@@ -229,15 +167,20 @@ class ChainWatcherService:
         self.log_range_blocks = LOG_RANGE_BLOCKS
         self.log_range_rpc_url: str | None = None
         self.clean_log_reads_since_narrowed = 0
-        self.reread_blocks = chain.blocks_in_seconds(FINALIZED_REREAD_SECONDS)
+        self.reread_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=FINALIZED_REREAD_SECONDS)
+        self.multicall3_codec = Multicall3Codec()
+        self.address_topic_encoder = AddressTopicEncoder()
+        self.token_transfer_attribution_service = TokenTransferAttributionService()
+        self.native_attribution_service = NativeAttributionService()
+        self.canonical_payment_finder = CanonicalPaymentFinder()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
-        return ChainReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
+        return ChainReadingsService(session, redis=self.redis, wiring=self.wiring)
 
     async def run_tick(self) -> bool:
         """One tick; False when more work waits (the loop then starts the next at once)."""
         endpoint = self.rpc_client.endpoint_for_tick()
-        with bound_log_context(LogContext(chain_key=self.chain.key)):
+        with logger.bound_log_context(LogContext(chain_key=self.chain.key)):
             try:
                 async with asyncio.timeout(TICK_TIMEOUT_SECONDS):
                     caught_up = await self.run_tick_on(endpoint)
@@ -259,9 +202,8 @@ class ChainWatcherService:
         cursors = await self.read_or_start_cursors(block_heads)
         last_finalized = cursors.get(CursorStream.FINALIZED_HEAD)
         if last_finalized is not None and block_heads.finalized.number < last_finalized:
-            log.emit(
-                logger,
-                event=FinalizedHeadWentBack(
+            logger.emit(
+                FinalizedHeadWentBack(
                     chain_key=self.chain.key,
                     finalized_block_number=block_heads.finalized.number,
                     last_applied_block_number=last_finalized,
@@ -291,7 +233,10 @@ class ChainWatcherService:
                     last_finalized if last_finalized is not None else token_cursor,
                     block_heads.finalized.number,
                 ),
-                token_cursor - self.chain.blocks_in_seconds(UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS),
+                token_cursor
+                - ChainFactsService().count_blocks_in_seconds(
+                    self.chain, seconds=UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS
+                ),
             ),
             target_block_number=block_heads.latest.number,
             finalized_block_number=block_heads.finalized.number,
@@ -303,7 +248,7 @@ class ChainWatcherService:
             unfinal_payments = await self.readings_on(session).list_unfinal_payments(
                 self.chain.key, up_to_block_number=block_heads.finalized.number
             )
-        native_attribution = await attribute_native_payments(
+        native_attribution = await self.native_attribution_service.attribute_native_payments(
             endpoint,
             chain=self.chain,
             watched=watched,
@@ -377,7 +322,9 @@ class ChainWatcherService:
                 events = await self.factory_client.read_deposit_swept_events(
                     endpoint, from_block=from_block, to_block=to_block
                 )
-            except EvmLogRangeRefusedError as refusal:
+            except ConnectionError as refusal:
+                if EvmRpcFailureReader().find_kind(refusal) is not EvmRpcFailureKind.LOG_RANGE_REFUSED:
+                    raise
                 self.narrow_log_range_after_refusal(
                     refusal, stream_name=CursorStream.DEPOSIT_SWEPT_LOGS, from_block=from_block, to_block=to_block
                 )
@@ -391,9 +338,8 @@ class ChainWatcherService:
             from_block = to_block + 1
             ranges_read += 1
         if from_block <= target_block_number:
-            log.emit(
-                logger,
-                event=WatcherCatchingUp(
+            logger.emit(
+                WatcherCatchingUp(
                     chain_key=self.chain.key,
                     stream_name=CursorStream.DEPOSIT_SWEPT_LOGS.value,
                     last_block_number=from_block - 1,
@@ -453,34 +399,40 @@ class ChainWatcherService:
                     from_block=from_block,
                     to_block=to_block,
                 )
-            except EvmLogRangeRefusedError as refusal:
-                self.narrow_log_range_after_refusal(
-                    refusal, stream_name=CursorStream.TOKEN_TRANSFER_LOGS, from_block=from_block, to_block=to_block
-                )
-                # Only trim blocks already scanned. Reserve one remaining range for new blocks even when the
-                # endpoint narrows to 100; the combined finalized/unfinal reread must not consume every tick.
-                from_block = max(
-                    from_block,
-                    scan_cursor_block_number
-                    + 1
-                    - max(LOG_RANGES_PER_TICK - ranges_read - 1, 0) * self.log_range_blocks,
-                )
-                continue
-            except EvmLogBeyondHeadRefusedError:
-                if to_block <= finalized_block_number:
-                    raise
-                log.emit(
-                    logger,
-                    event=TransferLogsStoppedAtFinalized(
-                        chain_key=self.chain.key,
-                        refused_to_block_number=to_block,
-                        finalized_block_number=finalized_block_number,
-                    ),
-                )
-                target_block_number = finalized_block_number
-                continue
+            except ConnectionError as refusal:
+                match EvmRpcFailureReader().find_kind(refusal):
+                    case EvmRpcFailureKind.LOG_RANGE_REFUSED:
+                        self.narrow_log_range_after_refusal(
+                            refusal,
+                            stream_name=CursorStream.TOKEN_TRANSFER_LOGS,
+                            from_block=from_block,
+                            to_block=to_block,
+                        )
+                        # Only trim blocks already scanned. Reserve one remaining range for new blocks even when the
+                        # endpoint narrows to 100; the combined finalized/unfinal reread must not consume every tick.
+                        from_block = max(
+                            from_block,
+                            scan_cursor_block_number
+                            + 1
+                            - max(LOG_RANGES_PER_TICK - ranges_read - 1, 0) * self.log_range_blocks,
+                        )
+                        continue
+                    case EvmRpcFailureKind.LOG_BEYOND_HEAD_REFUSED:
+                        if to_block <= finalized_block_number:
+                            raise
+                        logger.emit(
+                            TransferLogsStoppedAtFinalized(
+                                chain_key=self.chain.key,
+                                refused_to_block_number=to_block,
+                                finalized_block_number=finalized_block_number,
+                            ),
+                        )
+                        target_block_number = finalized_block_number
+                        continue
+                    case _:
+                        raise
             self.widen_log_range_after_clean_read()
-            transfer_entries = select_watched_token_transfer_entries(
+            transfer_entries = self.token_transfer_attribution_service.select_watched_token_transfer_entries(
                 log_entries_per_chunk,
                 invoice_and_own_token_by_deposit=invoice_and_own_token_by_deposit,
                 asset_symbol_by_token=asset_symbol_by_token,
@@ -494,11 +446,13 @@ class ChainWatcherService:
                     await endpoint.read_block_heads_by_number(transfer_block_numbers) if transfer_block_numbers else []
                 )
             }
-            payments, stray_payments = split_token_transfers_into_payments_and_stray_payments(
-                transfer_entries,
-                timestamp_by_block_number=timestamp_by_block_number,
-                invoice_and_own_token_by_deposit=invoice_and_own_token_by_deposit,
-                asset_symbol_by_token=asset_symbol_by_token,
+            payments, stray_payments = (
+                self.token_transfer_attribution_service.split_token_transfers_into_payments_and_stray_payments(
+                    transfer_entries,
+                    timestamp_by_block_number=timestamp_by_block_number,
+                    invoice_and_own_token_by_deposit=invoice_and_own_token_by_deposit,
+                    asset_symbol_by_token=asset_symbol_by_token,
+                )
             )
             senders_with_code = await self.find_senders_with_code(
                 endpoint, senders=[payment.sender for payment in payments + stray_payments if payment.sender]
@@ -539,7 +493,11 @@ class ChainWatcherService:
             async with concurrent_reads:
                 return await endpoint.read_logs(
                     addresses=token_addresses,
-                    topics=[TRANSFER_TOPIC, None, [address_topic(address) for address in deposit_chunk]],
+                    topics=[
+                        TRANSFER_TOPIC,
+                        None,
+                        [self.address_topic_encoder.encode_address_topic(address) for address in deposit_chunk],
+                    ],
                     from_block=from_block,
                     to_block=to_block,
                 )
@@ -552,17 +510,21 @@ class ChainWatcherService:
                 ]
         except ExceptionGroup as failed_reads:
             # The group holds the read that failed first, then any that failed while being cancelled.
-            range_refusals = [
-                failure for failure in failed_reads.exceptions if isinstance(failure, EvmLogRangeRefusedError)
-            ]
-            beyond_head_refusals = [
-                failure for failure in failed_reads.exceptions if isinstance(failure, EvmLogBeyondHeadRefusedError)
-            ]
+            range_refusals: list[Exception] = []
+            beyond_head_refusals: list[Exception] = []
+            for failure in failed_reads.exceptions:
+                match EvmRpcFailureReader().find_kind(failure):
+                    case EvmRpcFailureKind.LOG_RANGE_REFUSED:
+                        range_refusals.append(failure)
+                    case EvmRpcFailureKind.LOG_BEYOND_HEAD_REFUSED:
+                        beyond_head_refusals.append(failure)
+                    case _:
+                        pass
             raise (range_refusals or beyond_head_refusals or failed_reads.exceptions)[0] from None
         return [chunk_read.result() for chunk_read in chunk_reads]
 
     def narrow_log_range_after_refusal(
-        self, refusal: EvmLogRangeRefusedError, *, stream_name: CursorStream, from_block: int, to_block: int
+        self, refusal: ConnectionError, *, stream_name: CursorStream, from_block: int, to_block: int
     ) -> None:
         """Halve the refused range, not below ``MINIMUM_LOG_RANGE_BLOCKS``, while ticks stay on this endpoint and
         until enough clean reads widen it again (``widen_log_range_after_clean_read``); a refused range at or under it
@@ -572,9 +534,8 @@ class ChainWatcherService:
             raise refusal
         self.log_range_blocks = max(refused_range_blocks // 2, MINIMUM_LOG_RANGE_BLOCKS)
         self.clean_log_reads_since_narrowed = 0
-        log.emit(
-            logger,
-            event=LogRangeNarrowed(
+        logger.emit(
+            LogRangeNarrowed(
                 chain_key=self.chain.key,
                 stream_name=stream_name.value,
                 from_block_number=from_block,
@@ -604,22 +565,26 @@ class ChainWatcherService:
         balance at ``latest`` (stray native money, INC-001). At most two calls a deposit at ``latest`` whatever the
         asset count: stray tokens are seen in the Transfer logs, which already name every token."""
         own_asset_calls: list[Multicall3Call] = [
-            encode_native_balance_call(deposit.deposit_address)
+            self.multicall3_codec.encode_native_balance_call(deposit.deposit_address)
             if deposit.token_address is None
-            else encode_token_balance_call(deposit.token_address, holder_address=deposit.deposit_address)
+            else self.multicall3_codec.encode_token_balance_call(
+                deposit.token_address, holder_address=deposit.deposit_address
+            )
             for deposit in watched
         ]
         if not own_asset_calls:
             return []
         token_deposits = [deposit for deposit in watched if deposit.token_address is not None]
-        native_calls = [encode_native_balance_call(deposit.deposit_address) for deposit in token_deposits]
+        native_calls = [
+            self.multicall3_codec.encode_native_balance_call(deposit.deposit_address) for deposit in token_deposits
+        ]
         finalized_results = await endpoint.aggregate3(own_asset_calls, block_hash=block_heads.finalized.hash)
         latest_all_results = await endpoint.aggregate3(
             own_asset_calls + native_calls, block_hash=block_heads.latest.hash
         )
         latest_results = latest_all_results[: len(own_asset_calls)]
         latest_native_balance_by_invoice = {
-            deposit.invoice_id: decode_uint256(result.return_data)
+            deposit.invoice_id: self.multicall3_codec.decode_uint256(result.return_data)
             for deposit, result in zip(token_deposits, latest_all_results[len(own_asset_calls) :], strict=True)
             if result.succeeded
         }
@@ -634,8 +599,8 @@ class ChainWatcherService:
             balances.append(
                 DepositBalances(
                     invoice_id=deposit.invoice_id,
-                    finalized_balance_base_units=decode_uint256(finalized_result.return_data),
-                    latest_balance_base_units=decode_uint256(latest_result.return_data),
+                    finalized_balance_base_units=self.multicall3_codec.decode_uint256(finalized_result.return_data),
+                    latest_balance_base_units=self.multicall3_codec.decode_uint256(latest_result.return_data),
                     latest_native_balance_base_units=latest_native_balance_by_invoice.get(deposit.invoice_id),
                 )
             )
@@ -756,7 +721,7 @@ class ChainWatcherService:
                     invoice_id=invoice_id,
                     asset_symbol=asset_symbol,
                     transaction_hash=transaction_hash,
-                    payments=find_canonical_payments(
+                    payments=self.canonical_payment_finder.find_canonical_payments(
                         rows_by_transaction[invoice_id, asset_symbol, transaction_hash],
                         receipt=receipt,
                         block_timestamp_by_number=moved_timestamps,

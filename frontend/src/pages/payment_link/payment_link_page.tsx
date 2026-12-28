@@ -17,7 +17,7 @@ import { RollingNumberText } from "@/components/rolling_number_text"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { useAccountSession } from "@/hooks/use_account_session"
+import { useAccountOwnsResource } from "@/hooks/use_account_owns_resource"
 import {
   buildCreatedInvoiceHistoryState,
   buildInvoicePagePath,
@@ -26,15 +26,15 @@ import {
 } from "@/hooks/use_created_invoice_share"
 import { buildPaymentLinkTakenInvoiceHistoryState, readPaymentLinkTakenInvoiceId } from "@/hooks/use_created_payment_link_share"
 import { usePayerDocumentLanguage } from "@/hooks/use_payer_document_language"
-import { ApiError, fetchApiJson } from "@/lib/api_client"
-import type { AccountPaymentLinkDetail, PublicInvoice, PublicPaymentLink } from "@/lib/api_types"
+import { fetchApiJson, findApiError } from "@/lib/api_client"
+import type { PublicInvoice, PublicPaymentLink } from "@/lib/api_types"
 import { buildCoinNetworkConfirmationKey, rememberCoinNetworkConfirmation } from "@/lib/coin_network_confirmation"
 import { describePayerError } from "@/lib/payer_errors"
 import { formatFiatAmount } from "@/lib/amount_formatting"
 import { readPayerStrings } from "@/lib/payer_language"
 import { buildPaymentOptionKey, groupPaymentOptionsByCoin } from "@/lib/payment_options"
 import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 import { CreatorShareOverlay } from "@/pages/invoice_payment/creator_share_overlay"
 import { InvoiceMakerViewContext, useInvoiceMakerView, type InvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
 import { InvoiceTopBar } from "@/pages/invoice_payment/invoice_screen_parts"
@@ -54,23 +54,9 @@ export function PaymentLinkPage() {
   const { paymentLinkId = "" } = useParams()
   const pageLocation = useLocation()
   const navigate = useNavigate()
-  const { accountSession } = useAccountSession()
   const createdLinkShare = readCreatedInvoiceShare(pageLocation.state)
   const [shareOverlayIsOpen, setShareOverlayIsOpen] = useState(() => createdLinkShare !== null && !createdLinkShare.shareOverlayWasClosed)
-  const [linkOwnerUsername, setLinkOwnerUsername] = useState<string | null>(null)
-  const signedInUsername = accountSession?.username ?? null
-
-  // A signed-in account reading its own link: GET /payment-links/{id} answers only for the owner (404 for anyone else).
-  useEffect(() => {
-    if (!signedInUsername || createdLinkShare) return
-    let isCurrent = true
-    fetchApiJson<AccountPaymentLinkDetail>(`/api/v1/payment-links/${encodeURIComponent(paymentLinkId)}`)
-      .then(() => isCurrent && setLinkOwnerUsername(signedInUsername))
-      .catch(() => undefined)
-    return () => {
-      isCurrent = false
-    }
-  }, [signedInUsername, paymentLinkId, createdLinkShare])
+  const accountOwnsLink = useAccountOwnsResource(createdLinkShare ? null : `/api/v1/payment-links/${encodeURIComponent(paymentLinkId)}`)
 
   function changeShareOverlayOpen(nextIsOpen: boolean) {
     setShareOverlayIsOpen(nextIsOpen)
@@ -83,7 +69,7 @@ export function PaymentLinkPage() {
   }
 
   const makerView: InvoiceMakerView = {
-    viewerMadeThisInvoice: createdLinkShare !== null || (signedInUsername !== null && linkOwnerUsername === signedInUsername),
+    viewerMadeThisInvoice: createdLinkShare !== null || accountOwnsLink,
     reopenCreatorShare: createdLinkShare ? () => setShareOverlayIsOpen(true) : null,
   }
   return (
@@ -98,7 +84,7 @@ export function PaymentLinkPage() {
           onOpenChange={changeShareOverlayOpen}
           onMakeAnother={() =>
             void navigate(createdLinkShare.madeOnPath, {
-              state: buildMakeAnotherInvoiceHistoryState(createdLinkShare.receiverAddress ?? ""),
+              state: buildMakeAnotherInvoiceHistoryState(createdLinkShare.receiverAddress),
             })
           }
         />
@@ -131,7 +117,7 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
         },
         (loadError: unknown) =>
           setLoadErrorMessage(
-            loadError instanceof ApiError && loadError.httpStatus === 404
+            findApiError(loadError)?.httpStatus === 404
               ? readPayerStrings().checkYouHaveTheWholeLink
               : describePayerError(loadError),
           ),
@@ -157,18 +143,18 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
       const payerInvoice = await fetchApiJson<PublicInvoice>(publicPaymentLinkApiPath(paymentLinkId, "/invoices"), {
         method: "POST",
         // This tap alone takes the slot, and names the exact pair.
-        body: { asset: selectedPaymentOption.asset.symbol, chain: selectedPaymentOption.chain.key },
+        body: { asset_symbol: selectedPaymentOption.asset.symbol, chain_id: selectedPaymentOption.chain.id },
       })
       // This tap confirmed the coin and network: the invoice opens on its send screen, not on the same question again.
-      if (payerInvoice.asset) {
-        rememberCoinNetworkConfirmation(buildCoinNetworkConfirmationKey(payerInvoice.id, payerInvoice.chain.key, payerInvoice.asset.symbol))
+      if (payerInvoice.asset && payerInvoice.chain) {
+        rememberCoinNetworkConfirmation(buildCoinNetworkConfirmationKey(payerInvoice.id, payerInvoice.chain.id, payerInvoice.asset.symbol))
       }
       // Back from the invoice comes here and offers it again, rather than a second slot.
       await navigate(pageLocation.pathname, { replace: true, state: buildPaymentLinkTakenInvoiceHistoryState(payerInvoice.id) })
       await navigate(buildInvoicePagePath(payerInvoice.id))
     } catch (takeSlotError) {
       setIsCommitting(false)
-      if (takeSlotError instanceof ApiError && takeSlotError.code && slotRefusalCodes.has(takeSlotError.code)) {
+      if (slotRefusalCodes.has(findApiError(takeSlotError)?.code ?? "")) {
         setSelectedOptionKey(null)
         await loadPaymentLink()
         return
@@ -296,7 +282,7 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
         onSelectedOptionKeyChange={setSelectedOptionKey}
         rowsAreDisabled={isCommitting}
       />
-      <PaymentTrustLine chainKind={(selectedPaymentOption?.chain ?? paymentLink.chain).kind} />
+      <PaymentTrustLine chainKind={(selectedPaymentOption ?? paymentOptions[0])?.chain.kind} />
     </PageColumn>
   )
 }
@@ -312,21 +298,21 @@ function PaymentLinkStatusHeading({ title, className }: { title: string; classNa
 
 // The amount in the link's currency, the other currency under it, the note, and while open how many are left.
 function PaymentLinkAmountHero({ paymentLink, showsSlotsLeft = false }: { paymentLink: PublicPaymentLink; showsSlotsLeft?: boolean }): ReactNode {
-  const fiatCurrency = paymentLink.fiat.currency ?? "USD"
-  const otherCurrency = fiatCurrency === "EUR" ? "USD" : "EUR"
-  const otherAmount = otherCurrency === "USD" ? paymentLink.fiat.usd : paymentLink.fiat.eur
+  const { price, estimated_value: estimatedValue } = paymentLink
+  const otherCurrency = price.currency === "EUR" ? "USD" : "EUR"
+  const otherAmount = otherCurrency === "USD" ? estimatedValue.usd : estimatedValue.eur
   return (
     <section className="flex flex-col items-center pt-8 pb-6 text-center">
       <div
         data-testid="payment_link_fiat_total"
         className={cn(
           "max-w-full font-semibold tracking-tighter break-all tabular-nums",
-          pickPayerAmountFontSizeClassName(formatFiatAmount(paymentLink.fiat.amount, fiatCurrency), "text-6xl"),
+          pickPayerAmountFontSizeClassName(formatFiatAmount(price.amount, price.currency), "text-6xl"),
         )}
       >
         <RollingNumberText
-          decimalText={paymentLink.fiat.amount}
-          formatDisplayText={(fiatDecimalText: string | null) => formatFiatAmount(fiatDecimalText, fiatCurrency)}
+          decimalText={price.amount}
+          formatDisplayText={(fiatDecimalText: string | null) => formatFiatAmount(fiatDecimalText, price.currency)}
         />
       </div>
       {otherAmount ? <div className="mt-1 text-[15px] text-muted-foreground tabular-nums">≈ {formatFiatAmount(otherAmount, otherCurrency)}</div> : null}

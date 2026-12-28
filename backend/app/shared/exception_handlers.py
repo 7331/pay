@@ -1,91 +1,76 @@
-"""Map application and Redis errors to one JSON shape; an unhandled
-error gets the same shape from ``app.unhandled_error_middleware``."""
-
-from http import HTTPStatus
+from collections.abc import Sequence
+import re
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from fastapi.routing import iter_route_contexts
-from fastapi.utils import is_body_allowed_for_status_code
 from redis.exceptions import RedisError
-from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.exceptions import HTTPException
 
-from app.shared import logging as log
-from app.shared.errors import AppError, InvalidInputError, ServiceUnavailableError
-from app.shared.log_events import RedisUnavailable
-from app.shared.request import route_template
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
+from app.shared.error_responder import ErrorResponder
+from app.shared.logging import EventLogger
+from app.shared.models import RedisUnavailable
+from app.shared.request import RequestReader
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
-NO_STORE: dict[str, str] = {"Cache-Control": "no-store"}
-# The code of a router error whose status the standard library does not name.
-UNNAMED_HTTP_ERROR_CODE = "http_error"
-
-
-def app_error_response(exc: AppError) -> JSONResponse:
-    """The one error wire shape, shared by the handlers and the rate limit middleware."""
-    headers = dict(NO_STORE) | dict(exc.response_headers)
-    if exc.retry_after_seconds is not None:
-        headers["Retry-After"] = str(exc.retry_after_seconds)
-    return JSONResponse(status_code=exc.status, content={"code": exc.code, "message": exc.message}, headers=headers)
+# The request fields whose inner fields are named too, and how many names deep: `price.amount`, `accepted_assets.polygon`,
+# `chain_settings.polygon.required_confirmations`. Any other field is named alone: what lies inside it is the caller's own
+# (a metadata key) or a position in a list.
+NAMED_DEPTH_BY_FIELD = {"price": 2, "accepted_assets": 2, "chain_settings": 3}
+FIELD_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 
-def name_http_error_code(status_code: int) -> str:
-    """``not_found`` for 404, ``method_not_allowed`` for 405, ``bad_request`` for 400: the status phrase in snake
-    case."""
-    try:
-        return HTTPStatus(status_code).phrase.lower().replace(" ", "_").replace("-", "_")
-    except ValueError:
-        return UNNAMED_HTTP_ERROR_CODE
+class ExceptionHandlers:
+    """Maps refusals, the router's own errors and Redis errors to one JSON shape; an unhandled error gets the same shape
+    from ``app.unhandled_error_middleware``."""
 
+    def __init__(self) -> None:
+        self.error_responder = ErrorResponder()
+        self.request_reader = RequestReader()
 
-def list_allowed_methods(request: Request) -> str:
-    """Every method some route serves at the request's path. Starlette's 405 names only the first route that matched
-    the path, and here one path is often several routes, one per method."""
-    allowed_methods: set[str] = set()
-    for route_context in iter_route_contexts(request.app.routes):
-        path_regex = getattr(route_context, "path_regex", None)
-        if path_regex is not None and route_context.methods and path_regex.match(request.url.path):
-            allowed_methods.update(route_context.methods)
-    return ", ".join(sorted(allowed_methods))
+    def name_invalid_field(self, location: Sequence[str | int]) -> str:
+        """The request's field from a validation error's ``loc``: the source (body, query, header, path), then the
+        field, then whatever lies inside it."""
+        if len(location) < 2:  # the source alone: the body as a whole
+            return str(location[0]) if location else ""
+        field = str(location[1])
+        names = [field]
+        for inner_part in location[2 : 1 + NAMED_DEPTH_BY_FIELD.get(field, 1)]:
+            if not FIELD_NAME_PATTERN.fullmatch(str(inner_part)):
+                break
+            names.append(str(inner_part))
+        return ".".join(names)
 
+    def register_exception_handlers(self, app: FastAPI) -> None:
+        # Starlette's, which every refusal is (``ApiRefusalBuilder``), so the router's own errors are caught too, not
+        # only FastAPI's subclass
+        # (https://fastapi.tiangolo.com/tutorial/handling-errors/#override-the-httpexception-error-handler): an unknown
+        # API path is 404 ``not_found``, a known one with another method 405 ``method_not_allowed`` with every allowed
+        # method in ``Allow``, a body that cannot be parsed 400 ``bad_request``.
+        @app.exception_handler(HTTPException)
+        async def handle_http_exception(request: Request, error: HTTPException) -> Response:  # noqa: PLR0917
+            return self.error_responder.http_exception_response(error, request=request)
 
-def http_exception_response(exc: StarletteHTTPException, *, request: Request) -> Response:
-    headers = dict(NO_STORE) | dict(exc.headers or {})
-    if exc.status_code == 405:
-        headers["Allow"] = list_allowed_methods(request)
-    if not is_body_allowed_for_status_code(exc.status_code):
-        return Response(status_code=exc.status_code, headers=headers)
-    content = {"code": name_http_error_code(exc.status_code), "message": str(exc.detail).lower()}
-    return JSONResponse(status_code=exc.status_code, content=content, headers=headers)
+        @app.exception_handler(RequestValidationError)
+        async def handle_validation_error(_request: Request, error: RequestValidationError) -> JSONResponse:
+            first_error = error.errors()[0] if error.errors() else None
+            field = ""
+            if first_error:
+                field = self.name_invalid_field(first_error["loc"])
+            return self.error_responder.api_refusal_response(
+                ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR, message=f"{field}: invalid value" if field else "invalid request"
+                )
+            )
 
-
-def register_exception_handlers(app: FastAPI) -> None:
-    @app.exception_handler(AppError)
-    async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
-        return app_error_response(exc)
-
-    # Starlette's, so the router's own errors are caught too, not only FastAPI's subclass
-    # (https://fastapi.tiangolo.com/tutorial/handling-errors/#override-the-httpexception-error-handler): an unknown API
-    # path is 404 ``not_found``, a known one with another method 405 ``method_not_allowed`` with every allowed method in
-    # ``Allow``, a body that cannot be parsed 400 ``bad_request``.
-    @app.exception_handler(StarletteHTTPException)
-    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> Response:  # noqa: PLR0917
-        return http_exception_response(exc, request=request)
-
-    @app.exception_handler(RequestValidationError)
-    async def handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
-        first_error = exc.errors()[0] if exc.errors() else None
-        field = ""
-        if first_error:
-            # The request's own field, not the deepest part: ``loc`` is the source (body, query, header, path), then the
-            # field, then whatever lies inside it (a metadata key, a list index).
-            location = first_error["loc"]
-            field = str(location[1] if len(location) > 1 else location[0]) if location else ""
-        return app_error_response(InvalidInputError(f"{field}: invalid value" if field else "invalid request"))
-
-    @app.exception_handler(RedisError)
-    async def handle_redis_error(request: Request, exc: RedisError) -> JSONResponse:  # noqa: PLR0917
-        log.emit(logger, event=RedisUnavailable(route=route_template(request)), exception=exc)
-        return app_error_response(ServiceUnavailableError("a backing service is unavailable right now"))
+        @app.exception_handler(RedisError)
+        async def handle_redis_error(request: Request, error: RedisError) -> JSONResponse:  # noqa: PLR0917
+            logger.emit(RedisUnavailable(route=self.request_reader.route_template(request)), exception=error)
+            return self.error_responder.api_refusal_response(
+                ApiRefusalBuilder().build(
+                    ApiErrorCode.SERVICE_UNAVAILABLE, message="a backing service is unavailable right now"
+                )
+            )

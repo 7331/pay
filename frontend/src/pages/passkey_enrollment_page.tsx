@@ -21,7 +21,7 @@ import {
   passkeysAreSupported,
   readPasskeyEnrollmentOptions,
 } from "@/lib/passkey_access"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 type EnrollmentLinkState =
   | { kind: "loading" }

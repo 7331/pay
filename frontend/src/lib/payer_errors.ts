@@ -2,7 +2,7 @@
 // `describeError` itself (lib/api_client.ts keeps the one English list) except for the few codes whose sentence there
 // speaks to the maker; another language maps the codes a payer can get, and anything else (an account-only code, a
 // server message with numbers in it) keeps describeError's English rather than a vaguer sentence.
-import { ApiError, describeError, measureWaitTime } from "@/lib/api_client"
+import { type ApiError, describeError, findApiError, measureWaitTime } from "@/lib/api_client"
 import { readPayerStrings } from "@/lib/payer_language"
 import type { PayerErrorSentences, PayerStrings } from "@/lib/payer_strings/payer_strings_type"
 
@@ -93,13 +93,14 @@ function describePayerApiError(errorSentences: PayerErrorSentences, apiError: Ap
 
 export function describePayerError(error: unknown): string {
   const payerStrings = readPayerStrings()
-  if (error instanceof ApiError) {
-    const payerSentence = describeMakerWordedApiErrorForPayer(payerStrings, error)
+  const apiError = findApiError(error)
+  if (apiError) {
+    const payerSentence = describeMakerWordedApiErrorForPayer(payerStrings, apiError)
     if (payerSentence) return payerSentence
   }
   const errorSentences = payerStrings.errors
   if (!errorSentences) return describeError(error)
-  if (error instanceof ApiError) return describePayerApiError(errorSentences, error) ?? describeError(error)
+  if (apiError) return describePayerApiError(errorSentences, apiError) ?? describeError(error)
   if (error instanceof Error && error.message) return error.message
   return errorSentences.somethingWentWrong
 }

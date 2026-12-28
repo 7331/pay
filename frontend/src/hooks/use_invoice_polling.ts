@@ -3,7 +3,7 @@
 // at once and polling picks up again if the invoice can still change.
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { ApiError, fetchApiJson } from "@/lib/api_client"
+import { fetchApiJson, findApiError } from "@/lib/api_client"
 import type { PublicInvoice } from "@/lib/api_types"
 import { describePayerError } from "@/lib/payer_errors"
 import { readPayerStrings } from "@/lib/payer_language"
@@ -14,7 +14,7 @@ const refundStatusesStillMoving = new Set(["pending", "broadcast", "mined", "wai
 
 function invoiceNeedsPolling(invoice: PublicInvoice): boolean {
   if (statusesThatCanChange.has(invoice.status)) return true
-  if (invoice.stray_payments.some((strayPayment) => !strayPayment.final)) return true
+  if (invoice.stray_payments.some((strayPayment) => !strayPayment.is_final)) return true
   return invoice.refunds.some((refund) => refundStatusesStillMoving.has(refund.status))
 }
 
@@ -55,7 +55,8 @@ export function useInvoicePolling(invoiceId: string) {
         if (!latestInvoice.current) {
           // A malformed id (400) or a missing invoice (404) won't fix itself: say so in plain words and stop; a
           // network error is worth retrying (2026-10-11).
-          if (loadError instanceof ApiError && (loadError.httpStatus === 400 || loadError.httpStatus === 404)) {
+          const httpStatus = findApiError(loadError)?.httpStatus
+          if (httpStatus === 400 || httpStatus === 404) {
             setLoadErrorMessage(readPayerStrings().checkYouCopiedTheWholeLink)
             return
           }

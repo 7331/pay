@@ -9,22 +9,23 @@
 # CI's self-test, which requires every rule below to fire on them. Rule paths are unanchored (`app/**`, not `/app/**`):
 # a directory scan anchors a leading `/` at the git root.
 #
-# Paths: the logging module is app/shared/logging.py, the Resources classes are app/lifespan/resources.py's. Each
-# "existing violations" list names files that predate its rule. Those lists only shrink: a file is removed in the
-# change that fixes it, never added.
+# Paths: the logging module is app/shared/logging.py, its setup app/shared/logging_configurator.py; the Resources
+# classes are app/lifespan/resources.py's. Each "existing violations" list names files that predate its rule. Those
+# lists only shrink: a file is removed in the change that fixes it, never added.
 # Run: `uvx pre-commit run --hook-stage pre-push --all-files backend-house-rules`.
 
 rules:
   - id: typed-log-factory
     languages: [python]
     severity: ERROR
-    message: Application modules use app.shared.logging.get_logger.
+    message: Application modules log through app.shared.logging.EventLogger.
     paths:
       include:
         - app/**
         - semgrep/tests/typed_logging_bad.py
       exclude:
         - app/shared/logging.py
+        - app/shared/logging_configurator.py
     patterns:
       - pattern-either:
           - pattern: structlog.get_logger(...)
@@ -35,7 +36,7 @@ rules:
   - id: typed-log-emission
     languages: [python]
     severity: ERROR
-    message: Emit a LogEvent through app.shared.logging (log.emit, log.exception).
+    message: Emit a LogEvent through an app.shared.logging.EventLogger (logger.emit, logger.exception).
     paths:
       include:
         - app/**
@@ -47,13 +48,19 @@ rules:
       - metavariable-regex:
           metavariable: $METHOD
           regex: ^(debug|info|warning|warn|error|exception|critical|fatal|log|msg)$
-      - pattern-not: app.shared.logging.exception(...)
       - pattern-not: $TASK.exception()
+      # The typed logger's own method, and only that one: any other spelling above has no place on an EventLogger.
+      - pattern-not:
+          patterns:
+            - pattern: $LOGGER.exception(...)
+            - pattern-inside: |
+                $LOGGER = app.shared.logging.EventLogger(...)
+                ...
 
   - id: typed-log-context
     languages: [python]
     severity: ERROR
-    message: Bind log context through app.shared.logging.bound_log_context and its validated LogContext.
+    message: Bind log context through EventLogger.bound_log_context (app.shared.logging) and its validated LogContext.
     paths:
       include:
         - app/**
@@ -93,12 +100,6 @@ rules:
     languages: [python]
     severity: ERROR
     message: httpx is the one HTTP client - it covers sync and async with a single API. Do not add requests or aiohttp.
-    paths:
-      exclude:
-        # web3's AsyncHTTPProvider is aiohttp underneath, and the client catches the aiohttp.ClientResponseError it
-        # raises on a non-2xx status to read a 429's Retry-After. Moving to httpx means replacing web3's transport
-        # (single and batch requests, session handling) with our own, not swapping an import (2026-10-21).
-        - app/infrastructure/evm_rpc_api/client.py
     pattern-either:
       - pattern: import requests
       - pattern: import aiohttp
@@ -152,7 +153,7 @@ rules:
   - id: no-staticmethod
     languages: [python]
     severity: ERROR
-    message: A @staticmethod is a module-level function wearing a class as a namespace. Move it out of the class.
+    message: No @staticmethod. Write an instance method on the service or client that owns the behaviour.
     pattern: |
       @staticmethod
       def $F(...): ...
@@ -174,11 +175,17 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      Domain code raises AppError subclasses, which carry a stable client `code` the exception handlers
-      (app/shared/exception_handlers.py) map. HTTPException bypasses them and produces an unversioned shape.
+      A refusal is `ApiRefusalBuilder().build(ApiErrorCode..., message=...)` (app/shared/api_refusal_builder.py), which
+      alone makes an HTTPException: it carries a stable client `code` and its one status. A hand-made one answers an
+      unversioned shape, and code that reads a caught refusal fails on it.
+    paths:
+      exclude:
+        - app/shared/api_refusal_builder.py
     pattern-either:
-      - pattern: raise HTTPException(...)
-      - pattern: raise fastapi.HTTPException(...)
+      - pattern: HTTPException(...)
+      - pattern: fastapi.HTTPException(...)
+      - pattern: fastapi.exceptions.HTTPException(...)
+      - pattern: starlette.exceptions.HTTPException(...)
 
   - id: no-model-dump-of-an-orm-row
     languages: [python]
@@ -187,7 +194,7 @@ rules:
       Responses are explicit field-by-field projections. model_dump() of an ORM row publishes whatever
       columns exist today, so adding a private column silently puts it on the wire.
     paths:
-      include: ["*presenters.py"]
+      include: ["*presenters.py", "*presenter.py"]
     pattern: $ROW.model_dump(...)
 
   - id: no-exception-text-in-raised-errors
@@ -197,7 +204,9 @@ rules:
       Never copy an exception's string representation into another raised error. Validation and
       dependency exceptions may contain submitted values, schema internals, SQL, or library details.
       Raise an explicit client-safe message and keep the original exception only as the cause.
-    pattern: raise $ERROR(str($EXCEPTION))
+    pattern-either:
+      - pattern: raise $ERROR(str($EXCEPTION))
+      - pattern: raise $BUILDER.build(..., message=str($EXCEPTION), ...)
 
   - id: app-state-through-resources
     languages: [python]
@@ -253,18 +262,11 @@ rules:
     paths:
       exclude:
         # existing violations at the port (2026-10-21); this list only shrinks
-        - app/infrastructure/deposit_factory_api/client.py
-        - app/infrastructure/evm_rpc_api/client.py
-        - app/infrastructure/ip_api/client.py
         - app/payments/account_webhooks/discord_delivery.py
         - app/payments/account_webhooks/discord_messages.py
         - app/payments/account_webhooks/service.py
         - app/payments/accounts/service.py
-        - app/payments/chains/configuration.py
         - app/payments/invoices/deposit_recovery_service.py
-        - app/payments/settlements/treasury_service.py
-        - app/payments/sign_up_screening/store.py
-        - app/shared/logging.py
     patterns:
       - pattern-either:
           - pattern: isinstance($VALUE, $TYPE)
@@ -277,34 +279,22 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      No type dispatch on our own classes: put the behaviour on the class as a method or property, or let a
-      Pydantic discriminator pick the class (https://refactoring.com/catalog/replaceConditionalWithPolymorphism.html).
+      No isinstance dispatch on our own classes: `match` on the class or on its enum discriminator in the service that
+      owns the behaviour, or let a Pydantic discriminator pick the class. Models hold data only.
       Exception chains are a boundary we do not own, so *Error and *Exception classes are not matched.
     paths:
       exclude:
         # existing violations at the port (2026-10-21); this list only shrinks
-        - app/cli.py
-        - app/cli_operator_keys.py
-        - app/infrastructure/evm_rpc_api/client.py
-        - app/lifespan/composition.py
         - app/payments/account_events/router.py
         - app/payments/accounts/preferences_service.py
-        - app/payments/chain_watcher/reconciliation_service.py
-        - app/payments/chains/service.py
         - app/payments/invoice_schedules/router.py
         - app/payments/invoice_schedules/service.py
         - app/payments/invoices/invoice_creation.py
-        - app/payments/invoices/invoice_export_service.py
-        - app/payments/invoices/offered_chains.py
         - app/payments/invoices/payment_checks_service.py
-        - app/payments/invoices/payment_uris.py
-        - app/payments/invoices/presenters.py
-        - app/payments/invoices/router.py
         - app/payments/invoices/service.py
         - app/payments/invoices/transaction_readings.py
         - app/payments/payment_links/router.py
         - app/payments/payment_links/service.py
-        - app/watcher_healthcheck.py
     # `case C(...)` class patterns are not covered: semgrep 1.176.1 cannot parse `(...)` or `$...ARGS`
     # inside a class pattern, so a rule would only see exact argument lists.
     patterns:
@@ -343,9 +333,7 @@ rules:
       exclude:
         # existing violations at the port (2026-10-21); this list only shrinks
         - app/config.py
-        - app/payments/accounts/types.py
-        - app/payments/chains/types.py
-        - app/payments/invoices/schemas.py
+        - app/payments/accounts/models.py
     pattern-either:
       - pattern: typing.Literal[..., "$FIRST", ..., "$SECOND", ...]
       - pattern: typing_extensions.Literal[..., "$FIRST", ..., "$SECOND", ...]

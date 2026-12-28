@@ -5,8 +5,8 @@ from datetime import datetime
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.monero_wallets.enums import MoneroNetwork
-from app.payments.monero_wallets.models import AccountMoneroWallet
+from app.payments.chains.enums import MoneroNetwork
+from app.payments.monero_wallets.tables import AccountMoneroWallet
 
 
 class MoneroWalletRepository:

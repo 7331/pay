@@ -16,46 +16,39 @@
 """
 
 from datetime import UTC, datetime
-from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.settlements.enums import OperatorKeyRole, OperatorKeyStatus
-from app.payments.settlements.errors import OperatorKeyNotFoundError, OperatorKeyStatusConflictError
-from app.payments.settlements.log_events import OperatorKeyStatusChanged
-from app.payments.settlements.models import OperatorKeyState, OperatorNonce
-from app.payments.settlements.operator_keys import (
-    OperatorKeyAddresses,
-    OperatorKeyStateValue,
-    choose_sweep_key_address,
-)
+from app.payments.settlements.models import OperatorKeyStatusChanged
+from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
+from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyStateValue
 from app.payments.settlements.repository import SettlementRepository
-from app.shared import logging as log
+from app.payments.settlements.tables import OperatorKeyState, OperatorNonce
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 NEW_KEY_REASON = "configured key first seen"
 
 
-def operator_key_state_value_of(key_state: OperatorKeyState) -> OperatorKeyStateValue:
-    return OperatorKeyStateValue(
-        key_id=key_state.id,
-        chain_key=key_state.chain_key,
-        operator_address=key_state.operator_address,
-        role=key_state.role,
-        status=key_state.status,
-        reason=key_state.reason,
-        changed_at=key_state.changed_at,
-    )
-
-
 class OperatorKeyService:
-    def __init__(self, *, repository: SettlementRepository) -> None:
-        self.repository = repository
+    def __init__(self, session: AsyncSession) -> None:
+        self.repository = SettlementRepository(session=session)
+        self.operator_key_facts_service = OperatorKeyFactsService()
 
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(repository=SettlementRepository(session=session))
+    def build_key_state_value(self, key_state: OperatorKeyState) -> OperatorKeyStateValue:
+        return OperatorKeyStateValue(
+            key_id=key_state.id,
+            chain_key=key_state.chain_key,
+            operator_address=key_state.operator_address,
+            role=key_state.role,
+            status=key_state.status,
+            reason=key_state.reason,
+            changed_at=key_state.changed_at,
+        )
 
     async def ensure_key_states(
         self, chain_key: str, *, addresses: OperatorKeyAddresses, latest_nonce_by_address: dict[str, int]
@@ -64,8 +57,8 @@ class OperatorKeyService:
         docstring). Every row of the chain, configured or not, comes back. A configured key's role follows the
         configuration."""
         now = datetime.now(UTC)
-        for address in addresses.all_addresses:
-            role = addresses.role_of(address) or OperatorKeyRole.SWEEPER
+        for address in self.operator_key_facts_service.list_all_addresses(addresses):
+            role = self.operator_key_facts_service.find_role(addresses, address=address) or OperatorKeyRole.SWEEPER
             state_inserted = await self.repository.insert_operator_key_state_if_missing(
                 OperatorKeyState(
                     chain_key=chain_key,
@@ -88,15 +81,15 @@ class OperatorKeyService:
                 )
         key_states = await self.repository.list_operator_key_states(chain_key)
         for key_state in key_states:
-            role = addresses.role_of(key_state.operator_address)
+            role = self.operator_key_facts_service.find_role(addresses, address=key_state.operator_address)
             if role is not None and key_state.role != role:
                 key_state.role = role
         await self.repository.session.flush()
-        return [operator_key_state_value_of(key_state) for key_state in key_states]
+        return [self.build_key_state_value(key_state) for key_state in key_states]
 
     async def list_key_states(self, chain_key: str | None = None) -> list[OperatorKeyStateValue]:
         return [
-            operator_key_state_value_of(key_state)
+            self.build_key_state_value(key_state)
             for key_state in await self.repository.list_operator_key_states(chain_key)
         ]
 
@@ -109,7 +102,7 @@ class OperatorKeyService:
         }
 
     async def choose_sweep_key_address(self, chain_key: str, *, addresses: OperatorKeyAddresses) -> str | None:
-        return choose_sweep_key_address(
+        return self.operator_key_facts_service.choose_sweep_key_address(
             addresses,
             unusable_addresses=await self.find_unusable_addresses(chain_key),
             active_operation_counts=await self.repository.count_active_operations_by_operator(chain_key),
@@ -142,9 +135,11 @@ class OperatorKeyService:
     async def retire_key(self, chain_key: str, *, operator_address: str) -> OperatorKeyStateValue:
         key_state = await self.lock_key_state(chain_key, operator_address=operator_address)
         if key_state.status == OperatorKeyStatus.RETIRED:
-            raise OperatorKeyStatusConflictError("that key is already retired")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.OPERATOR_KEY_STATUS_CONFLICT, message="that key is already retired"
+            )
         await self.change_status(key_state, status=OperatorKeyStatus.RETIRED, reason="retired by the owner")
-        return operator_key_state_value_of(key_state)
+        return self.build_key_state_value(key_state)
 
     async def unfreeze_key(
         self, chain_key: str, *, operator_address: str, reason: str, pending_transaction_count: int
@@ -152,7 +147,9 @@ class OperatorKeyService:
         """``active`` again, its allocator row moved up to the chain's pending count (the nonces used elsewhere)."""
         key_state = await self.lock_key_state(chain_key, operator_address=operator_address)
         if key_state.status != OperatorKeyStatus.FROZEN:
-            raise OperatorKeyStatusConflictError(f"that key is {key_state.status.value}, not frozen")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.OPERATOR_KEY_STATUS_CONFLICT, message=f"that key is {key_state.status.value}, not frozen"
+            )
         nonce_row = await self.repository.lock_operator_nonce(chain_key, operator_address=operator_address)
         if nonce_row is None:
             await self.repository.insert_operator_nonce(
@@ -163,14 +160,16 @@ class OperatorKeyService:
         else:
             nonce_row.next_nonce = max(nonce_row.next_nonce, pending_transaction_count)
         await self.change_status(key_state, status=OperatorKeyStatus.ACTIVE, reason=f"unfrozen by the owner: {reason}")
-        return operator_key_state_value_of(key_state)
+        return self.build_key_state_value(key_state)
 
     async def lock_key_state(self, chain_key: str, *, operator_address: str) -> OperatorKeyState:
         key_state = await self.repository.find_operator_key_state(
             chain_key, operator_address=operator_address, lock=True
         )
         if key_state is None:
-            raise OperatorKeyNotFoundError(f"no operator key {operator_address} on {chain_key}")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.OPERATOR_KEY_NOT_FOUND, message=f"no operator key {operator_address} on {chain_key}"
+            )
         return key_state
 
     async def change_status(self, key_state: OperatorKeyState, *, status: OperatorKeyStatus, reason: str) -> None:
@@ -179,9 +178,8 @@ class OperatorKeyService:
         key_state.reason = reason[:200]
         key_state.changed_at = datetime.now(UTC)
         await self.repository.session.flush()
-        log.emit(
-            logger,
-            event=OperatorKeyStatusChanged(
+        logger.emit(
+            OperatorKeyStatusChanged(
                 chain_key=key_state.chain_key,
                 key_id=key_state.id,
                 operator_address=key_state.operator_address,

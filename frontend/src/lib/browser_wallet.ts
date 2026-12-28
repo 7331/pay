@@ -2,7 +2,7 @@
 // remainder and signing a refund request with `personal_sign` (EIP-191). Only the payer's pages use it, so its
 // sentences are in the payer's language.
 import { addressPattern, convertDecimalToBaseUnits } from "@/lib/amount_formatting"
-import { ApiError } from "@/lib/api_client"
+import { findApiError } from "@/lib/api_client"
 import type { InvoiceChain, PublicInvoice } from "@/lib/api_types"
 import { describePayerError } from "@/lib/payer_errors"
 import { readPayerStrings } from "@/lib/payer_language"
@@ -40,14 +40,14 @@ export async function requestWalletAccount(): Promise<string> {
 }
 
 async function switchWalletToChain(chain: InvoiceChain): Promise<void> {
-  // A Monero chain has no chain id and no injected wallet; the payer page never offers "Pay with wallet" there.
-  if (chain.chain_id === null) throw new Error(readPayerStrings().browserWalletCantPayOn(chain.name))
-  const chainIdHex = `0x${chain.chain_id.toString(16)}`
+  // A Monero chain has no EVM chain id and no injected wallet; the payer page never offers "Pay with wallet" there.
+  if (chain.evm_chain_id === null) throw new Error(readPayerStrings().browserWalletCantPayOn(chain.name))
+  const chainIdHex = `0x${chain.evm_chain_id.toString(16)}`
   try {
     await requireBrowserWallet().request({ method: "wallet_switchEthereumChain", params: [{ chainId: chainIdHex }] })
   } catch (switchError) {
     if ((switchError as WalletError).code === 4902) {
-      throw new Error(readPayerStrings().walletDoesNotKnowChain(chain.name, chain.chain_id))
+      throw new Error(readPayerStrings().walletDoesNotKnowChain(chain.name, chain.evm_chain_id))
     }
     throw switchError
   }
@@ -64,7 +64,7 @@ function buildErc20TransferData(recipientAddress: string, baseUnits: bigint): st
 
 // Sends `amount_remaining` of the invoice's asset to its deposit address (native or ERC-20); returns the tx hash.
 export async function sendInvoicePaymentFromWallet(invoice: PublicInvoice): Promise<string> {
-  if (!invoice.asset || !invoice.amount_remaining || !addressPattern.test(invoice.deposit_address ?? "")) {
+  if (!invoice.chain || !invoice.asset || !invoice.amount_remaining || !addressPattern.test(invoice.deposit_address ?? "")) {
     throw new Error(readPayerStrings().noDepositAddressYet)
   }
   const depositAddress = invoice.deposit_address as string
@@ -117,7 +117,7 @@ function collectWalletErrorCodesAndMessages(walletError: unknown): { codes: (num
 // code; checked 2026-10-11). Anything else keeps the wallet's own message, cut short; the page wraps it.
 export function describeWalletError(walletError: unknown): string {
   // The refund request's API refusals reach here too; they get the API's sentences.
-  if (walletError instanceof ApiError) return describePayerError(walletError)
+  if (findApiError(walletError)) return describePayerError(walletError)
   const payerStrings = readPayerStrings()
   const { codes, messages } = collectWalletErrorCodesAndMessages(walletError)
   const allMessagesText = messages.join(" ").toLowerCase()

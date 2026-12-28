@@ -20,7 +20,7 @@ import { SandboxBanner } from "@/components/sandbox_banner"
 import { useAccountTabBarIsShown } from "@/hooks/use_account_tab_bar_is_shown"
 import { useScrollEdgeVisibility } from "@/hooks/use_scroll_edge_visibility"
 import { settleSpring } from "@/lib/motion_presets"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const contentEntranceAnimation = { initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, transition: settleSpring }
 

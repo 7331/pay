@@ -20,13 +20,13 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.log_events import WatcherLivenessUnreadable
+from app.payments.chain_watcher.models import ReconciliationFinding, WatcherLivenessUnreadable
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
-from app.payments.chain_watcher.types import ReconciliationFinding
-from app.payments.chains.types import ChainConfiguration
-from app.shared import logging as log
+from app.payments.chains.models import ChainConfiguration
+from app.payments.chains.service import ChainsService
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 WATCHER_LIVENESS_CHECK_INTERVAL_SECONDS = 60
 # Twice the container healthcheck's limit (WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS): a deploy that recreates the watcher
@@ -44,11 +44,16 @@ class WatcherLivenessService:
         redis: Redis,
         session_factory: SessionFactory,
         operator_alert_account_id: int | None,
+        public_base_url: str,
+        chains_service: ChainsService,
     ) -> None:
         self.watched_chains = watched_chains
-        self.heartbeat_service = WatcherHeartbeatService.on_redis(redis)
+        self.heartbeat_service = WatcherHeartbeatService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
-            session_factory=session_factory, operator_alert_account_id=operator_alert_account_id
+            session_factory=session_factory,
+            operator_alert_account_id=operator_alert_account_id,
+            public_base_url=public_base_url,
+            chains_service=chains_service,
         )
         self.started_monotonic = time.monotonic()
 
@@ -60,7 +65,7 @@ class WatcherLivenessService:
             try:
                 seconds_since_tick = await self.heartbeat_service.find_seconds_since_last_tick(chain.key)
             except RedisError:
-                log.emit(logger, event=WatcherLivenessUnreadable(chain_key=chain.key))
+                logger.emit(WatcherLivenessUnreadable(chain_key=chain.key))
                 continue
             if seconds_since_tick is not None and seconds_since_tick <= WATCHER_SILENT_ALERT_AFTER_SECONDS:
                 continue

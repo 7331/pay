@@ -13,8 +13,8 @@ import { copyTextToClipboard } from "@/components/tap_to_copy_button"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/utils"
-import { ApiError, fetchApiJson } from "@/lib/api_client"
+import { cn } from "@/lib/class_names"
+import { fetchApiJson, findApiError } from "@/lib/api_client"
 import type { PaymentCheckOutcome, PaymentCheckResponse, PublicInvoice } from "@/lib/api_types"
 import { describeWalletError, hasBrowserWallet, sendInvoicePaymentFromWallet } from "@/lib/browser_wallet"
 import { readPayerStrings } from "@/lib/payer_language"
@@ -206,7 +206,7 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
     const storedSend = storedSendOrNothing
     sentPaymentCheckedForInvoiceId.current = invoice.id
     const checkedInvoiceId = invoice.id
-    const chainName = invoice.chain.name
+    const chainName = invoice.chain?.name ?? ""
     function checkStoredSend(attemptNumber: number) {
       fetchApiJson<PaymentCheckResponse>(publicInvoiceApiPath(checkedInvoiceId, "/payment-checks"), {
         method: "POST",
@@ -236,7 +236,7 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
           // No answer (offline, rate limited): the lock and "Checking…" stand while it asks again after the answer's
           // Retry-After; after the last try, the lock and its 2-minute way out stand, as right after a send.
           if (attemptNumber < storedSendCheckAttempts && readSentWalletPayment(checkedInvoiceId)) {
-            const retryAfterSeconds = checkError instanceof ApiError ? checkError.retryAfterSeconds : null
+            const retryAfterSeconds = findApiError(checkError)?.retryAfterSeconds
             const waitSeconds = Math.min(retryAfterSeconds ?? storedSendCheckRetrySeconds, 60)
             storedSendCheckRetryTimer.current = window.setTimeout(() => checkStoredSend(attemptNumber + 1), waitSeconds * 1000)
             return
@@ -258,7 +258,7 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
   return {
     walletIsBusy,
     walletMessage:
-      walletMessage ?? (storedSendAwaitsCheck && invoice ? { tone: "info", text: payerStrings.checkingLastPayment(invoice.chain.name) } : null),
+      walletMessage ?? (storedSendAwaitsCheck && invoice ? { tone: "info", text: payerStrings.checkingLastPayment(invoice.chain?.name ?? "") } : null),
     sentTransactionHash: sentWalletPayment?.transactionHash ?? null,
     sentPaymentAwaitingChainSinceMilliseconds,
     sentPaymentIsSeenOnChain: sentPaymentAwaitingChainSinceMilliseconds !== null && sentPaymentIsSeenOnChain,

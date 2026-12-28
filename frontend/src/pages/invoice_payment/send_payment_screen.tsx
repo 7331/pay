@@ -29,11 +29,12 @@ import { useMediaQuery } from "@/hooks/use_media_query"
 import { formatAmountToSendForDisplay, formatDecimalForDisplay, shortenHexString, shortenMoneroAddress } from "@/lib/amount_formatting"
 import type { PublicInvoice } from "@/lib/api_types"
 import { hasBrowserWallet } from "@/lib/browser_wallet"
+import { invoiceIsPricedInMoney } from "@/lib/invoice_price"
 import { readPayerStrings } from "@/lib/payer_language"
 import { vibrateBriefly } from "@/lib/haptic_feedback"
 import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import { popSpring } from "@/lib/motion_presets"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 import {
   InvoiceFlagLines,
   InvoiceNote,
@@ -125,22 +126,32 @@ function usePaymentCheckNudge(): { paymentCheckNudgeIsShown: boolean; armPayment
 }
 
 function CopyDepositAddressButton({ depositAddress, onCopy }: { depositAddress: string; onCopy(): void }) {
-  const [addressWasCopied, setAddressWasCopied] = useState(false)
+  const [copyFeedback, setCopyFeedback] = useState<"" | "copied" | "copy_failed">("")
+  const payerStrings = readPayerStrings()
   const resetTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(resetTimer.current), [])
 
   async function copyDepositAddress() {
     window.clearTimeout(resetTimer.current)
     onCopy()
-    await copyTextToClipboard(depositAddress)
-    vibrateBriefly()
-    setAddressWasCopied(true)
-    resetTimer.current = window.setTimeout(() => setAddressWasCopied(false), 1600)
+    try {
+      await copyTextToClipboard(depositAddress)
+      vibrateBriefly()
+      setCopyFeedback("copied")
+    } catch {
+      setCopyFeedback("copy_failed")
+    }
+    resetTimer.current = window.setTimeout(() => setCopyFeedback(""), 1600)
   }
 
   return (
     <Button id="copy_address_button" className={cn(primaryActionButtonClassName, "w-full")} onClick={() => void copyDepositAddress()}>
-      <Copy /> {addressWasCopied ? readPayerStrings().addressCopied : readPayerStrings().copyAddress}
+      <Copy />{" "}
+      {copyFeedback === "copied"
+        ? payerStrings.addressCopied
+        : copyFeedback === "copy_failed"
+          ? payerStrings.selectItAndCopyFeedback
+          : payerStrings.copyAddress}
     </Button>
   )
 }
@@ -167,7 +178,7 @@ export function InvoiceSendPaymentScreen({
   const depositAddress = invoice.deposit_address!
   const amountRemaining = invoice.amount_remaining ?? "0"
   const isUnderpaid = invoice.status === "underpaid"
-  const deadlineIso = isUnderpaid ? (invoice.fiat.currency && invoice.quote ? invoice.quote.expires_at : null) : invoice.expires_at
+  const deadlineIso = isUnderpaid ? (invoiceIsPricedInMoney(invoice) && invoice.quote ? invoice.quote.expires_at : null) : invoice.expires_at
   const isMoneroInvoice = invoiceIsOnMonero(invoice)
   const walletIsInjected = !isMoneroInvoice && hasBrowserWallet()
   // A desktop gets "Copy address" for an `ethereum:` link nothing there opens; Monero's desktop wallets open `monero:`.
@@ -249,7 +260,7 @@ export function InvoiceSendPaymentScreen({
           {pageActions.walletMessage ? (
             <p data-testid="invoice_wallet_message" role="status" className={cn("text-center text-sm break-words", pageActions.walletMessage.tone === "error" ? "text-destructive" : "text-muted-foreground")}>
               {pageActions.walletMessage.text}
-              {pageActions.sentTransactionHash ? (
+              {pageActions.sentTransactionHash && invoice.chain ? (
                 <>
                   {" "}
                   <a className="underline underline-offset-2" href={buildExplorerTransactionUrl(invoice.chain.explorer_url, pageActions.sentTransactionHash)} target="_blank" rel="noopener noreferrer">
@@ -275,7 +286,7 @@ export function InvoiceSendPaymentScreen({
             </p>
           ) : null}
           {primaryAction}
-          {invoice.refund_offer.available ? pageActions.renderRefundRequestButton("secondary") : null}
+          {invoice.refund_offer.is_available ? pageActions.renderRefundRequestButton("secondary") : null}
           {/* The back button sits with the other buttons, so "I've paid" stays the quiet line under them all. */}
           {backToShopUrl ? <BackToShopLink href={backToShopUrl} /> : null}
           {paymentCheckIsPointedAt ? (
@@ -359,7 +370,7 @@ export function InvoiceSendPaymentScreen({
         >
           <CoinLogo assetSymbol={asset.symbol} className="size-6" />
           <TriangleAlert className="size-3.5! shrink-0 text-warning" aria-hidden="true" />
-          {payerStrings.onlySendCoinOnChain(asset.symbol, invoice.chain.name)}
+          {payerStrings.onlySendCoinOnChain(asset.symbol, invoice.chain?.name ?? "")}
         </Badge>
       </section>
 

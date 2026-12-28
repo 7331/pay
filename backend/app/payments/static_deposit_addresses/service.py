@@ -8,89 +8,66 @@ chain cannot be told to refuse money, so every final payment is credited and ann
 read is scoped to the account: another account's id is 404.
 """
 
-import base64
 from decimal import Decimal
-from typing import Literal, Self
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts.types import AccountAccess, AccountApiTokenAccess
-from app.payments.chains.service import present_chain
-from app.payments.invoices.errors import FactoryNotDeployedError
-from app.payments.invoices.presenters import decode_cursor
-from app.payments.invoices.service import InvoiceService, is_invoice_deposit_address
-from app.payments.static_deposit_addresses.configuration import read_static_deposit_address_settings
-from app.payments.static_deposit_addresses.deposit_salts import derive_static_deposit_salt
+from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_presenter import ChainPresenter
+from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
+from app.payments.invoices.service import InvoiceService
+from app.payments.static_deposit_addresses.deposit_salts import StaticDepositSaltDeriver
 from app.payments.static_deposit_addresses.enums import UncreditedReason
-from app.payments.static_deposit_addresses.errors import (
-    StaticDepositAddressLimitReachedError,
-    StaticDepositAddressNotFoundError,
+from app.payments.static_deposit_addresses.models import (
+    CreateDepositAddressRequest,
+    DepositAddressPageResponse,
+    DepositAddressPayment,
+    DepositAddressResponse,
+    StaticDepositAddressCreated,
+    StaticDepositAddressTotals,
 )
-from app.payments.static_deposit_addresses.log_events import StaticDepositAddressCreated
-from app.payments.static_deposit_addresses.models import StaticDepositAddress, StaticDepositPayment
 from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
-from app.payments.static_deposit_addresses.schemas import (
-    CreateStaticDepositAddressRequest,
-    StaticDepositAddressListResponse,
-    StaticDepositAddressPayment,
-    StaticDepositAddressResponse,
-)
-from app.payments.static_deposit_addresses.types import StaticDepositAddressTotals
-from app.shared import logging as log
-from app.shared.amounts import format_base_units
-from app.shared.errors import InvalidInputError
-from app.shared.identifiers import generate_public_id
+from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.enums import ApiErrorCode
+from app.shared.identifiers import PublicIdGenerator
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
-STATIC_DEPOSIT_ADDRESSES_PER_PAGE = 50
+
 PAYMENTS_PER_STATIC_DEPOSIT_ADDRESS = 100
 NO_TOTALS = StaticDepositAddressTotals(received_usd=Decimal("0.00"), payment_count=0, last_payment_at=None)
 
 
-def encode_static_deposit_address_cursor(static_deposit_address: StaticDepositAddress) -> str:
-    """The same opaque (created_at, id) cursor as the invoice list's (``decode_cursor`` reads both)."""
-    return base64.urlsafe_b64encode(
-        f"{static_deposit_address.created_at.isoformat()}|{static_deposit_address.id}".encode()
-    ).decode()
-
-
-async def is_gateway_deposit_address(session: AsyncSession, address: str) -> bool:  # noqa: PLR0917  # GatewayDepositAddressCheck's positional signature
-    """The gateway's deposit address check (``GatewayDepositAddressCheck``): an invoice's deposit or a static one."""
-    return await is_invoice_deposit_address(session, address=address) or await StaticDepositAddressRepository(
-        session=session
-    ).exists_deposit_address(address)
-
-
-def present_uncredited_reason(payment: StaticDepositPayment) -> Literal["wrong_coin"] | None:
-    return "wrong_coin" if payment.uncredited_reason == UncreditedReason.WRONG_COIN.value else None
-
-
 class StaticDepositAddressService:
-    def __init__(self, *, repository: StaticDepositAddressRepository, invoice_service: InvoiceService) -> None:
-        self.repository = repository
+    """An account's static deposit addresses and how the API shows them and their payments, on one session."""
+
+    def __init__(self, session: AsyncSession, *, invoice_service: InvoiceService) -> None:
+        self.repository = StaticDepositAddressRepository(session=session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
-        self.settings = read_static_deposit_address_settings()
-
-    @classmethod
-    def on_session(cls, session: AsyncSession, *, invoice_service: InvoiceService) -> Self:
-        return cls(repository=StaticDepositAddressRepository(session=session), invoice_service=invoice_service)
 
     # Presenting
 
-    def present_payment(self, payment: StaticDepositPayment, *, chain_key: str) -> StaticDepositAddressPayment:
+    def present_uncredited_reason(self, payment: StaticDepositPayment) -> Literal["wrong_coin"] | None:
+        return "wrong_coin" if payment.uncredited_reason == UncreditedReason.WRONG_COIN.value else None
+
+    def present_payment(self, payment: StaticDepositPayment, *, chain_key: str) -> DepositAddressPayment:
         asset = self.chains_service.get_asset(chain_key, symbol=payment.asset_symbol)
-        return StaticDepositAddressPayment(
+        return DepositAddressPayment(
             id=payment.public_id,
             asset_symbol=payment.asset_symbol,
-            amount=format_base_units(payment.amount_base_units, decimals=asset.decimals),
-            amount_usd=payment.amount_usd,
+            amount=DecimalAmountFormatter().format_base_units(payment.amount_base_units, decimals=asset.decimals),
+            value_usd=payment.amount_usd,
             asset_price_usd=payment.asset_price_usd,
-            credited=payment.credited,
-            uncredited_reason=present_uncredited_reason(payment),
-            tx_hash=payment.transaction_hash,
-            sender=payment.sender,
+            is_credited=payment.credited,
+            uncredited_reason=self.present_uncredited_reason(payment),
+            transaction_hash=payment.transaction_hash,
+            from_address=payment.sender,
             block_number=payment.block_number,
             created_at=payment.created_at,
         )
@@ -101,16 +78,16 @@ class StaticDepositAddressService:
         *,
         totals: StaticDepositAddressTotals,
         payments: list[StaticDepositPayment] | None = None,
-    ) -> StaticDepositAddressResponse:
-        return StaticDepositAddressResponse(
+    ) -> DepositAddressResponse:
+        return DepositAddressResponse(
             id=static_deposit_address.id,
             customer_reference=static_deposit_address.customer_reference,
-            chain=present_chain(self.chains_service.get_chain(static_deposit_address.chain_key)),
-            assets=list(static_deposit_address.assets),
-            deposit_address=static_deposit_address.deposit_address,
+            chain=ChainPresenter().present_chain(self.chains_service.get_chain(static_deposit_address.chain_key)),
+            asset_symbols=list(static_deposit_address.assets),
+            address=static_deposit_address.deposit_address,
             destination_address=static_deposit_address.destination_address,
-            sweep_blocked=static_deposit_address.sweep_blocked,
-            received_usd=totals.received_usd,
+            is_sweep_blocked=static_deposit_address.sweep_blocked,
+            total_received_usd=totals.received_usd,
             payment_count=totals.payment_count,
             last_payment_at=totals.last_payment_at,
             created_at=static_deposit_address.created_at,
@@ -121,7 +98,7 @@ class StaticDepositAddressService:
 
     async def present_with_totals(
         self, static_deposit_address: StaticDepositAddress, *, with_payments: bool
-    ) -> StaticDepositAddressResponse:
+    ) -> DepositAddressResponse:
         totals = (await self.repository.read_totals([static_deposit_address.id])).get(
             static_deposit_address.id, NO_TOTALS
         )
@@ -136,15 +113,18 @@ class StaticDepositAddressService:
 
     async def create_static_deposit_address(
         self,
-        creation_request: CreateStaticDepositAddressRequest,
+        creation_request: CreateDepositAddressRequest,
         *,
         account_access: AccountAccess | AccountApiTokenAccess,
-    ) -> StaticDepositAddressResponse:
+        maximum_addresses: int,
+    ) -> DepositAddressResponse:
         """The account's address for the customer on the chain: the one already made, or a new one."""
-        chain_key = creation_request.chain or self.invoice_service.list_invoiceable_evm_chain_keys()[0]
+        chain_key = creation_request.chain_id or self.invoice_service.list_invoiceable_evm_chain_keys()[0]
         chain = self.chains_service.get_evm_chain(chain_key)
         if chain.key not in self.invoice_service.wiring.factory_clients:
-            raise FactoryNotDeployedError(f"no deposit factory is configured on {chain.name} yet")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.FACTORY_NOT_DEPLOYED, message=f"no deposit factory is configured on {chain.name} yet"
+            )
         account_id = account_access.account_id
         await self.repository.lock_account_creations(account_id)
         existing = await self.repository.find_by_customer_reference(
@@ -152,28 +132,27 @@ class StaticDepositAddressService:
         )
         if existing is not None:
             return await self.present_with_totals(existing, with_payments=False)
-        if (
-            await self.repository.count_account_static_deposit_addresses(account_id)
-            >= self.settings.maximum_static_deposit_addresses_per_account
-        ):
-            raise StaticDepositAddressLimitReachedError(
-                f"this account has {self.settings.maximum_static_deposit_addresses_per_account} static deposit "
-                "addresses, the most it may have"
+        if await self.repository.count_account_static_deposit_addresses(account_id) >= maximum_addresses:
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.DEPOSIT_ADDRESS_LIMIT_REACHED,
+                message=f"this account has {maximum_addresses} deposit addresses, the most it may have",
             )
-        if creation_request.assets is not None:
-            for symbol in creation_request.assets:
+        if creation_request.asset_symbols is not None:
+            for symbol in creation_request.asset_symbols:
                 self.chains_service.get_asset(chain.key, symbol=symbol)
-            asset_symbols = chain.order_accepted_asset_symbols(creation_request.assets)
+            asset_symbols = ChainFactsService().order_accepted_asset_symbols(
+                chain, asset_symbols=creation_request.asset_symbols
+            )
         else:
             asset_symbols = account_access.accepted_asset_symbols_by_chain.get(
-                chain.key, chain.default_accepted_asset_symbols
+                chain.key, ChainFactsService().list_default_accepted_asset_symbols(chain)
             )
         destination_address = await self.invoice_service.evm_deposit_targets.check_destination(
             account_access.payout_address,
             chain=chain,
             allow_contract_destination=creation_request.allow_contract_destination,
         )
-        deposit_salt = derive_static_deposit_salt(
+        deposit_salt = StaticDepositSaltDeriver().derive_static_deposit_salt(
             account_id=account_id,
             chain_key=chain.key,
             customer_reference=creation_request.customer_reference,
@@ -183,7 +162,7 @@ class StaticDepositAddressService:
             destination_address, chain=chain, invoice_salt=deposit_salt
         )
         static_deposit_address = StaticDepositAddress(
-            id=generate_public_id("sda_"),
+            id=PublicIdGenerator().generate_public_id("sda_"),
             account_id=account_id,
             chain_key=chain.key,
             customer_reference=creation_request.customer_reference,
@@ -194,9 +173,8 @@ class StaticDepositAddressService:
         )
         await self.repository.insert_static_deposit_address(static_deposit_address)
         await self.repository.session.refresh(static_deposit_address)
-        log.emit(
-            logger,
-            event=StaticDepositAddressCreated(
+        logger.emit(
+            StaticDepositAddressCreated(
                 static_deposit_address_id=static_deposit_address.id,
                 account_id=account_id,
                 chain_key=chain.key,
@@ -211,12 +189,14 @@ class StaticDepositAddressService:
     ) -> StaticDepositAddress:
         static_deposit_address = await self.repository.get_static_deposit_address(static_deposit_address_id)
         if static_deposit_address is None or static_deposit_address.account_id != account_id:
-            raise StaticDepositAddressNotFoundError("No static deposit address with that id.")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.DEPOSIT_ADDRESS_NOT_FOUND, message="No deposit address with that id."
+            )
         return static_deposit_address
 
     async def read_static_deposit_address(
         self, static_deposit_address_id: str, *, account_id: int
-    ) -> StaticDepositAddressResponse:
+    ) -> DepositAddressResponse:
         static_deposit_address = await self.get_account_static_deposit_address(
             static_deposit_address_id, account_id=account_id
         )
@@ -229,10 +209,14 @@ class StaticDepositAddressService:
         chain_key: str | None,
         customer_reference: str | None,
         customer_reference_prefix: str | None,
+        page_limit: int,
         cursor: str | None,
-    ) -> StaticDepositAddressListResponse:
+    ) -> DepositAddressPageResponse:
         if customer_reference is not None and customer_reference_prefix is not None:
-            raise InvalidInputError("customer_reference and customer_reference_prefix: give one, not both")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR,
+                message="customer_reference and customer_reference_prefix: give one, not both",
+            )
         if chain_key is not None:
             self.chains_service.get_chain(chain_key)
         static_deposit_addresses = await self.repository.list_account_static_deposit_addresses(
@@ -240,16 +224,14 @@ class StaticDepositAddressService:
             chain_key=chain_key,
             customer_reference=customer_reference,
             customer_reference_prefix=customer_reference_prefix,
-            after=decode_cursor(cursor) if cursor else None,
-            limit=STATIC_DEPOSIT_ADDRESSES_PER_PAGE + 1,
+            after=InvoiceCursorCodec().decode_cursor(cursor) if cursor else None,
+            limit=page_limit + 1,
         )
-        page = static_deposit_addresses[:STATIC_DEPOSIT_ADDRESSES_PER_PAGE]
+        page = static_deposit_addresses[:page_limit]
         totals_by_id = await self.repository.read_totals([row.id for row in page])
-        return StaticDepositAddressListResponse(
-            static_deposit_addresses=[self.present(row, totals=totals_by_id.get(row.id, NO_TOTALS)) for row in page],
-            next_cursor=(
-                encode_static_deposit_address_cursor(page[-1])
-                if len(static_deposit_addresses) > STATIC_DEPOSIT_ADDRESSES_PER_PAGE
-                else None
+        return DepositAddressPageResponse(
+            items=[self.present(row, totals=totals_by_id.get(row.id, NO_TOTALS)) for row in page],
+            next_cursor=InvoiceCursorCodec().encode_next_cursor(
+                [(row.created_at, row.id) for row in static_deposit_addresses], page_limit=page_limit
             ),
         )

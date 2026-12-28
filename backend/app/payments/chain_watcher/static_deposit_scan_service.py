@@ -34,43 +34,42 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 import math
-import time
 
 from eth_utils import to_checksum_address
 from pydantic import JsonValue
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import (
-    MULTICALL3_CHUNK_SIZE,
-    EvmRpcEndpoint,
-    decode_uint256,
-    encode_native_balance_call,
-    encode_token_balance_call,
-)
-from app.infrastructure.evm_rpc_api.errors import EvmLogRangeRefusedError, EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads, LogEntry
-from app.payments.chain_watcher.canonical_payments import address_topic
-from app.payments.chain_watcher.log_events import (
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
+from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
+from app.payments.chain_watcher.address_topic_encoder import AddressTopicEncoder
+from app.payments.chain_watcher.models import (
+    ReconciliationFinding,
     StaticDepositAttributionSkipped,
+    StaticDepositScanPass,
     StaticDepositScanSlowerThanInterval,
     StaticDepositsScanned,
 )
-from app.payments.chain_watcher.types import ReconciliationFinding, StaticDepositScanPass
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.settlements.service import TRANSFER_TOPIC
-from app.payments.static_deposit_addresses.log_events import StaticDepositCreditDeferred, StaticDepositGrossWentDown
-from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.payments.static_deposit_addresses.types import (
+from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
+from app.payments.static_deposit_addresses.models import (
     ScannedStaticDeposit,
+    StaticDepositCreditDeferred,
+    StaticDepositGrossWentDown,
     StaticDepositReading,
     StaticDepositRise,
     StaticDepositTransfer,
 )
-from app.shared import logging as log
+from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # Two aggregate3 eth_calls of 500 a tick, both tiers together: 100 addresses with Polygon's 10 coins.
 STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK = 2 * MULTICALL3_CHUNK_SIZE
@@ -91,16 +90,7 @@ ADDRESSES_PER_LOG_FILTER = 100
 # The most eth_getLogs one slice's attribution makes; past it the slice's new money is recorded with no sender.
 STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE = 50
 
-
-class StaticDepositLogCallsSpentError(Exception):
-    """A slice's attribution needs more than ``STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE`` eth_getLogs."""
-
-
 type SessionFactory = Callable[[], AsyncSession]
-
-
-def name_scan_tier(*, is_hot_tier: bool) -> str:
-    return "hot" if is_hot_tier else "cold"
 
 
 class StaticDepositScanService:
@@ -120,9 +110,14 @@ class StaticDepositScanService:
         # Per tier: (pass seconds, interval seconds) of its last pass when that ran over its interval; cleared by one
         # in time.
         self.slow_pass_by_tier: dict[bool, tuple[float, float]] = {}
+        self.multicall3_codec = Multicall3Codec()
+        self.address_topic_encoder = AddressTopicEncoder()
 
     def readings_on(self, session: AsyncSession) -> StaticDepositReadingsService:
-        return StaticDepositReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
+        return StaticDepositReadingsService(session, redis=self.redis, wiring=self.wiring)
+
+    def name_scan_tier(self, *, is_hot_tier: bool) -> str:
+        return "hot" if is_hot_tier else "cold"
 
     def addresses_per_aggregate3_chunk(self) -> int:
         return max(1, MULTICALL3_CHUNK_SIZE // len(self.chain.assets))
@@ -144,7 +139,7 @@ class StaticDepositScanService:
         budget_addresses = max(1, STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK // len(self.chain.assets))
         hot_tier_addresses = (
             max(1, math.floor(budget_addresses * STATIC_DEPOSIT_HOT_TIER_SHARE_OF_BUDGET))
-            if self.is_pass_running_or_due(is_hot_tier=False, now=time.time())
+            if self.is_pass_running_or_due(is_hot_tier=False, now=datetime.now(UTC).timestamp())
             else budget_addresses
         )
         hot_addresses_read = await self.scan_tier_slice(
@@ -160,15 +155,15 @@ class StaticDepositScanService:
         """A ``static_deposit_scan_slow`` alert per tier whose last pass ran over its interval."""
         return [
             ReconciliationFinding(
-                problem_key=f"static_deposit_scan_slow:{self.chain.key}:{name_scan_tier(is_hot_tier=is_hot_tier)}",
+                problem_key=f"static_deposit_scan_slow:{self.chain.key}:{self.name_scan_tier(is_hot_tier=is_hot_tier)}",
                 alert_kind="static_deposit_scan_slow",
                 invoice_id=None,
-                message=f"The {name_scan_tier(is_hot_tier=is_hot_tier)} static deposit address scan on "
+                message=f"The {self.name_scan_tier(is_hot_tier=is_hot_tier)} static deposit address scan on "
                 f"{self.chain.name} took {pass_seconds:.0f} s for a {interval_seconds:.0f} s interval: raise "
                 "STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK or cap PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT "
                 "lower (watcher log `chain_watcher_static_deposit_scan`).",
                 columns={
-                    "scan tier": name_scan_tier(is_hot_tier=is_hot_tier),
+                    "scan tier": self.name_scan_tier(is_hot_tier=is_hot_tier),
                     "pass seconds": f"{pass_seconds:.0f}",
                     "interval seconds": f"{interval_seconds:.0f}",
                 },
@@ -180,7 +175,7 @@ class StaticDepositScanService:
         self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads, is_hot_tier: bool, maximum_addresses: int
     ) -> int:
         """One slice of the tier's pass when one is due or running; how many addresses it read."""
-        now = time.time()
+        now = datetime.now(UTC).timestamp()
         scan_pass = await self.find_or_start_pass(is_hot_tier=is_hot_tier, now=now)
         if scan_pass is None:
             return 0
@@ -232,12 +227,11 @@ class StaticDepositScanService:
         self.running_pass_by_tier[scan_pass.is_hot_tier] = None
         if scan_pass.addresses_read == 0:
             return
-        scan_tier = name_scan_tier(is_hot_tier=scan_pass.is_hot_tier)
+        scan_tier = self.name_scan_tier(is_hot_tier=scan_pass.is_hot_tier)
         interval_seconds = self.tier_interval_seconds(is_hot_tier=scan_pass.is_hot_tier)
         pass_seconds = now - scan_pass.started_at_timestamp
-        log.emit(
-            logger,
-            event=StaticDepositsScanned(
+        logger.emit(
+            StaticDepositsScanned(
                 chain_key=self.chain.key,
                 scan_tier=scan_tier,
                 address_count=scan_pass.addresses_read,
@@ -250,9 +244,8 @@ class StaticDepositScanService:
             self.slow_pass_by_tier.pop(scan_pass.is_hot_tier, None)
         else:
             self.slow_pass_by_tier[scan_pass.is_hot_tier] = (pass_seconds, interval_seconds)
-            log.emit(
-                logger,
-                event=StaticDepositScanSlowerThanInterval(
+            logger.emit(
+                StaticDepositScanSlowerThanInterval(
                     chain_key=self.chain.key,
                     scan_tier=scan_tier,
                     pass_seconds=round(pass_seconds, 1),
@@ -307,13 +300,13 @@ class StaticDepositScanService:
         """Logs each (address id, coin) pair of the slice that entered the state since the last pass, and forgets
         the slice's pairs that left it."""
         for key in sorted(current_keys - logged_keys):
-            log.emit(logger, event=build_event(key))
+            logger.emit(build_event(key))
         logged_keys.difference_update({key for key in logged_keys if key[0] in slice_address_ids})
         logged_keys.update(current_keys)
 
     def holds_sweepable_money(self, reading: StaticDepositReading) -> bool:
         return any(
-            reading.balances_by_symbol.get(asset.symbol, 0) >= asset.minimum_sweep_base_units
+            reading.balances_by_symbol.get(asset.symbol, 0) >= AssetFactsService().get_minimum_sweep_base_units(asset)
             for asset in self.chain.assets
         )
 
@@ -332,9 +325,11 @@ class StaticDepositScanService:
         self, endpoint: EvmRpcEndpoint, *, page: list[ScannedStaticDeposit], block_heads: BlockHeads
     ) -> list[StaticDepositReading]:
         calls = [
-            encode_native_balance_call(scanned.deposit_address)
+            self.multicall3_codec.encode_native_balance_call(scanned.deposit_address)
             if asset.token_address is None
-            else encode_token_balance_call(asset.token_address, holder_address=scanned.deposit_address)
+            else self.multicall3_codec.encode_token_balance_call(
+                asset.token_address, holder_address=scanned.deposit_address
+            )
             for scanned in page
             for asset in self.chain.assets
         ]
@@ -345,7 +340,7 @@ class StaticDepositScanService:
                 static_deposit_address_id=scanned.static_deposit_address_id,
                 # A failed call is left out: that coin waits for the next pass.
                 balances_by_symbol={
-                    asset.symbol: decode_uint256(result.return_data)
+                    asset.symbol: self.multicall3_codec.decode_uint256(result.return_data)
                     for asset, result in zip(
                         self.chain.assets, results[index * asset_count : (index + 1) * asset_count], strict=True
                     )
@@ -362,11 +357,12 @@ class StaticDepositScanService:
         token_rises = [rise for rise in rises if rise.token_address is not None]
         if not token_rises:
             return []
-        maximum_blocks = self.chain.blocks_in_seconds(
-            max(
+        maximum_blocks = ChainFactsService().count_blocks_in_seconds(
+            self.chain,
+            seconds=max(
                 STATIC_DEPOSIT_ATTRIBUTION_COLD_INTERVALS * self.chain.static_deposit_cold_scan_interval_seconds,
                 STATIC_DEPOSIT_ATTRIBUTION_MINIMUM_SECONDS,
-            )
+            ),
         )
         earliest_block = max(finalized_block_number - maximum_blocks + 1, 0)
         from_block = max(
@@ -378,6 +374,7 @@ class StaticDepositScanService:
         )
         token_addresses = sorted({rise.token_address for rise in token_rises if rise.token_address is not None})
         deposit_addresses = sorted({rise.deposit_address.lower() for rise in token_rises})
+        skip_reason = "log_calls_spent"
         try:
             log_entries = await self.read_transfer_logs(
                 endpoint,
@@ -386,14 +383,19 @@ class StaticDepositScanService:
                 from_block=from_block,
                 to_block=finalized_block_number,
             )
-        except (EvmRpcUnavailableError, StaticDepositLogCallsSpentError) as failure:
-            log.emit(
-                logger,
-                event=StaticDepositAttributionSkipped(
+        except ConnectionError as error:
+            failure = EvmRpcFailureReader().find_unavailable_failure(error)
+            if failure is None:
+                raise
+            log_entries = None
+            skip_reason = failure.kind.value
+        if log_entries is None:
+            logger.emit(
+                StaticDepositAttributionSkipped(
                     chain_key=self.chain.key,
                     from_block_number=from_block,
                     to_block_number=finalized_block_number,
-                    error_type=type(failure).__name__,
+                    error_type=skip_reason,
                 ),
             )
             return []
@@ -427,19 +429,23 @@ class StaticDepositScanService:
         deposit_addresses: list[str],
         from_block: int,
         to_block: int,
-    ) -> list[LogEntry]:
+    ) -> list[LogEntry] | None:
         """Each filter of addresses over the window in ranges of ``STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS``, or of
         ``MINIMUM_LOG_RANGE_BLOCKS`` for the rest of the read once the endpoint refused one; a refusal at the narrow
-        size, or a read past ``STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE`` calls, raises."""
+        size raises. None when the window takes more than ``STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE`` calls."""
         log_entries: list[LogEntry] = []
         range_blocks = STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS
         calls_made = 0
         for deposit_chunk in batched(deposit_addresses, ADDRESSES_PER_LOG_FILTER, strict=False):
-            topics: list[JsonValue] = [TRANSFER_TOPIC, None, [address_topic(address) for address in deposit_chunk]]
+            topics: list[JsonValue] = [
+                TRANSFER_TOPIC,
+                None,
+                [self.address_topic_encoder.encode_address_topic(address) for address in deposit_chunk],
+            ]
             range_from_block = from_block
             while range_from_block <= to_block:
                 if calls_made >= STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE:
-                    raise StaticDepositLogCallsSpentError(f"more than {calls_made} eth_getLogs calls")
+                    return None
                 calls_made += 1
                 range_to_block = min(range_from_block + range_blocks - 1, to_block)
                 try:
@@ -451,8 +457,11 @@ class StaticDepositScanService:
                             to_block=range_to_block,
                         )
                     )
-                except EvmLogRangeRefusedError:
-                    if range_blocks <= MINIMUM_LOG_RANGE_BLOCKS:
+                except ConnectionError as error:
+                    if (
+                        EvmRpcFailureReader().find_kind(error) is not EvmRpcFailureKind.LOG_RANGE_REFUSED
+                        or range_blocks <= MINIMUM_LOG_RANGE_BLOCKS
+                    ):
                         raise
                     range_blocks = MINIMUM_LOG_RANGE_BLOCKS
                     continue

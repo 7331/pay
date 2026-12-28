@@ -2,13 +2,13 @@
 
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.invoice_schedules.enums import InvoiceScheduleStatus
-from app.payments.invoice_schedules.models import InvoiceSchedule
+from app.payments.invoice_schedules.enums import ScheduleStatus
+from app.payments.invoice_schedules.tables import InvoiceSchedule
 
-LIVE_STATUSES = [InvoiceScheduleStatus.ACTIVE.value, InvoiceScheduleStatus.PAUSED.value]
+LIVE_STATUSES = [ScheduleStatus.ACTIVE.value, ScheduleStatus.PAUSED.value]
 
 
 class InvoiceScheduleRepository:
@@ -42,7 +42,7 @@ class InvoiceScheduleRepository:
             select(InvoiceSchedule)
             .where(
                 InvoiceSchedule.id == invoice_schedule_id,
-                InvoiceSchedule.status == InvoiceScheduleStatus.ACTIVE.value,
+                InvoiceSchedule.status == ScheduleStatus.ACTIVE.value,
                 InvoiceSchedule.account_id.is_not(None),
                 InvoiceSchedule.next_attempt_at <= now,
             )
@@ -57,7 +57,7 @@ class InvoiceScheduleRepository:
             await self.session.scalars(
                 select(InvoiceSchedule.id)
                 .where(
-                    InvoiceSchedule.status == InvoiceScheduleStatus.ACTIVE.value,
+                    InvoiceSchedule.status == ScheduleStatus.ACTIVE.value,
                     InvoiceSchedule.next_attempt_at <= now,
                     InvoiceSchedule.account_id.is_not(None),
                 )
@@ -66,21 +66,20 @@ class InvoiceScheduleRepository:
             )
         )
 
-    async def list_account_invoice_schedules(self, account_id: int, *, limit: int) -> list[InvoiceSchedule]:
-        """The account's schedules, active and paused ones first (the cap counts only those, so ``limit`` at the cap
-        still lists every live one), then newest first."""
-        return list(
-            await self.session.scalars(
-                select(InvoiceSchedule)
-                .where(InvoiceSchedule.account_id == account_id)
-                .order_by(
-                    InvoiceSchedule.status.in_(LIVE_STATUSES).desc(),
-                    InvoiceSchedule.created_at.desc(),
-                    InvoiceSchedule.id.desc(),
-                )
-                .limit(limit)
-            )
+    async def list_account_invoice_schedules_page(
+        self, account_id: int, *, after: tuple[datetime, str] | None, limit: int
+    ) -> list[InvoiceSchedule]:
+        """The account's schedules, newest first: an order no pause or cancel changes, so pages neither repeat nor skip
+        one; ``after`` is the (created_at, id) of the last row of the previous page."""
+        statement = (
+            select(InvoiceSchedule)
+            .where(InvoiceSchedule.account_id == account_id)
+            .order_by(InvoiceSchedule.created_at.desc(), InvoiceSchedule.id.desc())
+            .limit(limit)
         )
+        if after is not None:
+            statement = statement.where(tuple_(InvoiceSchedule.created_at, InvoiceSchedule.id) < tuple_(*after))
+        return list(await self.session.scalars(statement))
 
     async def count_live_account_invoice_schedules(self, account_id: int) -> int:
         """Schedules of the account that have not ended (active or paused)."""

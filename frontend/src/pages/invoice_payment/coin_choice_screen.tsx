@@ -17,9 +17,10 @@ import type { PublicInvoice } from "@/lib/api_types"
 import { describePayerError } from "@/lib/payer_errors"
 import { formatFiatAmount } from "@/lib/amount_formatting"
 import { readPayerStrings } from "@/lib/payer_language"
+import { invoiceIsPricedInMoney } from "@/lib/invoice_price"
 import { buildPaymentOptionKey, listInvoicePaymentOptions } from "@/lib/payment_options"
 import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import { useInvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
 import {
@@ -54,11 +55,13 @@ export function InvoiceCoinChoiceScreen({
   const [errorMessage, setErrorMessage] = useState("")
   // The invoice's maker previews this screen; committing a coin for good is the payer's call alone.
   const { viewerMadeThisInvoice } = useInvoiceMakerView()
-  const fiatCurrency = invoice.fiat.currency
-  const otherCurrency = fiatCurrency === "EUR" ? "USD" : "EUR"
-  const otherAmount = otherCurrency === "USD" ? invoice.fiat.usd : invoice.fiat.eur
-  const heroDecimalText = fiatCurrency && invoice.fiat.amount ? invoice.fiat.amount : invoice.fiat.usd
-  const heroCurrency = fiatCurrency && invoice.fiat.amount ? fiatCurrency : "USD"
+  // Priced in a coin, the invoice shows its worth in dollars.
+  const { price } = invoice
+  const isPricedInMoney = invoiceIsPricedInMoney(invoice)
+  const otherCurrency = price.currency === "EUR" ? "USD" : "EUR"
+  const otherAmount = otherCurrency === "USD" ? invoice.estimated_value.usd : invoice.estimated_value.eur
+  const heroDecimalText = isPricedInMoney ? price.amount : invoice.estimated_value.usd
+  const heroCurrency = isPricedInMoney ? price.currency : "USD"
 
   async function payWithSelectedCoin() {
     if (!selectedOption) return
@@ -70,10 +73,10 @@ export function InvoiceCoinChoiceScreen({
     setIsCommitting(true)
     setErrorMessage("")
     try {
-      const committedInvoice = await fetchApiJson<PublicInvoice>(publicInvoiceApiPath(invoice.id, "/asset"), {
+      const committedInvoice = await fetchApiJson<PublicInvoice>(publicInvoiceApiPath(invoice.id, "/payment-option"), {
         method: "POST",
         // The exact pair: the same coin on two networks is two options.
-        body: { asset: selectedOption.asset.symbol, chain: selectedOption.chain.key },
+        body: { asset_symbol: selectedOption.asset.symbol, chain_id: selectedOption.chain.id },
       })
       onCoinNetworkConfirmed(committedInvoice)
       onInvoiceChange(committedInvoice)
@@ -134,7 +137,7 @@ export function InvoiceCoinChoiceScreen({
             />
           </div>
         ) : null}
-        {fiatCurrency && otherAmount ? (
+        {isPricedInMoney && otherAmount ? (
           <div className="mt-1 text-[15px] text-muted-foreground tabular-nums">≈ {formatFiatAmount(otherAmount, otherCurrency)}</div>
         ) : null}
         <InvoiceNote invoice={invoice} className="mt-3 text-base text-foreground" />
@@ -156,7 +159,7 @@ export function InvoiceCoinChoiceScreen({
       {/* In view before the address: a payer who sent the wrong coin must not think it vanished (INC-001). */}
       <StrayPaymentAlert invoice={invoice} className="mt-4" />
       <SellerSupportLine invoice={invoice} />
-      <PaymentTrustLine chainKind={(selectedOption?.chain ?? invoice.chain).kind} />
+      <PaymentTrustLine chainKind={(selectedOption ?? paymentOptions[0])?.chain.kind} />
     </PageColumn>
   )
 }

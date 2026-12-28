@@ -25,25 +25,26 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.schemas import BlockHeads
+from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.log_events import (
+from app.payments.chain_watcher.models import (
     OperatorAlertCheckFailed,
     OperatorKeyMaintenanceFailed,
+    ReconciliationFinding,
     WatcherHeartbeatNotWritten,
 )
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
-from app.payments.chain_watcher.types import ReconciliationFinding
-from app.payments.chains.types import EvmChainConfiguration
+from app.payments.chains.models import EvmChainConfiguration
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.models import OperatorKeyFinding
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.runner_service import SettlementRunner
-from app.payments.settlements.types import OperatorKeyFinding
-from app.shared import logging as log
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # About 30 ticks on Polygon: a few RPC reads and indexed queries a minute.
 OPERATOR_ALERT_CHECK_INTERVAL_SECONDS = 60
@@ -55,16 +56,6 @@ REPEATED_STEP_FAILURE_ALERT_PASSES = 10
 OPERATOR_KEY_MAINTENANCE_TIMEOUT_SECONDS = 20
 
 type SessionFactory = Callable[[], AsyncSession]
-
-
-def reconciliation_finding_of(finding: OperatorKeyFinding) -> ReconciliationFinding:
-    return ReconciliationFinding(
-        problem_key=finding.problem_key,
-        alert_kind=finding.alert_kind,
-        invoice_id=None,
-        message=finding.message,
-        columns=finding.columns,
-    )
 
 
 class OperatorAlertService:
@@ -84,10 +75,14 @@ class OperatorAlertService:
         self.session_factory = session_factory
         self.redis = redis
         self.wiring = wiring
-        self.heartbeat_service = WatcherHeartbeatService.on_redis(redis)
+        self.heartbeat_service = WatcherHeartbeatService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
-            operator_alert_account_id=wiring.invoice_settings.operator_alert_account_id,
+            operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
+                wiring.invoice_settings.operator_account_ids_text
+            ),
+            public_base_url=wiring.public_base_url,
+            chains_service=wiring.chains_service,
         )
         self.last_check_monotonic: float | None = None
 
@@ -97,7 +92,7 @@ class OperatorAlertService:
         try:
             await self.heartbeat_service.record_completed_tick(self.chain.key)
         except RedisError:
-            log.emit(logger, event=WatcherHeartbeatNotWritten(chain_key=self.chain.key))
+            logger.emit(WatcherHeartbeatNotWritten(chain_key=self.chain.key))
         now = time.monotonic()
         if (
             self.last_check_monotonic is not None
@@ -110,7 +105,7 @@ class OperatorAlertService:
             async with asyncio.timeout(OPERATOR_ALERT_CHECK_TIMEOUT_SECONDS):
                 await self.raise_operator_alerts(static_deposit_scan_findings=static_deposit_scan_findings)
         except Exception:
-            log.exception(logger, event=OperatorAlertCheckFailed(chain_key=self.chain.key))
+            logger.exception(OperatorAlertCheckFailed(chain_key=self.chain.key))
 
     async def maintain_operator_keys(self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads) -> None:
         # Broad on purpose, as above: the settlement pass after it must run whatever happens here.
@@ -119,17 +114,21 @@ class OperatorAlertService:
                 findings = await self.operator_key_maintenance_service.run_when_due(endpoint, block_heads=block_heads)
                 if findings:
                     await self.operator_alert_recorder.record_new_findings(
-                        [reconciliation_finding_of(finding) for finding in findings if finding.alert_kind is not None],
+                        [
+                            self.build_reconciliation_finding(finding)
+                            for finding in findings
+                            if finding.alert_kind is not None
+                        ],
                         chain_key=self.chain.key,
                     )
         except Exception:
-            log.exception(logger, event=OperatorKeyMaintenanceFailed(chain_key=self.chain.key))
+            logger.exception(OperatorKeyMaintenanceFailed(chain_key=self.chain.key))
 
     async def raise_operator_alerts(self, *, static_deposit_scan_findings: list[ReconciliationFinding]) -> None:
         async with self.session_factory() as session:
-            check_results = await ReconciliationService.on_session(
-                session, redis=self.redis, wiring=self.wiring
-            ).run_alert_checks(self.chain)
+            check_results = await ReconciliationService(session, redis=self.redis, wiring=self.wiring).run_alert_checks(
+                self.chain
+            )
         await self.operator_alert_recorder.record_new_findings(
             [
                 *(finding for result in check_results for finding in result.findings),
@@ -153,3 +152,12 @@ class OperatorAlertService:
                 self.chain.key, minimum_failures=REPEATED_STEP_FAILURE_ALERT_PASSES
             ).items()
         ]
+
+    def build_reconciliation_finding(self, finding: OperatorKeyFinding) -> ReconciliationFinding:
+        return ReconciliationFinding(
+            problem_key=finding.problem_key,
+            alert_kind=finding.alert_kind,
+            invoice_id=None,
+            message=finding.message,
+            columns=finding.columns,
+        )

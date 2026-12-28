@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.postgres.client import SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY
-from app.payments.accounts.models import (
+from app.payments.accounts.tables import (
     Account,
     AccountApiToken,
     AccountPasskey,
@@ -22,8 +22,6 @@ from app.payments.accounts.models import (
 class AccountRepository:
     def __init__(self, *, session: AsyncSession) -> None:
         self.session = session
-
-    # ---- Challenges ----
 
     async def insert_challenge(self, challenge: PasskeyChallenge) -> None:
         self.session.add(challenge)
@@ -93,8 +91,6 @@ class AccountRepository:
 
     async def delete_expired_challenges(self, *, now: datetime) -> None:
         await self.session.execute(delete(PasskeyChallenge).where(PasskeyChallenge.expires_at <= now))
-
-    # ---- Accounts ----
 
     async def insert_account(self, account: Account) -> Account:
         self.session.add(account)
@@ -223,8 +219,6 @@ class AccountRepository:
     async def username_exists(self, username: str) -> bool:
         return await self.session.scalar(select(Account.id).where(Account.username == username)) is not None
 
-    # ---- Passkeys ----
-
     async def insert_passkey(self, account_passkey: AccountPasskey) -> AccountPasskey:
         self.session.add(account_passkey)
         await self.session.flush()
@@ -274,8 +268,6 @@ class AccountRepository:
         )
         return result.scalar_one_or_none() is not None
 
-    # ---- Sessions ----
-
     async def insert_session(self, token_hash: str, *, account_passkey_id: int, expires_at: datetime) -> AccountSession:
         account_session = AccountSession(
             token_hash=token_hash, account_passkey_id=account_passkey_id, expires_at=expires_at
@@ -316,8 +308,6 @@ class AccountRepository:
 
     async def delete_expired_sessions(self, *, now: datetime) -> None:
         await self.session.execute(delete(AccountSession).where(AccountSession.expires_at <= now))
-
-    # ---- API tokens ----
 
     async def insert_api_token(self, account_api_token: AccountApiToken) -> AccountApiToken:
         self.session.add(account_api_token)
@@ -371,8 +361,6 @@ class AccountRepository:
             )
             .values(last_used_at=used_at)
         )
-
-    # ---- Passkey enrollment links (2026-10-15) ----
 
     async def find_account_by_username(self, username: str) -> Account | None:
         return await self.session.scalar(select(Account).where(Account.username == username))

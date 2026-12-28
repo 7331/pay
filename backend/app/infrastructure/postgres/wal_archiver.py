@@ -9,7 +9,7 @@ the image's superuser, and another role gets ``None`` instead of an error that w
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.postgres.schemas import WalArchiverStatus
+from app.infrastructure.postgres.models import WalArchiverStatus
 
 WAL_ARCHIVER_STATUS_QUERY = text(
     "SELECT current_setting('archive_mode') AS archive_mode, archived_count, last_archived_wal, last_archived_time, "
@@ -24,9 +24,15 @@ CAN_LIST_ARCHIVE_STATUS_QUERY = text("SELECT has_function_privilege('pg_ls_archi
 READY_SEGMENT_COUNT_QUERY = text("SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%.ready'")
 
 
-async def read_wal_archiver_status(session: AsyncSession) -> WalArchiverStatus:
-    row = (await session.execute(WAL_ARCHIVER_STATUS_QUERY)).mappings().one()
-    ready_segment_count: int | None = None
-    if await session.scalar(CAN_LIST_ARCHIVE_STATUS_QUERY):
-        ready_segment_count = int(await session.scalar(READY_SEGMENT_COUNT_QUERY) or 0)
-    return WalArchiverStatus(**row, ready_segment_count=ready_segment_count)
+class WalArchiverStatusReader:
+    """Reads what the server reports about its own WAL archiving."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def read_status(self) -> WalArchiverStatus:
+        row = (await self.session.execute(WAL_ARCHIVER_STATUS_QUERY)).mappings().one()
+        ready_segment_count: int | None = None
+        if await self.session.scalar(CAN_LIST_ARCHIVE_STATUS_QUERY):
+            ready_segment_count = int(await self.session.scalar(READY_SEGMENT_COUNT_QUERY) or 0)
+        return WalArchiverStatus(**row, ready_segment_count=ready_segment_count)

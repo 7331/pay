@@ -16,32 +16,30 @@ shop's backend (PLAN.md section 7).
 from datetime import UTC, datetime, timedelta
 import re
 import secrets
-from typing import Self
 
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException
 
-from app.payments.accounts import log_events
+from app.payments.accounts import models
 from app.payments.accounts.enums import ChallengePurpose
-from app.payments.accounts.errors import (
-    AccountApiTokenNotFoundError,
-    ApiTokenInvalidError,
-    TooManyApiTokensError,
-)
-from app.payments.accounts.models import AccountApiToken
-from app.payments.accounts.preferences_service import AccountPreferencesService
-from app.payments.accounts.repository import AccountRepository
-from app.payments.accounts.service import AccountService, hash_secret_token
-from app.payments.accounts.types import (
+from app.payments.accounts.models import (
     AccountAccess,
     AccountApiTokenAccess,
     AccountApiTokenSummary,
     CreatedAccountApiToken,
 )
-from app.shared import logging as log
-from app.shared.errors import AppError
+from app.payments.accounts.repository import AccountRepository
+from app.payments.accounts.secret_token_hasher import SecretTokenHasher
+from app.payments.accounts.service import AccountService
+from app.payments.accounts.tables import AccountApiToken
+from app.payments.chains.service import ChainsService
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.api_refusal_reader import ApiRefusalReader
+from app.shared.enums import ApiErrorCode
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 API_TOKEN_PREFIX = "pay_tok_"  # noqa: S105  # the format prefix, not a secret
 API_TOKEN_RANDOM_BYTES = 32
@@ -51,45 +49,19 @@ MAXIMUM_API_TOKENS_PER_ACCOUNT = 20
 LAST_USED_WRITE_INTERVAL = timedelta(minutes=1)
 
 
-def present_api_token(account_api_token: AccountApiToken) -> AccountApiTokenSummary:
-    return AccountApiTokenSummary(
-        account_api_token_public_id=account_api_token.public_id,
-        name=account_api_token.name,
-        created_at=account_api_token.created_at,
-        last_used_at=account_api_token.last_used_at,
-    )
-
-
-def read_bearer_api_token(authorization_header: str | None) -> SecretStr | None:
-    """The token of an ``Authorization: Bearer ...`` header (the scheme matches case-insensitively, RFC 6750 section
-    2.1 and RFC 9110 section 11.1); None for no header or another scheme."""
-    if authorization_header is None:
-        return None
-    scheme, _, credentials = authorization_header.strip().partition(" ")
-    if scheme.lower() != "bearer":
-        return None
-    return SecretStr(credentials.strip())
-
-
 class AccountApiTokenService:
-    def __init__(
-        self,
-        *,
-        repository: AccountRepository,
-        account_service: AccountService,
-        account_preferences_service: AccountPreferencesService,
-    ) -> None:
-        self.repository = repository
-        self.account_service = account_service
-        self.account_preferences_service = account_preferences_service
+    def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
+        self.repository = AccountRepository(session=session)
+        self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
+        self.account_preferences_service = self.account_service.account_preferences_service
+        self.secret_token_hasher = SecretTokenHasher()
 
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        account_service = AccountService.on_session(session)
-        return cls(
-            repository=AccountRepository(session=session),
-            account_service=account_service,
-            account_preferences_service=account_service.account_preferences_service,
+    def summarize_api_token(self, account_api_token: AccountApiToken) -> AccountApiTokenSummary:
+        return AccountApiTokenSummary(
+            account_api_token_public_id=account_api_token.public_id,
+            name=account_api_token.name,
+            created_at=account_api_token.created_at,
+            last_used_at=account_api_token.last_used_at,
         )
 
     async def create_api_token_options(self, account_access: AccountAccess) -> dict[str, JsonValue]:
@@ -101,8 +73,9 @@ class AccountApiTokenService:
 
     async def refuse_past_token_limit(self, account_id: int) -> None:
         if await self.repository.count_account_api_tokens(account_id) >= MAXIMUM_API_TOKENS_PER_ACCOUNT:
-            raise TooManyApiTokensError(
-                f"an account has at most {MAXIMUM_API_TOKENS_PER_ACCOUNT} API tokens; revoke one first"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.TOO_MANY_API_TOKENS,
+                message=f"an account has at most {MAXIMUM_API_TOKENS_PER_ACCOUNT} API tokens; revoke one first",
             )
 
     async def create_api_token(
@@ -117,26 +90,31 @@ class AccountApiTokenService:
             )
             # Under the account row lock the check took, so two creations cannot both pass the limit.
             await self.refuse_past_token_limit(account.id)
-        except AppError as refusal:
-            log.emit(logger, event=log_events.PasskeyCeremonyRefused(ceremony="create_api_token", reason=refusal.code))
+        except HTTPException as refusal:
+            logger.emit(
+                models.PasskeyCeremonyRefused(
+                    ceremony="create_api_token", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                )
+            )
             raise
         token = API_TOKEN_PREFIX + secrets.token_urlsafe(API_TOKEN_RANDOM_BYTES)
         account_api_token = await self.repository.insert_api_token(
-            AccountApiToken(account_id=account.id, name=name.strip(), token_hash=hash_secret_token(token))
+            AccountApiToken(
+                account_id=account.id, name=name.strip(), token_hash=self.secret_token_hasher.hash_secret_token(token)
+            )
         )
-        log.emit(
-            logger,
-            event=log_events.AccountApiTokenCreated(
+        logger.emit(
+            models.AccountApiTokenCreated(
                 account_id=account.id,
                 account_api_token_id=account_api_token.id,
                 account_passkey_id=account_passkey.id,
             ),
         )
-        return CreatedAccountApiToken(summary=present_api_token(account_api_token), token=SecretStr(token))
+        return CreatedAccountApiToken(summary=self.summarize_api_token(account_api_token), token=SecretStr(token))
 
     async def list_api_tokens(self, account_access: AccountAccess) -> list[AccountApiTokenSummary]:
         return [
-            present_api_token(account_api_token)
+            self.summarize_api_token(account_api_token)
             for account_api_token in await self.repository.list_account_api_tokens(account_access.account_id)
         ]
 
@@ -145,10 +123,11 @@ class AccountApiTokenService:
             account_api_token_public_id, account_id=account_access.account_id
         )
         if account_api_token_id is None:
-            raise AccountApiTokenNotFoundError(f"no API token {account_api_token_public_id} on this account")
-        log.emit(
-            logger,
-            event=log_events.AccountApiTokenRevoked(
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.API_TOKEN_NOT_FOUND, message=f"no API token {account_api_token_public_id} on this account"
+            )
+        logger.emit(
+            models.AccountApiTokenRevoked(
                 account_id=account_access.account_id, account_api_token_id=account_api_token_id
             ),
         )
@@ -157,12 +136,18 @@ class AccountApiTokenService:
         """The account a bearer token stands for; 401 ``api_token_invalid`` when malformed, unknown or revoked."""
         token_text = api_token.get_secret_value()
         if not API_TOKEN_PATTERN.fullmatch(token_text):
-            log.emit(logger, event=log_events.AccountApiTokenRefused(reason="malformed"))
-            raise ApiTokenInvalidError("the API token is malformed; it starts with pay_tok_")
-        found = await self.repository.find_api_token_with_account(hash_secret_token(token_text))
+            logger.emit(models.AccountApiTokenRefused(reason="malformed"))
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.API_TOKEN_INVALID, message="the API token is malformed; it starts with pay_tok_"
+            )
+        found = await self.repository.find_api_token_with_account(
+            self.secret_token_hasher.hash_secret_token(token_text)
+        )
         if found is None:
-            log.emit(logger, event=log_events.AccountApiTokenRefused(reason="unknown"))
-            raise ApiTokenInvalidError("the API token is unknown or was revoked")
+            logger.emit(models.AccountApiTokenRefused(reason="unknown"))
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.API_TOKEN_INVALID, message="the API token is unknown or was revoked"
+            )
         account_api_token, account = found
         account_preferences_service = self.account_preferences_service
         now = datetime.now(UTC)
@@ -183,4 +168,4 @@ class AccountApiTokenService:
         token_text = api_token.get_secret_value()
         if not API_TOKEN_PATTERN.fullmatch(token_text):
             return None
-        return await self.repository.find_api_token_account_id(hash_secret_token(token_text))
+        return await self.repository.find_api_token_account_id(self.secret_token_hasher.hash_secret_token(token_text))

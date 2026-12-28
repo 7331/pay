@@ -29,12 +29,12 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, 
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { ApiError, describeError, fetchApiJson } from "@/lib/api_client"
-import type { AccountApiToken, CreatedAccountApiToken } from "@/lib/api_types"
+import { describeError, fetchApiJson, sessionHasEnded } from "@/lib/api_client"
+import type { AccountApiToken, AccountApiTokenList, CreatedAccountApiToken } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { createApiTokenWithPasskey, describePasskeyError, passkeysAreSupported } from "@/lib/passkey_access"
 import { formatShortTime } from "@/lib/time_formatting"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 // What the sheet shows: the list, the new token's name and passkey check, or the token just made.
 type ApiTokenSheetStep = "list" | "naming" | "created"
@@ -51,9 +51,9 @@ export function AccountApiTokenSettings() {
   // The state changes in the promise callbacks, once the API answers, never synchronously in the effect below.
   const reloadApiTokens = useCallback(
     () =>
-      fetchApiJson<{ api_tokens: AccountApiToken[] }>("/api/v1/account-api-tokens").then(
+      fetchApiJson<AccountApiTokenList>("/api/v1/account/api-tokens").then(
         (apiTokenList) => {
-          setApiTokens(apiTokenList.api_tokens)
+          setApiTokens(apiTokenList.items)
           setApiTokenListError("")
         },
         (listFailure: unknown) => setApiTokenListError(describeError(listFailure)),
@@ -77,11 +77,11 @@ export function AccountApiTokenSettings() {
 
   async function revokeApiToken(apiToken: AccountApiToken) {
     try {
-      await fetchApiJson<unknown>(`/api/v1/account-api-tokens/${apiToken.id}`, { method: "DELETE" })
+      await fetchApiJson<unknown>(`/api/v1/account/api-tokens/${apiToken.id}`, { method: "DELETE" })
       toast.success(`Token "${apiToken.name}" revoked.`)
       await reloadApiTokens()
     } catch (revokeFailure) {
-      if (revokeFailure instanceof ApiError && revokeFailure.httpStatus === 401) await refreshAccountSession()
+      if (sessionHasEnded(revokeFailure)) await refreshAccountSession()
       else toast.error(describeError(revokeFailure))
     }
   }
@@ -257,7 +257,7 @@ function ApiTokenNamingForm({
       onCreated(createdApiToken)
     } catch (creationFailure) {
       changePasskeyPromptState(false)
-      if (creationFailure instanceof ApiError && creationFailure.httpStatus === 401) {
+      if (sessionHasEnded(creationFailure)) {
         await refreshAccountSession()
         return
       }

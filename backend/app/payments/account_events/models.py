@@ -1,61 +1,83 @@
-"""Account events (PLAN.md section 8.1): every invoice and refund event, kept so the invoice's account can stream them,
-and the account's own changes (its payout address). Events of an invoice without an account are kept too and streamed
-to nobody."""
+"""Wire body of an account event.
+
+Read types of account events.
+
+Typed log records of the account event stream. Ids only: never an event's data.
+"""
 
 from datetime import datetime
+import logging
 
-from pydantic import JsonValue
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, String, Text, func, text
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from app.infrastructure.postgres.base import Base
-from app.shared.identifiers import generate_public_id
-
-ACCOUNT_EVENT_PUBLIC_ID_PREFIX = "evt_"
+from app.payments.account_events.enums import AccountEventType
+from app.shared.logging import LogEvent
+from app.shared.models import ApiResponse
 
 
-class AccountEvent(Base):
-    __tablename__ = "account_events"
-    __table_args__ = (
-        Index("ix_account_events_created_at", "created_at"),
-        Index("ix_account_events_account_id_id", "account_id", "id"),
-        Index("ix_account_events_webhook_unclaimed", "id", postgresql_where=text("webhook_claimed_at IS NULL")),
-        Index("ux_account_events_public_id", "public_id", unique=True),
+class AccountEventResponse(ApiResponse):
+    # `evt_...`: random, so ids say nothing about volume; order events by `created_at`.
+    id: str
+    type: AccountEventType
+    # Null for an event about a deposit address, the account itself or the operator.
+    invoice_id: str | None
+    created_at: datetime
+    data: JsonValue = Field(
+        description="What the event is about, as it stood then. An event about an invoice: `invoice`, the"
+        " InvoiceAccountResponse. A deposit address: `deposit_address`, the DepositAddressResponse without its payments,"
+        " and the `payment` (DepositAddressPayment) or `sweep` (`transaction_hash`, `status`) the event is about."
+        " `account.payout_address_changed`: `previous_payout_address` and `payout_address`. `account.monero_wallet_set`:"
+        " `chain_id`. `operator.alert`: `kind`, `message`, `problem_key`, `chain_id`, `invoice_id`, `first_seen_at` and"
+        " `is_reminder`. The other account events: nothing."
     )
 
-    # Sequential and internal: orders the feed; page cursors and `Last-Event-ID` (public ids) map back to it.
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # The event's id on the wire (`evt_...`, migration 0036): the SSE `id`, `Last-Event-ID` and the webhook-id.
-    public_id: Mapped[str] = mapped_column(
-        String(26),
-        default=lambda: generate_public_id(ACCOUNT_EVENT_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_EVENT_PUBLIC_ID_PREFIX}')"),
-    )
-    # None for an event about the account itself (`account.payout_address_changed`; migration 0011).
-    invoice_id: Mapped[str | None] = mapped_column(String(26), index=True)
-    # The invoice's account; None for an invoice made signed out (or whose account was deleted).
-    account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="SET NULL"))
-    event_type: Mapped[str] = mapped_column(String(64))
-    # The account's Invoice resource as it was at the change; for an account event, what changed.
-    data: Mapped[JsonValue] = mapped_column(JSONB)
-    # The insert's own time, not its transaction's start: the stream re-reads a recent window by it.
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False
-    )
-    # When the API's webhook loop took the row (payments/account_webhooks; migration 0015), whether or not the account
-    # has a webhook: every row is taken once, so the unclaimed set (a partial index) stays small. Rows before 0015
-    # were marked taken by the migration.
-    webhook_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+class AccountEventsCaughtUpResponse(ApiResponse):
+    """Sent once the backlog is out: what follows is new."""
+
+    # The newest event the stream sent or resumed after; null when there is none yet.
+    latest_event_id: str | None
 
 
-class OperatorAlertProblem(Base):
-    """A problem an ``operator.alert`` was raised for, while it lasts (migration 0031): it alerts
-    when it opens (``created_at``) and again only at the operator's reminder cadence. Gone once not seen for
-    ``OPERATOR_ALERT_PROBLEM_CLEARED_AFTER`` (operator_alert_recorder.py), so a problem that comes back alerts anew."""
+class AccountEventPageResponse(ApiResponse):
+    """``GET /events``: newest first; ``next_cursor`` (the page's last event id) fetches the older page, null once
+    there is none."""
 
-    __tablename__ = "operator_alert_problems"
+    items: list[AccountEventResponse]
+    next_cursor: str | None
 
-    problem_key: Mapped[str] = mapped_column(Text, primary_key=True)
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    last_alerted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+class ClaimedAccountEvent(BaseModel):
+    """An event webhook delivery took (``AccountEventService.claim_account_events_for_webhooks``) and its account."""
+
+    model_config = ConfigDict(frozen=True)
+
+    account_id: int
+    # The internal key, which deliveries reference; the response carries the public id.
+    account_event_id: int
+    account_event_response: AccountEventResponse
+
+
+class StreamedAccountEvent(BaseModel):
+    """An event on its way to open streams: the internal id orders and dedupes, the response is what is sent."""
+
+    model_config = ConfigDict(frozen=True)
+
+    account_event_id: int
+    created_at: datetime
+    account_event_response: AccountEventResponse
+
+
+class AccountEventStreamSubscriberDropped(LogEvent):
+    level = logging.WARNING
+    message = "An event stream fell too far behind and was closed; its page reconnects with Last-Event-ID"
+    operation = "account_event_stream"
+    account_id: int
+    queued_event_count: int
+
+
+class AccountEventStreamSlotsUnavailable(LogEvent):
+    level = logging.WARNING
+    message = "Could not reach Redis for the event stream slots; the stream opened uncounted"
+    operation = "account_event_stream_slot"
+    step: str

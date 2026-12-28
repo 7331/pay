@@ -9,14 +9,14 @@ alone, ``PayClient`` and ``AsyncPayClient`` both:
 - reads ``/chains`` and ``/rates`` typed (USDC at exactly 1);
 - creates a 5 USD USDC invoice with ``order_id``, ``metadata``, ``return_url``, ``success_url`` and ``callback_url``,
   reads it, finds it by ``order_id`` (sync and async), and gets the same invoice back from a repeated create;
-- pays it on the fork and waits (async) until it is paid and swept; ``verify_webhook`` accepts the real
+- pays it on the fork and waits (async) until it is paid and swept; ``WebhookVerifier`` accepts the real
   ``invoice.paid`` delivery at the webhook and at the callback, and refuses a tampered body and a wrong secret;
-- exports the CSV (sync into a file object, async as chunks; the same bytes, the invoice's rows present);
-- creates, lists, reads and closes a quantity link; creates a customer address twice (one address), reads it and
-  lists it by prefix;
+- exports the CSV with both clients (the same bytes, the invoice's rows present);
+- creates, lists, reads and closes a payment link; creates a deposit address twice (one address), reads it and lists it
+  by prefix; creates, pauses, resumes and cancels a schedule that starts tomorrow;
 - lists the token's events (sync page, async iteration) with the invoice's ``invoice.paid`` parsed as an ``Invoice``;
-- verifies a "Send test" delivery (``is_test``), and gets ``PayNotFoundError`` for an unknown invoice (both clients)
-  and ``PayAuthenticationError`` for a bad token.
+- verifies a "Send test event" delivery (``is_test``, and refused unless tests are accepted), and gets
+  ``PayNotFoundError`` for an unknown invoice (both clients) and ``PayAuthenticationError`` for a bad token.
 
 The log and results go to the scratch folder; the stack is removed at the end unless ``--keep-stack``.
 """
@@ -24,8 +24,8 @@ The log and results go to the scratch folder; the stack is removed at the end un
 import argparse
 import asyncio
 import base64
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-import io
 import json
 from pathlib import Path
 import secrets
@@ -70,7 +70,7 @@ from pay_7331 import (
     PayNotFoundError,
     WebhookEvent,
     WebhookVerificationError,
-    verify_webhook,
+    WebhookVerifier,
 )
 
 SDK_FLOW_PAYER = create_local_account()
@@ -87,9 +87,11 @@ def read_record_headers(record: dict[str, object]) -> dict[str, str]:
     return {str(name): str(value) for name, value in record_headers.items()}
 
 
-def verify_receiver_record(record: dict[str, object], *, webhook_secret: str) -> WebhookEvent:
+def verify_receiver_record(record: dict[str, object], *, webhook_secret: str, accept_tests: bool) -> WebhookEvent:
     """The SDK's check of one delivery as the receiver got it: the body's exact bytes and its three headers."""
-    return verify_webhook(str(record["body"]).encode(), headers=read_record_headers(record), secret=webhook_secret)
+    return WebhookVerifier(webhook_secret).verify(
+        str(record["body"]).encode(), headers=read_record_headers(record), accept_tests=accept_tests
+    )
 
 
 def check_webhook_refusals(record: dict[str, object], *, webhook_secret: str) -> None:
@@ -97,12 +99,12 @@ def check_webhook_refusals(record: dict[str, object], *, webhook_secret: str) ->
     headers = read_record_headers(record)
     tampered_body = str(record["body"]).encode() + b" "
     other_secret = "whsec_" + base64.b64encode(secrets.token_bytes(32)).decode()
-    for payload, secret in [(tampered_body, webhook_secret), (str(record["body"]).encode(), other_secret)]:
+    for body, secret in [(tampered_body, webhook_secret), (str(record["body"]).encode(), other_secret)]:
         try:
-            verify_webhook(payload, headers=headers, secret=secret)
+            WebhookVerifier(secret).verify(body, headers=headers, accept_tests=True)
         except WebhookVerificationError:
             continue
-        check(False, "verify_webhook accepted a tampered body or a wrong secret")
+        check(False, "WebhookVerifier accepted a tampered body or a wrong secret")
 
 
 def check_paid_deliveries(
@@ -115,7 +117,7 @@ def check_paid_deliveries(
         return [
             record
             for record in select_webhook_records(records, event_type="invoice.paid")
-            if json.loads(str(record["body"]))["data"]["id"] == invoice_id
+            if json.loads(str(record["body"]))["data"]["invoice"]["id"] == invoice_id
         ]
 
     records = wait_for_webhook_records(
@@ -127,39 +129,47 @@ def check_paid_deliveries(
     )
     paid_records = this_invoice_paid(records)
     for record in paid_records:
-        event = verify_receiver_record(record, webhook_secret=webhook_secret)
+        event = verify_receiver_record(record, webhook_secret=webhook_secret, accept_tests=False)
         paid_invoice = event.invoice
         check(
             not event.is_test
-            and not event.webhook_id.startswith("test_")
+            and not event.id.startswith("test_")
             and paid_invoice is not None
             and paid_invoice.id == invoice_id
             and paid_invoice.is_paid,
-            f"real delivery parsed as {event.type} test={event.is_test} invoice={paid_invoice and paid_invoice.id}",
+            f"real delivery parsed as {event.type} is_test={event.is_test} invoice={paid_invoice and paid_invoice.id}",
         )
     check_webhook_refusals(paid_records[0], webhook_secret=webhook_secret)
     return {"paid_deliveries_verified": sorted(str(record["path"]) for record in paid_records)}
 
 
 def check_test_delivery(context: FlowContext, *, webhook_secret: str, session_headers: dict[str, str]) -> str:
-    """ "Send test" for ``invoice.paid`` (a session route, not the SDK's): the SDK verifies it and marks it a test."""
+    """ "Send test event" for ``invoice.paid`` (a session route, not the SDK's): the SDK verifies it, marks it a test,
+    and refuses it unless tests are accepted."""
     reply = context.http_client.post(
-        f"{API_URL}/account-webhook/test-events", json={"event_type": "invoice.paid"}, headers=session_headers
+        f"{API_URL}/account/webhook/test-events", json={"event_type": "invoice.paid"}, headers=session_headers
     )
     check(reply.status_code == 202, f"test event: {reply.status_code} {reply.text[:200]}")
 
     def test_records(records: list[dict[str, object]]) -> list[dict[str, object]]:
-        return [record for record in records if json.loads(str(record["body"])).get("test") is True]
+        return [record for record in records if json.loads(str(record["body"])).get("is_test") is True]
 
     records = wait_for_webhook_records(
         context, description="the test delivery", condition=lambda r: bool(test_records(r))
     )
-    event = verify_receiver_record(test_records(records)[0], webhook_secret=webhook_secret)
+    test_record = test_records(records)[0]
+    event = verify_receiver_record(test_record, webhook_secret=webhook_secret, accept_tests=True)
     sample_invoice = event.invoice
     check(
-        event.is_test and event.webhook_id.startswith("test_") and sample_invoice is not None,
-        f"test delivery parsed as is_test={event.is_test} id={event.webhook_id}",
+        event.is_test and event.id.startswith("test_") and sample_invoice is not None,
+        f"test delivery parsed as is_test={event.is_test} id={event.id}",
     )
+    try:
+        verify_receiver_record(test_record, webhook_secret=webhook_secret, accept_tests=False)
+    except WebhookVerificationError:
+        pass
+    else:
+        check(False, "a test delivery passed with accept_tests=False")
     return str(sample_invoice.id if sample_invoice else "")
 
 
@@ -177,7 +187,7 @@ def pay_invoice_on_fork(context: FlowContext, *, invoice: Invoice) -> None:
 async def wait_until_paid_and_swept(async_client: AsyncPayClient, *, invoice_id: str) -> Invoice:
     deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
     while True:
-        invoice = await async_client.read_invoice(invoice_id)
+        invoice = await async_client.invoices.get(invoice_id)
         if invoice.is_paid and invoice.sweeps and invoice.sweeps[-1].status == "final":
             return invoice
         check(time.monotonic() < deadline, f"{invoice_id}: not paid and swept in {SCENARIO_TIMEOUT_SECONDS} s")
@@ -190,17 +200,17 @@ async def run_async_client_steps(
     """Waits for the payment, then the async reads: order lookup, prefix iteration, CSV chunks, events, a 404."""
     async with AsyncPayClient(api_token, base_url=API_ORIGIN, timeout=SDK_TIMEOUT_SECONDS) as async_client:
         paid_invoice = await wait_until_paid_and_swept(async_client, invoice_id=invoice_id)
-        found_invoice = await async_client.find_invoice_by_order_id(order_id)
+        found_invoice = await async_client.invoices.find_by_order_id(order_id)
         check(found_invoice is not None and found_invoice.id == invoice_id, "async order lookup missed the invoice")
-        prefixed_ids = [invoice.id async for invoice in async_client.iterate_invoices(order_id_prefix=order_id_prefix)]
+        prefixed_ids = [invoice.id async for invoice in async_client.invoices.iterate(order_id_prefix=order_id_prefix)]
         check(prefixed_ids == [invoice_id], f"async prefix iteration gave {prefixed_ids}")
-        csv_chunks = [chunk async for chunk in async_client.iterate_invoice_export_csv()]
+        csv_chunks = [chunk async for chunk in async_client.invoices.export_csv()]
         event_types_by_invoice: dict[str | None, set[str]] = {}
-        async for event in async_client.iterate_events(page_size=10):
+        async for event in async_client.events.iterate(page_size=10):
             event_types_by_invoice.setdefault(event.invoice_id, set()).add(event.type)
         check("invoice.paid" in event_types_by_invoice.get(invoice_id, set()), f"async events {event_types_by_invoice}")
         try:
-            await async_client.read_invoice(UNKNOWN_INVOICE_ID)
+            await async_client.invoices.get(UNKNOWN_INVOICE_ID)
         except PayNotFoundError as error:
             check(error.status_code == 404 and bool(error.code), f"async 404 as {error.code}")
         else:
@@ -218,17 +228,21 @@ def scenario_python_sdk(context: FlowContext) -> dict[str, object]:
         order_id = f"{order_id_prefix}order-1"
         callback_path = f"/hooks/callback?order={order_id}"
         with PayClient(api_token, base_url=API_ORIGIN, timeout=SDK_TIMEOUT_SECONDS) as client:
-            chains = client.list_chains()
-            check(any(chain.key == FORK_CHAIN_KEY and chain.assets for chain in chains), "list_chains: no fork chain")
+            chains = client.chains.list().items
+            check(any(chain.id == FORK_CHAIN_KEY and chain.assets for chain in chains), "chains.list: no fork chain")
             usdc_rates = [
-                rate for rate in client.list_exchange_rates() if (rate.chain, rate.asset) == (FORK_CHAIN_KEY, "USDC")
+                rate
+                for rate in client.rates.list().items
+                if (rate.chain_id, rate.asset_symbol) == (FORK_CHAIN_KEY, "USDC")
             ]
             check([rate.usd for rate in usdc_rates] == [Decimal(1)], f"USDC rate {usdc_rates}")
             callback_url = f"http://{WEBHOOK_RECEIVER_CONTAINER}:8080{callback_path}"
 
+            usdc_on_fork = {FORK_CHAIN_KEY: ["USDC"]}
+
             def create_order_invoice() -> Invoice:
-                return client.create_invoice(
-                    amount="5", currency="USD", chain=FORK_CHAIN_KEY, assets=["USDC"], order_id=order_id,
+                return client.invoices.create(
+                    price={"amount": "5", "currency": "USD"}, accepted_assets=usdc_on_fork, order_id=order_id,
                     note="SDK e2e", metadata={"customer_id": 77}, return_url="https://shop.example/cart",
                     success_url="https://shop.example/thanks", callback_url=callback_url,
                 )  # fmt: skip
@@ -242,10 +256,12 @@ def scenario_python_sdk(context: FlowContext) -> dict[str, object]:
                 and invoice.callback_url == callback_url,
                 f"created invoice {invoice.status} {invoice.amount_due!r} {invoice.metadata}",
             )
-            check(client.read_invoice(invoice.id) == invoice, "read_invoice differs from the created invoice")
-            found_invoice = client.find_invoice_by_order_id(order_id)
+            check(client.invoices.get(invoice.id) == invoice, "invoices.get differs from the created invoice")
+            found_invoice = client.invoices.find_by_order_id(order_id)
             check(found_invoice is not None and found_invoice.id == invoice.id, "order lookup missed the invoice")
-            check(client.find_invoice_by_order_id(f"{order_id_prefix}none") is None, "unknown order id found something")
+            check(
+                client.invoices.find_by_order_id(f"{order_id_prefix}none") is None, "unknown order id found something"
+            )
             repeated_invoice = create_order_invoice()
             check(repeated_invoice.id == invoice.id, "a repeated order_id made a second invoice")
 
@@ -260,63 +276,76 @@ def scenario_python_sdk(context: FlowContext) -> dict[str, object]:
                 context, webhook_secret=webhook_secret, invoice_id=invoice.id, callback_path=callback_path
             )
 
-            csv_file = io.BytesIO()
-            written_byte_count = client.export_invoices_csv(csv_file)
-            csv_bytes = csv_file.getvalue()
-            check(written_byte_count == len(csv_bytes) > 0, "export_invoices_csv wrote nothing")
+            csv_bytes = b"".join(client.invoices.export_csv())
+            check(len(csv_bytes) > 0, "invoices.export_csv gave nothing")
             check(csv_bytes == async_csv_bytes, "the async CSV differs from the sync CSV")
             csv_lines = csv_bytes.decode().splitlines()
             check(csv_lines[0].startswith("row_kind,occurred_at,invoice_id"), f"CSV header {csv_lines[0][:80]}")
             invoice_row_kinds = sorted(line.split(",")[0] for line in csv_lines[1:] if f",{invoice.id}," in line)
             check(invoice_row_kinds == ["invoice", "payment", "sweep"], f"CSV rows of the invoice {invoice_row_kinds}")
 
-            payment_link = client.create_payment_link(
-                amount="2", currency="USD", quantity=2, chain=FORK_CHAIN_KEY, assets=["USDC"], note="SDK e2e link"
+            payment_link = client.payment_links.create(
+                price={"amount": "2", "currency": "USD"}, quantity=2, accepted_assets=usdc_on_fork, note="SDK e2e link"
             )
             check(payment_link.status == "open" and payment_link.slots_left == 2, f"link {payment_link.status}")
-            check(payment_link.id in {link.id for link in client.list_payment_links()}, "list_payment_links missed it")
-            read_link = client.read_payment_link(payment_link.id)
-            check(read_link.invoices == [] and read_link.quantity == 2, "read_payment_link")
-            closed_link = client.close_payment_link(payment_link.id)
+            check(payment_link.id in {link.id for link in client.payment_links.iterate()}, "payment_links missed it")
+            check(client.payment_links.get(payment_link.id).quantity == 2, "payment_links.get")
+            check(client.payment_links.list_invoices(payment_link.id).items == [], "a new link has invoices")
+            closed_link = client.payment_links.close(payment_link.id)
             check(closed_link.status == "closed" and closed_link.closed_at is not None, f"closed {closed_link.status}")
 
             customer_reference = f"{order_id_prefix}customer-77"
-            static_address = client.create_static_deposit_address(
-                customer_reference=customer_reference, chain=FORK_CHAIN_KEY, assets=["USDC"]
+            deposit_address = client.deposit_addresses.create(
+                customer_reference=customer_reference, chain_id=FORK_CHAIN_KEY, asset_symbols=["USDC"]
             )
-            repeated_address = client.create_static_deposit_address(
-                customer_reference=customer_reference, chain=FORK_CHAIN_KEY, assets=["USDC"]
+            repeated_address = client.deposit_addresses.create(
+                customer_reference=customer_reference, chain_id=FORK_CHAIN_KEY, asset_symbols=["USDC"]
             )
-            check(repeated_address.id == static_address.id, "a repeated customer_reference made a second address")
-            read_address = client.read_static_deposit_address(static_address.id)
-            check(read_address.deposit_address == static_address.deposit_address and read_address.payments == [],
-                  "read_static_deposit_address")  # fmt: skip
+            check(repeated_address.id == deposit_address.id, "a repeated customer_reference made a second address")
+            read_address = client.deposit_addresses.get(deposit_address.id)
+            check(
+                read_address.address == deposit_address.address and read_address.payments == [], "deposit_addresses.get"
+            )
             listed_ids = [
-                address.id
-                for address in client.iterate_static_deposit_addresses(customer_reference_prefix=order_id_prefix)
+                address.id for address in client.deposit_addresses.iterate(customer_reference_prefix=order_id_prefix)
             ]
-            check(listed_ids == [static_address.id], f"static addresses by prefix {listed_ids}")
+            check(listed_ids == [deposit_address.id], f"deposit addresses by prefix {listed_ids}")
 
-            event_page = client.list_events(limit=50)
+            schedule = client.schedules.create(
+                price={"amount": "2", "currency": "USD"},
+                interval="monthly",
+                starts_at=datetime.now(UTC) + timedelta(days=1),
+                accepted_assets=usdc_on_fork,
+            )
+            check(client.schedules.list_invoices(schedule.id).items == [], "a schedule billed before its start")
+            schedule_statuses = [
+                schedule.status,
+                client.schedules.pause(schedule.id).status,
+                client.schedules.resume(schedule.id).status,
+                client.schedules.cancel(schedule.id).status,
+            ]
+            check(schedule_statuses == ["active", "paused", "active", "cancelled"], f"schedule {schedule_statuses}")
+
+            event_page = client.events.list(limit=50)
             paid_events = [
-                event for event in event_page.events if (event.invoice_id, event.type) == (invoice.id, "invoice.paid")
+                event for event in event_page.items if (event.invoice_id, event.type) == (invoice.id, "invoice.paid")
             ]
             paid_event_invoice = paid_events[0].invoice if paid_events else None
-            check(paid_event_invoice is not None and paid_event_invoice.is_paid, "list_events: no parsed invoice.paid")
+            check(paid_event_invoice is not None and paid_event_invoice.is_paid, "events.list: no parsed invoice.paid")
 
             sample_invoice_id = check_test_delivery(
                 context, webhook_secret=webhook_secret, session_headers=session_headers
             )
             for unknown_invoice_id in (UNKNOWN_INVOICE_ID, sample_invoice_id):
                 try:
-                    client.read_invoice(unknown_invoice_id)
+                    client.invoices.get(unknown_invoice_id)
                 except PayNotFoundError as error:
                     check(error.status_code == 404 and bool(error.code) and bool(error.message), f"404 as {error}")
                 else:
                     check(False, f"reading {unknown_invoice_id} did not raise PayNotFoundError")
         with PayClient("pay_tok_" + secrets.token_urlsafe(32), base_url=API_ORIGIN) as unknown_token_client:
             try:
-                unknown_token_client.read_invoice(invoice.id)
+                unknown_token_client.invoices.get(invoice.id)
             except PayAuthenticationError as error:
                 check(error.status_code == 401 and error.code == "api_token_invalid", f"bad token as {error.code}")
                 bad_token_code = error.code
@@ -327,8 +356,9 @@ def scenario_python_sdk(context: FlowContext) -> dict[str, object]:
             "invoice_id": invoice.id,
             "csv_bytes": len(csv_bytes),
             "payment_link_id": payment_link.id,
-            "static_deposit_address_id": static_address.id,
-            "event_count_first_page": len(event_page.events),
+            "deposit_address_id": deposit_address.id,
+            "schedule_id": schedule.id,
+            "event_count_first_page": len(event_page.items),
             "test_delivery_invoice_id": sample_invoice_id,
             "bad_token_code": bad_token_code,
             **delivery_summary,

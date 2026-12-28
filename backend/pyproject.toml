@@ -4,14 +4,12 @@ version = "0.1.0"
 description = "pay-7331: invoice API, chain watcher and CLI of a self-hosted crypto payment gateway on Polygon"
 requires-python = ">=3.15,<3.16"
 dependencies = [
-    # web3's HTTP transport: the RPC client reads a 429's status and Retry-After off its ClientResponseError.
-    "aiohttp>=3.14",
     "alembic>=1.20.0",
     # Request correlation ids: its contextvar carries the id app/shared/correlation.py mints to every log line.
     "asgi-correlation-id>=5.0.1",
     # Account webhooks: the signing secrets sealed at rest with AES-256-GCM (payments/account_webhooks).
     "cryptography>=50.0.2",
-    # ABI encoding and decoding of Multicall3, Chainlink and factory calls (web3's own codec).
+    # ABI encoding and decoding of Multicall3, Chainlink and factory calls.
     "eth-abi>=6.0.0",
     # EIP-1559 signing and EIP-191 (personal_sign) recovery (PLAN.md sections 5 and 6).
     "eth-account>=0.14.0",
@@ -23,6 +21,8 @@ dependencies = [
     "httpx>=0.28.1",
     "psycopg[binary]>=3.3.6",
     "pydantic>=2.14.0",
+    # JSON writing and the core schemas behind the annotated text types; pydantic pins its exact version.
+    "pydantic-core>=2.50.0",
     "pydantic-settings>=2.15.0",
     "redis>=8.1.0",
     # The invoice QR codes as SVG.
@@ -35,8 +35,8 @@ dependencies = [
     "structlog>=26.1.0",
     "typer>=0.27.3",
     "uvicorn[standard]>=0.54.0",
-    # AsyncWeb3 over AsyncHTTPProvider with batch requests (PLAN.md section 1).
-    "web3>=8.0.0",
+    # The event loop the watcher, its health check and the CLI start on; uvicorn[standard] brings the API's.
+    "uvloop>=0.23.0",
     # Account passkeys: WebAuthn options and response checks. Pinned exactly: it guards every sign-in.
     "webauthn==3.0.1",
 ]
@@ -70,8 +70,6 @@ target-version = "py313"
 extend-exclude = ["semgrep/tests"]
 
 [tool.ruff.lint]
-# The typed exception emitter preserves tracebacks; BLE001 is kept at its callers.
-logger-objects = ["app.shared.logging"]
 select = [
     "E", "F", "W", "I", "N", "UP", "YTT", "ASYNC", "S", "BLE", "FBT", "B", "A",
     "COM", "C4", "DTZ", "T10", "EM", "EXE", "FA", "ISC", "ICN", "G", "INP", "PIE",
@@ -111,8 +109,6 @@ force-sort-within-sections = true
 "tools/*" = ["INP001"]
 # typer commands take their arguments positionally by design.
 "app/cli.py" = ["PLR0917"]
-"app/cli_operator_keys.py" = ["PLR0917"]
-"app/cli_treasury.py" = ["PLR0917"]
 # Vulture's allow-list names the reported names as bare expressions, which is all it is
 # (https://github.com/jendrikseipp/vulture#whitelists).
 "vulture_whitelist.py" = ["B018", "F821"]
@@ -159,12 +155,11 @@ layers = [
     # Entry roots: the process entry modules, the API's middleware and app/lifespan, which opens each process's
     # resources and wires every domain.
     "main | watcher | cli | watcher_healthcheck",
-    # The CLI's command groups (2026-10-13); treasury prints the operator key report.
-    "cli_treasury",
-    "cli_operator_keys",
+    # What each CLI command does (2026-10-13).
+    "cli_commands",
     "rate_limit_middleware | request_log_middleware",
     "lifespan",
-    "log_events",
+    "models",
     # Domains, each importing only the domains below it (PLAN.md section 11).
     "payments.chain_watcher | payments.pages",
     # Account webhooks: sends account events to the account's own server (2026-10-12). Below the watcher, whose operator
@@ -203,16 +198,26 @@ ignore_imports = [
 name = "Routes and process entry modules never import a model, repository or store (go through a service)"
 type = "forbidden"
 source_modules = [
-    "app.**.router", "app.**.dependencies", "app.main", "app.watcher", "app.cli", "app.cli_operator_keys",
-    "app.cli_treasury", "app.watcher_healthcheck",
+    "app.**.router", "app.**.dependencies", "app.main", "app.watcher", "app.cli", "app.cli_commands",
+    "app.watcher_healthcheck",
 ]
-forbidden_modules = ["app.**.models", "app.**.repository", "app.**.store"]
+forbidden_modules = ["app.**.tables", "app.**.repository", "app.**.store"]
 allow_indirect_imports = "true"
+
+[[tool.importlinter.contracts]]
+name = "One CLI command's work never imports another's; they share the argument reader and the operator key report"
+type = "layers"
+containers = ["app.cli_commands"]
+exhaustive = true
+layers = [
+    "coin_logo_downloader | deposit_recovery_command | host_operator_alert_command | operator_key_commands | passkey_enrollment_link_command | reconciliation_command | refund_commands | sweep_commands | treasury_commands",
+    "command_argument_reader | operator_key_report_formatter | operator_key_report_reader",
+]
 
 [[tool.importlinter.contracts]]
 name = "Models never import transport frameworks"
 type = "forbidden"
-source_modules = ["app.**.models"]
+source_modules = ["app.**.tables"]
 forbidden_modules = ["fastapi", "starlette"]
 
 [[tool.importlinter.contracts]]
@@ -222,7 +227,7 @@ source_modules = [
     "app.watcher",
     "app.watcher_healthcheck",
     "app.lifespan.watcher_lifespan",
-    "app.lifespan.composition",
+    "app.lifespan.cli_resources_opener",
     "app.payments.chain_watcher",
     "app.payments.settlements",
 ]
@@ -231,26 +236,26 @@ forbidden_modules = ["fastapi", "app.**.dependencies"]
 [[tool.importlinter.contracts]]
 name = "Only app.payments.invoices imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.invoices.models", "app.payments.invoices.repository"]
+protected_modules = ["app.payments.invoices.tables", "app.payments.invoices.repository"]
 allowed_importers = ["app.payments.invoices"]
 
 [[tool.importlinter.contracts]]
 name = "Only app.payments.payment_links imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.payment_links.models", "app.payments.payment_links.repository"]
+protected_modules = ["app.payments.payment_links.tables", "app.payments.payment_links.repository"]
 allowed_importers = ["app.payments.payment_links"]
 
 [[tool.importlinter.contracts]]
 name = "Only app.payments.invoice_schedules imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.invoice_schedules.models", "app.payments.invoice_schedules.repository"]
+protected_modules = ["app.payments.invoice_schedules.tables", "app.payments.invoice_schedules.repository"]
 allowed_importers = ["app.payments.invoice_schedules"]
 
 [[tool.importlinter.contracts]]
 name = "Only app.payments.price_quotes imports its models, repository and store"
 type = "protected"
 protected_modules = [
-    "app.payments.price_quotes.models",
+    "app.payments.price_quotes.tables",
     "app.payments.price_quotes.repository",
     "app.payments.price_quotes.store",
 ]
@@ -259,25 +264,25 @@ allowed_importers = ["app.payments.price_quotes"]
 [[tool.importlinter.contracts]]
 name = "Only app.payments.settlements imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.settlements.models", "app.payments.settlements.repository"]
+protected_modules = ["app.payments.settlements.tables", "app.payments.settlements.repository"]
 allowed_importers = ["app.payments.settlements"]
 
 [[tool.importlinter.contracts]]
 name = "Only app.payments.account_events imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.account_events.models", "app.payments.account_events.repository"]
+protected_modules = ["app.payments.account_events.tables", "app.payments.account_events.repository"]
 allowed_importers = ["app.payments.account_events"]
 
 [[tool.importlinter.contracts]]
 name = "Only app.payments.accounts imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.accounts.models", "app.payments.accounts.repository"]
+protected_modules = ["app.payments.accounts.tables", "app.payments.accounts.repository"]
 allowed_importers = ["app.payments.accounts"]
 
 [[tool.importlinter.contracts]]
 name = "Only app.payments.monero_wallets imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.monero_wallets.models", "app.payments.monero_wallets.repository"]
+protected_modules = ["app.payments.monero_wallets.tables", "app.payments.monero_wallets.repository"]
 allowed_importers = ["app.payments.monero_wallets"]
 
 [[tool.importlinter.contracts]]
@@ -289,17 +294,17 @@ allowed_importers = ["app.payments.sign_up_screening"]
 [[tool.importlinter.contracts]]
 name = "Only app.payments.account_webhooks imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.account_webhooks.models", "app.payments.account_webhooks.repository"]
+protected_modules = ["app.payments.account_webhooks.tables", "app.payments.account_webhooks.repository"]
 allowed_importers = ["app.payments.account_webhooks"]
 
 [[tool.importlinter.contracts]]
 name = "Only app.payments.static_deposit_addresses imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.static_deposit_addresses.models", "app.payments.static_deposit_addresses.repository"]
+protected_modules = ["app.payments.static_deposit_addresses.tables", "app.payments.static_deposit_addresses.repository"]
 allowed_importers = ["app.payments.static_deposit_addresses"]
 
 [[tool.importlinter.contracts]]
 name = "Only app.payments.chain_watcher imports its models and repository"
 type = "protected"
-protected_modules = ["app.payments.chain_watcher.models", "app.payments.chain_watcher.repository"]
+protected_modules = ["app.payments.chain_watcher.tables", "app.payments.chain_watcher.repository"]
 allowed_importers = ["app.payments.chain_watcher"]

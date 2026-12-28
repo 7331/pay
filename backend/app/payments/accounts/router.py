@@ -13,6 +13,7 @@ from fastapi import APIRouter, Path, Response
 from pydantic import JsonValue
 
 from app.lifespan.dependencies import ClientIpAddressDependency, ResourcesDependency
+from app.payments.accounts.account_session_presenter import AccountSessionPresenter
 from app.payments.accounts.dependencies import (
     ACCOUNT_SESSION_COOKIE_NAME,
     AccountAccessDependency,
@@ -20,14 +21,17 @@ from app.payments.accounts.dependencies import (
     AccountPasskeyServiceDependency,
     AccountPreferencesServiceDependency,
     AccountServiceDependency,
+    AccountSessionPresenterDependency,
     AccountSessionTokenDependency,
     OptionalAccountAccessDependency,
 )
-from app.payments.accounts.schemas import (
+from app.payments.accounts.models import (
     AccountApiTokenListResponse,
     AccountApiTokenResponse,
+    AccountApiTokenSummary,
     AccountPasskeyListResponse,
     AccountPasskeyResponse,
+    AccountPasskeySummary,
     AccountSessionResponse,
     CreateApiTokenRequest,
     CreatedAccountApiTokenResponse,
@@ -35,15 +39,10 @@ from app.payments.accounts.schemas import (
     RenameAccountPasskeyRequest,
     SignInWithPasskeyRequest,
     SignUpOptionsRequest,
-    UpdateCurrentAccountRequest,
+    StartedAccountSession,
+    UpdateAccountRequest,
 )
 from app.payments.accounts.service import ACCOUNT_SESSION_LIFETIME
-from app.payments.accounts.types import (
-    AccountAccess,
-    AccountApiTokenSummary,
-    AccountPasskeySummary,
-    StartedAccountSession,
-)
 from app.payments.sign_up_screening.dependencies import SignUpScreeningServiceDependency
 from app.shared.path_params import API_PREFIX, AccountPasskeyIdPath
 
@@ -60,23 +59,13 @@ def present_account_passkey_response(summary: AccountPasskeySummary) -> AccountP
         label=summary.label,
         created_at=summary.created_at,
         last_used_at=summary.last_used_at,
-        used_by_current_session=summary.used_by_current_session,
+        is_current_session=summary.is_current_session,
     )
 
 
-def present_account_session_response(account_access: AccountAccess) -> AccountSessionResponse:
-    return AccountSessionResponse(
-        username=account_access.username,
-        payout_address=account_access.payout_address,
-        accepted_assets_by_chain=account_access.accepted_asset_symbols_by_chain,
-        confirmations_final_by_chain=account_access.confirmations_final_by_chain,
-        invoice_lifetime_seconds_by_chain=account_access.invoice_lifetime_seconds_by_chain,
-        accuracy_percent_by_chain=account_access.accuracy_percent_by_chain,
-        support_contact=account_access.support_contact,
-    )
-
-
-def start_session_response(response: Response, *, started_session: StartedAccountSession) -> AccountSessionResponse:
+def start_session_response(
+    response: Response, *, started_session: StartedAccountSession, account_session_presenter: AccountSessionPresenter
+) -> AccountSessionResponse:
     response.set_cookie(
         ACCOUNT_SESSION_COOKIE_NAME,
         started_session.session_token.get_secret_value(),
@@ -87,15 +76,7 @@ def start_session_response(response: Response, *, started_session: StartedAccoun
         samesite="strict",
     )
     response.headers.update(NO_STORE_HEADERS)
-    return AccountSessionResponse(
-        username=started_session.username,
-        payout_address=started_session.payout_address,
-        accepted_assets_by_chain=started_session.accepted_asset_symbols_by_chain,
-        confirmations_final_by_chain=started_session.confirmations_final_by_chain,
-        invoice_lifetime_seconds_by_chain=started_session.invoice_lifetime_seconds_by_chain,
-        accuracy_percent_by_chain=started_session.accuracy_percent_by_chain,
-        support_contact=started_session.support_contact,
-    )
+    return account_session_presenter.present_account_session(started_session)
 
 
 @accounts_router.post("/accounts/registration-options", tags=["accounts"])
@@ -127,6 +108,7 @@ async def sign_up(
     account_service: AccountServiceDependency,
     client_ip_address: ClientIpAddressDependency,
     sign_up_screening_service: SignUpScreeningServiceDependency,
+    account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
     """Makes the account and its first passkey from the credential made for those options, and signs in: sets the
     session cookie and answers the session."""
@@ -134,22 +116,24 @@ async def sign_up(
     # same network.
     await sign_up_screening_service.screen_client_ip_address(client_ip_address)
     started_session = await account_service.sign_up(sign_up_request.credential, label=sign_up_request.label)
-    return start_session_response(response, started_session=started_session)
+    return start_session_response(
+        response, started_session=started_session, account_session_presenter=account_session_presenter
+    )
 
 
-@accounts_router.get("/account-passkeys", tags=["passkeys"])
+@accounts_router.get("/account/passkeys", tags=["passkeys"])
 async def list_account_passkeys(
     *, account_access: AccountAccessDependency, account_passkey_service: AccountPasskeyServiceDependency
 ) -> AccountPasskeyListResponse:
     return AccountPasskeyListResponse(
-        passkeys=[
+        items=[
             present_account_passkey_response(summary)
             for summary in await account_passkey_service.list_passkeys(account_access)
         ]
     )
 
 
-@accounts_router.patch("/account-passkeys/{account_passkey_id}", tags=["passkeys"])
+@accounts_router.patch("/account/passkeys/{account_passkey_id}", tags=["passkeys"])
 async def rename_account_passkey(
     account_passkey_id: AccountPasskeyIdPath,
     *,
@@ -173,71 +157,51 @@ async def create_sign_in_options(
 
 @accounts_router.post("/sessions", status_code=201, tags=["accounts"])
 async def sign_in_with_passkey(
-    sign_in_request: SignInWithPasskeyRequest, *, response: Response, account_service: AccountServiceDependency
+    sign_in_request: SignInWithPasskeyRequest,
+    *,
+    response: Response,
+    account_service: AccountServiceDependency,
+    account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
     started_session = await account_service.sign_in_with_passkey(sign_in_request.credential)
-    return start_session_response(response, started_session=started_session)
+    return start_session_response(
+        response, started_session=started_session, account_session_presenter=account_session_presenter
+    )
 
 
 @accounts_router.get("/sessions/current", tags=["accounts"])
 async def read_current_session(
-    *, response: Response, account_access: OptionalAccountAccessDependency
+    *,
+    response: Response,
+    account_access: OptionalAccountAccessDependency,
+    account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse | None:
     """The signed-in session, or ``null`` when signed out (never 401)."""
     # Null rather than 401: the pages ask on every load, and a 401 there would be a console error per visit.
     response.headers.update(NO_STORE_HEADERS)
     if account_access is None:
         return None
-    return present_account_session_response(account_access)
+    return account_session_presenter.present_account_session(account_access)
 
 
-@accounts_router.patch("/accounts/current", tags=["accounts"])
-async def update_current_account(
-    update_request: UpdateCurrentAccountRequest,
+@accounts_router.patch("/account", tags=["accounts"])
+async def update_account(
+    update_request: UpdateAccountRequest,
     *,
     response: Response,
     account_access: AccountAccessDependency,
     account_preferences_service: AccountPreferencesServiceDependency,
+    account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
-    """The signed-in account's settings: the coins its invoices start with ticked, per chain, the confirmations its
-    XMR invoices count final at, per Monero chain, the payment window and accepted shortfall its invoices take per
-    chain when their maker sets none, and the support contact its payers see. Only
-    the fields sent change. Answers the session view as ``GET /sessions/current`` would after the change. The payout
-    address is not here: it changes only behind a fresh passkey check
-    (``PUT /accounts/current/payout-address``)."""
+    """The signed-in account's settings: per network, the coins its invoices start with ticked, the payment window and
+    accepted shortfall they take when their maker sets none and, on a Monero network, the confirmations they count final
+    at; and the support contact its payers see. Only the fields sent change. Answers the session view as ``GET
+    /sessions/current`` would after the change. The payout address is not here: it changes only behind a fresh passkey
+    check (``PUT /account/payout-address``)."""
     response.headers.update(NO_STORE_HEADERS)
-    if update_request.accepted_assets_by_chain is not None:
-        accepted_asset_symbols_by_chain = await account_preferences_service.save_accepted_asset_symbols(
-            account_access, accepted_asset_symbols_by_chain=update_request.accepted_assets_by_chain
-        )
-        account_access = account_access.with_accepted_asset_symbols_by_chain(accepted_asset_symbols_by_chain)
-    if "support_contact" in update_request.model_fields_set:
-        support_contact = await account_preferences_service.save_support_contact(
-            account_access, support_contact=update_request.support_contact
-        )
-        account_access = account_access.with_support_contact(support_contact)
-    if update_request.confirmations_final_by_chain is not None:
-        confirmations_final_by_chain = await account_preferences_service.save_confirmations_final_by_chain(
-            account_access, confirmations_final_by_chain=update_request.confirmations_final_by_chain
-        )
-        account_access = account_access.with_confirmations_final_by_chain(confirmations_final_by_chain)
-    if (
-        update_request.invoice_lifetime_seconds_by_chain is not None
-        or update_request.accuracy_percent_by_chain is not None
-    ):
-        (
-            invoice_lifetime_seconds_by_chain,
-            accuracy_percent_by_chain,
-        ) = await account_preferences_service.save_invoice_payment_terms_by_chain(
-            account_access,
-            invoice_lifetime_seconds_by_chain=update_request.invoice_lifetime_seconds_by_chain or {},
-            accuracy_percent_by_chain=update_request.accuracy_percent_by_chain or {},
-        )
-        account_access = account_access.with_invoice_payment_terms_by_chain(
-            invoice_lifetime_seconds_by_chain=invoice_lifetime_seconds_by_chain,
-            accuracy_percent_by_chain=accuracy_percent_by_chain,
-        )
-    return present_account_session_response(account_access)
+    return account_session_presenter.present_account_session(
+        await account_preferences_service.save_account_settings(account_access, update_request=update_request)
+    )
 
 
 def present_account_api_token_response(summary: AccountApiTokenSummary) -> AccountApiTokenResponse:
@@ -249,7 +213,7 @@ def present_account_api_token_response(summary: AccountApiTokenSummary) -> Accou
     )
 
 
-@accounts_router.post("/account-api-tokens/creation-options", tags=["accounts"])
+@accounts_router.post("/account/api-tokens/creation-options", tags=["accounts"])
 async def create_api_token_options(
     *,
     response: Response,
@@ -261,7 +225,7 @@ async def create_api_token_options(
     return await account_api_token_service.create_api_token_options(account_access)
 
 
-@accounts_router.post("/account-api-tokens", status_code=201, tags=["accounts"])
+@accounts_router.post("/account/api-tokens", status_code=201, tags=["accounts"])
 async def create_api_token(
     token_request: CreateApiTokenRequest,
     *,
@@ -283,7 +247,7 @@ async def create_api_token(
     )
 
 
-@accounts_router.get("/account-api-tokens", tags=["accounts"])
+@accounts_router.get("/account/api-tokens", tags=["accounts"])
 async def list_api_tokens(
     *,
     response: Response,
@@ -292,14 +256,14 @@ async def list_api_tokens(
 ) -> AccountApiTokenListResponse:
     response.headers.update(NO_STORE_HEADERS)
     return AccountApiTokenListResponse(
-        api_tokens=[
+        items=[
             present_account_api_token_response(summary)
             for summary in await account_api_token_service.list_api_tokens(account_access)
         ]
     )
 
 
-@accounts_router.delete("/account-api-tokens/{account_api_token_id}", status_code=204, tags=["accounts"])
+@accounts_router.delete("/account/api-tokens/{account_api_token_id}", status_code=204, tags=["accounts"])
 async def revoke_api_token(
     account_api_token_id: AccountApiTokenIdPath,
     *,

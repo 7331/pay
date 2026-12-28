@@ -2,15 +2,15 @@
 
 from enum import StrEnum
 
-from app.payments.account_events.webhook_event_scope import STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX
+from app.payments.account_events.webhook_event_scope import DEPOSIT_ADDRESS_EVENT_PREFIX
 
 
-# The invoice, refund, schedule and static deposit address types are the values of InvoiceEventType and
+# The invoice, refund, schedule and deposit address types are the values of InvoiceEventType and
 # StaticDepositAddressEventType, which sit in domains above this one; account_webhooks/enums.py checks at import that
 # both stay covered, since reading a stored type missing here fails.
 class AccountEventType(StrEnum):
-    """What an account event is about: an invoice (``invoice.*``, ``refund.*``, ``schedule.invoice_created``), a static
-    deposit address (``static_address.*``), the account itself (``account.*``) or the operator (``operator.alert``)."""
+    """What an account event is about: an invoice (``invoice.*``, ``refund.*``, ``schedule.invoice_created``), a deposit
+    address (``deposit_address.*``), the account itself (``account.*``) or the operator (``operator.alert``)."""
 
     INVOICE_PAYMENT_DETECTED = "invoice.payment_detected"
     INVOICE_SEEN = "invoice.seen"
@@ -28,10 +28,10 @@ class AccountEventType(StrEnum):
     REFUND_WAITING_FOR_FLOAT = "refund.waiting_for_float"
     REFUND_NEEDS_OWNER = "refund.needs_owner"
     SCHEDULE_INVOICE_CREATED = "schedule.invoice_created"
-    STATIC_ADDRESS_PAYMENT_RECEIVED = f"{STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX}payment_received"
-    STATIC_ADDRESS_STRAY_PAYMENT = f"{STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX}stray_payment"
-    STATIC_ADDRESS_SWEPT = f"{STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX}swept"
-    STATIC_ADDRESS_SWEEP_FAILED = f"{STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX}sweep_failed"
+    DEPOSIT_ADDRESS_PAYMENT_RECEIVED = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}payment_received"
+    DEPOSIT_ADDRESS_STRAY_PAYMENT = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}stray_payment"
+    DEPOSIT_ADDRESS_SWEPT = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}swept"
+    DEPOSIT_ADDRESS_SWEEP_FAILED = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}sweep_failed"
     # The account itself changed, with no invoice: data is what changed.
     PAYOUT_ADDRESS_CHANGED = "account.payout_address_changed"
     MONERO_WALLET_SET = "account.monero_wallet_set"
@@ -41,6 +41,6 @@ class AccountEventType(StrEnum):
     PASSKEY_ADDED = "account.passkey_added"
     PASSKEY_DELETED = "account.passkey_deleted"
     # Something the operator must look at (a failed or stuck sweep, a stale feed, ...), on the operator's own account
-    # and with no invoice: {"kind", "message", "problem_key", "chain_key", "invoice_id", "first_seen_at",
+    # and with no invoice: {"kind", "message", "problem_key", "chain_id", "invoice_id", "first_seen_at",
     # "is_reminder"}.
     OPERATOR_ALERT = "operator.alert"

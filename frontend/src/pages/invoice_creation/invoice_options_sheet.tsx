@@ -14,9 +14,9 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import type { ChainAsset } from "@/lib/api_types"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/utils"
+import { moneyCurrencyCodes } from "@/lib/invoice_price"
+import { cn } from "@/lib/class_names"
 import {
-  fiatCurrencyCodes,
   lifetimePresets,
   maximumPayerQuantity,
   repeatIntervalChoices,
@@ -63,9 +63,9 @@ export function InvoiceOptionsSheet({
               <SelectContent>
                 <SelectGroup>
                   <SelectLabel>Money</SelectLabel>
-                  {fiatCurrencyCodes.map((fiatCurrencyCode) => (
-                    <SelectItem key={fiatCurrencyCode} value={fiatCurrencyCode} className="min-h-11">
-                      {fiatCurrencyCode}
+                  {moneyCurrencyCodes.map((moneyCurrencyCode) => (
+                    <SelectItem key={moneyCurrencyCode} value={moneyCurrencyCode} className="min-h-11">
+                      {moneyCurrencyCode}
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -214,24 +214,24 @@ export function InvoiceOptionsSheet({
             onChange={(changeEvent) => changeCheckedOption("payerQuantity", { underpaidOpenUntilLocal: changeEvent.target.value })}
           />
         </Field>
-        <Field data-invalid={Boolean(fieldErrors.accuracyPercent) || undefined}>
-          <FieldLabel htmlFor="accuracy_percent_input">Accepted shortfall, %</FieldLabel>
+        <Field data-invalid={Boolean(fieldErrors.underpaymentTolerancePercent) || undefined}>
+          <FieldLabel htmlFor="underpayment_tolerance_percent_input">Accepted shortfall, %</FieldLabel>
           <Input
-            id="accuracy_percent_input"
+            id="underpayment_tolerance_percent_input"
             type="text"
             inputMode="decimal"
             autoComplete="off"
             placeholder="Network default"
-            aria-invalid={Boolean(fieldErrors.accuracyPercent) || undefined}
-            aria-describedby={fieldErrors.accuracyPercent ? "accuracy_percent_error" : "accuracy_percent_description"}
-            value={options.accuracyPercentText}
-            onChange={(changeEvent) => changeCheckedOption("accuracyPercent", { accuracyPercentText: changeEvent.target.value })}
+            aria-invalid={Boolean(fieldErrors.underpaymentTolerancePercent) || undefined}
+            aria-describedby={fieldErrors.underpaymentTolerancePercent ? "underpayment_tolerance_percent_error" : "underpayment_tolerance_percent_description"}
+            value={options.underpaymentTolerancePercentText}
+            onChange={(changeEvent) => changeCheckedOption("underpaymentTolerancePercent", { underpaymentTolerancePercentText: changeEvent.target.value })}
             className={inputClassName}
           />
-          {fieldErrors.accuracyPercent ? (
-            <FieldError id="accuracy_percent_error">{fieldErrors.accuracyPercent}</FieldError>
+          {fieldErrors.underpaymentTolerancePercent ? (
+            <FieldError id="underpayment_tolerance_percent_error">{fieldErrors.underpaymentTolerancePercent}</FieldError>
           ) : (
-            <FieldDescription id="accuracy_percent_description">Paid this much short still counts as paid. Empty: each network's default from Settings.</FieldDescription>
+            <FieldDescription id="underpayment_tolerance_percent_description">Paid this much short still counts as paid. Empty: each network's default from Settings.</FieldDescription>
           )}
         </Field>
         <Field>

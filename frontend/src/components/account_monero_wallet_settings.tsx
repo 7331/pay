@@ -20,7 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { shortenMoneroAddress } from "@/lib/amount_formatting"
-import { ApiError, describeError } from "@/lib/api_client"
+import { describeError, findApiError, sessionHasEnded } from "@/lib/api_client"
 import type { AccountMoneroWalletSettings as AccountMoneroWalletSettingsResponse, MoneroChainSummary } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
@@ -32,10 +32,10 @@ import {
   widenedMoneroLookaheadMinorCount,
 } from "@/lib/monero_wallet_settings"
 import { describePasskeyError, passkeysAreSupported, setAccountMoneroWalletWithPasskey } from "@/lib/passkey_access"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 // The wallet of one Monero chain: its row, then its sheet once tapped.
-export function AccountMoneroWalletSettings({ moneroChainKey }: { moneroChainKey: string }) {
+export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: string }) {
   const { refreshAccountSession } = useAccountSession()
   const [walletSettings, setWalletSettings] = useState<AccountMoneroWalletSettingsResponse | null>(null)
   const [loadError, setLoadError] = useState("")
@@ -47,22 +47,22 @@ export function AccountMoneroWalletSettings({ moneroChainKey }: { moneroChainKey
   // The state changes in the promise callbacks, once the API answers, never synchronously in the effect below.
   const reloadWalletSettings = useCallback(
     () =>
-      readMoneroWalletSettings(moneroChainKey).then(
+      readMoneroWalletSettings(moneroChainId).then(
         (loadedWalletSettings) => {
           setWalletSettings(loadedWalletSettings)
           setLoadError("")
         },
         (loadFailure: unknown) => setLoadError(describeError(loadFailure)),
       ),
-    [moneroChainKey],
+    [moneroChainId],
   )
 
   useEffect(() => {
     void reloadWalletSettings()
   }, [reloadWalletSettings])
 
-  const wallet = walletSettings?.wallet?.chain_key === moneroChainKey ? walletSettings.wallet : null
-  const currentChain = walletSettings?.monero_chains.find((moneroChain) => moneroChain.key === moneroChainKey)
+  const wallet = walletSettings?.wallet?.chain_id === moneroChainId ? walletSettings.wallet : null
+  const currentChain = walletSettings?.monero_chains.find((moneroChain) => moneroChain.id === moneroChainId)
   const lookaheadIsWidened = (wallet?.confirmed_lookahead_minor_count ?? 0) >= widenedMoneroLookaheadMinorCount
   let rowValueText = "…"
   if (loadError) rowValueText = "Can't load"
@@ -73,10 +73,10 @@ export function AccountMoneroWalletSettings({ moneroChainKey }: { moneroChainKey
     if (!wallet) return
     setIsConfirmingLookahead(true)
     try {
-      setWalletSettings(await confirmMoneroLookahead(wallet.chain_key))
+      setWalletSettings(await confirmMoneroLookahead(wallet.chain_id))
       toast.success(`Saved: your wallet looks ${widenedMoneroLookaheadMinorCount} subaddresses ahead.`)
     } catch (confirmFailure) {
-      if (confirmFailure instanceof ApiError && confirmFailure.httpStatus === 401) await refreshAccountSession()
+      if (sessionHasEnded(confirmFailure)) await refreshAccountSession()
       else toast.error(describeError(confirmFailure))
     } finally {
       setIsConfirmingLookahead(false)
@@ -87,7 +87,7 @@ export function AccountMoneroWalletSettings({ moneroChainKey }: { moneroChainKey
     <>
       <div className="overflow-hidden rounded-2xl border">
         <AccountSettingsRow
-          id={`settings_monero_wallet_row_${moneroChainKey}`}
+          id={`settings_monero_wallet_row_${moneroChainId}`}
           title="Wallet"
           valueText={rowValueText}
           valueIsMonospace={Boolean(wallet) && !loadError}
@@ -109,9 +109,9 @@ export function AccountMoneroWalletSettings({ moneroChainKey }: { moneroChainKey
       >
         {showsWalletForm && currentChain ? (
           <MoneroWalletForm
-            key={currentChain.key}
+            key={currentChain.id}
             moneroChain={currentChain}
-            currentPrimaryAddress={wallet?.chain_key === currentChain.key ? wallet.primary_address : null}
+            currentPrimaryAddress={wallet?.chain_id === currentChain.id ? wallet.primary_address : null}
             onPasskeyPromptChange={setPasskeyPromptIsOpen}
             onBack={() => setShowsWalletForm(false)}
             onSaved={(updatedWalletSettings) => {
@@ -245,7 +245,7 @@ function MoneroWalletForm({
     if (nextAddressError || nextViewKeyError) return
     changePasskeyPromptState(true)
     try {
-      const updatedWalletSettings = await setAccountMoneroWalletWithPasskey(moneroChain.key, trimmedAddress, trimmedViewKey)
+      const updatedWalletSettings = await setAccountMoneroWalletWithPasskey(moneroChain.id, trimmedAddress, trimmedViewKey)
       changePasskeyPromptState(false)
       setTypedViewKey("")
       onSaved(updatedWalletSettings)
@@ -253,11 +253,11 @@ function MoneroWalletForm({
       void refreshAccountSession()
     } catch (saveFailure) {
       changePasskeyPromptState(false)
-      if (saveFailure instanceof ApiError && saveFailure.httpStatus === 401) {
+      if (sessionHasEnded(saveFailure)) {
         await refreshAccountSession()
         return
       }
-      const failureCode = saveFailure instanceof ApiError ? saveFailure.code : null
+      const failureCode = findApiError(saveFailure)?.code
       if (failureCode === "monero_address_invalid" || failureCode === "monero_address_taken" || failureCode === "monero_wallet_unchanged") {
         setAddressError(describeError(saveFailure))
       } else if (failureCode === "monero_view_key_mismatch") setViewKeyError(describeError(saveFailure))

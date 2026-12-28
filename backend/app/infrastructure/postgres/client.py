@@ -12,10 +12,10 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from app.infrastructure.postgres.log_events import DatabaseClosed
-from app.shared import logging as log
+from app.infrastructure.postgres.models import DatabaseClosed
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # backend/alembic.ini, next to the app package in the repository and in the image alike.
 ALEMBIC_INI = Path(__file__).resolve().parents[3] / "alembic.ini"
@@ -28,30 +28,6 @@ DATABASE_LOCK_TIMEOUT_SECONDS = 10
 
 # The key under which a session made by ``Database.session_factory`` finds the side transaction engine.
 SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY = "side_transaction_engine"
-
-
-def create_configured_async_engine(
-    dsn: str, *, application_name: str, pool_size: int, maximum_overflow: int
-) -> AsyncEngine:
-    return create_async_engine(
-        dsn,
-        pool_size=pool_size,
-        max_overflow=maximum_overflow,
-        pool_timeout=30,
-        pool_use_lifo=True,
-        pool_pre_ping=True,
-        hide_parameters=True,
-        connect_args={
-            "application_name": application_name,
-            "options": (
-                f"-c statement_timeout={DATABASE_STATEMENT_TIMEOUT_SECONDS * 1000} "
-                f"-c idle_in_transaction_session_timeout={DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_SECONDS * 1000} "
-                f"-c lock_timeout={DATABASE_LOCK_TIMEOUT_SECONDS * 1000}"
-            ),
-            "connect_timeout": DATABASE_CONNECT_TIMEOUT_SECONDS,
-        },
-        execution_options={"isolation_level": "READ COMMITTED"},
-    )
 
 
 class Database:
@@ -70,11 +46,11 @@ class Database:
         maximum_overflow: int,
         side_transaction_pool_size: int | None = None,
     ) -> None:
-        self.engine = create_configured_async_engine(
+        self.engine = self.create_configured_engine(
             dsn, application_name=application_name, pool_size=pool_size, maximum_overflow=maximum_overflow
         )
         self.side_transaction_engine = (
-            create_configured_async_engine(
+            self.create_configured_engine(
                 dsn,
                 application_name=application_name,
                 pool_size=side_transaction_pool_size,
@@ -88,6 +64,29 @@ class Database:
             class_=AsyncSession,
             expire_on_commit=False,
             info={SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY: self.side_transaction_engine},
+        )
+
+    def create_configured_engine(
+        self, dsn: str, *, application_name: str, pool_size: int, maximum_overflow: int
+    ) -> AsyncEngine:
+        return create_async_engine(
+            dsn,
+            pool_size=pool_size,
+            max_overflow=maximum_overflow,
+            pool_timeout=30,
+            pool_use_lifo=True,
+            pool_pre_ping=True,
+            hide_parameters=True,
+            connect_args={
+                "application_name": application_name,
+                "options": (
+                    f"-c statement_timeout={DATABASE_STATEMENT_TIMEOUT_SECONDS * 1000} "
+                    f"-c idle_in_transaction_session_timeout={DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_SECONDS * 1000} "
+                    f"-c lock_timeout={DATABASE_LOCK_TIMEOUT_SECONDS * 1000}"
+                ),
+                "connect_timeout": DATABASE_CONNECT_TIMEOUT_SECONDS,
+            },
+            execution_options={"isolation_level": "READ COMMITTED"},
         )
 
     async def assert_at_head(self) -> None:
@@ -120,4 +119,4 @@ class Database:
         await self.engine.dispose()
         if self.side_transaction_engine is not None:
             await self.side_transaction_engine.dispose()
-        log.emit(logger, event=DatabaseClosed())
+        logger.emit(DatabaseClosed())

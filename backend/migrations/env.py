@@ -8,17 +8,17 @@ from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.infrastructure.postgres.base import Base
-import app.payments.account_events.models
-import app.payments.account_webhooks.models
-import app.payments.accounts.models
-import app.payments.chain_watcher.models
-import app.payments.invoice_schedules.models
-import app.payments.invoices.models
-import app.payments.monero_wallets.models
-import app.payments.payment_links.models
-import app.payments.price_quotes.models
-import app.payments.settlements.models
-import app.payments.static_deposit_addresses.models  # noqa: F401  # registers every table on Base.metadata
+import app.payments.account_events.tables
+import app.payments.account_webhooks.tables
+import app.payments.accounts.tables
+import app.payments.chain_watcher.tables
+import app.payments.invoice_schedules.tables
+import app.payments.invoices.tables
+import app.payments.monero_wallets.tables
+import app.payments.payment_links.tables
+import app.payments.price_quotes.tables
+import app.payments.settlements.tables
+import app.payments.static_deposit_addresses.tables  # noqa: F401  # registers every table on Base.metadata
 
 target_metadata = Base.metadata
 

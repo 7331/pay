@@ -2,6 +2,7 @@
 // Authorization header anywhere: API tokens are for an account's own server, never the pages (PLAN.md section 7).
 
 export class ApiError extends Error {
+  readonly kind = "api_error"
   readonly code: string | null
   readonly httpStatus: number
   // The answer's Retry-After in seconds, when it sent one (a 429: the rate limit, or when the open-link cap frees up).
@@ -13,6 +14,24 @@ export class ApiError extends Error {
     this.httpStatus = httpStatus
     this.retryAfterSeconds = retryAfterSeconds
   }
+}
+
+// The one place that tells an API refusal from every other failure a `catch` can hold.
+export function findApiError(failure: unknown): ApiError | null {
+  return failure instanceof Error && "kind" in failure && failure.kind === "api_error" ? (failure as ApiError) : null
+}
+
+// A 401: the sign-in ended, so the page refreshes the session and shows the sign-in gate.
+export function sessionHasEnded(failure: unknown): boolean {
+  return findApiError(failure)?.httpStatus === 401
+}
+
+// The request field a `validation_error` names before its message ("url: must be https"), or null.
+export function findRefusedFieldName(failure: unknown): string | null {
+  const apiError = findApiError(failure)
+  if (apiError?.code !== "validation_error") return null
+  const separatorIndex = apiError.message.indexOf(": ")
+  return separatorIndex < 0 ? null : apiError.message.slice(0, separatorIndex)
 }
 
 export async function fetchApiJson<ResponseJson>(
@@ -53,16 +72,18 @@ export async function fetchApiJson<ResponseJson>(
   return responseJson as ResponseJson
 }
 
-// Field names the API puts before its `validation_error` messages ("amount: ..."), in the pages' words.
+// Field paths the API puts before its `validation_error` messages ("price.amount: ..."), in the pages' words. A path
+// with more parts than listed reads by its longest listed start; a network's setting reads by its own name.
 const validationFieldLabels: Record<string, string> = {
+  price: "Amount",
+  "price.amount": "Amount",
+  "price.currency": "Currency",
+  chain_id: "Network",
+  chain_settings: "Coins and networks",
+  asset_symbol: "Coin",
+  asset_symbols: "Coins",
+  accepted_assets: "Coins",
   amount: "Amount",
-  amount_usd: "Amount",
-  currency: "Currency",
-  chain: "Network",
-  chains: "Networks",
-  asset: "Coin",
-  assets: "Coins",
-  assets_by_chain: "Coins",
   destination_address: "Receiver address",
   payout_address: "Payout address",
   support_contact: "Support contact",
@@ -70,13 +91,19 @@ const validationFieldLabels: Record<string, string> = {
   label: "Passkey name",
   note: "Note",
   order_id: "Order id",
-  lifetime_minutes: "Time to pay",
+  order_id_prefix: "Order id",
   lifetime_seconds: "Time to pay",
+  invoice_lifetime_seconds: "Time to pay",
+  required_confirmations: "Confirmations",
+  underpaid_open_until: "Open for the rest until",
   quantity: "How many",
-  accuracy_percent: "Accuracy",
+  underpayment_tolerance_percent: "Accepted shortfall",
   metadata: "Metadata",
-  accepted_assets_by_chain: "Coins",
-  sender: "Sender address",
+  replace_expired: "Replace expired",
+  customer_reference: "Customer",
+  primary_address: "Primary address",
+  private_view_key: "Secret view key",
+  to_address: "Refund address",
   nonce: "Refund offer",
   signature: "Signature",
   name: "Token name",
@@ -90,13 +117,23 @@ function capitalizeSentence(text: string): string {
   return /[.!?]$/.test(capitalizedText) ? capitalizedText : `${capitalizedText}.`
 }
 
-// "amount: at most 2 decimals for a fiat currency" -> "Amount: at most 2 decimals for a fiat currency."
+// `chain_settings.polygon.accepted_assets` reads as its setting; any other path by its longest labelled start.
+function describeValidationField(fieldPath: string): string {
+  const pathParts = fieldPath.split(".")
+  const settingName = pathParts[0] === "chain_settings" ? pathParts[2] : undefined
+  if (settingName) return validationFieldLabels[settingName] ?? settingName.replaceAll("_", " ")
+  for (let partCount = pathParts.length; partCount > 0; partCount -= 1) {
+    const fieldLabel = validationFieldLabels[pathParts.slice(0, partCount).join(".")]
+    if (fieldLabel) return fieldLabel
+  }
+  return pathParts[0].replaceAll("_", " ")
+}
+
+// "price.amount: at most 2 decimals for a fiat currency" -> "Amount: at most 2 decimals for a fiat currency."
 function describeValidationMessage(serverMessage: string): string {
   const separatorIndex = serverMessage.indexOf(": ")
   if (separatorIndex < 0) return serverMessage === "invalid request" ? "Something in the form isn't valid. Check it and try again." : capitalizeSentence(serverMessage)
-  const fieldPath = serverMessage.slice(0, separatorIndex)
-  const fieldName = fieldPath.split(".")[0]
-  const fieldLabel = validationFieldLabels[fieldName] ?? fieldName.replaceAll("_", " ")
+  const fieldLabel = describeValidationField(serverMessage.slice(0, separatorIndex))
   const problemText = serverMessage.slice(separatorIndex + 2)
   if (problemText === "invalid value") return capitalizeSentence(`${fieldLabel} isn't valid`)
   return capitalizeSentence(`${fieldLabel}: ${problemText}`)
@@ -116,8 +153,8 @@ function describeWaitTime(retryAfterSeconds: number | null): string {
   return `${waitTime.count} ${waitTime.unit}`
 }
 
-// Plain sentences for every `code` the API answers the pages with (backend/app/shared/errors.py and each domain's
-// errors.py). A few codes cover several cases, told apart by the server's message; a code or case not listed shows
+// Plain sentences for every `code` the API answers the pages with (`ApiErrorCode` in
+// backend/app/shared/enums.py). A few codes cover several cases, told apart by the server's message; a code or case not listed shows
 // the server's own message as a sentence, which the API writes to be safe to show. Operator-only codes (the
 // settlement CLI's refund_payment_not_proven and the like) never reach a page and are left out. The payer's pages show
 // these in the payer's language through lib/payer_errors.ts: a code a payer can meet gets its sentence there too.
@@ -159,9 +196,9 @@ function describeApiError(apiError: ApiError): string {
       if (serverMessageIncludes("partially paid")) return "Only an underpaid invoice can be accepted as partly paid."
       if (serverMessageIncludes("no payment address")) return "Pick a coin first."
       return "This invoice changed in the meantime. Reload the page and try again."
-    case "static_deposit_address_not_found":
+    case "deposit_address_not_found":
       return "This customer address doesn't exist on your account. Reload the page."
-    case "static_deposit_address_limit_reached":
+    case "deposit_address_limit_reached":
       return "This account has as many customer addresses as it can have."
     case "payment_link_not_found":
       return "This link doesn't exist. Check you copied the whole link, or ask the seller to send it again."
@@ -237,19 +274,19 @@ function describeApiError(apiError: ApiError): string {
     case "webhook_not_set":
       if (serverMessageIncludes("callback_url")) return "Set a webhook URL in Settings first: its secret signs the invoice's callbacks."
       return "Set a webhook URL first."
-    case "invoice_schedule_not_found":
+    case "schedule_not_found":
       return "That schedule is gone. Reload the page."
-    case "invoice_schedule_state_conflict":
+    case "schedule_state_conflict":
       if (serverMessageIncludes("cancelled")) return "This schedule was cancelled, so it can't change anymore."
       if (serverMessageIncludes("completed")) return "This schedule reached its end, so it can't change anymore."
       return "This schedule changed in the meantime. Reload the page and try again."
-    case "too_many_invoice_schedules":
+    case "too_many_schedules":
       return "You have the most repeating invoices an account can have. Cancel one you don't need, then try again."
     case "order_id_prefix_taken":
       if (serverMessageIncludes("is already used")) return "An invoice already has the order id this one's first invoice would get. Pick another, or leave it empty."
       return "Another repeating invoice already uses that order id. Pick another, or leave it empty."
-    case "invoice_not_refreshable":
-      return "Money already reached this order's expired invoice, so it can't be refreshed. Settle that invoice first."
+    case "invoice_not_replaceable":
+      return "Money already reached this order's expired invoice, so it can't be replaced. Settle that invoice first."
     case "webhook_disabled":
       return "Your server answered 410 Gone, so the webhook is off. Set the URL again to turn it back on."
     case "webhook_delivery_not_found":
@@ -277,7 +314,7 @@ function describeApiError(apiError: ApiError): string {
     case "monero_sidecar_unavailable":
       return "Monero isn't available right now. Try again in a minute."
     case "chain_kind_not_supported":
-      if (serverMessageIncludes("invoice schedules")) return "Repeating invoices aren't made on Monero. Pick another network."
+      if (serverMessageIncludes("schedules are made on EVM chains")) return "Repeating invoices aren't made on Monero. Pick another network."
       return "That network doesn't do this."
     case "origin_mismatch":
       return "Account changes only work on this site's own address. Open it there and try again."
@@ -299,7 +336,8 @@ function describeApiError(apiError: ApiError): string {
 }
 
 export function describeError(error: unknown): string {
-  if (error instanceof ApiError) return describeApiError(error)
+  const apiError = findApiError(error)
+  if (apiError) return describeApiError(apiError)
   if (error instanceof Error && error.message) return error.message
   return "Something went wrong."
 }

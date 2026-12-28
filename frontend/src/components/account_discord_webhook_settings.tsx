@@ -29,12 +29,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { ApiError, describeError, fetchApiJson } from "@/lib/api_client"
+import { describeError, fetchApiJson, findRefusedFieldName, sessionHasEnded } from "@/lib/api_client"
 import type { AccountDiscordWebhook, AccountWebhookDelivery } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { describePasskeyError, passkeysAreSupported, setAccountDiscordWebhookWithPasskey } from "@/lib/passkey_access"
 import { formatShortTime } from "@/lib/time_formatting"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 // The reminder choices; the API takes any whole hour from 0 to 168, and one set there shows too.
 const operatorAlertRepeatHourChoices = [0, 1, 2, 4, 8, 12, 24]
@@ -110,7 +110,7 @@ export function AccountDiscordWebhookSettings() {
   // The state changes in the promise callbacks, once the API answers, never synchronously in the effects below.
   const reloadDiscordWebhook = useCallback(
     () =>
-      fetchApiJson<AccountDiscordWebhook>("/api/v1/account-discord-webhook").then(
+      fetchApiJson<AccountDiscordWebhook>("/api/v1/account/discord-webhook").then(
         (loadedDiscordWebhook) => {
           setDiscordWebhook(loadedDiscordWebhook)
           setLoadError("")
@@ -134,14 +134,14 @@ export function AccountDiscordWebhookSettings() {
   }, [latestMessageIsPending, reloadDiscordWebhook])
 
   async function handleActionFailure(actionFailure: unknown) {
-    if (actionFailure instanceof ApiError && actionFailure.httpStatus === 401) await refreshAccountSession()
+    if (sessionHasEnded(actionFailure)) await refreshAccountSession()
     else toast.error(describePasskeyError(actionFailure))
   }
 
   async function sendTestMessage() {
     setIsSendingTest(true)
     try {
-      await fetchApiJson<AccountWebhookDelivery>("/api/v1/account-discord-webhook/test-messages", { method: "POST" })
+      await fetchApiJson<AccountWebhookDelivery>("/api/v1/account/discord-webhook/test-messages", { method: "POST" })
       toast.success("Test message queued. Check your Discord channel.")
       await reloadDiscordWebhook()
     } catch (testFailure) {
@@ -153,7 +153,7 @@ export function AccountDiscordWebhookSettings() {
 
   async function removeDiscordWebhook() {
     try {
-      await fetchApiJson<unknown>("/api/v1/account-discord-webhook", { method: "DELETE" })
+      await fetchApiJson<unknown>("/api/v1/account/discord-webhook", { method: "DELETE" })
       toast.success("Discord webhook removed.")
       await reloadDiscordWebhook()
     } catch (removeFailure) {
@@ -312,9 +312,9 @@ function OperatorAlertRepeatField({
   async function saveRepeatHours(nextRepeatHours: number) {
     setIsSaving(true)
     try {
-      const updatedDiscordWebhook = await fetchApiJson<AccountDiscordWebhook>("/api/v1/account-discord-webhook/operator-alert-repeat", {
+      const updatedDiscordWebhook = await fetchApiJson<AccountDiscordWebhook>("/api/v1/account/discord-webhook/operator-alert-repeat", {
         method: "PUT",
-        body: { repeat_hours: nextRepeatHours },
+        body: { operator_alert_repeat_hours: nextRepeatHours },
       })
       onSaved(updatedDiscordWebhook)
       toast.success(nextRepeatHours === 0 ? "Alert reminders off." : `Alert reminders ${describeOperatorAlertRepeatHours(nextRepeatHours).toLowerCase()}.`)
@@ -382,11 +382,11 @@ function DiscordWebhookUrlForm({
       onSaved(updatedDiscordWebhook)
     } catch (saveFailure) {
       changePasskeyPromptState(false)
-      if (saveFailure instanceof ApiError && saveFailure.httpStatus === 401) {
+      if (sessionHasEnded(saveFailure)) {
         await refreshAccountSession()
         return
       }
-      if (saveFailure instanceof ApiError && saveFailure.message.startsWith("url:")) setUrlError(describeError(saveFailure))
+      if (findRefusedFieldName(saveFailure) === "url") setUrlError(describeError(saveFailure))
       else setSaveError(describePasskeyError(saveFailure))
     }
   }

@@ -15,11 +15,6 @@ class InvoiceCreationChannel(StrEnum):
     # 2026-10-21): the per-account cap, as an API token's; no client network made it.
     SCHEDULE = "schedule"
 
-    @property
-    def is_capped_per_account(self) -> bool:
-        """An account's own server or its schedule: counted against the account's open invoices, not a network's."""
-        return self in {InvoiceCreationChannel.API_TOKEN, InvoiceCreationChannel.SCHEDULE}
-
 
 class InvoiceStatus(StrEnum):
     AWAITING_ASSET = "awaiting_asset"
@@ -30,22 +25,6 @@ class InvoiceStatus(StrEnum):
     OVERPAID = "overpaid"
     EXPIRED = "expired"
     CANCELLED = "cancelled"
-
-    @property
-    def is_settled_by_payment(self) -> bool:
-        """Paid in full or over: the deposit is swept."""
-        match self:
-            case InvoiceStatus.PAID | InvoiceStatus.OVERPAID:
-                return True
-            case (
-                InvoiceStatus.AWAITING_ASSET
-                | InvoiceStatus.AWAITING_PAYMENT
-                | InvoiceStatus.CONFIRMING
-                | InvoiceStatus.UNDERPAID
-                | InvoiceStatus.EXPIRED
-                | InvoiceStatus.CANCELLED
-            ):
-                return False
 
 
 class InvoiceEventType(StrEnum):
@@ -72,7 +51,7 @@ class InvoiceEventType(StrEnum):
     REFUND_NEEDS_OWNER = "refund.needs_owner"
     # An invoice schedule made this invoice for a period that came due (payments/invoice_schedules, 2026-10-21): the
     # account's server sends its customer the invoice's `url`, since pay-7331 sends no email. Its data is the invoice,
-    # whose `invoice_schedule_id` and `invoice_schedule_period_start` name the schedule and the period.
+    # whose `schedule_id` and `schedule_period_start` name the schedule and the period.
     SCHEDULED_INVOICE_CREATED = "schedule.invoice_created"
 
 
@@ -96,7 +75,7 @@ class InvoiceSweepStatus(StrEnum):
 
 
 class RefundUnavailableReason(StrEnum):
-    """Why ``refund_offer.available`` is false."""
+    """Why ``refund_offer.is_available`` is false."""
 
     NOT_OVERPAID = "not_overpaid"
     # The invoice pays a receiver other than the operator: an excess or an underpaid amount is the receiver's to

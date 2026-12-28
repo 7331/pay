@@ -4,7 +4,7 @@
 // random `evt_...`, so the last one received, not the largest); the caller dedupes by event id. A session holds a few streams at once; past that the API answers 429
 // `too_many_event_streams` and the stream stops in the `refused` state instead of retrying, since another retry would
 // be refused the same way until a tab closes.
-import { ApiError } from "@/lib/api_client"
+import { ApiError, findApiError } from "@/lib/api_client"
 import type { AccountEvent } from "@/lib/api_types"
 
 const defaultReconnectDelayMilliseconds = 3000
@@ -41,7 +41,17 @@ function parseServerSentEventBlock(blockText: string): ServerSentEventBlock {
   return message
 }
 
-class SignedOutError extends Error {}
+// How one connection ended: the server closed it (maybe naming its own retry delay), or the sign-in is over.
+type ConnectionEnding = { kind: "closed"; retryMilliseconds: number | null } | { kind: "signed_out" }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+
+// The pages switch on `type` and dedupe by `id`; an event without them can't be shown.
+function isAccountEvent(payload: unknown): payload is AccountEvent {
+  return isRecord(payload) && typeof payload.id === "string" && typeof payload.type === "string" && isRecord(payload.data)
+}
 
 // A 429's JSON body as an ApiError, so the page can say it with describeError.
 async function readRateLimitRefusal(response: Response): Promise<ApiError> {
@@ -62,11 +72,11 @@ export async function followAccountEventStream(abortSignal: AbortSignal, handler
   let isCaughtUp = false
   let reconnectDelayMilliseconds = defaultReconnectDelayMilliseconds
 
-  async function readOneConnection(): Promise<number | null> {
+  async function readOneConnection(): Promise<ConnectionEnding> {
     const headers: Record<string, string> = { Accept: "text/event-stream" }
     if (lastEventId !== null) headers["Last-Event-ID"] = lastEventId
     const response = await fetch("/api/v1/events/stream", { headers, cache: "no-store", signal: abortSignal })
-    if (response.status === 401) throw new SignedOutError("signed out")
+    if (response.status === 401) return { kind: "signed_out" }
     if (response.status === 429) throw await readRateLimitRefusal(response)
     if (!response.ok || !response.body) throw new Error(`The server answered ${response.status}.`)
     handlers.onConnectionStateChange("live")
@@ -75,7 +85,7 @@ export async function followAccountEventStream(abortSignal: AbortSignal, handler
     let retryMilliseconds: number | null = null
     for (;;) {
       const { value, done } = await reader.read()
-      if (done) return retryMilliseconds
+      if (done) return { kind: "closed", retryMilliseconds }
       bufferedText = (bufferedText + value).replace(/\r\n?/g, "\n")
       let blockEnd = bufferedText.indexOf("\n\n")
       while (blockEnd !== -1) {
@@ -84,14 +94,17 @@ export async function followAccountEventStream(abortSignal: AbortSignal, handler
         blockEnd = bufferedText.indexOf("\n\n")
         if (message.retry !== null) retryMilliseconds = message.retry
         if (message.dataLines.length === 0) continue
-        const payload = JSON.parse(message.dataLines.join("\n"))
+        const payload: unknown = JSON.parse(message.dataLines.join("\n"))
         if (message.event === "account_event") {
-          const accountEvent = payload as AccountEvent
-          lastEventId = accountEvent.id
-          handlers.onAccountEvent(accountEvent, isCaughtUp)
+          if (!isAccountEvent(payload)) {
+            console.error("The event stream sent an event this page can't read.")
+            continue
+          }
+          lastEventId = payload.id
+          handlers.onAccountEvent(payload, isCaughtUp)
         } else if (message.event === "caught_up") {
           isCaughtUp = true
-          if (typeof payload.latest_event_id === "string") lastEventId = payload.latest_event_id
+          if (isRecord(payload) && typeof payload.latest_event_id === "string") lastEventId = payload.latest_event_id
           handlers.onCaughtUp(lastEventId)
         }
       }
@@ -101,16 +114,17 @@ export async function followAccountEventStream(abortSignal: AbortSignal, handler
   handlers.onConnectionStateChange("connecting")
   while (!abortSignal.aborted) {
     try {
-      const retryMilliseconds = await readOneConnection()
-      reconnectDelayMilliseconds = retryMilliseconds ?? defaultReconnectDelayMilliseconds
-    } catch (streamError) {
-      if (abortSignal.aborted) return
-      if (streamError instanceof SignedOutError) {
+      const connectionEnding = await readOneConnection()
+      if (connectionEnding.kind === "signed_out") {
         handlers.onConnectionStateChange("signed_out")
         return
       }
-      if (streamError instanceof ApiError && streamError.code === "too_many_event_streams") {
-        handlers.onStreamRefused(streamError)
+      reconnectDelayMilliseconds = connectionEnding.retryMilliseconds ?? defaultReconnectDelayMilliseconds
+    } catch (streamError) {
+      if (abortSignal.aborted) return
+      const refusal = findApiError(streamError)
+      if (refusal?.code === "too_many_event_streams") {
+        handlers.onStreamRefused(refusal)
         handlers.onConnectionStateChange("refused")
         return
       }

@@ -4,8 +4,8 @@
 // private modes) just asks again after a reload.
 const storageKeyPrefix = "pay_7331_coin_network_confirmed:"
 
-export function buildCoinNetworkConfirmationKey(invoiceId: string, chainKey: string, assetSymbol: string): string {
-  return `${storageKeyPrefix}${invoiceId}:${chainKey}:${assetSymbol}`
+export function buildCoinNetworkConfirmationKey(invoiceId: string, chainId: string, assetSymbol: string): string {
+  return `${storageKeyPrefix}${invoiceId}:${chainId}:${assetSymbol}`
 }
 
 export function readCoinNetworkConfirmation(confirmationKey: string): boolean {

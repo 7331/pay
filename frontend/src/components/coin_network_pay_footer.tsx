@@ -13,7 +13,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { formatAmountToSendForDisplay } from "@/lib/amount_formatting"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { readPayerStrings } from "@/lib/payer_language"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 export function CoinNetworkPayFooter({
   assetSymbol,

@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { DrawnCheckPath } from "@/components/drawn_check_path"
 import { vibrateBriefly } from "@/lib/haptic_feedback"
 import { popSpring, pressedScale } from "@/lib/motion_presets"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 export async function copyTextToClipboard(text: string): Promise<void> {
   if (navigator.clipboard && window.isSecureContext) {
@@ -23,8 +23,9 @@ export async function copyTextToClipboard(text: string): Promise<void> {
   temporaryTextarea.style.opacity = "0"
   document.body.appendChild(temporaryTextarea)
   temporaryTextarea.select()
-  document.execCommand("copy")
+  const textWasCopied = document.execCommand("copy")
   temporaryTextarea.remove()
+  if (!textWasCopied) throw new Error("The browser refused the copy.")
 }
 
 export function TapToCopyButton({

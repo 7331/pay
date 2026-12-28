@@ -21,11 +21,11 @@ outage must not take the activity page down with it.
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from app.infrastructure.redis.keys import redis_key
-from app.payments.account_events.log_events import AccountEventStreamSlotsUnavailable
-from app.shared import logging as log
+from app.infrastructure.redis.keys import RedisKeyBuilder
+from app.payments.account_events.models import AccountEventStreamSlotsUnavailable
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION = 3
 STREAM_SLOT_LEASE_SECONDS = 60
@@ -47,14 +47,13 @@ return 1
 """
 
 
-def account_session_stream_slots_key(account_session_id: int) -> str:
-    return redis_key("account_events", "v1", "stream_slots", account_session_id)
-
-
 class AccountEventStreamSlotStore:
     def __init__(self, *, client: Redis) -> None:
         self.client = client
         self.script = client.register_script(CLAIM_OR_RENEW_STREAM_SLOT_LUA)
+
+    def build_stream_slots_key(self, account_session_id: int) -> str:
+        return RedisKeyBuilder().build("account_events", "v1", "stream_slots", account_session_id)
 
     async def claim_stream_slot(self, account_session_id: int, *, stream_slot_id: str) -> bool:
         """Takes one of the session's stream slots: False when all are held."""
@@ -65,14 +64,14 @@ class AccountEventStreamSlotStore:
 
     async def release_stream_slot(self, account_session_id: int, *, stream_slot_id: str) -> None:
         try:
-            await self.client.zrem(account_session_stream_slots_key(account_session_id), stream_slot_id)
+            await self.client.zrem(self.build_stream_slots_key(account_session_id), stream_slot_id)
         except (RedisError, TimeoutError):
-            log.emit(logger, event=AccountEventStreamSlotsUnavailable(step="release"))
+            logger.emit(AccountEventStreamSlotsUnavailable(step="release"))
 
     async def run_slot_script(self, account_session_id: int, *, stream_slot_id: str, claim: bool, step: str) -> bool:
         try:
             slot_held = await self.script(
-                keys=[account_session_stream_slots_key(account_session_id)],
+                keys=[self.build_stream_slots_key(account_session_id)],
                 args=[
                     stream_slot_id,
                     STREAM_SLOT_LEASE_SECONDS * 1000,
@@ -81,6 +80,6 @@ class AccountEventStreamSlotStore:
                 ],
             )
         except (RedisError, TimeoutError):
-            log.emit(logger, event=AccountEventStreamSlotsUnavailable(step=step))
+            logger.emit(AccountEventStreamSlotsUnavailable(step=step))
             return True
         return int(slot_held) == 1

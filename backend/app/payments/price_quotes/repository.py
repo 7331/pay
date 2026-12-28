@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.price_quotes.models import PriceQuote
+from app.payments.price_quotes.tables import PriceQuote
 
 
 class PriceQuoteRepository:

@@ -2,7 +2,7 @@
 Multicall3 ``aggregate3`` at ``latest``.
 
 The price endpoints may be another chain's (Amoy reads Polygon mainnet feeds over its own ``EvmRpcClient``, PLAN.md
-section 1); Polygon's reads share the watcher's client (``lifespan/composition.py``). A read fails over inside itself,
+section 1); Polygon's reads share the watcher's client (``lifespan/invoice_wiring_opener.py``). A read fails over inside itself,
 since it is a request's, not a watcher tick's: it walks the endpoints from the client's current one in a local order
 and moves that shared cursor only to an endpoint that answered fresh, so concurrent reads never push each other past
 a good endpoint (2026-10-14).
@@ -20,22 +20,22 @@ endpoint may still show the old up status and must not override a down or recove
 """
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from decimal import Decimal
-import time
 
 from eth_abi import decode
 from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector
 
-from app.infrastructure.chainlink_api.errors import ChainlinkFeedError, ChainlinkSequencerUnavailableError
-from app.infrastructure.chainlink_api.log_events import ChainlinkEndpointStale, ChainlinkSequencerRefused
-from app.infrastructure.chainlink_api.schemas import FeedReading
+from app.infrastructure.chainlink_api.enums import ChainlinkFailureKind
+from app.infrastructure.chainlink_api.failure_builder import ChainlinkFailureBuilder
+from app.infrastructure.chainlink_api.models import ChainlinkEndpointStale, ChainlinkSequencerRefused, FeedReading
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
-from app.infrastructure.evm_rpc_api.schemas import Multicall3Call, Multicall3Result
-from app.shared import logging as log
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 LATEST_ROUND_DATA_SELECTOR = function_signature_to_4byte_selector("latestRoundData()")
 DECIMALS_SELECTOR = function_signature_to_4byte_selector("decimals()")
@@ -44,61 +44,9 @@ SEQUENCER_GRACE_PERIOD_SECONDS = 3600
 SEQUENCER_ANSWER_UP = 0
 
 
-def find_sequencer_refusal(sequencer_result: Multicall3Result, *, now_timestamp: int) -> str | None:
-    """Why the sequencer feed's ``latestRoundData`` refuses prices; None when the sequencer is up and has been for more
-    than the grace period. A feed that reverts or answers nonsense refuses too: nothing says the sequencer is up."""
-    if not sequencer_result.succeeded:
-        return "the sequencer uptime feed reverted"
-    try:
-        _, answer, started_at, _, _ = decode(
-            ["uint80", "int256", "uint256", "uint256", "uint80"], sequencer_result.return_data
-        )
-    except DecodingError:
-        return "the sequencer uptime feed returned undecodable data"
-    if answer != SEQUENCER_ANSWER_UP:
-        return "the sequencer is reported down"
-    if started_at == 0:
-        return "the sequencer uptime feed is not initialized"
-    if now_timestamp - started_at <= SEQUENCER_GRACE_PERIOD_SECONDS:
-        return f"the sequencer came back {max(0, now_timestamp - started_at)} s ago, inside its grace period"
-    return None
-
-
-def parse_feed_reading(
-    feed_address: str, *, round_result: Multicall3Result, decimals_result: Multicall3Result
-) -> FeedReading:
-    if not (round_result.succeeded and decimals_result.succeeded):
-        raise ChainlinkFeedError(f"feed {feed_address} reverted")
-    try:
-        _, answer, _, updated_at, _ = decode(
-            ["uint80", "int256", "uint256", "uint256", "uint80"], round_result.return_data
-        )
-        (decimals,) = decode(["uint8"], decimals_result.return_data)
-    except Exception as exc:  # eth_abi raises several decoding errors
-        raise ChainlinkFeedError(f"feed {feed_address} returned undecodable data") from exc
-    if answer <= 0:
-        raise ChainlinkFeedError(f"feed {feed_address} answered {answer}")
-    return FeedReading(
-        feed_address=feed_address, price=Decimal(answer).scaleb(-decimals), updated_at_timestamp=updated_at
-    )
-
-
-def measure_most_overdue_seconds(
-    readings: Sequence[FeedReading], *, maximum_age_seconds_by_feed: Sequence[int], now_timestamp: int
-) -> tuple[int, int]:
-    """``(seconds past its own limit, age)`` of the reading furthest past its feed's maximum age; the first is 0 or
-    less when every reading is within its limit."""
-    overdue_and_age = [
-        (
-            now_timestamp - reading.updated_at_timestamp - maximum_age_seconds,
-            now_timestamp - reading.updated_at_timestamp,
-        )
-        for reading, maximum_age_seconds in zip(readings, maximum_age_seconds_by_feed, strict=True)
-    ]
-    return max(overdue_and_age)
-
-
 class ChainlinkApiClient:
+    """Chainlink price feeds read over the EVM JSON-RPC client (PLAN.md section 1); no price API."""
+
     def __init__(self, *, rpc_client: EvmRpcClient) -> None:
         self.rpc_client = rpc_client
 
@@ -114,8 +62,8 @@ class ChainlinkApiClient:
         heartbeat beside 27 s ones), an endpoint with any answer older than its feed's limit is failed over like a
         down one; when no endpoint is fresh, the readings least past their limits come back and the caller judges
         them. With ``sequencer_uptime_feed`` its status is read in the same call. An observed refusal raises
-        ``ChainlinkSequencerUnavailableError`` immediately: a lagging endpoint must not override a down or
-        recovering sequencer. Transport failures still fail over."""
+        ``sequencer_unavailable`` immediately: a lagging endpoint must not override a down or recovering sequencer.
+        Transport failures still fail over."""
         calls = [
             call
             for feed_address in feed_addresses
@@ -131,22 +79,24 @@ class ChainlinkApiClient:
         endpoints = self.rpc_client.endpoints
         start_index = self.rpc_client.current_endpoint_index
         # One clock for the whole read, so the least-overdue pick compares endpoints alike.
-        read_started_at = int(time.time())
+        read_started_at = int(datetime.now(UTC).timestamp())
         for offset in range(len(endpoints)):
             endpoint_index = (start_index + offset) % len(endpoints)
             try:
                 results = await endpoints[endpoint_index].aggregate3(calls, block_hash=None)
-            except (EvmRpcUnavailableError, EvmExecutionRevertedError):
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
+                    raise
                 continue
             if sequencer_uptime_feed is not None:
-                endpoint_refusal = find_sequencer_refusal(results[-1], now_timestamp=read_started_at)
+                endpoint_refusal = self.find_sequencer_refusal(results[-1], now_timestamp=read_started_at)
                 if endpoint_refusal is not None:
-                    log.emit(
-                        logger, event=ChainlinkSequencerRefused(endpoint_index=endpoint_index, reason=endpoint_refusal)
+                    logger.emit(ChainlinkSequencerRefused(endpoint_index=endpoint_index, reason=endpoint_refusal))
+                    raise ChainlinkFailureBuilder().build(
+                        ChainlinkFailureKind.SEQUENCER_UNAVAILABLE, message=endpoint_refusal
                     )
-                    raise ChainlinkSequencerUnavailableError(endpoint_refusal)
             readings = [
-                parse_feed_reading(
+                self.parse_feed_reading(
                     feed_address, round_result=results[2 * index], decimals_result=results[2 * index + 1]
                 )
                 for index, feed_address in enumerate(feed_addresses)
@@ -154,16 +104,76 @@ class ChainlinkApiClient:
             if maximum_age_seconds_by_feed is None or not readings:
                 self.rpc_client.current_endpoint_index = endpoint_index
                 return readings
-            overdue_seconds, age_seconds = measure_most_overdue_seconds(
+            overdue_seconds, age_seconds = self.measure_most_overdue_seconds(
                 readings, maximum_age_seconds_by_feed=maximum_age_seconds_by_feed, now_timestamp=read_started_at
             )
             if overdue_seconds <= 0:
                 self.rpc_client.current_endpoint_index = endpoint_index
                 return readings
-            log.emit(logger, event=ChainlinkEndpointStale(endpoint_index=endpoint_index, age_seconds=age_seconds))
+            logger.emit(ChainlinkEndpointStale(endpoint_index=endpoint_index, age_seconds=age_seconds))
             if least_overdue_readings is None or overdue_seconds < least_overdue_seconds:
                 least_overdue_readings = readings
                 least_overdue_seconds = overdue_seconds
         if least_overdue_readings is not None:
             return least_overdue_readings
-        raise ChainlinkFeedError("no price endpoint answered")
+        raise ChainlinkFailureBuilder().build(
+            ChainlinkFailureKind.FEED_UNREADABLE, message="no price endpoint answered"
+        )
+
+    def find_sequencer_refusal(self, sequencer_result: Multicall3Result, *, now_timestamp: int) -> str | None:
+        """Why the sequencer feed's ``latestRoundData`` refuses prices; None when the sequencer is up and has been for
+        more than the grace period. A feed that reverts or answers nonsense refuses too: nothing says the sequencer is
+        up."""
+        if not sequencer_result.succeeded:
+            return "the sequencer uptime feed reverted"
+        try:
+            _, answer, started_at, _, _ = decode(
+                ["uint80", "int256", "uint256", "uint256", "uint80"], sequencer_result.return_data
+            )
+        except DecodingError:
+            return "the sequencer uptime feed returned undecodable data"
+        if answer != SEQUENCER_ANSWER_UP:
+            return "the sequencer is reported down"
+        if started_at == 0:
+            return "the sequencer uptime feed is not initialized"
+        if now_timestamp - started_at <= SEQUENCER_GRACE_PERIOD_SECONDS:
+            return f"the sequencer came back {max(0, now_timestamp - started_at)} s ago, inside its grace period"
+        return None
+
+    def parse_feed_reading(
+        self, feed_address: str, *, round_result: Multicall3Result, decimals_result: Multicall3Result
+    ) -> FeedReading:
+        if not (round_result.succeeded and decimals_result.succeeded):
+            raise ChainlinkFailureBuilder().build(
+                ChainlinkFailureKind.FEED_UNREADABLE, message=f"feed {feed_address} reverted"
+            )
+        try:
+            _, answer, _, updated_at, _ = decode(
+                ["uint80", "int256", "uint256", "uint256", "uint80"], round_result.return_data
+            )
+            (decimals,) = decode(["uint8"], decimals_result.return_data)
+        except Exception as error:  # eth_abi raises several decoding errors
+            raise ChainlinkFailureBuilder().build(
+                ChainlinkFailureKind.FEED_UNREADABLE, message=f"feed {feed_address} returned undecodable data"
+            ) from error
+        if answer <= 0:
+            raise ChainlinkFailureBuilder().build(
+                ChainlinkFailureKind.FEED_UNREADABLE, message=f"feed {feed_address} answered {answer}"
+            )
+        return FeedReading(
+            feed_address=feed_address, price=Decimal(answer).scaleb(-decimals), updated_at_timestamp=updated_at
+        )
+
+    def measure_most_overdue_seconds(
+        self, readings: Sequence[FeedReading], *, maximum_age_seconds_by_feed: Sequence[int], now_timestamp: int
+    ) -> tuple[int, int]:
+        """``(seconds past its own limit, age)`` of the reading furthest past its feed's maximum age; the first is 0 or
+        less when every reading is within its limit."""
+        overdue_and_age = [
+            (
+                now_timestamp - reading.updated_at_timestamp - maximum_age_seconds,
+                now_timestamp - reading.updated_at_timestamp,
+            )
+            for reading, maximum_age_seconds in zip(readings, maximum_age_seconds_by_feed, strict=True)
+        ]
+        return max(overdue_and_age)

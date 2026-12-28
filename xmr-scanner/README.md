@@ -70,7 +70,7 @@ Bodies are JSON. A 400 is `{"error": "<fixed message>"}` and never echoes an inp
 | `PAY_INVOICE_SALT_SEED` | | required with a chain; opens the sealed view keys |
 | `RUST_LOG` | `info` | `debug` adds a line per pool read |
 
-The sealed view key opens exactly as `backend/app/shared/sealed_bytes.py` seals it: HKDF-SHA256 (no salt, info
+The sealed view key opens exactly as `backend/app/shared/sealed_bytes_cipher.py` seals it: HKDF-SHA256 (no salt, info
 `pay-7331 account monero private view key encryption v1`, 32 bytes) over the seed bytes, AES-256-GCM, blob = 12-byte
 nonce then ciphertext and tag, associated data `{account_id}|{chain_key}|{primary_address}`, plaintext the key's 64 hex
 characters. A row that does not open, or whose key does not match its address, is unusable: logged

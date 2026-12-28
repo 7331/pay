@@ -6,8 +6,8 @@ from pydantic import JsonValue
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.account_events.models import AccountEvent, OperatorAlertProblem
-from app.payments.account_events.webhook_event_scope import webhook_event_condition
+from app.payments.account_events.tables import AccountEvent, OperatorAlertProblem
+from app.payments.account_events.webhook_event_scope import WebhookEventScope
 
 
 class AccountEventRepository:
@@ -44,7 +44,7 @@ class AccountEventRepository:
         ``webhook_events_only`` keeps those the webhook sends (``webhook_event_scope.py``)."""
         query = select(AccountEvent).where(AccountEvent.account_id == account_id)
         if webhook_events_only:
-            query = query.where(webhook_event_condition())
+            query = query.where(WebhookEventScope().build_webhook_event_condition())
         if before_event_id is not None:
             query = query.where(AccountEvent.id < before_event_id)
         return list(await self.session.scalars(query.order_by(AccountEvent.id.desc()).limit(limit)))

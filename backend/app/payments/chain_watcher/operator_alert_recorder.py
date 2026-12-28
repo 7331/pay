@@ -24,13 +24,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
-from app.payments.account_webhooks.discord_service import find_operator_alert_repeat_hours_on_session
+from app.payments.account_webhooks.operator_alert_repeat_reader import OperatorAlertRepeatReader
 from app.payments.accounts.service import AccountService
-from app.payments.chain_watcher.log_events import OperatorAlertRaised
-from app.payments.chain_watcher.types import OperatorAlertRecording, ReconciliationFinding
-from app.shared import logging as log
+from app.payments.chain_watcher.models import OperatorAlertRaised, OperatorAlertRecording, ReconciliationFinding
+from app.payments.chains.service import ChainsService
+from app.shared.logging import EventLogger
 
-logger = log.get_logger(__name__)
+logger = EventLogger(__name__)
 
 # The watcher's and the API's checks run once a minute and write a lasting problem every 5 minutes; a deploy or a slow
 # tick may skip a few.
@@ -56,10 +56,14 @@ class OperatorAlertRecorder:
         *,
         session_factory: SessionFactory,
         operator_alert_account_id: int | None,
+        public_base_url: str,
+        chains_service: ChainsService,
         problem_cleared_after: timedelta = OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
     ) -> None:
         self.session_factory = session_factory
         self.operator_alert_account_id = operator_alert_account_id
+        self.public_base_url = public_base_url
+        self.chains_service = chains_service
         self.problem_cleared_after = problem_cleared_after
         # Problems this process recorded lately, so a problem that lasts does not query Postgres every check.
         self.last_recorded_monotonic_by_problem_key: dict[str, float] = {}
@@ -84,25 +88,27 @@ class OperatorAlertRecorder:
         if not due_findings:
             return OperatorAlertRecording(alerted_problem_keys=[], operator_account_found=None)
         async with self.session_factory() as session, session.begin():
-            account_event_service = AccountEventService.on_session(session)
+            account_event_service = AccountEventService(
+                session, public_base_url=self.public_base_url, chains_service=self.chains_service
+            )
             # The API's workers, the watcher and the CLI all record: the read of the problems and their writes must not
             # interleave between them (2026-10-13).
             await account_event_service.lock_operator_alert_recording()
             now = datetime.now(UTC)
-            account_id = await AccountService.on_session(session).find_operator_account_id(
-                self.operator_alert_account_id
-            )
+            account_id = await AccountService(
+                session, public_base_url=self.public_base_url, chains_service=self.chains_service
+            ).find_operator_account_id(self.operator_alert_account_id)
             if account_id is None:
                 for finding in due_findings:
                     self.last_recorded_monotonic_by_problem_key[finding.problem_key] = now_monotonic
-                    log_operator_alert(finding, chain_key=chain_key, recorded_on_account=False)
+                    self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=False)
                 return OperatorAlertRecording(
                     alerted_problem_keys=[finding.problem_key for finding in due_findings], operator_account_found=False
                 )
             await account_event_service.delete_operator_alert_problems_last_seen_before(
                 now - OPERATOR_ALERT_PROBLEM_FORGOTTEN_AFTER
             )
-            repeat_hours = await find_operator_alert_repeat_hours_on_session(session, account_id=account_id) or 0
+            repeat_hours = await OperatorAlertRepeatReader(session).find_operator_alert_repeat_hours(account_id) or 0
             reminder_due_after = max(timedelta(hours=repeat_hours) - OPERATOR_ALERT_REMINDER_SLACK, timedelta(0))
             problems_by_key = await account_event_service.list_operator_alert_problems(
                 [finding.problem_key for finding in due_findings]
@@ -150,7 +156,7 @@ class OperatorAlertRecorder:
         account_id: int,
         service: AccountEventService,
     ) -> None:
-        log_operator_alert(finding, chain_key=chain_key, recorded_on_account=True)
+        self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=True)
         await service.record_account_event(
             None,
             account_id=account_id,
@@ -159,21 +165,21 @@ class OperatorAlertRecorder:
                 "kind": finding.alert_kind or "",
                 "message": finding.message,
                 "problem_key": finding.problem_key,
-                "chain_key": chain_key,
+                "chain_id": chain_key,
                 "invoice_id": finding.invoice_id,
                 "first_seen_at": first_seen_at.isoformat(),
                 "is_reminder": is_reminder,
             },
         )
 
-
-def log_operator_alert(finding: ReconciliationFinding, *, chain_key: str | None, recorded_on_account: bool) -> None:
-    log.emit(
-        logger,
-        event=OperatorAlertRaised(
-            chain_key=chain_key,
-            alert_kind=finding.alert_kind or "",
-            problem_key=finding.problem_key,
-            recorded_on_account=recorded_on_account,
-        ),
-    )
+    def log_operator_alert(
+        self, finding: ReconciliationFinding, *, chain_key: str | None, recorded_on_account: bool
+    ) -> None:
+        logger.emit(
+            OperatorAlertRaised(
+                chain_key=chain_key,
+                alert_kind=finding.alert_kind or "",
+                problem_key=finding.problem_key,
+                recorded_on_account=recorded_on_account,
+            ),
+        )

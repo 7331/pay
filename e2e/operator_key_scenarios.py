@@ -136,7 +136,7 @@ def pay_pol_invoices_in_one_block(context: FlowContext, *, count: int, note: str
     """``count`` 2 POL invoices to fresh destinations, paid in one block by different payers; their ids, swept."""
     invoices = [
         create_invoice(
-            context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=Account.create().address,
+            context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=Account.create().address,
             note=f"{note} {index}",
         )
         for index in range(count)
@@ -390,7 +390,7 @@ def scenario_sweeper_used_elsewhere_is_frozen(context: FlowContext) -> dict[str,
         "the sweeper's nonce row",
         lambda: run_sql(
             context, f"SELECT next_nonce FROM operator_nonces WHERE operator_address = '{sweeper.address}'"
-        ),  # noqa: S608
+        ),
         timeout_seconds=MAINTENANCE_WAIT_SECONDS,
     )
     wait_for_receipt(

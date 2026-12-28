@@ -12,85 +12,47 @@ enrollment link and records ``account.passkey_enrolled_by_link`` (2026-10-15), h
 /events``). The SSE stream's source is ``stream_service.py``.
 """
 
-import binascii
 from datetime import datetime
 import re
-from typing import Self
 
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.payments.account_events.account_event_presenter import AccountEventPresenter
 from app.payments.account_events.enums import AccountEventType
-from app.payments.account_events.models import AccountEvent, OperatorAlertProblem
+from app.payments.account_events.models import AccountEventPageResponse, ClaimedAccountEvent
 from app.payments.account_events.repository import AccountEventRepository
-from app.payments.account_events.schemas import AccountEventPageResponse, AccountEventResponse
-from app.payments.account_events.types import ClaimedAccountEvent
+from app.payments.account_events.tables import OperatorAlertProblem
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
-from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
-from app.payments.accounts.service import AccountService
-from app.payments.accounts.types import (
+from app.payments.accounts.models import (
     AccountAccess,
     AccountPasskeySummary,
     GatewayDepositAddressCheck,
     PasskeyEnrollment,
     PayoutAddressChange,
 )
-from app.shared.cursors import decode_url_safe_base64_cursor
-from app.shared.errors import InvalidInputError
+from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
+from app.payments.accounts.service import AccountService
+from app.payments.chains.service import ChainsService
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 # An event's public id: the SSE id, `Last-Event-ID` and the page cursor (the last event of the page).
 ACCOUNT_EVENT_PUBLIC_ID_PATTERN = re.compile(r"evt_[1-9A-HJ-NP-Za-km-z]{22}")
-# The cursor before migration 0036, base64url of this prefix and the internal id; still read, no longer handed out.
-LEGACY_ACCOUNT_EVENT_CURSOR_PREFIX = "before_event_id:"
-# account_events.id is a Postgres bigint.
-LARGEST_ACCOUNT_EVENT_ID = 2**63 - 1
 INVALID_CURSOR_MESSAGE = "cursor: not a cursor this API returned"
 
 
-def decode_legacy_account_event_cursor(cursor: str) -> int:
-    try:
-        cursor_text = decode_url_safe_base64_cursor(cursor)
-    except (ValueError, binascii.Error) as exc:
-        raise InvalidInputError(INVALID_CURSOR_MESSAGE) from exc
-    event_id_text = cursor_text.removeprefix(LEGACY_ACCOUNT_EVENT_CURSOR_PREFIX)
-    is_event_id = event_id_text != cursor_text and event_id_text.isascii() and event_id_text.isdecimal()
-    if not is_event_id or not 1 <= int(event_id_text) <= LARGEST_ACCOUNT_EVENT_ID:
-        raise InvalidInputError(INVALID_CURSOR_MESSAGE)
-    return int(event_id_text)
-
-
-def present_account_event(account_event: AccountEvent) -> AccountEventResponse:
-    return AccountEventResponse(
-        id=account_event.public_id,
-        type=account_event.event_type,
-        invoice_id=account_event.invoice_id,
-        created_at=account_event.created_at,
-        data=account_event.data,
-    )
-
-
 class AccountEventService:
-    def __init__(
-        self,
-        *,
-        repository: AccountEventRepository,
-        account_service: AccountService,
-        account_passkey_service: AccountPasskeyService,
-        passkey_enrollment_link_service: PasskeyEnrollmentLinkService,
-    ) -> None:
-        self.repository = repository
-        self.account_service = account_service
-        self.account_passkey_service = account_passkey_service
-        self.passkey_enrollment_link_service = passkey_enrollment_link_service
-
-    @classmethod
-    def on_session(cls, session: AsyncSession) -> Self:
-        return cls(
-            repository=AccountEventRepository(session=session),
-            account_service=AccountService.on_session(session),
-            account_passkey_service=AccountPasskeyService.on_session(session),
-            passkey_enrollment_link_service=PasskeyEnrollmentLinkService.on_session(session),
+    def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
+        self.repository = AccountEventRepository(session=session)
+        self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
+        self.account_passkey_service = AccountPasskeyService(
+            session, public_base_url=public_base_url, chains_service=chains_service
         )
+        self.passkey_enrollment_link_service = PasskeyEnrollmentLinkService(
+            session, public_base_url=public_base_url, chains_service=chains_service
+        )
+        self.account_event_presenter = AccountEventPresenter()
 
     async def record_account_event(
         self, invoice_id: str | None, *, account_id: int | None, event_type: str, data: JsonValue
@@ -98,13 +60,15 @@ class AccountEventService:
         await self.repository.insert_account_event(invoice_id, account_id=account_id, event_type=event_type, data=data)
 
     async def resolve_account_event_cursor(self, account_id: int, *, cursor: str) -> int:
-        """The internal id the page starts below: an ``evt_`` cursor of one of this account's events, or the legacy
-        base64 form; 400 for anything else, an unknown or another account's event included."""
-        if not ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(cursor):
-            return decode_legacy_account_event_cursor(cursor)
-        account_event_id = await self.repository.find_account_event_id_by_public_id(account_id, public_id=cursor)
+        """The internal id the page starts below: that of one of this account's events; 400 for anything else, an unknown
+        or another account's event included."""
+        account_event_id = (
+            await self.repository.find_account_event_id_by_public_id(account_id, public_id=cursor)
+            if ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(cursor)
+            else None
+        )
         if account_event_id is None:
-            raise InvalidInputError(INVALID_CURSOR_MESSAGE)
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=INVALID_CURSOR_MESSAGE)
         return account_event_id
 
     async def list_account_events_page(
@@ -121,7 +85,7 @@ class AccountEventService:
         )
         page_events = account_events[:page_size]
         return AccountEventPageResponse(
-            events=[present_account_event(account_event) for account_event in page_events],
+            items=[self.account_event_presenter.present_account_event(account_event) for account_event in page_events],
             next_cursor=page_events[-1].public_id if len(account_events) > page_size else None,
         )
 
@@ -165,7 +129,7 @@ class AccountEventService:
             ClaimedAccountEvent(
                 account_id=account_event.account_id,
                 account_event_id=account_event.id,
-                account_event_response=present_account_event(account_event),
+                account_event_response=self.account_event_presenter.present_account_event(account_event),
             )
             for account_event in claimed_events
             if account_event.account_id is not None
