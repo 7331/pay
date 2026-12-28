@@ -27,10 +27,11 @@ from eth_abi import decode
 from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector
 
-from app.infrastructure.chainlink_api.errors import ChainlinkFeedError, ChainlinkSequencerUnavailableError
+from app.infrastructure.chainlink_api.enums import ChainlinkFailureKind
+from app.infrastructure.chainlink_api.failure_builder import ChainlinkFailureBuilder
 from app.infrastructure.chainlink_api.models import ChainlinkEndpointStale, ChainlinkSequencerRefused, FeedReading
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
 from app.shared.logging import EventLogger
 
@@ -61,8 +62,8 @@ class ChainlinkApiClient:
         heartbeat beside 27 s ones), an endpoint with any answer older than its feed's limit is failed over like a
         down one; when no endpoint is fresh, the readings least past their limits come back and the caller judges
         them. With ``sequencer_uptime_feed`` its status is read in the same call. An observed refusal raises
-        ``ChainlinkSequencerUnavailableError`` immediately: a lagging endpoint must not override a down or
-        recovering sequencer. Transport failures still fail over."""
+        ``sequencer_unavailable`` immediately: a lagging endpoint must not override a down or recovering sequencer.
+        Transport failures still fail over."""
         calls = [
             call
             for feed_address in feed_addresses
@@ -83,13 +84,17 @@ class ChainlinkApiClient:
             endpoint_index = (start_index + offset) % len(endpoints)
             try:
                 results = await endpoints[endpoint_index].aggregate3(calls, block_hash=None)
-            except (EvmRpcUnavailableError, EvmExecutionRevertedError):
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
+                    raise
                 continue
             if sequencer_uptime_feed is not None:
                 endpoint_refusal = self.find_sequencer_refusal(results[-1], now_timestamp=read_started_at)
                 if endpoint_refusal is not None:
                     logger.emit(ChainlinkSequencerRefused(endpoint_index=endpoint_index, reason=endpoint_refusal))
-                    raise ChainlinkSequencerUnavailableError(endpoint_refusal)
+                    raise ChainlinkFailureBuilder().build(
+                        ChainlinkFailureKind.SEQUENCER_UNAVAILABLE, message=endpoint_refusal
+                    )
             readings = [
                 self.parse_feed_reading(
                     feed_address, round_result=results[2 * index], decimals_result=results[2 * index + 1]
@@ -111,7 +116,9 @@ class ChainlinkApiClient:
                 least_overdue_seconds = overdue_seconds
         if least_overdue_readings is not None:
             return least_overdue_readings
-        raise ChainlinkFeedError("no price endpoint answered")
+        raise ChainlinkFailureBuilder().build(
+            ChainlinkFailureKind.FEED_UNREADABLE, message="no price endpoint answered"
+        )
 
     def find_sequencer_refusal(self, sequencer_result: Multicall3Result, *, now_timestamp: int) -> str | None:
         """Why the sequencer feed's ``latestRoundData`` refuses prices; None when the sequencer is up and has been for
@@ -137,16 +144,22 @@ class ChainlinkApiClient:
         self, feed_address: str, *, round_result: Multicall3Result, decimals_result: Multicall3Result
     ) -> FeedReading:
         if not (round_result.succeeded and decimals_result.succeeded):
-            raise ChainlinkFeedError(f"feed {feed_address} reverted")
+            raise ChainlinkFailureBuilder().build(
+                ChainlinkFailureKind.FEED_UNREADABLE, message=f"feed {feed_address} reverted"
+            )
         try:
             _, answer, _, updated_at, _ = decode(
                 ["uint80", "int256", "uint256", "uint256", "uint80"], round_result.return_data
             )
             (decimals,) = decode(["uint8"], decimals_result.return_data)
         except Exception as error:  # eth_abi raises several decoding errors
-            raise ChainlinkFeedError(f"feed {feed_address} returned undecodable data") from error
+            raise ChainlinkFailureBuilder().build(
+                ChainlinkFailureKind.FEED_UNREADABLE, message=f"feed {feed_address} returned undecodable data"
+            ) from error
         if answer <= 0:
-            raise ChainlinkFeedError(f"feed {feed_address} answered {answer}")
+            raise ChainlinkFailureBuilder().build(
+                ChainlinkFailureKind.FEED_UNREADABLE, message=f"feed {feed_address} answered {answer}"
+            )
         return FeedReading(
             feed_address=feed_address, price=Decimal(answer).scaleb(-decimals), updated_at_timestamp=updated_at
         )

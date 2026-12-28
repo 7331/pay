@@ -7,7 +7,19 @@ import logging
 
 from pydantic import BaseModel, ConfigDict
 
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
 from app.shared.logging import LogEvent
+
+
+class EvmRpcFailure(BaseModel):
+    """What the ``ConnectionError`` of a failed call holds."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: EvmRpcFailureKind
+    message: str
+    # A rate limit's: how long the reply's kind of limit asks for when it names no Retry-After.
+    pause_seconds: int | None = None
 
 
 class BlockHead(BaseModel):

@@ -38,7 +38,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.account_events.service import AccountEventService
@@ -163,7 +163,9 @@ class ReconciliationService:
             block_heads = await self.wiring.rpc_clients[chain.key].call_with_failover(
                 lambda endpoint: endpoint.read_block_heads()
             )
-        except EvmRpcUnavailableError:
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable(error):
+                raise
             block_heads = None
             findings.append(self.chain_unreadable_finding(chain, check_name="watcher_progress"))
         applied_block_number = (await self.cursor_repository.read_cursors(chain.key)).get(CursorStream.FINALIZED_HEAD)
@@ -375,7 +377,9 @@ class ReconciliationService:
 
         try:
             results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_operator_balances)
-        except (EvmRpcUnavailableError, EvmExecutionRevertedError):
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
+                raise
             return ReconciliationCheckResult(
                 check_name="operator_float",
                 summary=f"operator {operator_address}: balances not readable",
@@ -624,7 +628,9 @@ class ReconciliationService:
 
         try:
             block_heads, results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_finalized_balances)
-        except (EvmRpcUnavailableError, EvmExecutionRevertedError):
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
+                raise
             return ReconciliationCheckResult(
                 check_name="deposit_balances",
                 summary=f"{len(deposits)} deposits, balances not readable",

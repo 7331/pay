@@ -13,10 +13,10 @@ from collections.abc import Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmInsufficientFundsError
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.payments.chains.models import EvmChainConfiguration
-from app.payments.settlements.enums import OperationKind
-from app.payments.settlements.errors import ReplacementRefusedError
+from app.payments.settlements.enums import OperationKind, ReplacementRefusal
 from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.refund_float import RefundFloatService
 from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
@@ -40,11 +40,11 @@ class AttemptReplacementService:
         call_data: bytes,
         value: int,
         max_fee_per_gas: int,
-    ) -> int:
+    ) -> int | ReplacementRefusal:
         """The newest attempt's limit or the fresh estimate's, whichever is higher, once the key (the float, for a
-        refund) is known to cover ``value`` and that limit at ``max_fee_per_gas``. Raises ``ReplacementRefusedError``
-        when the call no longer estimates or the balance falls short: nothing is signed then, and the caller rebroadcasts
-        the newest attempt, which its own fee caps already fit."""
+        refund) is known to cover ``value`` and that limit at ``max_fee_per_gas``. A ``ReplacementRefusal`` when the
+        call no longer estimates or the balance falls short: nothing is signed then, and the caller rebroadcasts the
+        newest attempt, which its own fee caps already fit."""
         try:
             estimated_gas = await endpoint.estimate_gas(
                 sender_address=operation.operator_address,
@@ -52,10 +52,14 @@ class AttemptReplacementService:
                 call_data=call_data,
                 value=value,
             )
-        except EvmExecutionRevertedError as error:
-            raise ReplacementRefusedError("estimate_reverts") from error
-        except EvmInsufficientFundsError as error:
-            raise ReplacementRefusedError("operator_gas_short") from error
+        except ConnectionError as error:
+            match EvmRpcFailureReader().find_kind(error):
+                case EvmRpcFailureKind.EXECUTION_REVERTED:
+                    return ReplacementRefusal.ESTIMATE_REVERTS
+                case EvmRpcFailureKind.INSUFFICIENT_FUNDS:
+                    return ReplacementRefusal.OPERATOR_GAS_SHORT
+                case _:
+                    raise
         gas_limit = max(
             newest_attempt.gas_limit,
             self.operation_gas_service.compute_gas_limit(
@@ -75,5 +79,5 @@ class AttemptReplacementService:
                 endpoint, operator_address=operation.operator_address, value=value, gas_cost=gas_cost
             )
         if not funded:
-            raise ReplacementRefusedError("operator_gas_short")
+            return ReplacementRefusal.OPERATOR_GAS_SHORT
         return gas_limit

@@ -8,7 +8,17 @@ import logging
 
 from pydantic import BaseModel, ConfigDict
 
+from app.infrastructure.chainlink_api.enums import ChainlinkFailureKind
 from app.shared.logging import LogEvent
+
+
+class ChainlinkFailure(BaseModel):
+    """What the ``ConnectionError`` of a failed read holds."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: ChainlinkFailureKind
+    message: str
 
 
 class FeedReading(BaseModel):

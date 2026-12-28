@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.errors import OperatorKeyHasAbandonedNoncesError
@@ -152,7 +152,9 @@ class AbandonedNonceService:
             for endpoint in self.rpc_client.endpoints:
                 try:
                     await endpoint.send_raw_transaction(bytes(signed.raw_transaction))
-                except EvmRpcUnavailableError:
+                except ConnectionError as error:
+                    if not EvmRpcFailureReader().is_unavailable(error):
+                        raise
                     continue
                 accepting_endpoints += 1
             fill = AbandonedNonceFill(

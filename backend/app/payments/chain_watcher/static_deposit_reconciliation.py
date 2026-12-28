@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chain_watcher.holdings_describer import HoldingsDescriber
@@ -130,7 +130,9 @@ class StaticDepositReconciliationService:
 
         try:
             block_heads, results = await rpc_client.call_with_failover(read_finalized_balances)
-        except (EvmRpcUnavailableError, EvmExecutionRevertedError):
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
+                raise
             return ReconciliationCheckResult(
                 check_name="static_deposit_balances",
                 summary=f"{len(static_deposits)} static deposit addresses, balances not readable",

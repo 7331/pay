@@ -10,7 +10,7 @@ from eth_utils import is_address, to_checksum_address
 from pydantic import BaseModel, ConfigDict
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.errors import DestinationRefusedError
@@ -81,7 +81,9 @@ class EvmDepositTargets:
             deposit_address, latest_block_number = await self.wiring.rpc_clients[chain.key].call_with_failover(
                 predict_deposit_on
             )
-        except (EvmRpcUnavailableError, EvmExecutionRevertedError) as error:
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
+                raise
             raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
         return PredictedDeposit(
             deposit_address=deposit_address,
@@ -105,7 +107,9 @@ class EvmDepositTargets:
                 with_code = await self.wiring.rpc_clients[chain.key].call_with_failover(
                     lambda endpoint: endpoint.read_addresses_with_code([address])
                 )
-            except EvmRpcUnavailableError as error:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
             if with_code:
                 raise DestinationRefusedError(

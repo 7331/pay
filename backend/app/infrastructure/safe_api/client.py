@@ -26,7 +26,8 @@ from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector, keccak, to_checksum_address
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
 from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
 from app.infrastructure.safe_api.models import SafeCall, TokenAllowance
 
@@ -307,7 +308,9 @@ class SafeApiClient:
             ["bytes"], await endpoint.call_contract(proxy_factory_address, call_data=PROXY_CREATION_CODE_SELECTOR)
         )
         if not creation_code:
-            raise EvmRpcUnavailableError("the Safe proxy factory returned no proxy creation code")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message="the Safe proxy factory returned no proxy creation code"
+            )
         init_code = creation_code + int(singleton_address, 16).to_bytes(32, "big")
         salt = keccak(keccak(initializer) + salt_nonce.to_bytes(32, "big"))
         address_hash = keccak(

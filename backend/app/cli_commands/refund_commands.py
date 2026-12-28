@@ -1,6 +1,6 @@
 import typer
 
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.lifespan.cli_resources_opener import CliResourcesOpener
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.settlements.service import SettlementService
@@ -51,8 +51,14 @@ class RefundCommands:
         except AppError as error:
             typer.echo(f"refused: {error.message}", err=True)
             raise typer.Exit(1) from error
-        except EvmRpcUnavailableError as error:
-            typer.echo(f"refused: the chain did not answer ({error}); nothing changed, try again in a minute", err=True)
+        except ConnectionError as error:
+            failure = EvmRpcFailureReader().find_unavailable_failure(error)
+            if failure is None:
+                raise
+            typer.echo(
+                f"refused: the chain did not answer ({failure.message}); nothing changed, try again in a minute",
+                err=True,
+            )
             raise typer.Exit(1) from error
         typer.echo(f"refund {operation.operation_id} of {operation.invoice_id} is now {operation.status.value}")
 
@@ -73,7 +79,13 @@ class RefundCommands:
         except AppError as error:
             typer.echo(f"refused: {error.message}", err=True)
             raise typer.Exit(1) from error
-        except EvmRpcUnavailableError as error:
-            typer.echo(f"refused: the chain did not answer ({error}); nothing changed, try again in a minute", err=True)
+        except ConnectionError as error:
+            failure = EvmRpcFailureReader().find_unavailable_failure(error)
+            if failure is None:
+                raise
+            typer.echo(
+                f"refused: the chain did not answer ({failure.message}); nothing changed, try again in a minute",
+                err=True,
+            )
             raise typer.Exit(1) from error
         typer.echo(f"stray payment recorded on {', '.join(invoice_ids)}; it goes back by itself where the rules allow")

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import BlockHeads, MinedTransaction, NativeTransfer, TransactionReceipt
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus
@@ -489,7 +489,9 @@ class SettlementService:
         for endpoint in rpc_client.endpoints if attempt_hashes else []:
             try:
                 receipts = await endpoint.read_transaction_receipts(attempt_hashes)
-            except EvmRpcUnavailableError:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 continue
             for receipt in receipts:
                 if receipt is not None:

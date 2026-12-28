@@ -41,7 +41,8 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmLogRangeRefusedError, EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
 from app.payments.chain_watcher.address_topic_encoder import AddressTopicEncoder
@@ -52,7 +53,6 @@ from app.payments.chain_watcher.models import (
     StaticDepositScanSlowerThanInterval,
     StaticDepositsScanned,
 )
-from app.payments.chain_watcher.static_deposit_log_calls_spent_error import StaticDepositLogCallsSpentError
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
@@ -374,6 +374,7 @@ class StaticDepositScanService:
         )
         token_addresses = sorted({rise.token_address for rise in token_rises if rise.token_address is not None})
         deposit_addresses = sorted({rise.deposit_address.lower() for rise in token_rises})
+        skip_reason = "log_calls_spent"
         try:
             log_entries = await self.read_transfer_logs(
                 endpoint,
@@ -382,13 +383,19 @@ class StaticDepositScanService:
                 from_block=from_block,
                 to_block=finalized_block_number,
             )
-        except (EvmRpcUnavailableError, StaticDepositLogCallsSpentError) as failure:
+        except ConnectionError as error:
+            failure = EvmRpcFailureReader().find_unavailable_failure(error)
+            if failure is None:
+                raise
+            log_entries = None
+            skip_reason = failure.kind.value
+        if log_entries is None:
             logger.emit(
                 StaticDepositAttributionSkipped(
                     chain_key=self.chain.key,
                     from_block_number=from_block,
                     to_block_number=finalized_block_number,
-                    error_type=type(failure).__name__,
+                    error_type=skip_reason,
                 ),
             )
             return []
@@ -422,10 +429,10 @@ class StaticDepositScanService:
         deposit_addresses: list[str],
         from_block: int,
         to_block: int,
-    ) -> list[LogEntry]:
+    ) -> list[LogEntry] | None:
         """Each filter of addresses over the window in ranges of ``STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS``, or of
         ``MINIMUM_LOG_RANGE_BLOCKS`` for the rest of the read once the endpoint refused one; a refusal at the narrow
-        size, or a read past ``STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE`` calls, raises."""
+        size raises. None when the window takes more than ``STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE`` calls."""
         log_entries: list[LogEntry] = []
         range_blocks = STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS
         calls_made = 0
@@ -438,7 +445,7 @@ class StaticDepositScanService:
             range_from_block = from_block
             while range_from_block <= to_block:
                 if calls_made >= STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE:
-                    raise StaticDepositLogCallsSpentError(f"more than {calls_made} eth_getLogs calls")
+                    return None
                 calls_made += 1
                 range_to_block = min(range_from_block + range_blocks - 1, to_block)
                 try:
@@ -450,8 +457,11 @@ class StaticDepositScanService:
                             to_block=range_to_block,
                         )
                     )
-                except EvmLogRangeRefusedError:
-                    if range_blocks <= MINIMUM_LOG_RANGE_BLOCKS:
+                except ConnectionError as error:
+                    if (
+                        EvmRpcFailureReader().find_kind(error) is not EvmRpcFailureKind.LOG_RANGE_REFUSED
+                        or range_blocks <= MINIMUM_LOG_RANGE_BLOCKS
+                    ):
                         raise
                     range_blocks = MINIMUM_LOG_RANGE_BLOCKS
                     continue

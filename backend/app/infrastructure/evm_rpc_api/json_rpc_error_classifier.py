@@ -2,15 +2,8 @@
 
 from pydantic import ConfigDict, TypeAdapter, ValidationError
 
-from app.infrastructure.evm_rpc_api.errors import (
-    EvmExecutionRevertedError,
-    EvmInsufficientFundsError,
-    EvmLogBeyondHeadRefusedError,
-    EvmLogHistoryRefusedError,
-    EvmLogRangeRefusedError,
-    EvmRpcRateLimitedError,
-    EvmRpcUnavailableError,
-)
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
 from app.infrastructure.evm_rpc_api.reply_parser import OBJECT_ADAPTER
 
 REVERT_MARKERS = ("revert", "execution reverted", "invalid opcode")
@@ -85,11 +78,12 @@ class JsonRpcErrorClassifier:
     """Takes the ``result`` out of a JSON-RPC reply, or raises the error its ``error`` member stands for."""
 
     def result_of(self, method: str, *, reply: object) -> object:
-        """The ``result`` of one JSON-RPC reply; an ``error`` member raises, a revert as
-        ``EvmExecutionRevertedError``."""
+        """The ``result`` of one JSON-RPC reply; an ``error`` member raises, a revert as ``execution_reverted``."""
         reply_object = self.find_object(reply)
         if reply_object is None:
-            raise EvmRpcUnavailableError(f"{method}: reply is not an object")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"{method}: reply is not an object"
+            )
         error = reply_object.get("error")
         if error is None:
             return reply_object.get("result")
@@ -97,28 +91,40 @@ class JsonRpcErrorClassifier:
         error_message = str(error_object.get("message", "")).lower()
         error_code = error_object.get("code")
         if error_code in RATE_LIMIT_ERROR_CODES:
-            raise EvmRpcRateLimitedError(
-                f"{method}: JSON-RPC error {error_code}: {error_message[:200]}",
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.RATE_LIMITED,
+                message=f"{method}: JSON-RPC error {error_code}: {error_message[:200]}",
                 pause_seconds=self.rate_limit_pause_seconds_of(error_code),
             )
         if error_code == 3 or any(marker in error_message for marker in REVERT_MARKERS):
-            raise EvmExecutionRevertedError(f"{method}: {error_message[:200]}")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.EXECUTION_REVERTED, message=f"{method}: {error_message[:200]}"
+            )
         if INSUFFICIENT_FUNDS_MARKER in error_message:
-            raise EvmInsufficientFundsError(f"{method}: {error_message[:200]}")
-        raise EvmRpcUnavailableError(f"{method}: JSON-RPC error {error_code}: {error_message[:200]}")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.INSUFFICIENT_FUNDS, message=f"{method}: {error_message[:200]}"
+            )
+        raise EvmRpcFailureBuilder().build(
+            EvmRpcFailureKind.UNAVAILABLE, message=f"{method}: JSON-RPC error {error_code}: {error_message[:200]}"
+        )
 
     def raise_log_query_refusal(self, reply: object, *, http_status_code: int) -> None:
-        """Raise when an ``eth_getLogs`` reply is a refusal: ``EvmLogHistoryRefusedError`` for blocks the endpoint does
-        not serve, ``EvmLogBeyondHeadRefusedError`` for a ``toBlock`` past the answering node's head,
-        ``EvmLogRangeRefusedError`` for a range or result count a narrower range may pass. Any other error raises as
-        ``result_of`` does; a plain result returns."""
+        """Raise when an ``eth_getLogs`` reply is a refusal: ``log_history_refused`` for blocks the endpoint does not
+        serve, ``log_beyond_head_refused`` for a ``toBlock`` past the answering node's head, ``log_range_refused`` for a
+        range or result count a narrower range may pass. Any other error raises as ``result_of`` does; a plain result
+        returns."""
         reply_object = self.find_object(reply)
         error = reply_object.get("error") if reply_object is not None else None
         if error is None:
             if http_status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:
-                raise EvmLogRangeRefusedError(f"eth_getLogs: HTTP {http_status_code}")
+                raise EvmRpcFailureBuilder().build(
+                    EvmRpcFailureKind.LOG_RANGE_REFUSED, message=f"eth_getLogs: HTTP {http_status_code}"
+                )
             if reply_object is None:
-                raise EvmRpcUnavailableError(f"eth_getLogs: HTTP {http_status_code}, reply is not an object")
+                raise EvmRpcFailureBuilder().build(
+                    EvmRpcFailureKind.UNAVAILABLE,
+                    message=f"eth_getLogs: HTTP {http_status_code}, reply is not an object",
+                )
             return
         error_object = self.find_object(error) or {}
         error_message = str(error_object.get("message", error)).lower()
@@ -126,13 +132,19 @@ class JsonRpcErrorClassifier:
         if error_object.get("code") in RATE_LIMIT_ERROR_CODES:
             self.result_of("eth_getLogs", reply=reply)
         if any(marker in error_message for marker in LOG_HISTORY_REFUSAL_MARKERS):
-            raise EvmLogHistoryRefusedError(f"eth_getLogs: {error_message[:200]}")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.LOG_HISTORY_REFUSED, message=f"eth_getLogs: {error_message[:200]}"
+            )
         if any(marker in error_message for marker in LOG_BEYOND_HEAD_REFUSAL_MARKERS):
-            raise EvmLogBeyondHeadRefusedError(f"eth_getLogs: {error_message[:200]}")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.LOG_BEYOND_HEAD_REFUSED, message=f"eth_getLogs: {error_message[:200]}"
+            )
         if http_status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE or any(
             marker in error_message for marker in LOG_RANGE_REFUSAL_MARKERS
         ):
-            raise EvmLogRangeRefusedError(f"eth_getLogs: {error_message[:200]}")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.LOG_RANGE_REFUSED, message=f"eth_getLogs: {error_message[:200]}"
+            )
         self.result_of("eth_getLogs", reply=reply)
 
     def find_object(self, value: object) -> dict[str, object] | None:

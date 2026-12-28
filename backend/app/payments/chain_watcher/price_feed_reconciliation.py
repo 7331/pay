@@ -1,7 +1,8 @@
 from datetime import UTC, datetime
 
 from app.infrastructure.chainlink_api.client import ChainlinkApiClient
-from app.infrastructure.chainlink_api.errors import ChainlinkFeedError, ChainlinkSequencerUnavailableError
+from app.infrastructure.chainlink_api.enums import ChainlinkFailureKind
+from app.infrastructure.chainlink_api.failure_reader import ChainlinkFailureReader
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chains.models import ChainConfiguration
 from app.shared.durations import DurationDescriber
@@ -41,22 +42,25 @@ class PriceFeedReconciliationService:
             readings = await chainlink_client.read_feeds(
                 feed_addresses, sequencer_uptime_feed=chain.sequencer_uptime_feed
             )
-        except ChainlinkSequencerUnavailableError as error:
-            return ReconciliationCheckResult(
-                check_name="price_feeds",
-                summary=f"{len(feed_addresses)} feeds, refused by the sequencer uptime feed",
-                findings=[
-                    ReconciliationFinding(
-                        problem_key=f"sequencer_unavailable:{chain.key}",
-                        alert_kind="price_feed_unreadable",
-                        invoice_id=None,
-                        message=f"The {chain.name} sequencer is down or has been back for less than an hour; no price, "
-                        "no quote and no automatic refund until it has been up that long.",
-                        columns={"chain": chain.key, "reason": str(error)},
-                    )
-                ],
-            )
-        except ChainlinkFeedError as error:
+        except ConnectionError as error:
+            failure = ChainlinkFailureReader().find_failure(error)
+            if failure is None:
+                raise
+            if failure.kind is ChainlinkFailureKind.SEQUENCER_UNAVAILABLE:
+                return ReconciliationCheckResult(
+                    check_name="price_feeds",
+                    summary=f"{len(feed_addresses)} feeds, refused by the sequencer uptime feed",
+                    findings=[
+                        ReconciliationFinding(
+                            problem_key=f"sequencer_unavailable:{chain.key}",
+                            alert_kind="price_feed_unreadable",
+                            invoice_id=None,
+                            message=f"The {chain.name} sequencer is down or has been back for less than an hour; no "
+                            "price, no quote and no automatic refund until it has been up that long.",
+                            columns={"chain": chain.key, "reason": failure.message},
+                        )
+                    ],
+                )
             return ReconciliationCheckResult(
                 check_name="price_feeds",
                 summary=f"{len(feed_addresses)} feeds, not readable",
@@ -67,7 +71,7 @@ class PriceFeedReconciliationService:
                         invoice_id=None,
                         message=f"The {chain.name} price feeds cannot be read; no price, no quote and no automatic "
                         "refund until they answer.",
-                        columns={"chain": chain.key, "error": str(error)},
+                        columns={"chain": chain.key, "error": failure.message},
                     )
                 ],
             )

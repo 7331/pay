@@ -24,7 +24,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chains.chain_facts_service import ChainFactsService
@@ -115,7 +115,9 @@ class PaymentChecksService:
             if transaction_hash_text is None:
                 return await self.reread_deposit(invoice, chain=chain)
             return await self.check_transaction(invoice, chain=chain, transaction_hash_text=transaction_hash_text)
-        except EvmRpcUnavailableError as error:
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable(error):
+                raise
             raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
 
     # The deposit, reread at once

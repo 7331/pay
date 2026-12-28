@@ -18,7 +18,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.chainlink_api.client import ChainlinkApiClient
-from app.infrastructure.chainlink_api.errors import ChainlinkFeedError
+from app.infrastructure.chainlink_api.failure_reader import ChainlinkFailureReader
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.chains.service import ChainsService
@@ -133,7 +133,9 @@ class PriceQuoteService:
                 maximum_age_seconds_by_feed=maximum_age_seconds_by_feed,
                 sequencer_uptime_feed=chain.sequencer_uptime_feed,
             )
-        except ChainlinkFeedError as feed_error:
+        except ConnectionError as feed_error:
+            if ChainlinkFailureReader().find_failure(feed_error) is None:
+                raise
             logger.emit(PriceFeedUnreadable(chain_key=chain.key))
             raise PriceUnavailableError("prices are unavailable right now; try again shortly") from feed_error
         now_timestamp = int(datetime.now(UTC).timestamp())
