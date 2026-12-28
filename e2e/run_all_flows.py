@@ -17,6 +17,7 @@ and passed; ``--scenario`` of the flow itself repeats a single one. Ctrl-C ends 
 import argparse
 import asyncio
 from pathlib import Path
+import secrets
 import sys
 import tempfile
 
@@ -85,6 +86,7 @@ class AllFlowsRun:
                 "PAY_E2E_POLYGON_FORK_URL": cache.url,
                 "PAY_E2E_POLYGON_FORK_BLOCK_NUMBER": str(fork_block_number),
                 "PAY_E2E_FORK_STATE_NETWORK": cache.network_name,
+                "PAY_E2E_ACCOUNT_SEED": secrets.token_hex(32),
             }
             results = await self.run_lanes(self.plan_lanes(scenario_names), shared_environment=shared_environment)
             mixed_lane = ParallelFlowLane(

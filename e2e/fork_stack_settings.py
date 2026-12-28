@@ -17,11 +17,13 @@ class ForkStackSettings(BaseSettings):
     # polygon, arbitrum or mixed (fork_stack.py); ForkChains refuses anything else.
     fork_chain: str = "polygon"
     # What the Polygon anvil forks: drpc serves Polygon's archive state on its free tier (publicnode is pruned, PLAN.md
-    # section 12). run_all_flows.py sets these three, so its stacks share one cache of one block.
+    # section 12). run_all_flows.py sets these four, so its stacks share one cache of one block.
     polygon_fork_url: str = "https://polygon.drpc.org"
     # Left out: a few blocks behind the head.
     polygon_fork_block_number: int | None = None
     # The Docker network of the cache, which the Polygon anvil then joins.
     fork_state_network: str = ""
+    # What the stack's throwaway keys follow from (StackAccounts).
+    account_seed: str = ""
     # "1": the docs' example responses are written over the committed file instead of compared with it.
     write_docs_responses: str = ""

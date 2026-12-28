@@ -75,7 +75,7 @@ class ForkStack:
         self.settings = ForkStackSettings()
         self.addresses = StackAddresses(self.settings)
         self.chains = ForkChains(self.settings)
-        self.accounts = StackAccounts()
+        self.accounts = StackAccounts(self.settings.account_seed)
         self.checks = FlowChecks()
         self.log = FlowLog(scratch_folder)
         self.http_client = httpx.AsyncClient(timeout=120)

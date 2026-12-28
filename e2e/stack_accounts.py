@@ -1,7 +1,10 @@
 """The keys an e2e stack signs with."""
 
+import secrets
+
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
+from eth_utils import keccak
 
 # anvil's public dev keys (mnemonic "test test ... junk"); #0 is the operator, #1 deploys the factory.
 DEV_PRIVATE_KEYS = [
@@ -14,9 +17,13 @@ DEV_ADDRESSES = [Account.from_key(private_key).address for private_key in DEV_PR
 class StackAccounts:
     """Payers and third parties are fresh keys signed for locally: on a Polygon fork the dev accounts are locked
     ("No Signer available") and carry EIP-7702 delegations sweeper bots set on mainnet. Each made before the stack
-    starts gets the native coin of every fork when it does (ForkStack.warm_fork_state)."""
+    starts gets the native coin of every fork when it does (ForkStack.warm_fork_state).
 
-    def __init__(self) -> None:
+    The keys follow from ``seed`` in the order they are made, a fresh one when it is empty. Parallel stacks share the
+    run's seed: each new address costs the forked endpoint a few reads, and the same ones are read once for all."""
+
+    def __init__(self, seed: str) -> None:
+        self.seed = seed or secrets.token_hex(32)
         self.by_address: dict[str, LocalAccount] = {}
         # The sweeper pool (PAY_SWEEPER_PRIVATE_KEYS_LOCAL_FORK, 2026-10-13): fresh keys, so a scenario can also sign
         # with one directly (a key used elsewhere).
@@ -27,7 +34,7 @@ class StackAccounts:
         self.treasury_owner_key_setting = "PAY_E2E_TREASURY_OWNER_PRIVATE_KEY"
 
     def create(self) -> LocalAccount:
-        account = Account.create()
+        account = Account.from_key(keccak(text=f"{self.seed}:{len(self.by_address)}"))
         self.add(account)
         return account
 

@@ -24,7 +24,7 @@ import uvicorn
 
 LISTEN_PORT = 8545
 UPSTREAM_ATTEMPTS = 6
-UPSTREAM_REQUESTS_AT_ONCE = 4
+UPSTREAM_REQUESTS_AT_ONCE = 8
 # JSON-RPC's "method not found": anvil asks for eth_getAccountInfo first and goes on without it.
 METHOD_NOT_FOUND_CODE = -32601
 
@@ -44,6 +44,7 @@ class ForkStateCache:
         self.question_locks: defaultdict[bytes, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.asked_count = 0
         self.sent_upstream_count = 0
+        self.failed_attempt_count = 0
 
     def build_application(self) -> Starlette:
         return Starlette(
@@ -54,7 +55,13 @@ class ForkStateCache:
         )
 
     async def answer_counts(self, _: Request) -> Response:
-        return self.build_response({"asked": self.asked_count, "sent_upstream": self.sent_upstream_count})
+        return self.build_response(
+            {
+                "asked": self.asked_count,
+                "sent_upstream": self.sent_upstream_count,
+                "failed_attempts": self.failed_attempt_count,
+            }
+        )
 
     async def answer_rpc_request(self, http_request: Request) -> Response:
         """One request or a batch."""
@@ -82,6 +89,7 @@ class ForkStateCache:
         method, parameters = from_json(question)
         failure = ""
         for attempt in range(UPSTREAM_ATTEMPTS):
+            self.failed_attempt_count += attempt > 0
             await asyncio.sleep(attempt * 1.5)
             self.sent_upstream_count += 1
             try:
