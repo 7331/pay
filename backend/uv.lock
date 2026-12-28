@@ -853,6 +853,7 @@ dependencies = [
     { name = "structlog" },
     { name = "typer" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "uvloop" },
     { name = "webauthn" },
 ]
 
@@ -892,6 +893,7 @@ requires-dist = [
     { name = "structlog", specifier = ">=26.1.0" },
     { name = "typer", specifier = ">=0.27.3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
+    { name = "uvloop", specifier = ">=0.23.0" },
     { name = "webauthn", specifier = "==3.0.1" },
 ]
 
