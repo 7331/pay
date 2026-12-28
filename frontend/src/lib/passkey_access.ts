@@ -213,6 +213,8 @@ const systemPatterns: [name: string, pattern: RegExp][] = [
 // "Chrome on Android", "Safari on iPhone": enough to tell two passkeys apart in /settings. Read from the user agent
 // string, which every browser still sends; "Passkey" when it names neither.
 export function defaultPasskeyLabel(): string {
-  const names = [browserPatterns, systemPatterns].flatMap((patterns) => patterns.find(([, pattern]) => pattern.test(navigator.userAgent))?.[0] ?? [])
+  const names = [browserPatterns, systemPatterns]
+    .map((patterns) => patterns.find(([, pattern]) => pattern.test(navigator.userAgent))?.[0])
+    .filter((name) => name !== undefined)
   return names.join(" on ") || "Passkey"
 }

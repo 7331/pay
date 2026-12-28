@@ -86,7 +86,7 @@ function SignedInAccountSettings({ accountSession }: { accountSession: AccountSe
   const closeSheet = () => setOpenedSheet(null)
   // Every enabled chain's coins, once each (the session holds them saved, else the chain's defaults): the first three
   // and how many more, so the row stays one short line on a phone.
-  const acceptedCoinSymbols = [...new Set(Object.values(accountSession.chain_settings).flatMap((chainSettings) => chainSettings.accepted_assets ?? []))]
+  const acceptedCoinSymbols = [...new Set(Object.values(accountSession.chain_settings).map((chainSettings) => chainSettings.accepted_assets).filter((symbols) => symbols !== null).flat())]
   const acceptedCoinsText =
     acceptedCoinSymbols.length > shownCoinSymbolCount
       ? `${acceptedCoinSymbols.slice(0, shownCoinSymbolCount).join(", ")} +${acceptedCoinSymbols.length - shownCoinSymbolCount}`

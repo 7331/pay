@@ -148,6 +148,12 @@ class MoneroReadingsService:
                 rise_first_seen_times.append(monero_payment.first_seen_at)
         return int(max(rise_first_seen_times).timestamp())
 
+    async def count_events(self, invoice: Invoice, *, event_type: InvoiceEventType) -> int:
+        event_counts = await self.invoice_service.account_event_service.count_invoice_events(
+            [invoice.id], event_types=[event_type.value]
+        )
+        return event_counts.get((invoice.id, event_type.value), 0)
+
     async def record_seen_event(self, invoice: Invoice, *, invoice_rows: list[MoneroPayment]) -> None:
         """``invoice.seen`` while a pool transaction pays it, at most once per transaction the invoice has had."""
         if not any(self.invoice_rules.is_seen_in_pool(monero_payment) for monero_payment in invoice_rows):
@@ -155,21 +161,11 @@ class MoneroReadingsService:
         transaction_count = len(
             {monero_payment.txid for monero_payment in invoice_rows if not monero_payment.double_spend_seen}
         )
-        seen_event_count = (
-            await self.invoice_service.account_event_service.count_invoice_events(
-                [invoice.id], event_types=[InvoiceEventType.SEEN.value]
-            )
-        ).get((invoice.id, InvoiceEventType.SEEN.value), 0)
-        if seen_event_count < transaction_count:
+        if await self.count_events(invoice, event_type=InvoiceEventType.SEEN) < transaction_count:
             await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.SEEN)
 
     async def record_held_event(self, invoice: Invoice) -> None:
-        held_event_count = (
-            await self.invoice_service.account_event_service.count_invoice_events(
-                [invoice.id], event_types=[InvoiceEventType.PAYMENT_HELD.value]
-            )
-        ).get((invoice.id, InvoiceEventType.PAYMENT_HELD.value), 0)
-        if held_event_count == 0:
+        if await self.count_events(invoice, event_type=InvoiceEventType.PAYMENT_HELD) == 0:
             logger.warning(
                 "A Monero output's check on a second node operator disagreed; the invoice is held at confirming",
                 invoice_id=invoice.id,

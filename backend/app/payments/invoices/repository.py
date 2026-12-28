@@ -3,7 +3,20 @@ decisions."""
 
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, Select, case, delete, func, or_, select, tuple_, update
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    Select,
+    case,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    tuple_,
+    type_coerce,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
@@ -95,8 +108,8 @@ class InvoiceRepository:
         row, a row awaiting its check or a disagreeing one may never reach the receiver's wallet, so it does not move
         the base. Over ``ux_invoices_monero_wallet_id_subaddress_minor`` and ``ix_monero_payments_invoice_id``."""
         return (
-            await self.session.scalar(
-                select(func.max(Invoice.subaddress_minor))
+            await self.session.scalars(
+                select(type_coerce(func.coalesce(func.max(Invoice.subaddress_minor), 0), Integer))
                 .join(MoneroPayment, MoneroPayment.invoice_id == Invoice.id)
                 .where(
                     Invoice.monero_wallet_id == monero_wallet_id,
@@ -104,11 +117,10 @@ class InvoiceRepository:
                     MoneroPayment.cross_check_state == MoneroCrossCheckState.CONFIRMED,
                 )
             )
-            or 0
-        )
+        ).one()
 
     async def exists_deposit_address(self, address: str) -> bool:
-        return (await self.session.scalar(select(func.count()).where(Invoice.deposit_address == address)) or 0) > 0
+        return (await self.session.scalars(select(exists().where(Invoice.deposit_address == address)))).one()
 
     async def lock_account_invoice_creation(self, account_id: int) -> None:
         """Serialize one account's invoice creations until the transaction ends: the per-account cap holds in a burst,
@@ -125,7 +137,7 @@ class InvoiceRepository:
         await self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(client_ip_hash, 0))))
 
     async def count_open_invoices(self, condition: ColumnElement[bool]) -> int:
-        return await self.session.scalar(select(func.count()).where(condition, Invoice.closed_at.is_(None))) or 0
+        return (await self.session.scalars(select(func.count()).where(condition, Invoice.closed_at.is_(None)))).one()
 
     async def count_open_public_invoices_by_chain(self, chain_keys: list[str]) -> dict[str, int]:
         """Invoices per chain that a public route made (signed out, or by a quantity link's payer) and that still
@@ -346,13 +358,12 @@ class InvoiceRepository:
     async def count_deposits_in_creation_range(self, chain_key: str, *, creation_range: DepositCreationRange) -> int:
         """Invoices on the chain (one deposit each) in ``creation_range``."""
         return (
-            await self.session.scalar(
+            await self.session.scalars(
                 select(func.count()).where(
                     *self.build_deposit_creation_range_conditions(chain_key, creation_range=creation_range)
                 )
             )
-            or 0
-        )
+        ).one()
 
     async def list_deposits_in_creation_order(
         self,

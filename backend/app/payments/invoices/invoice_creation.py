@@ -188,11 +188,10 @@ class InvoiceCreation:
     async def deposit_holds_sweepable_balance(self, invoice: Invoice) -> bool:
         """False for a Monero invoice, or an EVM one whose payer never picked a coin: they have no deposit to read
         here."""
-        chain = self.chains_service.get_chain(invoice.chain_key)
         if invoice.deposit_address is None:
             return False
-        match chain:
-            case EVMChainConfiguration():
+        match self.chains_service.get_chain(invoice.chain_key):
+            case EVMChainConfiguration() as chain:
                 return await self.evm_deposit_service.holds_sweepable_balance(invoice.deposit_address, chain=chain)
             case _:
                 return False
@@ -358,7 +357,7 @@ class InvoiceCreation:
         before the wallet's row, and an error rolls the subaddress number back too, so none is wasted."""
         # The invoice keeps the receiver's number of confirmations as it is now, however the setting changes later.
         saved_by_chain = await self.account_preferences_service.find_saved_confirmations_final_by_chain(account_id)
-        confirmations_final = saved_by_chain.get(chain.key) or chain.confirmations_final
+        confirmations_final = saved_by_chain.get(chain.key, chain.confirmations_final)
         await self.repository.lock_account_invoice_creation(account_id)
         if (wallet := await self.monero_wallet_service.find_active_wallet(account_id, chain_key=chain.key)) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=MoneroWalletErrorCode.MONERO_WALLET_MISSING)

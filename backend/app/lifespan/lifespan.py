@@ -16,7 +16,7 @@ from app.lifespan.store_opener import StoreOpener
 from app.payments.account_events.stream_service import POLL_INTERVAL_SECONDS, AccountEventStreamService
 from app.payments.account_webhooks.configuration import AccountWebhookConfigurationReader
 from app.payments.account_webhooks.delivery_service import DELIVERY_INTERVAL_SECONDS, AccountWebhookDeliveryService
-from app.payments.chain_watcher.api_alert_checks import API_ALERT_CHECK_INTERVAL_SECONDS, APIAlertChecks
+from app.payments.chain_watcher.api_alert_checks import APIAlertChecks
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
 from app.payments.pages.service import PageService
@@ -137,12 +137,12 @@ class APILifespan:
                 (
                     resources.api_alert_checks.check_watcher_heartbeats,
                     "watcher_liveness",
-                    API_ALERT_CHECK_INTERVAL_SECONDS,
+                    resources.api_alert_checks.check_interval_seconds,
                 ),
                 (
                     resources.api_alert_checks.check_ip_api_key_rejection,
                     "ip_api_key_alert",
-                    API_ALERT_CHECK_INTERVAL_SECONDS,
+                    resources.api_alert_checks.check_interval_seconds,
                 ),
                 (
                     webhook_delivery_service.deliver_account_webhooks,

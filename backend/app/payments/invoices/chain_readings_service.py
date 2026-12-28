@@ -39,9 +39,8 @@ from app.payments.invoices.tables import Invoice, InvoicePayment, InvoiceStrayPa
 from app.payments.invoices.transaction_readings import ChainTransactionReader
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.price_quotes.quote_facts_service import QuoteFactsService
-from app.payments.settlements.enums import OperationKind, OperationStatus
+from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
-from app.payments.settlements.operation_facts_service import OperationFactsService
 
 logger = structlog.get_logger(__name__)
 
@@ -596,12 +595,7 @@ class ChainReadingsService:
                 continue
             chain = self.chains_service.get_chain(invoice.chain_key)
             # Dust is not a late payment and not worth a sweep's gas (anyone can send 1 wei to an old deposit).
-            held = {
-                symbol: balance
-                for symbol, balance in balances_by_invoice[invoice.id].items()
-                if (asset := ChainFactsService().find_asset(chain, symbol=symbol)) is not None
-                and balance >= AssetFactsService().get_minimum_sweep_base_units(asset)
-            }
+            held = AssetFactsService().select_sweepable_balances(balances_by_invoice[invoice.id], assets=chain.assets)
             # A sweep under way (a closing underpaid deposit's, say) is about to move what is held.
             if not held or await self.invoice_service.settlement_service.has_active_sweep(invoice.id):
                 continue
@@ -631,7 +625,8 @@ class ChainReadingsService:
             [event for event in sweep_events if event.block_number <= finalized_block_number]
         )
         uncounted_by_symbol: dict[str, int] = {}
-        for asset in self.chains_service.get_chain(invoice.chain_key).assets:
+        assets = self.chains_service.get_chain(invoice.chain_key).assets
+        for asset in assets:
             counted_by_invoice = (
                 invoice.received_base_units
                 if asset.symbol == invoice.asset_symbol
@@ -640,9 +635,8 @@ class ChainReadingsService:
             ever_reached_deposit = held_by_symbol.get(asset.symbol, 0) + swept_by_deposit_and_token.get(
                 (deposit_address, asset.token_address), 0
             )
-            if ever_reached_deposit - counted_by_invoice >= AssetFactsService().get_minimum_sweep_base_units(asset):
-                uncounted_by_symbol[asset.symbol] = ever_reached_deposit - counted_by_invoice
-        return uncounted_by_symbol
+            uncounted_by_symbol[asset.symbol] = ever_reached_deposit - counted_by_invoice
+        return AssetFactsService().select_sweepable_balances(uncounted_by_symbol, assets=assets)
 
     # Automatic refunds that waited for a price (2026-10-12)
 
@@ -694,7 +688,7 @@ class ChainReadingsService:
             for operation in operations[invoice.id]:
                 match (operation.kind, operation.status):
                     case (OperationKind.SWEEP, OperationStatus.FAILED) if (
-                        OperationFactsService().is_sweep_for_another_key(operation)
+                        operation.failure_reason == OperationFailureReason.OPERATOR_KEY_FROZEN
                     ):
                         # Its key was frozen: a new sweep for another key, in this transaction. Left to the next
                         # reading, a closed invoice's would wait for the rescan's pass (2026-10-13). It leaves out

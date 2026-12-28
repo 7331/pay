@@ -1,5 +1,5 @@
-"""JSON for the e2e scripts: reading the API's answers and webhook bodies as they came, and writing log lines and results.
-Needs nothing the backend image lacks, so the live flows can use it too."""
+"""JSON for the e2e scripts: reading the API's answers and webhook bodies as they came, and writing log lines and
+results. Needs nothing the backend image lacks, so the live flows can use it too."""
 
 import re
 

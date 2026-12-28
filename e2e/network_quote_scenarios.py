@@ -6,7 +6,6 @@ import re
 
 from eth_abi import decode
 from eth_account import Account
-from flow_command import Scenarios
 from fork_chains import ForkChain
 from fork_stack import ForkStack
 import httpx
@@ -32,16 +31,6 @@ class NetworkQuoteScenarios:
         self.arbitrum = stack.chains.arbitrum
         self.choice = NetworkChoice(stack)
         self.documents = JSONDocuments()
-
-    def scenarios(self) -> Scenarios:
-        return {
-            "scenario_estimates_follow_the_stored_first_chain_and_each_networks_own_feed": (
-                self.scenario_estimates_follow_the_stored_first_chain_and_each_networks_own_feed
-            ),
-            "scenario_each_network_takes_its_own_window_and_shortfall": (
-                self.scenario_each_network_takes_its_own_window_and_shortfall
-            ),
-        }
 
     async def scenario_estimates_follow_the_stored_first_chain_and_each_networks_own_feed(self) -> dict[str, object]:
         """The offered networks before and after the pick, and per-network prices (API)."""

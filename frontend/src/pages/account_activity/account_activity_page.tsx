@@ -211,7 +211,7 @@ function SignedInAccountActivity() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="invoices" className="mt-1">
-          <AccountInvoiceList invoiceList={invoiceList} paymentLinks={paymentLinkList.rows ?? []} onOpenInvoice={setOpenedInvoiceId} />
+          <AccountInvoiceList invoiceList={invoiceList} paymentLinks={paymentLinkList.rows} onOpenInvoice={setOpenedInvoiceId} />
         </TabsContent>
         <TabsContent value="payment_links" className="mt-3">
           <AccountPaymentLinkList paymentLinkList={paymentLinkList} liveReloadCount={liveReloadCount} />
@@ -266,7 +266,7 @@ function AccountEventList({
   eventsCaughtUp: boolean
   onOpenAccountEvent(accountEvent: AccountEvent): void
 }) {
-  const accountEvents = mergeAccountEventsNewestFirst(liveEvents, eventHistory.rows ?? [])
+  const accountEvents = mergeAccountEventsNewestFirst(...[liveEvents, eventHistory.rows].filter((rows) => rows !== null))
   // The live events show even when the history's first page failed; "Load older" then tries that page again.
   const historyFailed = eventHistory.rows === null && eventHistory.loadError !== ""
   return (

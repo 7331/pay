@@ -12,6 +12,7 @@ run by ``polygon_fork_flow.py`` after its own and alone with ``--scenario scenar
 """
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import hmac
 import re
@@ -19,12 +20,9 @@ import secrets
 import time
 
 from eth_account import Account
-from flow_command import Scenarios
 from fork_stack import ForkStack
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
 from json_documents import JSONDocuments
-from static_deposit_addresses import StaticDepositAddresses
-from webhook_signature_check import WebhookSignatureCheck
 
 # The domain prefix in backend/app/payments/static_deposit_addresses/service.py.
 STATIC_DEPOSIT_SALT_DOMAIN = b"pay-7331 static deposit address v1\x00"
@@ -33,6 +31,70 @@ STATIC_DEPOSIT_ADDRESS_ID_PATTERN = re.compile(r"sda_[1-9A-HJ-NP-Za-km-z]{22}")
 COLD_TIER_AGE = timedelta(days=2)
 # The second payment is read by a cold pass, so the address's last receipt is at most this old afterwards.
 RECENT_RECEIPT_AGE = timedelta(minutes=10)
+DOCUMENTED_CUSTOMER_REFERENCE = "customer-77"
+
+
+class StaticDepositAddresses:
+    """Reads and pays the static addresses of the account whose bearer headers it is given."""
+
+    def __init__(self, stack: ForkStack, *, bearer_headers: dict[str, str]) -> None:
+        self.stack = stack
+        self.checks = stack.checks
+        self.bearer_headers = bearer_headers
+        self.url = f"{stack.api.url}/deposit-addresses"
+
+    async def wait_for_address(
+        self, static_deposit_address_id: str, *, description: str, condition: Callable[[dict[str, object]], bool]
+    ) -> dict[str, object]:
+        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
+        while True:
+            reply = await self.stack.http_client.get(
+                f"{self.url}/{static_deposit_address_id}", headers=self.bearer_headers
+            )
+            self.checks.require(
+                reply.status_code == 200, message=f"static address read: {reply.status_code} {reply.text[:200]}"
+            )
+            if condition(static_deposit_address := reply.json()):
+                return static_deposit_address
+            if time.monotonic() > deadline:
+                self.stack.log.write("timeout", waiting_for=description, static_deposit_address=static_deposit_address)
+                raise AssertionError(f"{static_deposit_address_id}: no {description} in {SCENARIO_TIMEOUT_SECONDS} s")
+            await asyncio.sleep(2)
+
+    async def capture_docs_requests(self, *, payer_address: str) -> dict[str, object]:
+        """The docs' customer address requests as their examples send them: create, read once a 5 USDC payment is
+        credited, list by prefix. The payer holds the USDC."""
+        network = self.stack.chain.network
+        create_reply = await self.stack.http_client.post(
+            self.url,
+            json={"customer_reference": DOCUMENTED_CUSTOMER_REFERENCE, "chain_id": network.chain_key,
+                  "asset_symbols": ["USDC"]},
+            headers=self.bearer_headers,
+        )  # fmt: skip
+        self.checks.require(
+            create_reply.status_code == 201,
+            message=f"docs static create: {create_reply.status_code} {create_reply.text[:200]}",
+        )
+        static_deposit_address = create_reply.json()
+        await self.stack.chain.pay_usdc(
+            str(static_deposit_address["address"]), sender=payer_address, base_units=5 * network.usdc_base_units
+        )
+        credited = await self.wait_for_address(
+            str(static_deposit_address["id"]),
+            description="docs credited payment",
+            condition=lambda address: address["payment_count"] == 1,
+        )
+        list_reply = await self.stack.http_client.get(
+            self.url, params={"customer_reference_prefix": "customer-"}, headers=self.bearer_headers
+        )
+        self.checks.require(
+            list_reply.status_code == 200, message=f"docs static list: {list_reply.status_code} {list_reply.text[:200]}"
+        )
+        return {
+            "create_deposit_address": static_deposit_address,
+            "read_deposit_address": credited,
+            "list_deposit_addresses": list_reply.json(),
+        }
 
 
 class StaticDepositAddressScenarios:
@@ -45,9 +107,6 @@ class StaticDepositAddressScenarios:
         self.network = stack.chain.network
         self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
-
-    def scenarios(self) -> Scenarios:
-        return {"scenario_static_deposit_address": self.scenario_static_deposit_address}
 
     async def scenario_static_deposit_address(self) -> dict[str, object]:
         """The module docstring's steps, on a fresh account."""
@@ -69,8 +128,8 @@ class StaticDepositAddressScenarios:
             await self.stack.chain.fund_with_usdc(
                 payer, base_units=first_payment_base_units + second_payment_base_units
             )
-            first_payment_hash = await addresses.pay_usdc(
-                deposit_address, payer=payer, base_units=first_payment_base_units
+            first_payment_hash = await self.stack.chain.pay_usdc(
+                deposit_address, sender=payer, base_units=first_payment_base_units
             )
             credited = await addresses.wait_for_address(
                 static_deposit_address_id,
@@ -101,8 +160,8 @@ class StaticDepositAddressScenarios:
                 datetime.now(UTC) - await self.read_last_received_at(static_deposit_address_id) > COLD_TIER_AGE / 2,
                 message="the address did not move to the cold tier",
             )
-            cold_payment_hash = await addresses.pay_usdc(
-                deposit_address, payer=payer, base_units=second_payment_base_units
+            cold_payment_hash = await self.stack.chain.pay_usdc(
+                deposit_address, sender=payer, base_units=second_payment_base_units
             )
             after_cold_payment = await addresses.wait_for_address(
                 static_deposit_address_id,
@@ -278,7 +337,7 @@ class StaticDepositAddressScenarios:
             ),
         )
         received_record = select_this_address_payment_records(records)[0]
-        WebhookSignatureCheck(webhook_secret).verify(received_record)
+        self.stack.webhook_receiver.check_signatures([received_record], webhook_secret=webhook_secret)
         webhook_data = self.documents.read_object(self.stack.webhook_receiver.read_body(received_record), "data")
         payment = self.documents.read_object(webhook_data, "payment")
         self.checks.require(

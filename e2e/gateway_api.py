@@ -1,26 +1,33 @@
 """The gateway's API, as the stack's own account and as a payer without one."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import time
 
 from flow_checks import FlowChecks
-from flow_log import FlowLog
+from flow_command import FlowLog
 import httpx
 
 SCENARIO_TIMEOUT_SECONDS = 180
-# Public writes are 10 a minute per network (GCRA): the sample events and the coin pick wait out a 429's Retry-After.
-MAXIMUM_RATE_LIMIT_WAIT_SECONDS = 70
 
 
 class GatewayAPI:
     """Invoices and lists of the e2e stack's API. ``account_headers`` sign requests in as the stack's account
     (AccountPasskeySession.build_request_headers) once it has signed up."""
 
-    def __init__(self, url: str, *, chain_key: str, http_client: httpx.AsyncClient, log: FlowLog) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        chain_key: str,
+        http_client: httpx.AsyncClient,
+        forget_rate_limit_budgets: Callable[[], Awaitable[None]],
+        log: FlowLog,
+    ) -> None:
         self.url = url
         self.chain_key = chain_key
         self.http_client = http_client
+        self.forget_rate_limit_budgets = forget_rate_limit_budgets
         self.log = log
         self.checks = FlowChecks()
         self.account_headers: dict[str, str] = {}
@@ -72,9 +79,12 @@ class GatewayAPI:
         )
         return items
 
-    async def read_invoice(self, invoice_id: str) -> dict[str, object]:
-        reply = await self.http_client.get(f"{self.url}/invoices/{invoice_id}", headers=self.account_headers)
-        reply.raise_for_status()
+    async def read_invoice(self, invoice_id: str, *, headers: dict[str, str] | None = None) -> dict[str, object]:
+        """As the stack's own account, or as the one whose ``headers`` are given."""
+        reply = await self.http_client.get(
+            f"{self.url}/invoices/{invoice_id}", headers=self.account_headers if headers is None else headers
+        )
+        self.checks.require(reply.status_code == 200, message=f"read {invoice_id}: {reply.status_code} {reply.text}")
         return reply.json()
 
     async def read_public_invoice(self, invoice_id: str) -> dict[str, object]:
@@ -91,16 +101,20 @@ class GatewayAPI:
         condition: Callable[[dict[str, object]], bool],
         timeout_seconds: float = SCENARIO_TIMEOUT_SECONDS,
         signed_out: bool = False,
+        headers: dict[str, str] | None = None,
     ) -> dict[str, object]:
+        """The invoice once ``condition`` holds: the payer's view when ``signed_out``, else what ``read_invoice``
+        answers with ``headers``."""
         deadline = time.monotonic() + timeout_seconds
-        read_any_invoice = self.read_public_invoice if signed_out else self.read_invoice
-        invoice = await read_any_invoice(invoice_id)
-        while not condition(invoice):
+        while not condition(
+            invoice := await (
+                self.read_public_invoice(invoice_id) if signed_out else self.read_invoice(invoice_id, headers=headers)
+            )
+        ):
             if time.monotonic() > deadline:
                 self.log.write("timeout", invoice_id=invoice_id, waiting_for=description, invoice=invoice)
                 raise AssertionError(f"{invoice_id}: no {description} in {timeout_seconds} s")
             await asyncio.sleep(1)
-            invoice = await read_any_invoice(invoice_id)
         return invoice
 
     def is_last_sweep_final(self, invoice: dict[str, object]) -> bool:
@@ -108,6 +122,9 @@ class GatewayAPI:
             case [*_, {"status": "final"}]:
                 return True
         return False
+
+    def is_paid_and_swept(self, invoice: dict[str, object]) -> bool:
+        return invoice["status"] == "paid" and self.is_last_sweep_final(invoice)
 
     def is_last_refund_final(self, invoice: dict[str, object]) -> bool:
         match invoice["refunds"]:
@@ -118,18 +135,13 @@ class GatewayAPI:
     async def send_respecting_rate_limit(
         self, url: str, *, method: str, headers: dict[str, str] | None = None, json: object = None
     ) -> httpx.Response:
-        """The answer to a request, sent again after a 429's Retry-After."""
-        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
-        while True:
-            reply = await self.http_client.request(method, url, headers=headers, json=json)
-            if reply.status_code != 429:
-                return reply
-            retry_after_seconds = float(reply.headers.get("retry-after", "5"))
-            self.checks.require(
-                time.monotonic() + retry_after_seconds < deadline, message=f"{method} {url}: still 429 at the deadline"
-            )
-            self.log.write("rate_limited", url=url, retry_after_seconds=retry_after_seconds)
-            await asyncio.sleep(min(retry_after_seconds, MAXIMUM_RATE_LIMIT_WAIT_SECONDS))
+        """The answer to a request. Public writes are 10 a minute per network: a 429 is sent again on a full budget."""
+        if (reply := await self.http_client.request(method, url, headers=headers, json=json)).status_code != 429:
+            return reply
+        self.checks.require("retry-after" in reply.headers, message=f"{method} {url}: a 429 without Retry-After")
+        self.log.write("rate_limited", url=url, retry_after_seconds=reply.headers["retry-after"])
+        await self.forget_rate_limit_budgets()
+        return await self.http_client.request(method, url, headers=headers, json=json)
 
     async def post_at_once(self, requests: list[tuple[str, dict[str, object]]]) -> list[httpx.Response]:
         """Each request (its URL and JSON body) on its own connection, released together by a barrier; the replies in

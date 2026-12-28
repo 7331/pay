@@ -51,9 +51,9 @@ class CoinLogoDownloader:
                 if asset.token_address is not None:
                     if (token := token_by_address.get(asset.token_address.lower())) is None:
                         raise ValueError(f"{asset.symbol} {asset.token_address} is not in {token_list_url}")
-                    if token.get("decimals") != asset.decimals:
+                    if (token_decimals := token.get("decimals")) != asset.decimals:
                         raise ValueError(
-                            f"{asset.symbol} has {token.get('decimals')} decimals in the token list, "
+                            f"{asset.symbol} has {token_decimals} decimals in the token list, "
                             f"{asset.decimals} in chains.toml"
                         )
                     logo_url = logo_url or str(token["logoURI"]).replace("/thumb/", "/large/")

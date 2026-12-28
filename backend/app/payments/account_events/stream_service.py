@@ -90,7 +90,7 @@ class AccountEventStreamService:
                 return
             repository = AccountEventRepository(session=session)
             if (cursor_event_id := self.cursor_event_id) is None:
-                cursor_event_id = await repository.find_latest_account_event_id() or 0
+                cursor_event_id = await repository.find_latest_account_event_id()
             after_page_event_id = 0
             while True:
                 page = await repository.list_events_of_accounts_after(
@@ -176,11 +176,13 @@ class AccountEventStreamService:
                 account_id, last_event_public_id=last_event_public_id
             )
             sent_event_times: dict[int, datetime] = {}
-            cursor_event_id = last_event_id or 0
-            cursor_event_public_id = last_event_public_id if last_event_id is not None else None
             # After the latest events, the first page read re-reads the late-commit window; after a reconnect's
             # backlog, which read it, none.
-            created_since = datetime.now(UTC) - LATE_COMMIT_WINDOW if last_event_id is None else None
+            cursor_event_id, cursor_event_public_id, created_since = (
+                (0, None, datetime.now(UTC) - LATE_COMMIT_WINDOW)
+                if last_event_id is None
+                else (last_event_id, last_event_public_id, None)
+            )
             for account_event in backlog:
                 sent_event_times[account_event.id] = account_event.created_at
                 if account_event.id > cursor_event_id:

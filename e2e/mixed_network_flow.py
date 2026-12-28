@@ -9,35 +9,53 @@ pages run at 390 px, and nothing is sent to a real network.
 
 import sys
 
-from flow_command import FlowCommand
+from flow_command import FlowCommand, Scenarios
 from fork_stack import ForkStack
-from mixed_network_scenarios import MixedNetworkScenarios
-from playwright.async_api import async_playwright
+from network_page_scenarios import NetworkPageScenarios
+from network_quote_scenarios import NetworkQuoteScenarios
+from playwright.async_api import Browser
 import uvloop
 
 
-class MixedNetworkFlow:
-    """One run: the stack with both forks, and one Chromium for every scenario."""
+class MixedNetworkScenarios:
+    """This flow's scenarios in the order they run: the API's first, then the browser's, in one Chromium."""
 
-    def __init__(self) -> None:
-        self.command = FlowCommand(flow_name="mixed_network_flow", description=(__doc__ or "").splitlines()[0])
+    def __init__(self, stack: ForkStack, *, browser: Browser) -> None:
+        # All made before the stack starts: each registers its payers, which the start gives the native coin.
+        self.quotes = NetworkQuoteScenarios(stack)
+        self.pages = NetworkPageScenarios(stack, browser=browser)
 
-    async def run(self) -> int:
-        """The process exit code."""
-        options = self.command.parse_options()
-        stack = ForkStack(options.scratch_folder, keep_stack=options.keep_stack)
-        if stack.chains.selection != "mixed":
-            self.command.parser.error("run with PAY_E2E_FORK_CHAIN=mixed: this run needs both forks")
-        async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(headless=True)
-            try:
-                scenarios = self.command.select_scenarios(
-                    MixedNetworkScenarios(stack, browser=browser).scenarios(), scenario_names=options.scenario_names
-                )
-                return await stack.run_scenarios(scenarios, browser=browser)
-            finally:
-                await browser.close()
+    def scenarios(self) -> Scenarios:
+        in_order = [
+            self.quotes.scenario_estimates_follow_the_stored_first_chain_and_each_networks_own_feed,
+            self.quotes.scenario_each_network_takes_its_own_window_and_shortfall,
+            self.pages.scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expiry,
+            self.pages.scenario_visitor_invoice_paid_in_arbitrum_usdc_and_swept,
+            self.pages.scenario_visitor_invoice_paid_in_polygon_usdc_and_swept,
+            self.pages.scenario_pair_is_one_way_and_a_racing_second_pick_fails,
+            self.pages.scenario_maker_ticks_coins_per_network_and_they_are_saved_exactly,
+            self.pages.scenario_coin_priced_usdc_maker_leaves_two_networks_then_switches_to_arbitrum,
+        ]
+        return {scenario.__name__: scenario for scenario in in_order}
 
 
 if __name__ == "__main__":
-    sys.exit(uvloop.run(MixedNetworkFlow().run()))
+    command = FlowCommand(
+        flow_name="mixed_network_flow",
+        description=(
+            "Mixed-network end-to-end run on two anvil forks, Polygon and Arbitrum One, by hand when "
+            "the network choice changes."
+        ),
+    )
+    options = command.parse_options()
+    if (stack := ForkStack(options.scratch_folder, keep_stack=options.keep_stack)).chains.selection != "mixed":
+        command.parser.error("run with PAY_E2E_FORK_CHAIN=mixed: this run needs both forks")
+    sys.exit(
+        uvloop.run(
+            stack.run_browser_scenarios(
+                lambda browser: command.select_scenarios(
+                    MixedNetworkScenarios(stack, browser=browser).scenarios(), scenario_names=options.scenario_names
+                )
+            )
+        )
+    )

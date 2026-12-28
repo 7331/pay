@@ -11,9 +11,10 @@ from app.infrastructure.postgres.client import SessionFactory
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.operator_alert_repeat_reader import OperatorAlertRepeatReader
-from app.payments.chain_watcher.models import OperatorAlertRecording, ReconciliationFinding
+from app.payments.chain_watcher.models import OperatorAlertRecording
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceConfigurationReader, InvoiceSettings
+from app.payments.settlements.models import ReconciliationFinding
 
 logger = structlog.get_logger(__name__)
 
@@ -104,9 +105,7 @@ class OperatorAlertRecorder:
             await account_event_service.delete_operator_alert_problems_last_seen_before(
                 now - OPERATOR_ALERT_PROBLEM_FORGOTTEN_AFTER
             )
-            # No Discord webhook: no reminders.
-            repeat_hours = await OperatorAlertRepeatReader(session).find_operator_alert_repeat_hours(account_id) or 0
-            reminder_due_after = max(timedelta(hours=repeat_hours) - OPERATOR_ALERT_REMINDER_SLACK, timedelta(0))
+            repeat_hours = await OperatorAlertRepeatReader(session).find_operator_alert_repeat_hours(account_id)
             problems_by_key = await account_event_service.list_operator_alert_problems(
                 [finding.problem_key for finding in due_findings]
             )
@@ -123,7 +122,10 @@ class OperatorAlertRecorder:
                     problem.created_at = problem.last_seen_at = problem.last_alerted_at = now
                 else:
                     problem.last_seen_at = now
-                    if repeat_hours == 0 or now - problem.last_alerted_at < reminder_due_after:
+                    # No Discord webhook, or one that repeats nothing.
+                    if not repeat_hours or (
+                        now - problem.last_alerted_at < timedelta(hours=repeat_hours) - OPERATOR_ALERT_REMINDER_SLACK
+                    ):
                         continue
                     problem.last_alerted_at = now
                     is_reminder = True

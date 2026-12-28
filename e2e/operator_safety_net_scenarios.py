@@ -6,19 +6,18 @@ import hmac
 import re
 import time
 
+from eth_abi import encode
 from eth_account import Account
+from eth_utils import keccak
+from fork_chains import ALWAYS_REVERTING_CODE, DEV_ADDRESSES
 from fork_stack import ForkStack
+from gateway_api import SCENARIO_TIMEOUT_SECONDS
 from json_documents import JSONDocuments
-from settlement_records import SettlementRecords
-from stack_accounts import DEV_ADDRESSES
-from watcher_container import WatcherContainer
-
-# PUSH1 0 PUSH1 0 REVERT: every call to the destination with this code reverts.
-ALWAYS_REVERTING_CODE = "0x60006000fd"
 
 
 class OperatorSafetyNetScenarios:
-    """``reconcile``, the operator alerts and the watcher's health; a sweep with no gas; a deposit whose invoice is lost."""
+    """``reconcile``, the operator alerts and the watcher's health; a sweep with no gas, one a frozen token holds up,
+    and a deposit whose invoice is lost."""
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
@@ -30,19 +29,19 @@ class OperatorSafetyNetScenarios:
         self.compose = stack.compose
         self.runner = stack.runner
         self.environment = stack.environment
-        self.watcher = WatcherContainer(stack)
-        self.records = SettlementRecords(stack)
+        self.watcher = stack.watcher
         self.documents = JSONDocuments()
         self.reverting_sweep_payer = stack.accounts.create()
         self.out_of_gas_payer = stack.accounts.create()
         self.lost_invoice_payer = stack.accounts.create()
         self.third_party = stack.accounts.create()
+        self.frozen_token_payer = stack.accounts.create()
+        self.lapsed_payer = stack.accounts.create()
 
-    async def scenario_reconcile_alerts_and_watcher_health(self) -> dict[str, object]:
-        """The operator's safety net (2026-10-12): `reconcile` exits 0 on a clean stack, exits 1 naming a paid invoice
+    async def scenario_reconcile_names_and_alerts_a_failed_sweep(self) -> dict[str, object]:
+        """The operator's safety net: `reconcile` exits 0 on a clean stack, exits 1 naming a paid invoice
         whose sweep reverted (one `operator.alert`, not repeated on the next check), and is clean again once that is
-        swept by hand. A frozen watcher's container turns unhealthy, then healthy once it ticks again. Runs first: later
-        scenarios leave work behind."""
+        swept by hand. Runs first: later scenarios leave work behind."""
         exit_code, clean_output = await self.compose.run_operator_cli("reconcile", "--chain", self.network.chain_key)
         self.checks.require(
             exit_code == 0, message=f"reconcile on a clean stack exited {exit_code}: {clean_output[-1500:]}"
@@ -58,12 +57,10 @@ class OperatorSafetyNetScenarios:
         invoice_id = str(invoice["id"])
         await self.chain.call("anvil_setCode", destination, ALWAYS_REVERTING_CODE)
         try:
-            await self.chain.wait_for_receipt(
-                await self.chain.send_transaction(
-                    sender=self.reverting_sweep_payer.address,
-                    to=str(invoice["deposit_address"]),
-                    value_wei=2 * self.network.native_unit_wei,
-                ),
+            await self.chain.pay_native(
+                str(invoice["deposit_address"]),
+                sender=self.reverting_sweep_payer.address,
+                value_wei=2 * self.network.native_unit_wei,
             )
             invoice = await self.api.wait_for_invoice(
                 invoice_id,
@@ -82,16 +79,16 @@ class OperatorSafetyNetScenarios:
                 and f"sweep-invoice {invoice_id}" in flagged_output,
                 message=f"reconcile did not name {invoice_id}: {flagged_output[-2000:]}",
             )
-            # The watcher checks once a minute.
+            # The watcher checks every `operator_check_interval_seconds`.
             deadline = time.monotonic() + 100
-            while await self.records.count_operator_alerts(alert_kind="sweep_failed", invoice_id=invoice_id) == 0:
+            while await self.database.count_operator_alerts(kind="sweep_failed", invoice_id=invoice_id) == 0:
                 self.checks.require(
                     time.monotonic() < deadline, message=f"no operator.alert sweep_failed for {invoice_id}"
                 )
                 await asyncio.sleep(2)
             # Past the next check: a problem still open is not alerted again before its reminder.
-            await asyncio.sleep(70)
-            alert_count = await self.records.count_operator_alerts(alert_kind="sweep_failed", invoice_id=invoice_id)
+            await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
+            alert_count = await self.database.count_operator_alerts(kind="sweep_failed", invoice_id=invoice_id)
             self.checks.require(
                 alert_count == 1, message=f"{alert_count} sweep_failed alerts for {invoice_id}, expected 1"
             )
@@ -112,6 +109,15 @@ class OperatorSafetyNetScenarios:
         self.checks.require(
             exit_code == 0, message=f"reconcile after the sweep by hand exited {exit_code}: {cleaned_output[-1500:]}"
         )
+        return {
+            "invoice_id": invoice_id,
+            "sweeps": invoice["sweeps"],
+            "alert_count": alert_count,
+            "flagged_reconcile": flagged_output[-2500:],
+        }
+
+    async def scenario_frozen_watcher_turns_unhealthy(self) -> dict[str, object]:
+        """A frozen watcher's container turns unhealthy, then healthy once it ticks again."""
         container_id = (await self.compose.run("ps", "-q", "watcher")).strip()
         self.checks.require(
             await self.watcher.read_health(container_id) == "healthy",
@@ -126,17 +132,13 @@ class OperatorSafetyNetScenarios:
             await self.runner.run(["docker", "kill", "--signal", "CONT", container_id])
         seconds_to_healthy = await self.watcher.wait_for_health(container_id, status="healthy", timeout_seconds=60)
         return {
-            "invoice_id": invoice_id,
-            "sweeps": invoice["sweeps"],
-            "alert_count": alert_count,
-            "flagged_reconcile": flagged_output[-2500:],
             "seconds_to_unhealthy": seconds_to_unhealthy,
             "seconds_to_healthy": seconds_to_healthy,
         }
 
     async def scenario_operator_out_of_gas_sweep_waits(self) -> dict[str, object]:
-        """The operator cannot pay a sweep's gas: the sweep waits (no failure, no ``is_sweep_blocked``) and goes out once the
-        operator has gas again."""
+        """The operator cannot pay a sweep's gas: the sweep waits (no failure, no ``is_sweep_blocked``) and goes out
+        once the operator has gas again."""
         payer = self.out_of_gas_payer
         # Every key a sweep may go to: the sweepers, and the refund key they fall back to.
         operator_balances = {
@@ -154,10 +156,8 @@ class OperatorSafetyNetScenarios:
                 note="e2e operator out of gas",
             )
             invoice_id = str(invoice["id"])
-            await self.chain.wait_for_receipt(
-                await self.chain.send_transaction(
-                    sender=payer.address, to=str(invoice["deposit_address"]), value_wei=2 * self.network.native_unit_wei
-                ),
+            await self.chain.pay_native(
+                str(invoice["deposit_address"]), sender=payer.address, value_wei=2 * self.network.native_unit_wei
             )
             invoice = await self.api.wait_for_invoice(
                 invoice_id, description="paid", condition=lambda current: current["status"] == "paid"
@@ -202,7 +202,7 @@ class OperatorSafetyNetScenarios:
         raise AssertionError(f"recover-deposit printed no {field!r} line: {output[-800:]}")
 
     async def scenario_deposit_recovered_after_its_invoice_row_is_lost(self) -> dict[str, object]:
-        """Postgres gone, the host alive (2026-10-12): `recover-deposit --from-log -`, fed the API's `invoice_create`
+        """Postgres gone, the host alive: `recover-deposit --from-log -`, fed the API's `invoice_create`
         line and an unreachable database, finds the same address and its balances, and its printed sweep call, sent by a
         third party, moves both coins to the destination. The stored salt is the HMAC of the id under the stack's
         `PAY_INVOICE_SALT_SEED`, and the log line never holds either."""
@@ -232,13 +232,8 @@ class OperatorSafetyNetScenarios:
                 stored_salt_hex == derived_salt_hex, message="the stored salt is not HMAC-SHA256(seed, invoice id)"
             )
             await self.chain.fund_with_usdc(payer, base_units=amount_base_units)
-            transfer_data = self.chain.build_erc20_transfer_data(deposit_address, base_units=amount_base_units)
-            await self.chain.wait_for_receipt(
-                await self.chain.send_transaction(sender=payer, to=self.network.usdc_address, data=transfer_data),
-            )
-            await self.chain.wait_for_receipt(
-                await self.chain.send_transaction(sender=payer, to=deposit_address, value_wei=native_payment_wei),
-            )
+            await self.chain.pay_usdc(deposit_address, sender=payer, base_units=amount_base_units)
+            await self.chain.pay_native(deposit_address, sender=payer, value_wei=native_payment_wei)
             await self.delete_invoice_rows(invoice_id)
             remaining_rows = await self.database.run_sql(
                 f"SELECT count(*) FROM invoices WHERE id = '{invoice_id}' OR deposit_address = '{deposit_address}'",  # noqa: S608
@@ -325,3 +320,240 @@ class OperatorSafetyNetScenarios:
             "destination_usdc_base_units": destination_usdc,
             "destination_wei": destination_wei,
         }
+
+    async def call_usdc_blacklister(self, function_signature: str, *, address: str) -> None:
+        """``blacklist`` or ``unBlacklist`` an address on Polygon's USDC, as its blacklister (impersonated on the fork):
+        Circle's FiatToken ``transfer`` is ``notBlacklisted(msg.sender)`` and ``notBlacklisted(to)``
+        (https://github.com/circlefin/stablecoin-evm, ``contracts/v1/FiatTokenV1.sol``, ``Blacklistable.sol``)."""
+        blacklister_reply = await self.chain.call(
+            "eth_call",
+            {"to": self.network.usdc_address, "data": "0x" + keccak(text="blacklister()")[:4].hex()},
+            "latest",
+        )
+        blacklister_address = "0x" + str(blacklister_reply)[-40:]
+        await self.chain.call("anvil_impersonateAccount", blacklister_address)
+        await self.chain.call("anvil_setBalance", blacklister_address, hex(self.network.native_unit_wei))
+        call_data = "0x" + (keccak(text=function_signature)[:4] + encode(["address"], [address])).hex()
+        await self.chain.wait_for_receipt(
+            await self.chain.send_transaction(sender=blacklister_address, to=self.network.usdc_address, data=call_data),
+        )
+
+    def count_sweeps(self, invoice: dict[str, object], *, status: str, asset_symbol: str | None = None) -> int:
+        match invoice["sweeps"]:
+            case list() as sweeps:
+                return sum(
+                    1
+                    for sweep in sweeps
+                    if sweep["status"] == status and (asset_symbol is None or sweep["asset_symbol"] == asset_symbol)
+                )
+            case sweeps:
+                raise AssertionError(f"sweeps is {sweeps!r}")
+
+    async def scenario_frozen_token_skipped_by_hand(self) -> dict[str, object]:
+        """A frozen token holds up a whole deposit: USDC blacklists the destination, so the sweep of a USDC invoice that
+        also got 1 POL reverts and the invoice is ``is_sweep_blocked``. ``sweep-invoice --skip-token POL`` and
+        ``--skip-token NOPE`` are errors; ``--skip-token USDC`` moves the POL and leaves the USDC, and the next sweep
+        that lists USDC fails again, so the invoice is blocked again. Unblacklisted, a plain ``sweep-invoice`` moves the
+        USDC and clears it."""
+        destination = Account.create().address
+        payer = self.frozen_token_payer.address
+        invoice = await self.api.create_invoice(
+            amount="2",
+            currency="USD",
+            asset_symbols=["USDC"],
+            destination_address=destination,
+            note="e2e frozen token skipped by hand",
+        )
+        invoice_id = str(invoice["id"])
+        deposit_address = str(invoice["deposit_address"])
+        amount_base_units = self.chain.to_base_units(str(invoice["amount_due"]), decimals=6)
+        await self.call_usdc_blacklister("blacklist(address)", address=destination)
+        try:
+            await self.chain.fund_with_usdc(payer, base_units=10 * self.network.usdc_base_units)
+            # One block for both, so no sweep moves the POL before the USDC is there to revert it.
+            await self.chain.pause_mining()
+            try:
+                payment_hashes = [
+                    await self.chain.send_transaction(
+                        sender=payer, to=deposit_address, value_wei=self.network.native_unit_wei
+                    ),
+                    await self.chain.send_transaction(
+                        sender=payer,
+                        to=self.network.usdc_address,
+                        data=self.chain.build_erc20_transfer_data(deposit_address, base_units=amount_base_units),
+                    ),
+                ]
+            finally:
+                await self.chain.resume_mining()
+            for payment_hash in payment_hashes:
+                await self.chain.wait_for_receipt(payment_hash)
+            await self.api.wait_for_invoice(
+                invoice_id,
+                description="paid with its sweep blocked by the frozen destination",
+                condition=lambda current: current["status"] == "paid" and bool(current["is_sweep_blocked"]),
+            )
+            native_exit_code, native_output = await self.compose.run_operator_cli(
+                "sweep-invoice", invoice_id, "--skip-token", self.network.native_symbol
+            )
+            self.checks.require(
+                native_exit_code == 1 and "native coin" in native_output,
+                message=f"--skip-token {self.network.native_symbol}: {native_output[-500:]}",
+            )
+            unknown_exit_code, unknown_output = await self.compose.run_operator_cli(
+                "sweep-invoice", invoice_id, "--skip-token", "NOPE"
+            )
+            self.checks.require(
+                unknown_exit_code == 1 and "asset_not_supported" in unknown_output,
+                message=f"--skip-token NOPE: {unknown_output[-500:]}",
+            )
+            exit_code, skip_output = await self.compose.run_operator_cli(
+                "sweep-invoice", invoice_id, "--skip-token", "usdc"
+            )
+            self.checks.require(
+                exit_code == 0, message=f"sweep-invoice --skip-token usdc exited {exit_code}: {skip_output[-500:]}"
+            )
+            deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
+            while await self.chain.read_native_balance(destination) != self.network.native_unit_wei:
+                self.checks.require(
+                    time.monotonic() < deadline,
+                    message=f"{invoice_id}: the {self.network.native_symbol} never reached the destination",
+                )
+                await asyncio.sleep(2)
+            self.checks.require(
+                await self.chain.read_usdc_balance(deposit_address) == amount_base_units,
+                message=f"{invoice_id}: the skipped USDC left the deposit",
+            )
+            # The API lists final sweeps per asset first, then those under way, then the failed ones.
+            reblocked_invoice = await self.api.wait_for_invoice(
+                invoice_id,
+                description="blocked again by the next sweep that lists USDC",
+                condition=lambda current: (
+                    bool(current["is_sweep_blocked"])
+                    and self.count_sweeps(current, status="final", asset_symbol=self.network.native_symbol) == 1
+                    and self.count_sweeps(current, status="failed") == 2
+                ),
+            )
+        finally:
+            await self.call_usdc_blacklister("unBlacklist(address)", address=destination)
+        exit_code, sweep_output = await self.compose.run_operator_cli("sweep-invoice", invoice_id)
+        self.checks.require(exit_code == 0, message=f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
+        invoice = await self.api.wait_for_invoice(
+            invoice_id,
+            description="the USDC swept by hand, is_sweep_blocked cleared",
+            condition=lambda current: (
+                not current["is_sweep_blocked"] and self.count_sweeps(current, status="final", asset_symbol="USDC") == 1
+            ),
+        )
+        destination_usdc_base_units = await self.chain.read_usdc_balance(destination)
+        self.checks.require(
+            destination_usdc_base_units == amount_base_units,
+            message=f"destination holds {destination_usdc_base_units} USDC base units, expected {amount_base_units}",
+        )
+        # The USDC the skipped sweeps left was the invoice's own payment, never a late one.
+        self.checks.require(
+            not invoice["has_late_payment"], message=f"{invoice_id}: the skipped USDC was flagged as a late payment"
+        )
+        return {"invoice_id": invoice_id, "sweeps_while_frozen": reblocked_invoice["sweeps"], "sweeps": invoice["sweeps"],
+                "destination_usdc_base_units": destination_usdc_base_units}  # fmt: skip
+
+    async def scenario_skipped_token_on_a_lapsed_underpaid_invoice_is_not_late(self) -> dict[str, object]:
+        """A false late payment: a USDC invoice underpaid (and sent 1 POL besides) lapses, so it closes and
+        its closing sweep reverts on the frozen destination (``is_sweep_blocked``). ``sweep-invoice --skip-token usdc``
+        moves the POL; the credited USDC stays in the closed deposit, and the rescan asks for its sweep again (blocked
+        again) without calling it a late payment."""
+        destination = Account.create().address
+        payer = self.lapsed_payer.address
+        invoice = await self.api.create_invoice(
+            amount="2",
+            currency="USD",
+            asset_symbols=["USDC"],
+            destination_address=destination,
+            note="e2e frozen token on a lapsed underpaid invoice",
+            lifetime_seconds=300,
+        )
+        invoice_id = str(invoice["id"])
+        deposit_address = str(invoice["deposit_address"])
+        underpaid_base_units = self.network.usdc_base_units
+        await self.call_usdc_blacklister("blacklist(address)", address=destination)
+        try:
+            await self.chain.fund_with_usdc(payer, base_units=5 * self.network.usdc_base_units)
+            await self.chain.pause_mining()
+            try:
+                payment_hashes = [
+                    await self.chain.send_transaction(
+                        sender=payer, to=deposit_address, value_wei=self.network.native_unit_wei
+                    ),
+                    await self.chain.send_transaction(
+                        sender=payer,
+                        to=self.network.usdc_address,
+                        data=self.chain.build_erc20_transfer_data(deposit_address, base_units=underpaid_base_units),
+                    ),
+                ]
+            finally:
+                await self.chain.resume_mining()
+            for payment_hash in payment_hashes:
+                await self.chain.wait_for_receipt(payment_hash)
+            await self.api.wait_for_invoice(
+                invoice_id, description="underpaid", condition=lambda current: current["status"] == "underpaid"
+            )
+            # An underpaid invoice closes at underpaid_open_until; move it (and the payment window) instead of waiting.
+            # A day back, since the finalized block's own time decides and the fork's clock runs behind.
+            await self.database.run_sql(
+                "update invoices set expires_at = now() - interval '1 day', "
+                f"underpaid_open_until = now() - interval '1 day' where id = '{invoice_id}'",
+            )
+            await self.api.wait_for_invoice(
+                invoice_id,
+                description="lapsed, its closing sweep blocked by the frozen destination",
+                condition=lambda current: (
+                    bool(current["is_sweep_blocked"]) and self.count_sweeps(current, status="failed") >= 1
+                ),
+            )
+            exit_code, skip_output = await self.compose.run_operator_cli(
+                "sweep-invoice", invoice_id, "--skip-token", "usdc"
+            )
+            self.checks.require(
+                exit_code == 0, message=f"sweep-invoice --skip-token usdc exited {exit_code}: {skip_output[-500:]}"
+            )
+            failed_before_rescan = self.count_sweeps(
+                await self.api.wait_for_invoice(
+                    invoice_id,
+                    description=f"the {self.network.native_symbol} swept past the skipped USDC",
+                    condition=lambda current: (
+                        self.count_sweeps(current, status="final", asset_symbol=self.network.native_symbol) == 1
+                    ),
+                ),
+                status="failed",
+            )
+            # The rescan finds the USDC on the closed invoice and asks for its sweep, which the frozen token fails again.
+            rescanned_invoice = await self.api.wait_for_invoice(
+                invoice_id,
+                description="the rescan's sweep of the left USDC, blocked again",
+                condition=lambda current: (
+                    bool(current["is_sweep_blocked"])
+                    and self.count_sweeps(current, status="failed") > failed_before_rescan
+                ),
+            )
+            self.checks.require(
+                await self.chain.read_usdc_balance(deposit_address) == underpaid_base_units,
+                message=f"{invoice_id}: the skipped USDC left the deposit",
+            )
+            self.checks.require(
+                not rescanned_invoice["has_late_payment"],
+                message=f"{invoice_id}: the credited USDC the skipped sweeps left was flagged as a late payment",
+            )
+        finally:
+            await self.call_usdc_blacklister("unBlacklist(address)", address=destination)
+        exit_code, sweep_output = await self.compose.run_operator_cli("sweep-invoice", invoice_id)
+        self.checks.require(exit_code == 0, message=f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
+        invoice = await self.api.wait_for_invoice(
+            invoice_id,
+            description="the USDC swept by hand, still not late",
+            condition=lambda current: (
+                not current["is_sweep_blocked"] and self.count_sweeps(current, status="final", asset_symbol="USDC") == 1
+            ),
+        )
+        self.checks.require(
+            not invoice["has_late_payment"], message=f"{invoice_id}: flagged late once the USDC was swept"
+        )
+        return {"invoice_id": invoice_id, "status": invoice["status"], "sweeps": invoice["sweeps"]}

@@ -148,8 +148,7 @@ class PaymentLinkService:
         self, payment_link_id: str, *, account_id: int, lock: bool = False
     ) -> PaymentLink:
         """The account's own link; another's is not found, as if it did not exist."""
-        payment_link = await self.get_payment_link(payment_link_id, lock=lock)
-        if payment_link.account_id != account_id:
+        if (payment_link := await self.get_payment_link(payment_link_id, lock=lock)).account_id != account_id:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND)
         return payment_link
 
@@ -304,8 +303,7 @@ class PaymentLinkService:
             self.get_offered_assets_by_chain(payment_link), chain_key=chain_key, asset_symbol=asset_symbol
         )
         # Counted under the row lock, after any earlier holder of it committed (READ COMMITTED reads afresh).
-        counts = await self.count_invoices(payment_link)
-        if counts.slots_held >= payment_link.quantity:
+        if (counts := await self.count_invoices(payment_link)).slots_held >= payment_link.quantity:
             logger.info(
                 "A payer got no invoice: every slot of the quantity link is paid or held",
                 payment_link_id=payment_link.id,

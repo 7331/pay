@@ -12,6 +12,7 @@ from app.payments.invoices.models import (
     DepositCreationPosition,
     DepositCreationRange,
 )
+from app.payments.settlements.models import ReconciliationFinding
 from app.payments.static_deposit_addresses.models import ScannedStaticDeposit
 
 
@@ -98,22 +99,6 @@ class WatcherHeartbeat(BaseModel):
     chain_key: str
     # Unix seconds, wall clock: the healthcheck runs in another process.
     completed_at_timestamp: float
-
-
-class ReconciliationFinding(BaseModel):
-    """One thing that needs the operator. ``problem_key`` stays the same while the problem lasts, so it alerts once
-    and then only at the reminder cadence (operator_alert_recorder.py)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    problem_key: str
-    # Set when the operator account is told about it (``operator.alert``); None: only ``reconcile`` shows it.
-    alert_kind: str | None = None
-    invoice_id: str | None = None
-    # One plain sentence with no address: it is also the alert's text on /activity.
-    message: str
-    # The row ``reconcile`` prints, in column order.
-    columns: dict[str, str]
 
 
 class ReconciliationCheckResult(BaseModel):

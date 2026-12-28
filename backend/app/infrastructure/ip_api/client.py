@@ -34,15 +34,13 @@ class IPAPIClient:
         self.http_client = http_client
         self.api_key = api_key
 
-    def read_redacted_message(self, record: IPAPIRecord, *, ip_address: str) -> str | None:
-        """The ``message`` of ip-api's ``fail`` record, safe to log: the key and the looked-up address replaced (neither
+    def read_redacted_message(self, record: IPAPIRecord, *, ip_address: str) -> str:
+        """The ``message`` of ip-api's ``fail`` record, empty when it has none, safe to log: the key and the looked-up address replaced (neither
         is in ip-api's fixed texts, but a body is not ours to trust), control characters dropped, length capped."""
         try:
             message = TypeAdapter(str).validate_python(record.message, strict=True)
         except ValidationError:
-            return None
-        if not message.strip():
-            return None
+            return ""
         for secret_text in (self.api_key.get_secret_value(), ip_address):
             if secret_text:
                 message = message.replace(secret_text, IP_API_MESSAGE_REDACTION)
@@ -69,9 +67,9 @@ class IPAPIClient:
             record = IPAPIRecord.model_validate(body)
         except ValidationError:
             record = None
-        ip_api_message = self.read_redacted_message(record, ip_address=ip_address) if record is not None else None
-        if response.status_code in KEY_REJECTION_HTTP_STATUSES or (
-            ip_api_message is not None and ip_api_message.startswith(KEY_REJECTION_MESSAGE_PREFIXES)
+        ip_api_message = self.read_redacted_message(record, ip_address=ip_address) if record is not None else ""
+        if response.status_code in KEY_REJECTION_HTTP_STATUSES or ip_api_message.startswith(
+            KEY_REJECTION_MESSAGE_PREFIXES
         ):
             return IPAPIFailure(kind=IPAPIFailureKind.KEY_REJECTED, ip_api_message=ip_api_message)
         if not response.is_success:

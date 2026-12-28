@@ -18,35 +18,33 @@ from app.payments.settlements.enums import (
 from app.payments.settlements.tables import OperatorKeyState, OutgoingOperation
 
 
-class OperationValue(BaseModel):
+class OperationOutcome(BaseModel):
+    """How an operation stands, whether it works for an invoice or for a static deposit address."""
+
     model_config = ConfigDict(frozen=True)
 
     operation_id: int
-    invoice_id: str
-    kind: OperationKind
     status: OperationStatus
     transaction_hash: str | None
+    failure_reason: str | None
+    created_at: datetime
+
+
+class OperationValue(OperationOutcome):
+    """An invoice's sweep or refund."""
+
+    invoice_id: str
+    kind: OperationKind
     recipient_address: str | None
     asset_symbol: str | None
     amount_base_units: int | None
     moved_base_units: int | None
-    failure_reason: str | None
-    created_at: datetime
     # A sweep's tokens left out by hand (``sweep-invoice --skip-token``); empty for every other operation.
     skipped_token_addresses: tuple[str, ...]
 
 
-class StaticDepositSweepOutcome(BaseModel):
-    """A static deposit sweep that just reached ``final``, ``failed`` or ``needs_owner``; applied
-    to its address on the session that wrote that status, before it commits."""
-
-    model_config = ConfigDict(frozen=True)
-
-    operation_id: int
+class StaticDepositSweep(OperationOutcome):
     static_deposit_address_id: str
-    status: OperationStatus
-    transaction_hash: str | None
-    failure_reason: str | None
 
 
 class SettlementOutcomeApplier(Protocol):
@@ -58,34 +56,11 @@ class SettlementOutcomeApplier(Protocol):
 
 
 class StaticDepositSweepOutcomeApplier(Protocol):
-    """Applies a static deposit sweep's outcome to its address and records its events on the
-    resolving transaction's session. The composition injects it into the settlement runner from the domains above this
+    """Applies a static deposit sweep that just reached ``final``, ``failed`` or ``needs_owner`` to its address and
+    records its events on the resolving transaction's session, before it commits. The composition injects it into the settlement runner from the domains above this
     one."""
 
-    async def __call__(self, session: AsyncSession, *, outcome: StaticDepositSweepOutcome) -> None: ...
-
-
-class UnresolvedStaticDepositSweep(BaseModel):
-    """A static deposit sweep still ``pending``, ``broadcast`` or ``mined``, for the stuck-operation alert."""
-
-    model_config = ConfigDict(frozen=True)
-
-    operation_id: int
-    static_deposit_address_id: str
-    status: OperationStatus
-    created_at: datetime
-
-
-class RefundOfferValue(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    invoice_id: str
-    nonce: str
-    sender_address: str
-    asset_symbol: str
-    amount_base_units: int
-    message: str
-    expires_at: datetime
+    async def __call__(self, session: AsyncSession, *, outcome: StaticDepositSweep) -> None: ...
 
 
 class RefundNeedingOwner(BaseModel):
@@ -108,16 +83,19 @@ class RefundNeedingOwner(BaseModel):
     created_at: datetime
 
 
-class OperatorKeyFinding(BaseModel):
-    """Something about the operator keys or the treasury that needs the operator (the maintenance step and
-    ``reconcile``). The message names a key by its ``operator_key_states`` id, role and address."""
+class ReconciliationFinding(BaseModel):
+    """One thing that needs the operator. ``problem_key`` stays the same while the problem lasts, so it alerts once
+    and then only at the reminder cadence (chain_watcher/operator_alert_recorder.py)."""
 
     model_config = ConfigDict(frozen=True)
 
     problem_key: str
-    # None: shown by ``reconcile`` only, never alerted.
-    alert_kind: str | None
+    # Set when the operator account is told about it (``operator.alert``); None: only ``reconcile`` shows it.
+    alert_kind: str | None = None
+    invoice_id: str | None = None
+    # One plain sentence with no address: it is also the alert's text on /activity.
     message: str
+    # The row ``reconcile`` prints, in column order.
     columns: dict[str, str]
 
 
@@ -149,7 +127,7 @@ class OperatorKeyReport(BaseModel):
     summary: str
     rows: list[OperatorKeyRow]
     treasury_balances: dict[str, str]
-    findings: list[OperatorKeyFinding]
+    findings: list[ReconciliationFinding]
 
 
 class OperationCount(BaseModel):
@@ -235,7 +213,7 @@ class OperatorKeyPlan(BaseModel):
     freezes: dict[str, str]
     top_ups: list[OutgoingOperation]
     treasury_returns: list[OutgoingOperation]
-    findings: list[OperatorKeyFinding]
+    findings: list[ReconciliationFinding]
 
 
 class TreasurySafeCreation(BaseModel):

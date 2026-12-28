@@ -15,10 +15,8 @@ class WALArchiverStatus(BaseModel):
     # off, on or always (https://www.postgresql.org/docs/18/runtime-config-wal.html#GUC-ARCHIVE-MODE).
     archive_mode: str
     archived_count: int
-    last_archived_wal: str | None
     last_archived_time: datetime | None
     failed_count: int
-    last_failed_wal: str | None
     last_failed_time: datetime | None
     # Completed segments the archiver has not archived yet (`.ready` files in pg_wal/archive_status); None when this
     # role may not list that directory.

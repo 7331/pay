@@ -11,12 +11,12 @@ import structlog
 
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import (
     IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.models import ReconciliationFinding
 from app.payments.sign_up_screening.service import SignUpScreeningService
 
 logger = structlog.get_logger(__name__)
@@ -53,6 +53,10 @@ class APIAlertChecks:
             invoice_settings=wiring.invoice_settings,
             public_base_url=wiring.public_base_url,
             chains_service=wiring.chains_service,
+        )
+        self.check_interval_seconds = min(
+            (chain.operator_check_interval_seconds for chain in self.watched_chains),
+            default=API_ALERT_CHECK_INTERVAL_SECONDS,
         )
         self.started_monotonic = time.monotonic()
 

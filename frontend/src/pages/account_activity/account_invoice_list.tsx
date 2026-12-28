@@ -59,10 +59,11 @@ export function AccountInvoiceList({
   onOpenInvoice,
 }: {
   invoiceList: PagedList<AccountInvoice>
-  paymentLinks: AccountPaymentLink[]
+  // Null while they load: a row then has no link name yet.
+  paymentLinks: AccountPaymentLink[] | null
   onOpenInvoice(invoiceId: string): void
 }) {
-  const paymentLinkById = new Map(paymentLinks.map((paymentLink) => [paymentLink.id, paymentLink]))
+  const paymentLinkById = new Map(paymentLinks?.map((paymentLink) => [paymentLink.id, paymentLink]))
   return (
     <PagedListView
       list={invoiceList}

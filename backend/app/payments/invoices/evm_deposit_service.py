@@ -18,7 +18,7 @@ from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceErrorCode
-from app.payments.invoices.models import InvoicePaymentTarget, RecoveredDeposit, RecoveredDepositBalance
+from app.payments.invoices.models import DepositRecoveryRequest, InvoicePaymentTarget, RecoveredDeposit
 from app.payments.invoices.wiring import InvoiceWiring
 from app.shared.enums import RequestErrorCode
 
@@ -115,33 +115,32 @@ class EVMDepositService:
 
     async def holds_sweepable_balance(self, deposit_address: str, *, chain: EVMChainConfiguration) -> bool:
         """Whether the deposit holds, at ``latest``, at least the minimum sweep of any coin of its chain, so money mined
-        since the watcher's last pass counts too."""
+        since the watcher's last pass counts too. 503 ``service_unavailable`` when a coin could not be read and no other
+        one says yes."""
         (balance_by_symbol,) = await self.read_from_chain(
             lambda endpoint: self.holder_balance_reader.read_holder_balances(
                 endpoint, holder_addresses=[deposit_address], assets=chain.assets, block_hash=None
             ),
             chain=chain,
         )
-        return any(
-            (balance := balance_by_symbol[asset.symbol]) is not None
-            and balance >= AssetFactsService().get_minimum_sweep_base_units(asset)
-            for asset in chain.assets
-        )
+        if AssetFactsService().select_sweepable_balances(balance_by_symbol, assets=chain.assets):
+            return True
+        if None in balance_by_symbol.values():
+            raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE)
+        return False
 
-    async def recover_deposit(
-        self, invoice_id: str, *, destination_address: str, chain_key: str, logged_deposit_address: str | None = None
-    ) -> RecoveredDeposit:
+    async def recover_deposit(self, recovery_request: DepositRecoveryRequest) -> RecoveredDeposit:
         """``recover-deposit``: a deposit found again when Postgres is lost, from the invoice id and the seed, with its
         balances. It sends nothing and needs no database."""
-        if not re.fullmatch(INVOICE_ID_PATTERN, invoice_id):
+        if not re.fullmatch(INVOICE_ID_PATTERN, recovery_request.invoice_id):
             raise ValueError("invoice id: inv_ followed by letters and digits")
-        if not is_address(destination_address):
+        if not is_address(recovery_request.destination_address):
             raise ValueError("destination: a 0x address is required")
-        destination_address = to_checksum_address(destination_address)
-        chain = self.wiring.chains_service.get_evm_chain(chain_key)
+        destination_address = to_checksum_address(recovery_request.destination_address)
+        chain = self.wiring.chains_service.get_evm_chain(recovery_request.chain_key)
         if (factory_client := self.wiring.factory_clients.get(chain.key)) is None:
             raise ValueError(f"no deposit factory is configured on {chain.key}")
-        invoice_salt = self.derive_invoice_salt(invoice_id)
+        invoice_salt = self.derive_invoice_salt(recovery_request.invoice_id)
 
         async def predict_and_read_balances(endpoint: EVMRPCEndpoint) -> tuple[str, list[Multicall3Result]]:
             deposit_address = await factory_client.predict_deposit_address(
@@ -156,29 +155,26 @@ class EVMDepositService:
         deposit_address, balance_results = await self.wiring.rpc_clients[chain.key].call_with_failover(
             predict_and_read_balances
         )
+        # None for a failed call and for an empty answer (a token without code on this fork), so one bad token never
+        # stops a recovery.
         balances = [
-            RecoveredDepositBalance(
-                asset_symbol=asset.symbol,
-                token_address=asset.token_address,
-                decimals=asset.decimals,
-                balance_base_units=self.decode_balance(result),
+            (
+                asset,
+                self.multicall3_codec.decode_uint256(result.return_data)
+                if result.succeeded and len(result.return_data) == 32
+                else None,
             )
             for asset, result in zip(chain.assets, balance_results, strict=True)
         ]
         # Only tokens holding money: a listed token that fails its transfer reverts the whole sweep;
         # the native balance always goes with it.
         sweep_token_addresses = [
-            balance.token_address
-            for balance in balances
-            if balance.token_address is not None and (balance.balance_base_units or 0) > 0
+            asset.token_address for asset, balance in balances if asset.token_address is not None and balance
         ]
         return RecoveredDeposit(
-            invoice_id=invoice_id,
-            chain_key=chain.key,
             factory_address=factory_client.factory_address,
             destination_address=destination_address,
             deposit_address=deposit_address,
-            logged_deposit_address=to_checksum_address(logged_deposit_address) if logged_deposit_address else None,
             balances=balances,
             invoice_salt=invoice_salt,
             sweep_token_addresses=sweep_token_addresses,
@@ -187,13 +183,4 @@ class EVMDepositService:
                 destination_address=destination_address,
                 token_addresses=sweep_token_addresses,
             ),
-        )
-
-    def decode_balance(self, result: Multicall3Result) -> int | None:
-        """None for a failed call and for an empty answer (a token without code on this fork), so one bad token never
-        stops a recovery."""
-        return (
-            self.multicall3_codec.decode_uint256(result.return_data)
-            if result.succeeded and len(result.return_data) == 32
-            else None
         )

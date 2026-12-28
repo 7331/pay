@@ -1,10 +1,12 @@
-"""The command line every flow on the fork stack shares."""
+"""The command line every flow on the fork stack shares, and the log of a run."""
 
 import argparse
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 import tempfile
+import time
 
+from json_documents import JSONDocuments
 from pydantic import BaseModel
 
 # A run's scenarios by name (``scenario_...``), in the order they run. Each returns what the results file keeps of it.
@@ -27,9 +29,10 @@ class FlowCommand:
             "--scratch-folder", type=Path, default=Path(tempfile.gettempdir()) / "pay-7331-e2e" / flow_name
         )
         self.parser.add_argument("--keep-stack", action="store_true", help="leave the stack running for a look")
+        self.parser.set_defaults(scenario=[])
         if takes_scenario_names:
             self.parser.add_argument(
-                "--scenario", action="append", default=[], help="run only this scenario (its function name); repeatable"
+                "--scenario", action="append", help="run only this scenario (its function name); repeatable"
             )
 
     def parse_options(self) -> FlowOptions:
@@ -37,7 +40,7 @@ class FlowCommand:
         return FlowOptions(
             scratch_folder=options["scratch_folder"].resolve(),
             keep_stack=options["keep_stack"],
-            scenario_names=options.get("scenario", []),
+            scenario_names=options["scenario"],
         )
 
     def select_scenarios(self, scenarios: Scenarios, *, scenario_names: list[str]) -> Scenarios:
@@ -45,3 +48,17 @@ class FlowCommand:
         if unknown_names := set(scenario_names) - set(scenarios):
             self.parser.error(f"no such scenario: {', '.join(sorted(unknown_names))}")
         return {name: scenario for name, scenario in scenarios.items() if not scenario_names or name in scenario_names}
+
+
+class FlowLog:
+    """Each step as one JSON line in the scratch folder's ``e2e_log.jsonl``, and shortened on the terminal."""
+
+    def __init__(self, scratch_folder: Path) -> None:
+        self.log_path = scratch_folder / "e2e_log.jsonl"
+        self.documents = JSONDocuments()
+
+    def write(self, step: str, **details: object) -> None:
+        line = {"time": time.strftime("%H:%M:%S"), "step": step, **details}
+        with self.log_path.open("a") as log_file:
+            log_file.write(self.documents.format_line(line) + "\n")
+        print(f"[{line['time']}] {step} {self.documents.format_line(details)[:300]}", flush=True)  # noqa: T201

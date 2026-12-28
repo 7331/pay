@@ -3,9 +3,9 @@
 import secrets
 
 from eth_account import Account
+from fork_chains import DEV_ADDRESSES
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
-from stack_accounts import DEV_ADDRESSES
 
 
 class InvoiceAPIScenarios:
@@ -22,7 +22,7 @@ class InvoiceAPIScenarios:
         self.payer = stack.accounts.create()
 
     async def scenario_refreshed_order_paid_and_late_money_on_the_old_deposit(self) -> dict[str, object]:
-        """``replace_expired`` (2026-10-21): a live invoice comes back unchanged; once it expired, a new invoice with a new
+        """``replace_expired``: a live invoice comes back unchanged; once it expired, a new invoice with a new
         deposit replaces it for the order (``?order_id=`` finds the new one, the two point at each other) and is paid;
         POL sent afterwards to the old deposit is late money on the old invoice, swept to the destination, and the new
         invoice's amounts do not move. An order whose expired invoice got late money is answered 400
@@ -70,20 +70,16 @@ class InvoiceAPIScenarios:
         self.checks.require(
             repeated_refresh["id"] == new_invoice_id, message=f"a second refresh made {repeated_refresh['id']}"
         )
-        await self.chain.wait_for_receipt(
-            await self.chain.send_transaction(
-                sender=payer, to=str(new_invoice["deposit_address"]), value_wei=self.network.native_unit_wei
-            )
+        await self.chain.pay_native(
+            str(new_invoice["deposit_address"]), sender=payer, value_wei=self.network.native_unit_wei
         )
         new_invoice = await self.api.wait_for_invoice(
             new_invoice_id,
             description="the refreshed invoice paid and swept",
             condition=lambda current: current["status"] == "paid" and self.api.is_last_sweep_final(current),
         )
-        await self.chain.wait_for_receipt(
-            await self.chain.send_transaction(
-                sender=payer, to=str(old_invoice["deposit_address"]), value_wei=self.network.native_unit_wei
-            )
+        await self.chain.pay_native(
+            str(old_invoice["deposit_address"]), sender=payer, value_wei=self.network.native_unit_wei
         )
         old_invoice = await self.api.wait_for_invoice(
             old_invoice_id,
@@ -120,10 +116,8 @@ class InvoiceAPIScenarios:
         late_invoice = await self.create_native_invoice(**late_order_fields)
         late_invoice_id = str(late_invoice["id"])
         await self.database.expire_invoice_now(invoice_id=late_invoice_id)
-        await self.chain.wait_for_receipt(
-            await self.chain.send_transaction(
-                sender=payer, to=str(late_invoice["deposit_address"]), value_wei=self.network.native_unit_wei
-            )
+        await self.chain.pay_native(
+            str(late_invoice["deposit_address"]), sender=payer, value_wei=self.network.native_unit_wei
         )
         await self.api.wait_for_invoice(
             late_invoice_id,
@@ -156,8 +150,8 @@ class InvoiceAPIScenarios:
         )
 
     async def scenario_request_and_list_shapes(self) -> dict[str, object]:
-        """What a client gets wrong most easily: an unpicked invoice's empty network and coin, paged lists, and a request
-        field the API does not know."""
+        """What a client gets wrong most easily: an unpicked invoice's empty network and coin, paged lists, and a
+        request field the API does not know."""
         invoice_id = await self.check_unpicked_invoice_names_no_network()
         link_summary = await self.check_payment_link_invoices_are_paged()
         unknown_fields = await self.check_unknown_request_fields_are_rejected(invoice_id=invoice_id)
@@ -217,8 +211,8 @@ class InvoiceAPIScenarios:
         return invoice_id
 
     async def check_payment_link_invoices_are_paged(self) -> dict[str, object]:
-        """The link says what it asks, offers and has left, and holds no invoices; its list route gives them newest first,
-        one per page, the last page without a cursor. The links' own list pages the same way."""
+        """The link says what it asks, offers and has left, and holds no invoices; its list route gives them newest
+        first, one per page, the last page without a cursor. The links' own list pages the same way."""
         payment_link_ids = []
         for note in ("e2e shapes, first link", "e2e shapes, second link"):
             link_reply = await self.api.send_respecting_rate_limit(

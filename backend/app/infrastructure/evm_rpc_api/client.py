@@ -2,7 +2,6 @@
 the chain, and a tick that fails moves the next one to the next node."""
 
 from collections.abc import Awaitable, Callable, Sequence
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -104,9 +103,7 @@ class EVMRPCClient:
             except httpx.HTTPError:
                 continue
             if served_chain_id != self.chain_id:
-                raise ValueError(
-                    f"{urlsplit(endpoint.rpc_url).hostname} serves chain {served_chain_id}, configured {self.chain_id}"
-                )
+                raise ValueError(f"{endpoint.host} serves chain {served_chain_id}, configured {self.chain_id}")
             if first_answering_index is None:
                 first_answering_index = endpoint_index
         if first_answering_index is None:

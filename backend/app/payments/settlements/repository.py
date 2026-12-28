@@ -1,14 +1,14 @@
 """Queries for outgoing_operations, outgoing_attempts, operator_nonces, operator_key_states and refund_offers; no
 decisions."""
 
+from collections.abc import Collection
 from datetime import datetime
 
 from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus
-from app.payments.settlements.operation_facts_service import OperationFactsService
+from app.payments.settlements.enums import ACTIVE_STATUSES, OperationFailureReason, OperationKind, OperationStatus
 from app.payments.settlements.tables import (
     OperatorKeyState,
     OperatorNonce,
@@ -17,7 +17,6 @@ from app.payments.settlements.tables import (
     RefundOffer,
 )
 
-ACTIVE_STATUSES = [status for status in OperationStatus if OperationFactsService().is_active(status)]
 UNRESOLVED_SENDING_STATUSES = [OperationStatus.PENDING, OperationStatus.BROADCAST, OperationStatus.MINED]
 # Signed: its nonce is taken, and it may still mine or be reorged out.
 SIGNED_STATUSES = [OperationStatus.BROADCAST, OperationStatus.MINED]
@@ -391,7 +390,7 @@ class SettlementRepository:
         self,
         chain_key: str,
         *,
-        statuses: list[OperationStatus],
+        statuses: Collection[OperationStatus],
         updated_since: datetime | None = None,
     ) -> list[OutgoingOperation]:
         """Top-ups, treasury returns and Safe creations (no invoice) in ``statuses``."""

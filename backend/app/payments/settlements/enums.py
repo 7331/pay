@@ -33,6 +33,12 @@ class OperationStatus(StrEnum):
     NEEDS_OWNER = "needs_owner"
 
 
+# Not yet resolved: the operation may still move money.
+ACTIVE_STATUSES = frozenset(
+    {OperationStatus.PENDING, OperationStatus.WAITING_FOR_FLOAT, OperationStatus.BROADCAST, OperationStatus.MINED}
+)
+
+
 class OperatorKeyStatus(StrEnum):
     ACTIVE = "active"
     # Used outside this system (its nonce passed what the allocator handed out): never signs or gets work again

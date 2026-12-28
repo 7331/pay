@@ -10,7 +10,6 @@ from itertools import batched, count
 import ssl
 import time
 from typing import Literal
-from urllib.parse import urlsplit
 
 from eth_abi import decode, encode
 from eth_utils import function_signature_to_4byte_selector
@@ -132,6 +131,7 @@ class EVMRPCEndpoint:
 
     def __init__(self, rpc_url: str) -> None:
         self.rpc_url = rpc_url
+        self.host = httpx.URL(rpc_url).host
         self.json_rpc_batch_size = self.find_json_rpc_batch_size()
         self.reply_parser = EVMReplyParser()
         self.request_ids = count()
@@ -154,9 +154,8 @@ class EVMRPCEndpoint:
     def find_json_rpc_batch_size(self) -> int:
         """The batch size of ``rpc_url``: ``JSON_RPC_BATCH_SIZE_BY_HOST`` for its host or a subdomain of one, else
         ``DEFAULT_JSON_RPC_BATCH_SIZE``."""
-        host = (urlsplit(self.rpc_url).hostname or "").lower()
         for capped_host, batch_size in JSON_RPC_BATCH_SIZE_BY_HOST.items():
-            if host == capped_host or host.endswith("." + capped_host):
+            if self.host == capped_host or self.host.endswith("." + capped_host):
                 return batch_size
         return DEFAULT_JSON_RPC_BATCH_SIZE
 
@@ -191,7 +190,7 @@ class EVMRPCEndpoint:
         # The host, never the URL: a configured URL may carry a key in its path.
         logger.warning(
             "An RPC endpoint rate limited us; it gets no request until its pause ends",
-            endpoint_host=urlsplit(self.rpc_url).hostname or "",
+            endpoint_host=self.host,
             pause_seconds=pause_seconds,
         )
 

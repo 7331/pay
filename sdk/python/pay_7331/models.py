@@ -137,15 +137,10 @@ class Payment(PayModel):
     is_final: bool
 
 
-class StrayPayment(PayModel):
+class StrayPayment(Payment):
     """Money in a coin the invoice did not ask for. It never counts as payment."""
 
     asset_symbol: str
-    amount: Decimal
-    from_address: str | None
-    transaction_hash: str | None
-    block_number: int
-    is_final: bool
     is_swept: bool
     refund_handling: Annotated[StrayRefundHandling | str, Field(union_mode="left_to_right")]
 
@@ -186,16 +181,25 @@ class SupportContact(PayModel):
     href: str
 
 
-class Invoice(PayModel):
-    """Fulfil an order when ``is_paid``. ``url`` is the page to send the customer to."""
+class InvoiceTerms(PayModel):
+    """What an invoice, a payment link and a schedule all have."""
 
     id: str
+    price: Price
+    destination_address: str
+    note: str
+    return_url: str | None
+    created_at: datetime
+
+
+class Invoice(InvoiceTerms):
+    """Fulfil an order when ``is_paid``. ``url`` is the page to send the customer to."""
+
     url: str
     status: Annotated[InvoiceStatus | str, Field(union_mode="left_to_right")]
     order_id: str | None
     # Your own keys and values; the payer never sees them.
     metadata: dict[str, JsonValue] | None
-    price: Price
     estimated_value: EstimatedValue
     # What the payer picked; both None until then.
     chain: Chain | None
@@ -226,11 +230,8 @@ class Invoice(PayModel):
     sweeps: list[Sweep]
     refunds: list[Refund]
     refund_offer: RefundOffer
-    destination_address: str
     # In percent. Provisional, like ``expires_at``, while the payer still picks among several networks.
     underpayment_tolerance_percent: Decimal
-    note: str
-    return_url: str | None
     success_url: str | None
     callback_url: str | None
     # The payment link or the schedule that made it, and the start of the period the schedule bills.
@@ -249,14 +250,12 @@ class Invoice(PayModel):
     paid_at: datetime | None
     # None while money still counts for it. An underpaid invoice keeps its status when it closes.
     closed_at: datetime | None
-    created_at: datetime
     updated_at: datetime
 
 
-class PaymentLink(PayModel):
+class PaymentLink(InvoiceTerms):
     """One link that up to ``quantity`` customers pay, each through an invoice of their own."""
 
-    id: str
     url: str
     status: Annotated[PaymentLinkStatus | str, Field(union_mode="left_to_right")]
     quantity: int
@@ -264,16 +263,11 @@ class PaymentLink(PayModel):
     slots_left: int
     paid_count: int
     slots_held: int
-    price: Price
     estimated_value: EstimatedValue
     payment_options: list[PaymentOption]
-    destination_address: str
     # None when each invoice takes the account's setting for the network its payer picks.
     lifetime_seconds: int | None
     underpayment_tolerance_percent: Decimal | None
-    note: str
-    return_url: str | None
-    created_at: datetime
     closed_at: datetime | None
 
 
@@ -322,10 +316,9 @@ class DepositAddress(PayModel):
     payments: list[DepositAddressPayment]
 
 
-class Schedule(PayModel):
+class Schedule(InvoiceTerms):
     """Makes an invoice every ``interval``. You send each one's ``url`` to the customer: the gateway sends nothing."""
 
-    id: str
     status: Annotated[ScheduleStatus | str, Field(union_mode="left_to_right")]
     interval: Annotated[ScheduleInterval | str, Field(union_mode="left_to_right")]
     starts_at: datetime
@@ -338,10 +331,7 @@ class Schedule(PayModel):
     # Why the last attempt made no invoice, an API error code; None after a success.
     last_failure_code: str | None
     last_failure_at: datetime | None
-    price: Price
     accepted_assets: dict[str, list[str]]
-    destination_address: str
-    note: str
     metadata: dict[str, JsonValue] | None
     # Each invoice's ``order_id`` is this, a dash and the period's first day as YYYYMMDD.
     order_id_prefix: str
@@ -349,12 +339,10 @@ class Schedule(PayModel):
     lifetime_seconds: int | None
     # None: the account's setting for the invoice's network.
     underpayment_tolerance_percent: Decimal | None
-    return_url: str | None
     success_url: str | None
     callback_url: str | None
     paused_at: datetime | None
     ended_at: datetime | None
-    created_at: datetime
     updated_at: datetime
 
 

@@ -130,8 +130,7 @@ class DiscordMessageBuilder:
         if account_event.type == "invoice.stray_payment":
             line_parts.append(self.describe_stray_payments(account_event.data))
         line_parts.append(self.describe_received_amount(account_event.data))
-        note = self.read_data_text(account_event.data, "invoice", "note")
-        if len(note) > NOTE_MAXIMUM_LENGTH:
+        if len(note := self.read_data_text(account_event.data, "invoice", "note")) > NOTE_MAXIMUM_LENGTH:
             note = note[: NOTE_MAXIMUM_LENGTH - 1] + "…"
         line_parts.append(self.escape_discord_markdown(note))
         line_parts.append(self.read_data_text(account_event.data, "invoice", "url"))

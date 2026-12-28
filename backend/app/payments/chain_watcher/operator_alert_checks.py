@@ -12,19 +12,16 @@ from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.settlements.models import OperatorKeyFinding
+from app.payments.settlements.models import ReconciliationFinding
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.runner_service import SettlementRunner
 
 logger = structlog.get_logger(__name__)
 
-# About 30 ticks on Polygon: a few RPC reads and indexed queries a minute.
-OPERATOR_ALERT_CHECK_INTERVAL_SECONDS = 60
 OPERATOR_ALERT_CHECK_TIMEOUT_SECONDS = 60
 # An operation whose step failed this many passes in a row (about 20 s on Polygon) is stuck, not unlucky: since an
 # outcome commits with its effect on the invoice, a failing effect keeps it unresolved and only logs ERROR each pass.
@@ -66,7 +63,7 @@ class OperatorAlertChecks:
         now = time.monotonic()
         if (
             self.last_check_monotonic is not None
-            and now - self.last_check_monotonic < OPERATOR_ALERT_CHECK_INTERVAL_SECONDS
+            and now - self.last_check_monotonic < self.chain.operator_check_interval_seconds
         ):
             return
         self.last_check_monotonic = now
@@ -82,9 +79,7 @@ class OperatorAlertChecks:
         try:
             async with asyncio.timeout(OPERATOR_KEY_MAINTENANCE_TIMEOUT_SECONDS):
                 findings = await self.operator_key_maintenance_service.run_when_due(endpoint, block_heads=block_heads)
-                await self.operator_alert_recorder.record_new_findings(
-                    [self.build_reconciliation_finding(finding) for finding in findings], chain_key=self.chain.key
-                )
+                await self.operator_alert_recorder.record_new_findings(findings, chain_key=self.chain.key)
         except Exception:
             logger.exception("The operator key look (leak check, top-ups, returns) failed; the next one retries")
 
@@ -115,11 +110,3 @@ class OperatorAlertChecks:
                 self.chain.key, minimum_failures=REPEATED_STEP_FAILURE_ALERT_PASSES
             ).items()
         ]
-
-    def build_reconciliation_finding(self, finding: OperatorKeyFinding) -> ReconciliationFinding:
-        return ReconciliationFinding(
-            problem_key=finding.problem_key,
-            alert_kind=finding.alert_kind,
-            message=finding.message,
-            columns=finding.columns,
-        )

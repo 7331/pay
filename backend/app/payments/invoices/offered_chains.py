@@ -1,6 +1,7 @@
 """What an invoice, a quantity link or a schedule offers: its chains and coins, its amount and each chain's payment
 terms. Monero is always offered alone, since it needs the receiver's view key."""
 
+from collections.abc import Mapping
 from decimal import Decimal
 from http import HTTPStatus
 
@@ -46,19 +47,21 @@ class InvoiceOffers:
         """A public invoice's: the networks ``accepted_assets`` names, in its order, or without it every enabled EVM
         chain with a factory (``defaulted_chains``); a network with no coins of its own (null) takes every coin it
         lists."""
-        chain_keys = self.list_invoiceable_evm_chain_keys() if accepted_assets is None else list(accepted_assets)
-        assets_by_chain = {
-            chain_key: asset_symbols
-            for chain_key, asset_symbols in (accepted_assets or {}).items()
-            if asset_symbols is not None
-        }
+        if accepted_assets is None:
+            chain_keys = self.list_invoiceable_evm_chain_keys()
+            return InvoiceOffer(
+                chain_keys=chain_keys, defaulted_chains=True, assets=self.list_every_asset_symbol(chain_keys=chain_keys)
+            )
         return InvoiceOffer(
-            chain_keys=chain_keys,
-            defaulted_chains=accepted_assets is None,
+            chain_keys=list(accepted_assets),
             assets=self.list_every_asset_symbol(
-                chain_keys=[chain_key for chain_key in chain_keys if chain_key not in assets_by_chain]
+                chain_keys=[chain_key for chain_key, asset_symbols in accepted_assets.items() if asset_symbols is None]
             ),
-            assets_by_chain=assets_by_chain or None,
+            assets_by_chain={
+                chain_key: asset_symbols
+                for chain_key, asset_symbols in accepted_assets.items()
+                if asset_symbols is not None
+            },
         )
 
     def resolve_account_invoice_offer(
@@ -72,19 +75,20 @@ class InvoiceOffers:
         (``defaulted_chains``). A network with no coins of its own (null) takes the account's saved ones for a fiat
         price and the price's own coin for a coin price, so a price alone makes an invoice. ``currency`` is upper
         case."""
-        chain_keys = self.list_invoiceable_evm_chain_keys() if accepted_assets is None else list(accepted_assets)
-        requested_assets_by_chain = accepted_assets or {}
+        requested_assets_by_chain: Mapping[str, list[str] | None] = (
+            dict.fromkeys(self.list_invoiceable_evm_chain_keys()) if accepted_assets is None else accepted_assets
+        )
         assets_by_chain: dict[str, list[str]] = {}
         shared_assets: list[str] = []
-        for chain_key in chain_keys:
-            if (requested_assets := requested_assets_by_chain.get(chain_key)) is not None:
+        for chain_key, requested_assets in requested_assets_by_chain.items():
+            if requested_assets is not None:
                 assets_by_chain[chain_key] = requested_assets
             elif currency not in FiatCurrency:
                 shared_assets = [currency]
             elif chain_key in accepted_asset_symbols_by_chain:
                 assets_by_chain[chain_key] = accepted_asset_symbols_by_chain[chain_key]
         return InvoiceOffer(
-            chain_keys=chain_keys,
+            chain_keys=list(requested_assets_by_chain),
             defaulted_chains=accepted_assets is None,
             assets=shared_assets,
             assets_by_chain=assets_by_chain or None,
@@ -105,14 +109,12 @@ class InvoiceOffers:
         if not offer.assets and not offer.assets_by_chain:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.NO_ASSET_PICKED)
         chains = [self.chains_service.get_chain(chain_key) for chain_key in dict.fromkeys(offer.chain_keys)]
-        explicit_by_chain = offer.assets_by_chain or {}
-        self.check_offered_chains_combination(chains, explicit_by_chain=explicit_by_chain, asset_symbols=offer.assets)
+        self.check_offered_chains_combination(chains, offer=offer)
         offered: dict[str, list[AssetConfiguration]] = {}
         for chain in chains:
             if chain_assets := self.select_offered_chain_assets(
                 chain=chain,
-                explicit_by_chain=explicit_by_chain,
-                asset_symbols=offer.assets,
+                offer=offer,
                 is_only_chain=len(chains) == 1,
             ):
                 offered[chain.key] = list(chain_assets.values())
@@ -127,37 +129,34 @@ class InvoiceOffers:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.FACTORY_NOT_DEPLOYED)
         return offered
 
-    def check_offered_chains_combination(
-        self, chains: list[ChainConfiguration], *, explicit_by_chain: dict[str, list[str]], asset_symbols: list[str]
-    ) -> None:
+    def check_offered_chains_combination(self, chains: list[ChainConfiguration], *, offer: InvoiceOffer) -> None:
         """Raises for Monero beside another chain and (with several chains) for a shared coin that none of the chains without
         their own list has."""
         if len(chains) > 1 and any(chain in self.chains_service.monero_chains for chain in chains):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.MONERO_WITH_OTHER_CHAINS)
-        shared_chains = [chain for chain in chains if chain.key not in explicit_by_chain]
-        for symbol in asset_symbols:
-            if (
-                len(chains) > 1
-                and shared_chains
-                and not any(self.chain_facts_service.find_asset(chain, symbol=symbol) for chain in shared_chains)
-            ):
-                raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.ASSET_NOT_SUPPORTED)
+        shared_chains = [
+            chain for chain in chains if not offer.assets_by_chain or chain.key not in offer.assets_by_chain
+        ]
+        if len(chains) > 1 and shared_chains:
+            for symbol in offer.assets:
+                if not any(self.chain_facts_service.find_asset(chain, symbol=symbol) for chain in shared_chains):
+                    raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.ASSET_NOT_SUPPORTED)
 
     def select_offered_chain_assets(
         self,
         *,
         chain: ChainConfiguration,
-        explicit_by_chain: dict[str, list[str]],
-        asset_symbols: list[str],
+        offer: InvoiceOffer,
         is_only_chain: bool,
     ) -> dict[str, AssetConfiguration]:
         """One chain's coins by symbol: its own ``assets_by_chain`` list (each must exist, at least one), else on the only
         chain every shared coin (each must exist), else the shared coins this chain has."""
-        if chain.key in explicit_by_chain:
+        if offer.assets_by_chain and chain.key in offer.assets_by_chain:
             chain_assets = {
                 asset.symbol: asset
                 for asset in (
-                    self.chains_service.get_asset(chain.key, symbol=symbol) for symbol in explicit_by_chain[chain.key]
+                    self.chains_service.get_asset(chain.key, symbol=symbol)
+                    for symbol in offer.assets_by_chain[chain.key]
                 )
             }
             if not chain_assets:
@@ -166,11 +165,11 @@ class InvoiceOffers:
         if is_only_chain:
             return {
                 asset.symbol: asset
-                for asset in (self.chains_service.get_asset(chain.key, symbol=symbol) for symbol in asset_symbols)
+                for asset in (self.chains_service.get_asset(chain.key, symbol=symbol) for symbol in offer.assets)
             }
         return {
             asset.symbol: asset
-            for symbol in asset_symbols
+            for symbol in offer.assets
             if (asset := self.chain_facts_service.find_asset(chain, symbol=symbol)) is not None
         }
 
@@ -287,7 +286,10 @@ class InvoiceOffers:
     def find_chosen_chain_payment_terms(self, invoice: Invoice, *, chain_key: str) -> InvoicePaymentTerms:
         """The terms the picked chain was offered with; the invoice's own on a row without per-chain terms (one chain, or
         made before migration 0037)."""
-        if (saved_terms := (invoice.payment_terms_by_chain or {}).get(chain_key)) is None:
+        if (
+            invoice.payment_terms_by_chain is None
+            or (saved_terms := invoice.payment_terms_by_chain.get(chain_key)) is None
+        ):
             return InvoicePaymentTerms(
                 lifetime_seconds=invoice.lifetime_seconds, accuracy_percent=invoice.accuracy_percent
             )

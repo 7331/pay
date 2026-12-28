@@ -92,6 +92,9 @@ class ChainConfiguration(BaseModel):
     # entry names it).
     sequencer_uptime_feed: str | None = None
     assets: list[AssetConfiguration]
+    # How often the watcher and the API look for problems to alert the operator to, and the watcher after the operator
+    # keys. Only the forks set it, so an end-to-end run does not wait out whole minutes.
+    operator_check_interval_seconds: float = 60
 
 
 class EVMChainConfiguration(ChainConfiguration):

@@ -86,7 +86,7 @@ function buildCurlExample({ method, path, pathVariables = {}, query, body, authe
   const lines = [`${command} ${url}`]
   if (authenticated) lines.push(`  -H "Authorization: Bearer $PAY_API_TOKEN"`)
   if (body) lines.push("  -H 'Content-Type: application/json'", `  -d '${JSON.stringify(body)}'`)
-  for (const [name, value] of Object.entries(query ?? {})) lines.push(`  --data-urlencode '${name}=${value}'`)
+  if (query) lines.push(...Object.entries(query).map(([name, value]) => `  --data-urlencode '${name}=${value}'`))
   return lines.join(" \\\n")
 }
 
@@ -137,10 +137,11 @@ function formatPythonCall(indent: string, callee: string, callArguments: PythonC
 
 function buildPythonURL({ path, pathVariables }: APIRequestSpecification, urlPrefix: string): string {
   let url = `${urlPrefix}${path}`
-  for (const [variableName, placeholderName] of Object.entries(pathVariables ?? {})) {
+  if (!pathVariables) return `"${url}"`
+  for (const [variableName, placeholderName] of Object.entries(pathVariables)) {
     url = url.replace(`{${variableName}}`, `{${placeholderName}}`)
   }
-  return pathVariables ? `f"${url}"` : `"${url}"`
+  return `f"${url}"`
 }
 
 function buildPayloadArguments({ body, query }: APIRequestSpecification): PythonDictArgument[] {
