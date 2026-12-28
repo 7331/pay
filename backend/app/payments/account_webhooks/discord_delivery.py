@@ -41,11 +41,11 @@ from app.payments.account_webhooks.enums import AccountWebhookFailureReason
 from app.payments.account_webhooks.models import (
     AccountDiscordSendResult,
     AttemptOutcome,
+    CheckedReceiverAddress,
     DiscordDeliveryTarget,
     DiscordMessageAnswer,
 )
 from app.payments.account_webhooks.receiver_address_resolver import ReceiverAddressResolver
-from app.payments.account_webhooks.receiver_addresses import ReceiverAddressRefusedError
 from app.payments.account_webhooks.store import DiscordSendPauseStore
 from app.payments.account_webhooks.tables import AccountWebhookDelivery
 
@@ -83,13 +83,14 @@ class AccountDiscordMessageSender:
             discord_thread_id=target.discord_thread_id,
             api_base_url=self.api_base_url,
         )
-        try:
-            checked_address = await self.receiver_address_resolver.resolve_receiver_address(execute_webhook_url)
-        except ReceiverAddressRefusedError as refusal:
-            outcome = AttemptOutcome(
-                delivered=False, response_status=None, failure_reason=refusal.reason, receiver_host=""
-            )
-            return DiscordMessageAnswer(outcome=outcome, rate_limit_hold_until=None)
+        match await self.receiver_address_resolver.resolve_receiver_address(execute_webhook_url):
+            case AccountWebhookFailureReason() as refusal_reason:
+                outcome = AttemptOutcome(
+                    delivered=False, response_status=None, failure_reason=refusal_reason, receiver_host=""
+                )
+                return DiscordMessageAnswer(outcome=outcome, rate_limit_hold_until=None)
+            case CheckedReceiverAddress() as checked_address:
+                pass
         receiver_host = checked_address.hostname
         try:
             response = await self.http_client.post(

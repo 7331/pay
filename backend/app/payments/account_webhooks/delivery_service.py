@@ -80,11 +80,11 @@ from app.payments.account_webhooks.models import (
     AccountWebhookDeliveryAttempted,
     AccountWebhookDeliveryNotAttempted,
     AttemptOutcome,
+    CheckedReceiverAddress,
     DiscordDeliveryTarget,
     StandardWebhookDeliveryTarget,
 )
 from app.payments.account_webhooks.receiver_address_resolver import ReceiverAddressResolver
-from app.payments.account_webhooks.receiver_addresses import ReceiverAddressRefusedError
 from app.payments.account_webhooks.repository import AccountWebhookRepository
 from app.payments.account_webhooks.secret_encryption import AccountWebhookSecretCipher
 from app.payments.account_webhooks.service import INVOICE_CALLBACK_MESSAGE_ID_PREFIX, AccountWebhookService
@@ -92,7 +92,6 @@ from app.payments.account_webhooks.store import DiscordSendPauseStore
 from app.payments.account_webhooks.tables import AccountDiscordWebhook, AccountWebhookDelivery
 from app.payments.chains.service import ChainsService
 from app.shared.logging import EventLogger
-from app.shared.sealed_bytes import SealedBytesUnreadableError
 
 logger = EventLogger(__name__)
 
@@ -332,11 +331,10 @@ class AccountWebhookDeliveryService:
         for endpoint in await repository.list_endpoints_of_accounts(
             sorted({delivery.account_id for delivery in deliveries})
         ):
-            try:
-                secret = self.webhook_secret_cipher.open_webhook_secret(
-                    endpoint.encrypted_secret, account_id=endpoint.account_id, encryption_key=self.encryption_key
-                )
-            except SealedBytesUnreadableError:
+            secret = self.webhook_secret_cipher.open_webhook_secret(
+                endpoint.encrypted_secret, account_id=endpoint.account_id, encryption_key=self.encryption_key
+            )
+            if secret is None:
                 logger.emit(AccountWebhookDeliveryNotAttempted(account_id=endpoint.account_id))
                 continue
             secrets_by_account_id[endpoint.account_id] = secret.get_secret_value()
@@ -365,13 +363,12 @@ class AccountWebhookDeliveryService:
         for discord_webhook in await repository.list_discord_webhooks_of_accounts(account_ids):
             if discord_webhook.deleted_in_discord_at is not None:
                 continue
-            try:
-                discord_webhook_token = self.webhook_secret_cipher.open_webhook_secret(
-                    discord_webhook.encrypted_discord_webhook_token,
-                    account_id=discord_webhook.account_id,
-                    encryption_key=self.discord_token_encryption_key,
-                )
-            except SealedBytesUnreadableError:
+            discord_webhook_token = self.webhook_secret_cipher.open_webhook_secret(
+                discord_webhook.encrypted_discord_webhook_token,
+                account_id=discord_webhook.account_id,
+                encryption_key=self.discord_token_encryption_key,
+            )
+            if discord_webhook_token is None:
                 logger.emit(AccountWebhookDeliveryNotAttempted(account_id=discord_webhook.account_id))
                 continue
             targets[discord_webhook.account_id] = DiscordDeliveryTarget(
@@ -408,12 +405,13 @@ class AccountWebhookDeliveryService:
     async def post_webhook_delivery(
         self, delivery: AccountWebhookDelivery, *, target: StandardWebhookDeliveryTarget
     ) -> AttemptOutcome:
-        try:
-            checked_address = await self.receiver_address_resolver.resolve_receiver_address(target.url)
-        except ReceiverAddressRefusedError as refusal:
-            return AttemptOutcome(
-                delivered=False, response_status=None, failure_reason=refusal.reason, receiver_host=""
-            )
+        match await self.receiver_address_resolver.resolve_receiver_address(target.url):
+            case AccountWebhookFailureReason() as failure_reason:
+                return AttemptOutcome(
+                    delivered=False, response_status=None, failure_reason=failure_reason, receiver_host=""
+                )
+            case CheckedReceiverAddress() as checked_address:
+                pass
         attempted_at = datetime.now(UTC)
         sent_webhook_id = self.read_sent_webhook_id(delivery)
         signature = Webhook(target.secret).sign(msg_id=sent_webhook_id, timestamp=attempted_at, data=delivery.body)

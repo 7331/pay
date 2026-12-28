@@ -20,7 +20,8 @@ from pydantic import SecretStr
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
+from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
+from app.infrastructure.monero_sidecar_api.models import MoneroSubaddressResult, MoneroWalletCheckResult
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets import models
@@ -177,19 +178,17 @@ class MoneroWalletService:
         if len(primary_address) != PRIMARY_ADDRESS_LENGTH:
             # An integrated address or a subaddress is never a wallet's primary address; the column holds 95.
             raise MoneroAddressInvalidError("primary_address: not a valid Monero primary address of this network")
-        try:
-            wallet_check = await self.monero_sidecar.check_wallet(
-                primary_address, private_view_key=private_view_key, network=network
-            )
-        except MoneroSidecarInputRefusedError as input_refusal:
-            # The view key's format is checked at the edge (64 hex), so what the checker cannot parse is the address.
-            raise MoneroAddressInvalidError(
-                "primary_address: not a valid Monero primary address of this network"
-            ) from input_refusal
-        except MoneroSidecarError as sidecar_failure:
-            raise MoneroSidecarUnavailableError(
-                "monero_wallet: Monero wallet checks are not available right now"
-            ) from sidecar_failure
+        match await self.monero_sidecar.check_wallet(
+            primary_address, private_view_key=private_view_key, network=network
+        ):
+            case MoneroSidecarFailureKind.INPUT_REFUSED:
+                # The view key's format is checked at the edge (64 hex), so what the checker cannot parse is the
+                # address.
+                raise MoneroAddressInvalidError("primary_address: not a valid Monero primary address of this network")
+            case MoneroSidecarFailureKind():
+                raise MoneroSidecarUnavailableError("monero_wallet: Monero wallet checks are not available right now")
+            case MoneroWalletCheckResult() as wallet_check:
+                pass
         if not wallet_check.address_valid:
             raise MoneroAddressInvalidError("primary_address: not a valid Monero primary address of this network")
         if not wallet_check.view_key_matches:
@@ -294,25 +293,25 @@ class MoneroWalletService:
         wallet = await self.repository.find_wallet(allocation.monero_wallet_id)
         if wallet is None:
             raise LookupError(f"Monero wallet {allocation.monero_wallet_id} does not exist")
-        try:
-            subaddress = await self.monero_sidecar.derive_subaddress(
-                wallet.primary_address,
-                private_view_key=self.view_key_cipher.open_private_view_key(
-                    wallet.sealed_private_view_key,
-                    account_id=wallet.account_id,
-                    chain_key=wallet.chain_key,
-                    primary_address=wallet.primary_address,
-                    encryption_key=self.private_view_key_encryption_key,
-                ),
-                network=wallet.network,
-                major_index=wallet.major_index,
-                minor_index=allocation.subaddress_minor,
-            )
-        except (MoneroSidecarError, MoneroSidecarInputRefusedError) as sidecar_failure:
-            # A 400 here means a saved wallet the sidecar no longer accepts: unavailable, never an unchecked address.
-            raise MoneroSidecarUnavailableError(
-                "the Monero scanner is not available right now; try again later"
-            ) from sidecar_failure
+        match await self.monero_sidecar.derive_subaddress(
+            wallet.primary_address,
+            private_view_key=self.view_key_cipher.open_private_view_key(
+                wallet.sealed_private_view_key,
+                account_id=wallet.account_id,
+                chain_key=wallet.chain_key,
+                primary_address=wallet.primary_address,
+                encryption_key=self.private_view_key_encryption_key,
+            ),
+            network=wallet.network,
+            major_index=wallet.major_index,
+            minor_index=allocation.subaddress_minor,
+        ):
+            case MoneroSidecarFailureKind():
+                # A 400 here means a saved wallet the sidecar no longer accepts: unavailable, never an unchecked
+                # address.
+                raise MoneroSidecarUnavailableError("the Monero scanner is not available right now; try again later")
+            case MoneroSubaddressResult(subaddress=subaddress):
+                pass
         if len(subaddress) != SUBADDRESS_LENGTH or not subaddress.startswith(
             SUBADDRESS_FIRST_CHARACTER_BY_NETWORK[wallet.network]
         ):

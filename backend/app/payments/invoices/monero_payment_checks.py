@@ -15,7 +15,7 @@ read; money after the invoice closed is ``payment_after_close``.
 from datetime import UTC, datetime
 import re
 
-from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
+from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroTransactionCheck, MoneroTransactionCheckOutcome
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.enums import PaymentCheckOutcome
@@ -92,12 +92,11 @@ class MoneroPaymentChecks:
         self, invoice: Invoice, *, chain: MoneroChainConfiguration, txid: str
     ) -> MoneroTransactionCheck:
         """The sidecar's check of one txid against the invoice wallet; a sidecar or node failure is unavailable."""
-        try:
-            transaction_check = await self.scanner_reader.check_transaction(chain.key, txid=txid, invoice_id=invoice.id)
-        except (MoneroSidecarError, MoneroSidecarInputRefusedError) as sidecar_failure:
-            raise MoneroSidecarUnavailableError(
-                "the Monero scanner is not available right now; try again later"
-            ) from sidecar_failure
+        match await self.scanner_reader.check_transaction(chain.key, txid=txid, invoice_id=invoice.id):
+            case MoneroSidecarFailureKind():
+                raise MoneroSidecarUnavailableError("the Monero scanner is not available right now; try again later")
+            case MoneroTransactionCheck() as transaction_check:
+                pass
         if transaction_check.outcome == MoneroTransactionCheckOutcome.UNAVAILABLE:
             raise MoneroSidecarUnavailableError("no Monero node answered; try again in a minute")
         return transaction_check

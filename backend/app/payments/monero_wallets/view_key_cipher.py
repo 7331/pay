@@ -46,12 +46,15 @@ class MoneroViewKeyCipher:
         primary_address: str,
         encryption_key: bytes,
     ) -> SecretStr:
-        return SecretStr(
-            self.sealed_bytes_cipher.open_sealed_bytes(
-                sealed_private_view_key,
-                associated_data=self.build_associated_data(
-                    account_id=account_id, chain_key=chain_key, primary_address=primary_address
-                ),
-                encryption_key=encryption_key,
-            ).decode()
+        """Raises when the key does not open under this seed (the seed changed, or the row was tampered with): no
+        subaddress can be derived until that is fixed."""
+        opened_private_view_key = self.sealed_bytes_cipher.open_sealed_bytes(
+            sealed_private_view_key,
+            associated_data=self.build_associated_data(
+                account_id=account_id, chain_key=chain_key, primary_address=primary_address
+            ),
+            encryption_key=encryption_key,
         )
+        if opened_private_view_key is None:
+            raise RuntimeError("the sealed value does not open under this seed")
+        return SecretStr(opened_private_view_key.decode())

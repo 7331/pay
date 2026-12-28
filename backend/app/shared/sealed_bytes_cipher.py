@@ -6,8 +6,6 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from pydantic import SecretStr
 
-from app.shared.sealed_bytes import SealedBytesUnreadableError
-
 NONCE_BYTES = 12
 
 
@@ -32,8 +30,10 @@ class SealedBytesCipher:
         nonce = secrets.token_bytes(NONCE_BYTES)
         return nonce + AESGCM(encryption_key).encrypt(nonce, plaintext, associated_data)
 
-    def open_sealed_bytes(self, sealed: bytes, *, associated_data: bytes, encryption_key: bytes) -> bytes:
+    def open_sealed_bytes(self, sealed: bytes, *, associated_data: bytes, encryption_key: bytes) -> bytes | None:
+        """The plaintext; None when the value does not open under this seed (the seed changed, or the row was tampered
+        with)."""
         try:
             return AESGCM(encryption_key).decrypt(sealed[:NONCE_BYTES], sealed[NONCE_BYTES:], associated_data)
-        except InvalidTag as decryption_error:
-            raise SealedBytesUnreadableError("the sealed value does not open under this seed") from decryption_error
+        except InvalidTag:
+            return None
