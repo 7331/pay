@@ -1,10 +1,8 @@
-// The docs' example responses: real answers of the API, anonymised, in developer_docs_responses.json. The end-to-end
-// merchant operations and schedule scenarios capture them and fail when the API's shapes drift from the file. The
-// webhook events are the API's own samples, the ones "Send test" in Settings sends.
+// The answers the docs show: real ones, with made-up ids and addresses. The end-to-end runs record them and fail when
+// the API's answers no longer have the same shape. The webhook events are the ones "Send test" sends.
 import capturedResponses from "./developer_docs_responses.json"
 
 export type DocumentationExampleResponse = {
-  // The status line the docs show, e.g. "201 Created".
   statusText: string
   body: string
 }
@@ -17,13 +15,13 @@ export const createInvoiceResponse = describeJsonResponse("201 Created", capture
 export const readInvoiceResponse = describeJsonResponse("200 OK", capturedResponses.read_invoice)
 export const findOrderResponse = describeJsonResponse("200 OK", capturedResponses.find_order)
 export const listCustomerInvoicesResponse = describeJsonResponse("200 OK", capturedResponses.list_customer_invoices)
-export const discoverChainsResponse = describeJsonResponse("200 OK", capturedResponses.list_chains)
+export const listChainsResponse = describeJsonResponse("200 OK", capturedResponses.list_chains)
 export const choosePaymentOptionResponse = describeJsonResponse("200 OK", capturedResponses.choose_payment_option)
 export const listRatesResponse = describeJsonResponse("200 OK", capturedResponses.list_rates)
 export const cancelInvoiceResponse = describeJsonResponse("200 OK", capturedResponses.cancel_invoice)
 export const replaceExpiredOrderResponse = describeJsonResponse("201 Created", capturedResponses.replace_expired_order)
-export const shopLinksAndCallbackResponse = describeJsonResponse("201 Created", capturedResponses.shop_links_and_callback)
-export const listInvoiceEventsResponse = describeJsonResponse(
+export const createShopInvoiceResponse = describeJsonResponse("201 Created", capturedResponses.shop_links_and_callback)
+export const listEventsResponse = describeJsonResponse(
   "200 OK (first events)",
   capturedResponses.list_invoice_events,
 )
@@ -49,8 +47,6 @@ export const exportInvoicesResponse: DocumentationExampleResponse = {
   body: capturedResponses.invoice_export_csv.replaceAll("\r\n", "\n"),
 }
 
-// Every event type "Send test" has a sample for (no refund events), in the order an invoice's life meets them, then
-// the customer address events.
 export const webhookEventExamples = Object.entries(capturedResponses.webhook_events).map(([eventType, eventBody]) => ({
   eventType,
   body: JSON.stringify(eventBody, null, 2),

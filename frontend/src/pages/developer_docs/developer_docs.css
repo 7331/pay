@@ -7,6 +7,12 @@
   margin-top: 1rem;
 }
 
+.documentation-prose h3 {
+  padding-top: 0.75rem;
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
 .documentation-prose p code,
 .documentation-reference code {
   border-radius: 0.25rem;
@@ -25,6 +31,12 @@
 .developer-docs summary:focus-visible {
   outline: 2px solid var(--foreground);
   outline-offset: 3px;
+}
+
+/* Folds sit together as one list. */
+.documentation-prose details + details {
+  margin-top: 0;
+  border-top: 1px solid var(--border);
 }
 
 .documentation-prose summary {
@@ -49,12 +61,11 @@
   color: var(--muted-foreground);
 }
 
-/* The response disclosure sits inside its code card's overflow-hidden box: keep its focus ring inside too. */
+/* The card cuts off whatever is drawn outside it, so the focus ring goes inside. */
 .developer-docs .documentation-response summary:focus-visible {
   outline-offset: -2px;
 }
 
 .documentation-prose .documentation-response summary {
   padding-block: 0;
-  font-weight: 500;
 }
