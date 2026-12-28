@@ -156,15 +156,12 @@ class OperationGasService:
         newest_attempt: OutgoingAttempt,
         chain: EVMChainConfiguration,
         endpoint: EVMRPCEndpoint,
-        operator_address: str,
         transaction_call: TransactionCall,
-        max_fee_per_gas: int,
     ) -> int | None:
-        """The newest attempt's limit or the fresh estimate's, whichever is higher. None when the call no longer
-        estimates or the key cannot pay that limit: nothing is signed then, and the caller rebroadcasts the newest
-        attempt, which its own fee caps already fit."""
+        """The newest attempt's limit or the fresh estimate's, whichever is higher; None when the call no longer
+        estimates."""
         estimated_gas = await endpoint.estimate_gas(
-            sender_address=operator_address,
+            sender_address=operation.operator_address,
             target_address=transaction_call.target_address,
             call_data=transaction_call.call_data,
             value=transaction_call.value,
@@ -172,20 +169,12 @@ class OperationGasService:
         match estimated_gas:
             case GasEstimateProblem():
                 return None
-        gas_limit = max(
+        return max(
             newest_attempt.gas_limit,
             self.compute_gas_limit(
                 operation, chain=chain, call_data=transaction_call.call_data, estimated_gas=estimated_gas
             ),
         )
-        can_pay = await self.can_pay(
-            operation,
-            endpoint=endpoint,
-            operator_address=operator_address,
-            value=transaction_call.value,
-            gas_cost=gas_limit * max_fee_per_gas,
-        )
-        return gas_limit if can_pay else None
 
     # Funds
 

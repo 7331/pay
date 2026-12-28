@@ -84,21 +84,9 @@ class OldRescanTierState(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    chain_key: str
     running_pass: RescanPass | None
     # Unix seconds, wall clock.
     last_pass_started_at_timestamp: float
-
-
-class WatcherHeartbeat(BaseModel):
-    """Written to Redis after every completed tick of one chain (``heartbeat_service.py``); the watcher container's
-    healthcheck and ``reconcile`` read it (2026-10-12)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    chain_key: str
-    # Unix seconds, wall clock: the healthcheck runs in another process.
-    completed_at_timestamp: float
 
 
 class ReconciliationCheckResult(BaseModel):
@@ -111,17 +99,6 @@ class ReconciliationCheckResult(BaseModel):
     # Something the operator should know that needs no action and fails nothing (``reconcile`` prints it as the
     # verdict; the watcher's alerts ignore it): a Monero chain idle because no sidecar is configured.
     warning: str | None = None
-
-
-class OperatorAlertRecording(BaseModel):
-    """What ``OperatorAlertRecorder.record_new_findings`` did: the problems it alerted now, opened or reminded (logged,
-    and recorded when the operator account exists); the rest were alerted before and no reminder is due.
-    ``operator_account_found`` is None when this process recorded them all lately, so no account was looked up."""
-
-    model_config = ConfigDict(frozen=True)
-
-    alerted_problem_keys: list[str]
-    operator_account_found: bool | None
 
 
 class StaticDepositScanPass(BaseModel):

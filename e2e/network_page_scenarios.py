@@ -100,7 +100,7 @@ class NetworkPageScenarios:
         self.checks.require(invoice_count == "1", message=f"the link has {invoice_count} invoices, wanted 1")
 
         # The slot stays held while the holder's invoice is open and unpaid.
-        held_link = await self.read_payment_link(link_id)
+        held_link = await self.api.read_payment_link(link_id)
         self.checks.require(
             held_link["status"] == "all_taken" and held_link["slots_held"] == 1 and held_link["slots_left"] == 0,
             message=f"held link {held_link['status']} {held_link['slots_held']} {held_link['slots_left']}",
@@ -125,17 +125,12 @@ class NetworkPageScenarios:
         await run.take_screenshot(payer_page, moment="link_all_taken")
 
         # Zero-pay expiry frees it (the deadline moved like polygon_fork_flow's late scenario; the watcher expires it).
-        await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{holder_invoice_id}'"  # noqa: S608
-        )
-        expired_invoice = await self.api.wait_for_invoice(
-            holder_invoice_id, description="expired", condition=lambda current: current["status"] == "expired"
-        )
+        expired_invoice = await self.database.expire_invoice_now(holder_invoice_id)
         self.checks.require(
             not expired_invoice["has_late_payment"] and not expired_invoice["payments"],
             message="the holder's invoice saw money",
         )
-        freed_link = await self.read_payment_link(link_id)
+        freed_link = await self.api.read_payment_link(link_id)
         self.checks.require(
             freed_link["status"] == "open" and freed_link["slots_held"] == 0 and freed_link["slots_left"] == 1,
             message=f"freed link {freed_link['status']} {freed_link['slots_held']} {freed_link['slots_left']}",
@@ -167,7 +162,7 @@ class NetworkPageScenarios:
             message=f"taken invoice link {taken_invoice['payment_link_id']}",
         )
         self.checks.require(
-            (await self.read_payment_link(link_id))["slots_held"] == 1, message="the freed slot was not taken"
+            (await self.api.read_payment_link(link_id))["slots_held"] == 1, message="the freed slot was not taken"
         )
         await run.take_screenshot(payer_page, moment="link_freed_slot_taken_send_screen")
         await payer_page.context.close()
@@ -175,13 +170,6 @@ class NetworkPageScenarios:
         return {"link_id": link_id, "race_statuses": statuses, "holder_invoice": holder_invoice_id,
                 "holder_chain": winning_chain.chain_key, "holder_final_status": expired_invoice["status"],
                 "taken_invoice": taken_invoice_id, "screenshots": run.screenshot_paths}  # fmt: skip
-
-    async def read_payment_link(self, link_id: str) -> dict[str, object]:
-        reply = await self.stack.http_client.get(
-            f"{self.api.url}/payment-links/{link_id}", headers=self.api.account_headers
-        )
-        reply.raise_for_status()
-        return reply.json()
 
     async def scenario_pair_is_one_way_and_a_racing_second_pick_fails(self) -> dict[str, object]:
         """Two picks at once (API), then a stale second tab (browser)."""

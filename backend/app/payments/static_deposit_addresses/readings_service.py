@@ -45,7 +45,7 @@ class StaticDepositReadingsService:
         self.chains_service = self.invoice_service.chains_service
         self.settlement_service = self.invoice_service.settlement_service
         self.account_event_service = self.invoice_service.account_event_service
-        self.static_deposit_address_service = StaticDepositAddressService(session, invoice_service=self.invoice_service)
+        self.static_deposit_address_service = StaticDepositAddressService(self.invoice_service)
         self.repository = self.static_deposit_address_service.repository
 
     # The scan's pages
@@ -365,13 +365,12 @@ class StaticDepositReadingsService:
     async def apply_sweep_outcome(self, outcome: StaticDepositSweep) -> None:
         """On the runner's resolving transaction: ``final`` tells the account it was swept;
         a failure that was not only a frozen key's blocks further sweeps and tells the account."""
+        if outcome.failure_reason == OperationFailureReason.OPERATOR_KEY_FROZEN:
+            return
         if (
             row := await self.repository.find_static_deposit_address(outcome.static_deposit_address_id, lock=True)
-        ) is None or outcome.failure_reason == OperationFailureReason.OPERATOR_KEY_FROZEN:
+        ) is None:
             return
-        deposit_address_sweep = DepositAddressSweep(
-            transaction_hash=outcome.transaction_hash, status=outcome.status.value
-        )
         match outcome.status:
             case OperationStatus.FINAL:
                 row.sweep_blocked = False
@@ -382,7 +381,13 @@ class StaticDepositReadingsService:
             case _:
                 return
         await self.record_event(
-            row, event_type=event_type, detail={"sweep": deposit_address_sweep.model_dump(mode="json")}
+            row,
+            event_type=event_type,
+            detail={
+                "sweep": DepositAddressSweep(
+                    transaction_hash=outcome.transaction_hash, status=outcome.status.value
+                ).model_dump(mode="json")
+            },
         )
         logger.info(
             "Static deposit sweep outcome applied",

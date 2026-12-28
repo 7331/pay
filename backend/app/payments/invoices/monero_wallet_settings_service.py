@@ -3,9 +3,7 @@ wallet, run after every check that needs no lock, since it is used up either way
 warning about unpaid subaddresses reads ``monero_payments``."""
 
 import hashlib
-from http import HTTPStatus
 
-from fastapi import HTTPException
 from pydantic import JsonValue, Secret
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
@@ -15,7 +13,6 @@ from app.payments.account_events.service import AccountEventService
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
-from app.payments.chains.enums import ChainErrorCode
 from app.payments.invoices.models import (
     MoneroChainSummary,
     MoneroWallet,
@@ -85,10 +82,7 @@ class MoneroWalletSettingsService:
     async def create_change_options(
         self, account_access: AccountAccess, *, chain_key: str, primary_address: str
     ) -> dict[str, JsonValue]:
-        """Passkey check options approving this one wallet. No Monero chain enabled here: 400 ``chain_not_enabled``,
-        and no challenge is stored."""
-        if not self.chains_service.monero_chains:
-            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_NOT_ENABLED)
+        """Passkey check options approving this one wallet."""
         self.chains_service.get_monero_chain(chain_key)
         return await self.account_service.create_fresh_passkey_check_options(
             account_access,

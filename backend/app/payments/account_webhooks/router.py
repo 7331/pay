@@ -14,15 +14,14 @@ from app.payments.account_webhooks.models import (
     AccountWebhookDeliveryResponse,
     AccountWebhookResponse,
     ChangedAccountWebhookResponse,
-    RotateAccountWebhookSecretRequest,
     SendTestWebhookEventRequest,
-    SetAccountDiscordWebhookRequest,
     SetAccountWebhookRequest,
     SetOperatorAlertRepeatRequest,
 )
 from app.payments.account_webhooks.service import AccountWebhookService
 from app.payments.accounts.dependencies import AccountAccessDependency
 from app.payments.accounts.enums import AccountErrorCode
+from app.payments.accounts.models import FreshPasskeyCheckRequest
 from app.payments.accounts.router import FRESH_PASSKEY_CHECK_ERRORS
 from app.payments.chains.enums import ChainErrorCode
 from app.shared.enums import RequestErrorCode
@@ -107,7 +106,7 @@ async def set_account_webhook(
     ),
 )
 async def rotate_account_webhook_secret(
-    rotation_request: RotateAccountWebhookSecretRequest,
+    rotation_request: FreshPasskeyCheckRequest,
     *,
     response: Response,
     account_access: AccountAccessDependency,
@@ -135,7 +134,6 @@ async def remove_account_webhook(
     responses=ErrorResponseDescriber().describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
-        AccountWebhookErrorCode.EVENT_TYPE_NOT_SUPPORTED,
         AccountWebhookErrorCode.WEBHOOK_NOT_SET,
         AccountWebhookErrorCode.WEBHOOK_DISABLED,
         ChainErrorCode.CHAIN_NOT_ENABLED,
@@ -209,7 +207,7 @@ async def create_account_discord_webhook_change_options(
     ),
 )
 async def set_account_discord_webhook(
-    set_request: SetAccountDiscordWebhookRequest,
+    set_request: SetAccountWebhookRequest,
     *,
     response: Response,
     account_access: AccountAccessDependency,

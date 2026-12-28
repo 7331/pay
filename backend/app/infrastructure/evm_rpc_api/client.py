@@ -45,15 +45,17 @@ class EVMRPCClient:
         """For request-side reads (not watcher ticks): try each endpoint once, the current one first. Requests run side
         by side, so each keeps its own place in the list."""
         first_index = self.current_endpoint_index
+        last_error: httpx.HTTPError | None = None
         for step in range(len(self.endpoints)):
             endpoint_index = (first_index + step) % len(self.endpoints)
             try:
                 answer = await call(self.endpoints[endpoint_index])
-            except httpx.HTTPError:
+            except httpx.HTTPError as error:
+                last_error = error
                 continue
             self.move_on_to(endpoint_index, from_index=first_index)
             return answer
-        raise httpx.TransportError("no RPC endpoint of the chain answered")
+        raise httpx.TransportError("no RPC endpoint of the chain answered") from last_error
 
     async def call_on_each_endpoint_until_found[T](
         self, call: Callable[[EVMRPCEndpoint], Awaitable[T | None]]
@@ -62,16 +64,18 @@ class EVMRPCClient:
         turn and return the first answer that is not None. None when every endpoint that answered knew nothing; an
         unavailable endpoint is skipped, and only when none answered at all is that an error."""
         any_endpoint_answered = False
+        last_error: httpx.HTTPError | None = None
         for endpoint in self.endpoints:
             try:
                 found = await call(endpoint)
-            except httpx.HTTPError:
+            except httpx.HTTPError as error:
+                last_error = error
                 continue
             any_endpoint_answered = True
             if found is not None:
                 return found
         if not any_endpoint_answered:
-            raise httpx.TransportError("no RPC endpoint of the chain answered")
+            raise httpx.TransportError("no RPC endpoint of the chain answered") from last_error
         return None
 
     async def read_highest_transaction_counts(self, addresses: Sequence[str], *, block_tag: str) -> list[int]:
@@ -79,10 +83,12 @@ class EVMRPCClient:
         batch each), in request order: a lagging node's lower count would look like nonces never used. An
         unavailable endpoint is skipped; only when none answered is that an error."""
         highest_counts: list[int] | None = None
+        last_error: httpx.HTTPError | None = None
         for endpoint in self.endpoints:
             try:
                 counts = await endpoint.read_transaction_counts(addresses, block_tag=block_tag)
-            except httpx.HTTPError:
+            except httpx.HTTPError as error:
+                last_error = error
                 continue
             highest_counts = (
                 counts
@@ -90,24 +96,26 @@ class EVMRPCClient:
                 else [max(highest, count) for highest, count in zip(highest_counts, counts, strict=True)]
             )
         if highest_counts is None:
-            raise httpx.TransportError("no RPC endpoint of the chain answered eth_getTransactionCount")
+            raise httpx.TransportError("no RPC endpoint of the chain answered eth_getTransactionCount") from last_error
         return highest_counts
 
     async def verify_chain_id(self) -> None:
         """Raises for an endpoint that serves another chain; at least one endpoint must answer. An unreachable endpoint
         is skipped (it may come back), and the first one that answers becomes current."""
         first_answering_index: int | None = None
+        last_error: httpx.HTTPError | None = None
         for endpoint_index, endpoint in enumerate(self.endpoints):
             try:
                 served_chain_id = await endpoint.read_chain_id()
-            except httpx.HTTPError:
+            except httpx.HTTPError as error:
+                last_error = error
                 continue
             if served_chain_id != self.chain_id:
                 raise ValueError(f"{endpoint.host} serves chain {served_chain_id}, configured {self.chain_id}")
             if first_answering_index is None:
                 first_answering_index = endpoint_index
         if first_answering_index is None:
-            raise httpx.TransportError("no RPC endpoint of the chain answered eth_chainId")
+            raise httpx.TransportError("no RPC endpoint of the chain answered eth_chainId") from last_error
         self.current_endpoint_index = first_answering_index
 
     async def close(self) -> None:

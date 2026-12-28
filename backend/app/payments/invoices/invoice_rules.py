@@ -7,8 +7,16 @@ from http import HTTPStatus
 from fastapi import HTTPException
 
 from app.payments.chains.models import MoneroChainConfiguration
-from app.payments.invoices.enums import InvoiceErrorCode, InvoiceStatus, MoneroCrossCheckState
-from app.payments.invoices.tables import DepositSweepEvent, Invoice, InvoiceStrayPayment, MoneroPayment
+from app.payments.invoices.enums import UNPAID_STATUSES, InvoiceErrorCode, InvoiceStatus, MoneroCrossCheckState
+from app.payments.invoices.tables import (
+    DepositSweepEvent,
+    Invoice,
+    InvoicePayment,
+    InvoiceStrayPayment,
+    MoneroPayment,
+)
+from app.payments.price_quotes.models import QuoteValue
+from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 
 # Ten minutes: five mainnet blocks for the sidecar to scan the block a departed transaction landed in.
 MONERO_POOL_DEPARTURE_GRACE_SECONDS = 600
@@ -19,11 +27,7 @@ class InvoiceRules:
     for."""
 
     def is_unpaid_past_expiry(self, invoice: Invoice, *, moment: datetime) -> bool:
-        return (
-            invoice.status in {InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT}
-            and invoice.expires_at is not None
-            and invoice.expires_at <= moment
-        )
+        return invoice.status in UNPAID_STATUSES and invoice.expires_at is not None and invoice.expires_at <= moment
 
     def is_underpaid_past_top_up_deadline(self, invoice: Invoice, *, moment: datetime) -> bool:
         return (
@@ -31,6 +35,18 @@ class InvoiceRules:
             and invoice.underpaid_open_until is not None
             and invoice.underpaid_open_until <= moment
         )
+
+    def has_uncredited_money(self, invoice: Invoice, *, payments: Sequence[InvoicePayment]) -> bool:
+        """An open invoice's money that is seen but not credited yet. Money no transaction explains (a contract sent it)
+        counts too: it shows in the balance alone."""
+        return invoice.closed_at is None and (
+            invoice.latest_gross_base_units > invoice.received_base_units
+            or any(not payment.final for payment in payments)
+        )
+
+    def find_live_quote(self, quotes: Sequence[QuoteValue], *, moment: datetime) -> QuoteValue | None:
+        """The newest of an invoice's quotes, given oldest first, that was live at the moment."""
+        return next((quote for quote in reversed(quotes) if QuoteFactsService().is_live_at(quote, moment=moment)), None)
 
     def get_offered_assets_by_chain(self, invoice: Invoice) -> dict[str, list[str]]:
         """The invoice's offered chains and coins; a row from before migration 0027 offers its own chain and coins."""

@@ -6,6 +6,7 @@ import time
 
 from flow_checks import FlowChecks
 from flow_command import FlowLog
+from fork_chains import ForkChain
 import httpx
 
 SCENARIO_TIMEOUT_SECONDS = 180
@@ -19,13 +20,13 @@ class GatewayAPI:
         self,
         url: str,
         *,
-        chain_key: str,
+        network: ForkChain,
         http_client: httpx.AsyncClient,
         forget_rate_limit_budgets: Callable[[], Awaitable[None]],
         log: FlowLog,
     ) -> None:
         self.url = url
-        self.chain_key = chain_key
+        self.network = network
         self.http_client = http_client
         self.forget_rate_limit_budgets = forget_rate_limit_budgets
         self.log = log
@@ -41,13 +42,24 @@ class GatewayAPI:
             f"{self.url}/invoices",
             json={
                 "price": {"amount": amount, "currency": currency},
-                "accepted_assets": {self.chain_key: asset_symbols},
+                "accepted_assets": {self.network.chain_key: asset_symbols},
                 **fields,
             },
             headers=self.account_headers,
         )
         if reply.status_code != 201:
             raise AssertionError(f"create invoice: {reply.status_code} {reply.text}")
+        return reply.json()
+
+    async def create_native_invoice(self, *, amount: str, **fields: object) -> dict[str, object]:
+        """``create_invoice`` priced and paid in the fork's native coin."""
+        native_symbol = self.network.native_symbol
+        return await self.create_invoice(amount=amount, currency=native_symbol, asset_symbols=[native_symbol], **fields)
+
+    async def read_payment_link(self, payment_link_id: str) -> dict[str, object]:
+        """The account's view of its quantity link."""
+        reply = await self.http_client.get(f"{self.url}/payment-links/{payment_link_id}", headers=self.account_headers)
+        reply.raise_for_status()
         return reply.json()
 
     async def read_list_pages(

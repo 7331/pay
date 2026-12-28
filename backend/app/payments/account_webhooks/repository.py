@@ -52,12 +52,9 @@ class AccountWebhookRepository:
             statement = statement.with_for_update(read=True)
         return list(await self.session.scalars(statement))
 
-    async def insert_endpoint(self, account_id: int, *, url: str, encrypted_secret: bytes) -> AccountWebhookEndpoint:
-        endpoint = AccountWebhookEndpoint(account_id=account_id, url=url, encrypted_secret=encrypted_secret)
-        self.session.add(endpoint)
+    async def insert_endpoint(self, account_id: int, *, url: str, encrypted_secret: bytes) -> None:
+        self.session.add(AccountWebhookEndpoint(account_id=account_id, url=url, encrypted_secret=encrypted_secret))
         await self.session.flush()
-        await self.session.refresh(endpoint)
-        return endpoint
 
     async def update_endpoint(
         self, account_id: int, *, url: str | None = None, encrypted_secret: bytes | None = None
@@ -69,10 +66,9 @@ class AccountWebhookRepository:
             values["disabled_at"] = None
         if encrypted_secret is not None:
             values["encrypted_secret"] = encrypted_secret
-        if values:
-            await self.session.execute(
-                update(AccountWebhookEndpoint).where(AccountWebhookEndpoint.account_id == account_id).values(values)
-            )
+        await self.session.execute(
+            update(AccountWebhookEndpoint).where(AccountWebhookEndpoint.account_id == account_id).values(values)
+        )
 
     async def disable_endpoint(self, account_id: int, *, url: str, disabled_at: datetime) -> bool:
         """The receiver answered 410 Gone: disabled, only while the account still has that URL and it is not disabled
@@ -528,21 +524,21 @@ class AccountWebhookRepository:
         response_status: int | None,
         failure_reason: AccountWebhookFailureReason,
         next_attempt_at: datetime | None,
-    ) -> None:
-        """Counts the failure; ``next_attempt_at`` None ends the schedule (failed)."""
+    ) -> AccountWebhookDeliveryStatus:
+        """Counts the failure and answers the status it leaves; ``next_attempt_at`` None ends the schedule (failed)."""
+        status = AccountWebhookDeliveryStatus.PENDING if next_attempt_at else AccountWebhookDeliveryStatus.FAILED
         await self.session.execute(
             update(AccountWebhookDelivery)
             .where(*self.still_leased_to_this_pass(delivery_id, lease_ends_at=lease_ends_at))
             .values(
-                status=(
-                    AccountWebhookDeliveryStatus.PENDING if next_attempt_at else AccountWebhookDeliveryStatus.FAILED
-                ).value,
+                status=status.value,
                 next_attempt_at=next_attempt_at,
                 last_response_status=response_status,
                 last_failure_reason=failure_reason.value,
                 scheduled_failure_count=AccountWebhookDelivery.scheduled_failure_count + 1,
             )
         )
+        return status
 
     async def record_delivery_rate_limited(
         self, delivery_id: int, *, lease_ends_at: datetime, response_status: int | None, next_attempt_at: datetime

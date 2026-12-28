@@ -22,7 +22,7 @@ from app.config import LoggingSettings
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
 from app.payments.accounts.service import AccountService
-from app.payments.chain_watcher.enums import HostOperatorAlertKind
+from app.payments.chain_watcher.enums import HostOperatorAlertKind, OperatorAlertOutcome
 from app.payments.chain_watcher.operator_alert_recorder import (
     HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
@@ -274,7 +274,7 @@ async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str
     )
     invoice_settings = InvoiceConfigurationReader().read_invoice_settings()
     async with CLIResourcesOpener().open_cli_database() as resources:
-        recording = await OperatorAlertRecorder(
+        outcome = await OperatorAlertRecorder(
             session_factory=resources.database.session_factory,
             invoice_settings=invoice_settings,
             public_base_url=resources.public_base_url,
@@ -282,10 +282,10 @@ async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str
         ).record_new_findings(
             [finding], chain_key=None, problem_cleared_after=HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER
         )
-    if not recording.alerted_problem_keys:
+    if outcome == OperatorAlertOutcome.NOTHING_DUE:
         typer.echo(f"{kind.value}: already alerted and still open, no reminder due")
         return True
-    if not recording.operator_account_found:
+    if outcome == OperatorAlertOutcome.LOGGED_ONLY:
         typer.echo(
             f"{kind.value}: logged only, PAY_OPERATOR_ACCOUNT_IDS is empty or its first id names no account", err=True
         )

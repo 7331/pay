@@ -58,7 +58,6 @@ class AccountAPITokenAccess(BaseModel):
 
     account_id: int
     payout_address: str
-    account_api_token_id: int
     # As on ``AccountAccess``: what an invoice made with no network or coin field offers.
     accepted_asset_symbols_by_chain: dict[str, list[str]]
 
@@ -120,8 +119,9 @@ class AccountPasskeyResponse(APIResponse):
 
 class FreshPasskeyCheckRequest(APIRequest):
     """`credential.toJSON()` of what navigator.credentials.get() returned for a fresh passkey check's options:
-    `POST /account/passkeys/registration-options` (from `POST /account/passkeys/addition-options`) and
-    `POST /account/passkeys/{id}/deletion` (from `POST /account/passkeys/{id}/deletion-options`)."""
+    `POST /account/passkeys/registration-options` (from `POST /account/passkeys/addition-options`),
+    `POST /account/passkeys/{id}/deletion` (from `POST /account/passkeys/{id}/deletion-options`) and
+    `POST /account/webhook/secret-rotation` (from `POST /account/webhook/change-options`)."""
 
     credential: dict[str, JsonValue]
 
@@ -175,7 +175,7 @@ RequiredConfirmations = Annotated[int, Field(ge=1, le=100)]
 
 class AccountChainSettingsRequest(APIRequest):
     """One network's settings: a field left out keeps its saved value, and null clears it back to the server's default.
-    ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is refused, null too."""
+    ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is an error, null too."""
 
     # Never empty when sent, so the empty list stands for a field left out.
     accepted_assets: AcceptedAssetSymbols = Field(default_factory=list)
@@ -232,9 +232,8 @@ class AccountAPITokenListResponse(APIResponse):
     next_cursor: str | None = None
 
 
-class ChangePayoutAddressRequest(APIRequest):
+class ChangePayoutAddressRequest(PayoutAddressChangeOptionsRequest):
     """PUT /account/payout-address: the same address and `credential.toJSON()` of the PublicKeyCredential
     that navigator.credentials.get() returned for those options."""
 
-    payout_address: str = Field(pattern=ADDRESS_PATTERN)
     credential: dict[str, JsonValue]

@@ -1,7 +1,6 @@
 """Fork e2e scenarios of ``polygon_fork_flow.py``: refunds and sweeps that cannot settle at the first try."""
 
 import asyncio
-import time
 
 from eth_account import Account
 from fork_chains import ALWAYS_REVERTING_CODE
@@ -90,12 +89,12 @@ class LateSettlementScenarios:
             await self.api.wait_for_invoice(
                 overpay_invoice_id, description="overpaid and swept", condition=self.api.is_last_sweep_final
             )
-            deadline = time.monotonic() + 30
-            while not await self.database.read_invoice_flag(overpay_invoice_id, condition="closed_at IS NOT NULL"):
-                self.checks.require(
-                    time.monotonic() < deadline, message="the overpaid invoice did not close after its sweep"
-                )
-                await asyncio.sleep(1)
+            await self.checks.wait_until(
+                lambda: self.database.read_invoice_flag(overpay_invoice_id, condition="closed_at IS NOT NULL"),
+                description="close of the overpaid invoice after its sweep",
+                timeout_seconds=30,
+                poll_interval_seconds=1,
+            )
             await asyncio.sleep(5)  # a few more ticks: nothing may fire while no price is readable
             stray_invoice = await self.api.read_invoice(stray_invoice_id)
             overpay_invoice = await self.api.read_invoice(overpay_invoice_id)
@@ -314,10 +313,8 @@ class LateSettlementScenarios:
         payer = self.refund_payer.address
         await self.watcher.restart_with_resolve_failures("refund:final")
         try:
-            invoice = await self.api.create_invoice(
+            invoice = await self.api.create_native_invoice(
                 amount="2",
-                currency=self.network.native_symbol,
-                asset_symbols=[self.network.native_symbol],
                 destination_address=self.stack.operator_destination_address,
                 note="e2e refund final after a failed resolve",
             )
@@ -426,10 +423,8 @@ class LateSettlementScenarios:
         await self.chain.call("anvil_setCode", reverting_destination, ALWAYS_REVERTING_CODE)
         await self.watcher.restart_with_resolve_failures("sweep:failed")
         try:
-            invoice = await self.api.create_invoice(
+            invoice = await self.api.create_native_invoice(
                 amount="2",
-                currency=self.network.native_symbol,
-                asset_symbols=[self.network.native_symbol],
                 destination_address=reverting_destination,
                 allow_contract_destination=True,
                 note="e2e sweep failure after a failed resolve",
@@ -456,12 +451,16 @@ class LateSettlementScenarios:
             )
         finally:
             await self.watcher.restart_without_resolve_failures()
-        deadline = time.monotonic() + 120
-        while await self.database.read_operation_status(operation_id) != "failed":
-            self.checks.require(
-                time.monotonic() < deadline, message=f"sweep {operation_id} did not fail after the restart"
-            )
-            await asyncio.sleep(1)
+
+        async def has_sweep_failed() -> bool:
+            return await self.database.read_operation_status(operation_id) == "failed"
+
+        await self.checks.wait_until(
+            has_sweep_failed,
+            description=f"failed sweep {operation_id} after the restart",
+            timeout_seconds=120,
+            poll_interval_seconds=1,
+        )
         await self.database.wait_for_account_events(invoice_id, expected_types={"invoice.sweep_failed"})
         await asyncio.sleep(5)  # a few more ticks: blocked, so no second sweep and no second event
         self.checks.require(

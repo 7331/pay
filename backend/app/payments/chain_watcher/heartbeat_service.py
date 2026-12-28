@@ -9,7 +9,6 @@ from redis.exceptions import RedisError
 import structlog
 
 from app.infrastructure.redis.keys import RedisKeyBuilder
-from app.payments.chain_watcher.models import WatcherHeartbeat
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 
 logger = structlog.get_logger(__name__)
@@ -29,7 +28,7 @@ class WatcherHeartbeatService:
         self.redis = redis
 
     def build_heartbeat_key(self, chain_key: str) -> str:
-        return RedisKeyBuilder().build("watcher", "v1", "heartbeat", chain_key)
+        return RedisKeyBuilder().build("watcher", "v2", "heartbeat", chain_key)
 
     def is_watched(self, chain: ChainConfiguration, *, monero_sidecar_is_configured: bool) -> bool:
         """Whether the watcher runs a loop for this chain: an EVM chain once its factory is deployed, a Monero chain
@@ -43,10 +42,12 @@ class WatcherHeartbeatService:
                 raise NotImplementedError
 
     async def record_completed_tick(self, chain_key: str) -> None:
-        heartbeat = WatcherHeartbeat(chain_key=chain_key, completed_at_timestamp=datetime.now(UTC).timestamp())
         try:
             await self.redis.set(
-                self.build_heartbeat_key(chain_key), heartbeat.model_dump_json(), ex=WATCHER_HEARTBEAT_TTL_SECONDS
+                self.build_heartbeat_key(chain_key),
+                # Unix seconds, wall clock: other processes read it.
+                str(datetime.now(UTC).timestamp()),
+                ex=WATCHER_HEARTBEAT_TTL_SECONDS,
             )
         except RedisError:
             logger.warning(
@@ -58,5 +59,4 @@ class WatcherHeartbeatService:
         """None when no tick completed within the key's TTL (or ever)."""
         if (stored := await self.redis.get(self.build_heartbeat_key(chain_key))) is None:
             return None
-        heartbeat = WatcherHeartbeat.model_validate_json(stored)
-        return max(0.0, datetime.now(UTC).timestamp() - heartbeat.completed_at_timestamp)
+        return max(0.0, datetime.now(UTC).timestamp() - float(stored))

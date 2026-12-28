@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TextIO
 
 from pydantic import BaseModel
 
@@ -60,7 +59,7 @@ class CommandRunner:
         self, arguments: Sequence[str], *, output_path: Path, added_environment: Mapping[str, str] | None = None
     ) -> None:
         """Run a command, whatever its exit code, with both its outputs in one file in the order they came."""
-        with self.open_output_file(output_path) as output_file:
+        with output_path.open("w") as output_file:
             process = await asyncio.create_subprocess_exec(
                 *self.build_command_line(arguments, added_environment=added_environment),
                 cwd=REPOSITORY_ROOT,
@@ -81,9 +80,6 @@ class CommandRunner:
         if process.returncode is None:
             process.kill()
             await process.wait()
-
-    def open_output_file(self, output_path: Path) -> TextIO:
-        return output_path.open("w")
 
     def log_command(self, arguments: Sequence[str], *, error_output: str) -> None:
         with self.commands_log_path.open("a") as log_file:

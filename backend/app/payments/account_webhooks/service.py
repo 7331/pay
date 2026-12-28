@@ -25,6 +25,7 @@ from app.payments.account_webhooks.enums import (
     AccountWebhookErrorCode,
     AccountWebhookFailureReason,
     AccountWebhookReceiverKind,
+    WebhookTestEventType,
 )
 from app.payments.account_webhooks.models import (
     AccountDiscordWebhookResponse,
@@ -40,7 +41,7 @@ from app.payments.account_webhooks.secret_encryption import (
     WEBHOOK_SECRET_ENCRYPTION_KEY_INFO,
     AccountWebhookSecretCipher,
 )
-from app.payments.account_webhooks.tables import WEBHOOK_URL_MAXIMUM_LENGTH, AccountWebhookDelivery
+from app.payments.account_webhooks.tables import AccountWebhookDelivery
 from app.payments.account_webhooks.webhook_url_checker import WebhookURLChecker
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
@@ -157,10 +158,11 @@ class AccountWebhookService:
         self, account_access: AccountAccess, *, credential_json: dict[str, JsonValue]
     ) -> ChangedAccountWebhookResponse:
         """A new secret at once (the old one stops signing), answered once."""
-        await self.verify_change(account_access, credential_json=credential_json)
         account_id = account_access.account_id
+        # Before the passkey check, which uses its challenge up for good.
         if await self.repository.find_endpoint(account_id) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.WEBHOOK_NOT_SET)
+        await self.verify_change(account_access, credential_json=credential_json)
         new_secret = self.webhook_secret_cipher.generate_webhook_secret()
         await self.repository.update_endpoint(
             account_id,
@@ -281,7 +283,7 @@ class AccountWebhookService:
         )
 
     async def queue_test_delivery(
-        self, account_access: AccountAccess, *, event_type: str
+        self, account_access: AccountAccess, *, event_type: WebhookTestEventType
     ) -> AccountWebhookDeliveryResponse:
         """``webhook.test`` with a message, or a sample invoice or customer address in the state ``event_type``
         leaves one in, signed like a real event and marked as a test (sample_webhook_events.py)."""
@@ -526,10 +528,6 @@ class AccountWebhookService:
 
     def parse_discord_webhook_url(self, discord_webhook_url: str) -> DiscordWebhookAddress:
         """The webhook's id, token and thread id (if any), or 400 ``discord_webhook_url_invalid``."""
-        if len(discord_webhook_url) > WEBHOOK_URL_MAXIMUM_LENGTH:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.DISCORD_WEBHOOK_URL_INVALID
-            )
         try:
             url_parts = urlsplit(discord_webhook_url.strip())
             hostname = url_parts.hostname

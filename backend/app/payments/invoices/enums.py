@@ -33,6 +33,14 @@ class InvoiceStatus(StrEnum):
 
 # Paid in full or over: the deposit is swept.
 SETTLED_BY_PAYMENT_STATUSES = frozenset({InvoiceStatus.PAID, InvoiceStatus.OVERPAID})
+# Nothing received yet: these expire and can be cancelled.
+UNPAID_STATUSES = frozenset({InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT})
+# The invoice's own money that may go back to its payers: the excess, or an amount that was not enough.
+REFUNDABLE_STATUSES = frozenset({InvoiceStatus.OVERPAID, InvoiceStatus.UNDERPAID})
+# No payment is due any more: whatever the deposit holds should be swept (or is dust).
+PAYMENT_WINDOW_OVER_STATUSES = frozenset(
+    {InvoiceStatus.PAID, InvoiceStatus.OVERPAID, InvoiceStatus.EXPIRED, InvoiceStatus.CANCELLED}
+)
 
 
 class InvoiceEventType(StrEnum):

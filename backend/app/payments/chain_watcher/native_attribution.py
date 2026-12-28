@@ -260,9 +260,7 @@ class NativeAttributionService:
     async def keep_succeeded_native_transfers(
         self, endpoint: EVMRPCEndpoint, *, transfers: list[NativeTransfer]
     ) -> list[NativeTransfer]:
-        """The transfers whose transaction succeeded; no read when there are none."""
-        if not transfers:
-            return transfers
+        """The transfers whose transaction succeeded."""
         # A reverted transaction moved nothing but still names a sender and a value: it must not become a payment
         # (it would claim another sender's refundable share, 2026-10-09).
         receipts = await endpoint.read_transaction_receipts([transfer.transaction_hash for transfer in transfers])

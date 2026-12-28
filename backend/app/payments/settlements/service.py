@@ -24,7 +24,13 @@ from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, MinedTransaction, NativeTransfer, TransactionReceipt
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
-from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus, SettlementErrorCode
+from app.payments.settlements.enums import (
+    OWNER_SETTLEABLE_REFUND_STATUSES,
+    OperationFailureReason,
+    OperationKind,
+    OperationStatus,
+    SettlementErrorCode,
+)
 from app.payments.settlements.models import (
     OperationCount,
     OperationValue,
@@ -41,9 +47,6 @@ from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 logger = structlog.get_logger(__name__)
 
 REFUND_OFFER_LIFETIME = timedelta(minutes=15)
-# The refunds the owner may end by hand: an unproven end, and one waiting for float that may never be sendable (a
-# blacklisted token recipient, a reverting account; no nonce is used yet, 2026-10-09).
-OWNER_SETTLEABLE_REFUND_STATUSES = (OperationStatus.NEEDS_OWNER, OperationStatus.WAITING_FOR_FLOAT)
 # A live offer with this much left is handed back instead of a new one, so a caller cannot void the nonce a payer is
 # signing; a newer one never deletes it either (2026-10-09).
 REFUND_OFFER_REUSE_MINIMUM_REMAINING = timedelta(minutes=5)
@@ -78,7 +81,7 @@ class SettlementService:
         deposit_address: str,
         invoice_salt: bytes,
         destination_address: str,
-        skipped_token_addresses: Sequence[str] = (),
+        skipped_token_addresses: Sequence[str],
     ) -> bool:
         """Record a sweep unless one is still active for the invoice; True when a new one was recorded. A sweep never
         lists its ``skipped_token_addresses``, even when the deposit holds them (``sweep-invoice --skip-token``)."""
@@ -105,7 +108,7 @@ class SettlementService:
         deposit_address: str,
         deposit_salt: bytes,
         destination_address: str,
-        skipped_token_addresses: Sequence[str] = (),
+        skipped_token_addresses: Sequence[str],
     ) -> bool:
         """Record a static deposit address's sweep unless one is still active for it; True when
         a new one was recorded. It is signed and sent exactly as an invoice's sweep."""
@@ -332,9 +335,10 @@ class SettlementService:
         refunds: list[RefundNeedingOwner] = []
         operations = [
             operation
-            for status in OWNER_SETTLEABLE_REFUND_STATUSES
+            for status in sorted(OWNER_SETTLEABLE_REFUND_STATUSES)
             for operation in await self.repository.list_operations_with_status(status, kind=OperationKind.REFUND)
         ]
+        attempts = await self.repository.list_attempts_of_operations([operation.id for operation in operations])
         for operation in operations:
             if (
                 operation.invoice_id is None
@@ -343,19 +347,20 @@ class SettlementService:
                 or operation.amount_base_units is None
             ):
                 raise ValueError(f"refund {operation.id} lacks its invoice, recipient, asset or amount")
-            attempts = await self.repository.list_attempts_of_operations([operation.id])
             refunds.append(
                 RefundNeedingOwner(
                     operation_id=operation.id,
                     invoice_id=operation.invoice_id,
-                    status=operation.status.value,
+                    status=operation.status,
                     chain_key=operation.chain_key,
                     operator_address=operation.operator_address,
                     nonce=operation.nonce,
                     recipient_address=operation.recipient_address,
                     asset_symbol=operation.asset_symbol,
                     amount_base_units=operation.amount_base_units,
-                    attempt_transaction_hashes=[attempt.transaction_hash for attempt in attempts],
+                    attempt_transaction_hashes=[
+                        attempt.transaction_hash for attempt in attempts if attempt.operation_id == operation.id
+                    ],
                     created_at=operation.created_at,
                 )
             )
@@ -424,11 +429,10 @@ class SettlementService:
         operation.moved_base_units = moved
         await self.repository.session.flush()
         logger.warning(
-            "A needs_owner refund was settled by the owner",
+            "A refund was settled by the owner",
             operation_id=operation.id,
             status=operation.status.value,
             transaction_hash=receipt.transaction_hash,
-            nonce_taken_by_transaction_hash=None,
         )
         return self.operation_value_builder.build_operation_value(operation)
 
@@ -467,10 +471,9 @@ class SettlementService:
         operation.failure_reason = OperationFailureReason.OWNER_MARKED_UNPAID
         await self.repository.session.flush()
         logger.warning(
-            "A needs_owner refund was settled by the owner",
+            "A refund was settled by the owner",
             operation_id=operation.id,
             status=operation.status.value,
-            transaction_hash=None,
             nonce_taken_by_transaction_hash=nonce_taking_transaction_hash,
         )
         return self.operation_value_builder.build_operation_value(operation)

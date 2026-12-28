@@ -15,12 +15,17 @@ class FlowChecks:
             raise AssertionError(message)
 
     async def wait_until[T](
-        self, read: Callable[[], Awaitable[T | None]], *, description: str, timeout_seconds: float
+        self,
+        read: Callable[[], Awaitable[T | None]],
+        *,
+        description: str,
+        timeout_seconds: float,
+        poll_interval_seconds: float = 2,
     ) -> T:
-        """What ``read`` gives once that is something: None, an empty text, 0 and False are read again every 2
-        seconds."""
+        """What ``read`` gives once that is something: None, an empty text, 0 and False are read again after
+        ``poll_interval_seconds``."""
         deadline = time.monotonic() + timeout_seconds
         while not (value := await read()):
             self.require(time.monotonic() < deadline, message=f"no {description} in {timeout_seconds} s")
-            await asyncio.sleep(2)
+            await asyncio.sleep(poll_interval_seconds)
         return value

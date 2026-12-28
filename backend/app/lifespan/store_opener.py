@@ -21,7 +21,6 @@ class StoreOpener:
             application_settings.database_url,
             application_name=application_name,
             pool_size=pool_size,
-            maximum_overflow=pool_size,
             side_transaction_pool_size=side_transaction_pool_size,
         )
         exit_stack.push_async_callback(database.close)

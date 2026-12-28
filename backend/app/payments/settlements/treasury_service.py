@@ -161,11 +161,15 @@ class TreasuryService:
             for state in key_states
             if state.status != OperatorKeyStatus.ACTIVE or state.operator_address not in self.key_addresses
         ]
+        assets_by_symbol = {asset.symbol: asset for asset in chain.assets}
         wanted_allowances = [
-            (address, asset, AssetFactsService().convert_to_base_units(asset, amount=rule.daily_allowance_amount))
+            (
+                address,
+                (asset := assets_by_symbol[rule.asset_symbol]),
+                AssetFactsService().convert_to_base_units(asset, amount=rule.daily_allowance_amount),
+            )
             for address in active_addresses
             for rule in ChainFactsService().list_top_up_rules(chain, role=self.key_addresses[address])
-            if (asset := ChainFactsService().find_asset(chain, symbol=rule.asset_symbol)) is not None
         ]
         delegate_addresses = [*active_addresses, *removed_addresses]
 

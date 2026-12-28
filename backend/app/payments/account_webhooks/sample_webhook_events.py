@@ -10,7 +10,7 @@ from http import HTTPStatus
 from fastapi import HTTPException
 from pydantic import JsonValue
 
-from app.payments.account_webhooks.enums import AccountWebhookErrorCode, WebhookTestEventType
+from app.payments.account_webhooks.enums import WebhookTestEventType
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.enums import ChainErrorCode
@@ -36,7 +36,7 @@ from app.payments.invoices.models import (
     InvoiceRefundOffer,
     InvoiceSweep,
 )
-from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType
+from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType, UncreditedReason
 from app.payments.static_deposit_addresses.models import (
     DepositAddressPayment,
     DepositAddressResponse,
@@ -44,9 +44,7 @@ from app.payments.static_deposit_addresses.models import (
 )
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
-SAMPLE_INVOICE_EVENT_TYPES = frozenset(InvoiceEventType).intersection(WebhookTestEventType)
 SAMPLE_STATIC_DEPOSIT_ADDRESS_EVENT_TYPES = frozenset(StaticDepositAddressEventType).intersection(WebhookTestEventType)
-SAMPLE_EVENT_TYPES = tuple(WebhookTestEventType)
 
 # Well-formed like every invoice id (``inv_`` and 22 base58 characters), fixed so a test is recognisable.
 SAMPLE_INVOICE_ID = "inv_TestSampLe7e57SampLe7e"
@@ -92,12 +90,8 @@ class SampleWebhookEventBuilder:
         """A USD-pegged stablecoin when the chain has one, so the sample's amounts read as its 5 USD."""
         return next((asset for asset in chain.assets if asset.usd_peg), chain.assets[0])
 
-    def build_sample_invoice(self, event_type: str, *, now: datetime) -> InvoiceAccountResponse:
+    def build_sample_invoice(self, event_type: WebhookTestEventType, *, now: datetime) -> InvoiceAccountResponse:
         """The account view of the sample invoice as it stands right after ``event_type``."""
-        if event_type not in SAMPLE_INVOICE_EVENT_TYPES:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.EVENT_TYPE_NOT_SUPPORTED
-            )
         chain = self.choose_sample_chain()
         asset = self.choose_sample_asset(chain)
         native_asset = ChainFactsService().get_native_asset(chain)
@@ -258,7 +252,9 @@ class SampleWebhookEventBuilder:
             replaced_by_invoice_id=None,
         )
 
-    def build_sample_static_deposit_address_event_data(self, event_type: str, *, now: datetime) -> dict[str, JsonValue]:
+    def build_sample_static_deposit_address_event_data(
+        self, event_type: WebhookTestEventType, *, now: datetime
+    ) -> dict[str, JsonValue]:
         """The ``data`` of a deposit address event: the sample address as it stands after ``event_type`` (one
         5 USD payment counted; a stray coin is a second, uncounted row), and its ``payment`` or ``sweep``. The stray sample
         is native coin, which no Transfer log explains, so it has no sender or transaction hash."""
@@ -293,7 +289,7 @@ class SampleWebhookEventBuilder:
                     value_usd=None if is_stray else SAMPLE_FIAT_AMOUNT,
                     asset_price_usd=None if is_stray else Decimal(1),
                     is_credited=not is_stray,
-                    uncredited_reason="wrong_coin" if is_stray else None,
+                    uncredited_reason=UncreditedReason.WRONG_COIN if is_stray else None,
                     transaction_hash=None if is_stray else SAMPLE_PAYMENT_HASH,
                     from_address=None if is_stray else SAMPLE_PAYER_ADDRESS,
                     block_number=SAMPLE_BLOCK_NUMBER,
@@ -306,19 +302,16 @@ class SampleWebhookEventBuilder:
                         mode="json"
                     )
                 }
-            case StaticDepositAddressEventType.SWEEP_FAILED:
+            # A failed sweep, the only other deposit address event.
+            case _:
                 detail = {
                     "sweep": DepositAddressSweep(transaction_hash=SAMPLE_SWEEP_HASH, status="failed").model_dump(
                         mode="json"
                     )
                 }
-            case _:
-                raise HTTPException(
-                    status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.EVENT_TYPE_NOT_SUPPORTED
-                )
         return {"deposit_address": deposit_address_response.model_dump(mode="json"), **detail}
 
-    def build_sample_event_data(self, event_type: str, *, now: datetime) -> JsonValue:
+    def build_sample_event_data(self, event_type: WebhookTestEventType, *, now: datetime) -> JsonValue:
         """The ``data`` of a test event: a message for ``webhook.test``, else the sample its event type is about."""
         if event_type == WebhookTestEventType.WEBHOOK_TEST:
             return {"message": "A test event from pay-7331."}

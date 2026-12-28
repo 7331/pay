@@ -75,7 +75,8 @@ class AccountEventStreamSlotStore:
             await self.client.zrem(self.build_stream_slots_key(account_session_id), stream_slot_id)
         except (RedisError, TimeoutError):
             logger.warning(
-                "Could not reach Redis for the event stream slots; the stream opened uncounted", step="release"
+                "Could not reach Redis to free an event stream slot; it frees itself when its lease ends",
+                step="release",
             )
 
     async def run_slot_script(self, account_session_id: int, *, stream_slot_id: str, step: str) -> bool:
@@ -90,6 +91,6 @@ class AccountEventStreamSlotStore:
                 ],
             )
         except (RedisError, TimeoutError):
-            logger.warning("Could not reach Redis for the event stream slots; the stream opened uncounted", step=step)
+            logger.warning("Could not reach Redis for the event stream slots; the stream goes on uncounted", step=step)
             return True
         return int(slot_held) == 1

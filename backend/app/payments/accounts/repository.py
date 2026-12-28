@@ -1,12 +1,13 @@
 """Queries for accounts, account_passkeys, account_sessions, passkey_challenges, account_api_tokens and
 account_passkey_enrollment_links; no decisions."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 
-from sqlalchemy import ARRAY, Text, delete, func, or_, select, type_coerce, update
+from sqlalchemy import ARRAY, ColumnElement, Text, delete, func, or_, select, type_coerce, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.infrastructure.postgres.client import SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY
 from app.payments.accounts.tables import (
@@ -113,20 +114,30 @@ class AccountRepository:
             )
         )
 
+    def merge_changes_by_chain[SavedValue](
+        self,
+        saved_by_chain: InstrumentedAttribute[dict[str, SavedValue]],
+        *,
+        changes_by_chain: Mapping[str, SavedValue | None],
+    ) -> ColumnElement[dict[str, SavedValue]]:
+        """The saved column with the changes merged in (jsonb ``||``), then without the chains a `null` clears (``-``)."""
+        changed = {chain_key: value for chain_key, value in changes_by_chain.items() if value is not None}
+        cleared_chain_keys = [chain_key for chain_key, value in changes_by_chain.items() if value is None]
+        return saved_by_chain.op("||")(type_coerce(changed, JSONB)).op("-")(
+            type_coerce(cleared_chain_keys, ARRAY(Text))
+        )
+
     async def merge_confirmations_final_by_chain(
         self, account_id: int, *, confirmations_final_by_chain: dict[str, int | None]
     ) -> None:
-        """Replaces the named chains' counts in one statement (jsonb ``||``, then ``-`` for the chains whose saved
-        count a `null` clears); other chains' counts stay."""
-        counts_by_chain = {key: count for key, count in confirmations_final_by_chain.items() if count is not None}
-        cleared_chain_keys = [key for key, count in confirmations_final_by_chain.items() if count is None]
+        """Replaces the named chains' counts in one statement; a `null` clears one, and other chains' counts stay."""
         await self.session.execute(
             update(Account)
             .where(Account.id == account_id)
             .values(
-                confirmations_final_by_chain=Account.confirmations_final_by_chain.op("||")(
-                    type_coerce(counts_by_chain, JSONB)
-                ).op("-")(type_coerce(cleared_chain_keys, ARRAY(Text)))
+                confirmations_final_by_chain=self.merge_changes_by_chain(
+                    Account.confirmations_final_by_chain, changes_by_chain=confirmations_final_by_chain
+                )
             )
         )
 
@@ -137,28 +148,17 @@ class AccountRepository:
         invoice_lifetime_seconds_by_chain: dict[str, int | None],
         accuracy_percent_by_chain: dict[str, str | None],
     ) -> None:
-        """Replaces the named chains' payment windows and shortfalls in one statement (jsonb ``||``, then ``-`` for the
-        chains a `null` clears); other chains' stay."""
+        """Replaces the named chains' payment windows and shortfalls in one statement; a `null` clears one, and other
+        chains' stay."""
         await self.session.execute(
             update(Account)
             .where(Account.id == account_id)
             .values(
-                invoice_lifetime_seconds_by_chain=Account.invoice_lifetime_seconds_by_chain.op("||")(
-                    type_coerce(
-                        {key: value for key, value in invoice_lifetime_seconds_by_chain.items() if value is not None},
-                        JSONB,
-                    )
-                ).op("-")(
-                    type_coerce(
-                        [key for key, value in invoice_lifetime_seconds_by_chain.items() if value is None], ARRAY(Text)
-                    )
+                invoice_lifetime_seconds_by_chain=self.merge_changes_by_chain(
+                    Account.invoice_lifetime_seconds_by_chain, changes_by_chain=invoice_lifetime_seconds_by_chain
                 ),
-                accuracy_percent_by_chain=Account.accuracy_percent_by_chain.op("||")(
-                    type_coerce(
-                        {key: value for key, value in accuracy_percent_by_chain.items() if value is not None}, JSONB
-                    )
-                ).op("-")(
-                    type_coerce([key for key, value in accuracy_percent_by_chain.items() if value is None], ARRAY(Text))
+                accuracy_percent_by_chain=self.merge_changes_by_chain(
+                    Account.accuracy_percent_by_chain, changes_by_chain=accuracy_percent_by_chain
                 ),
             )
         )
@@ -217,7 +217,7 @@ class AccountRepository:
         return account_passkey
 
     async def find_passkey_by_credential_id(self, credential_id: bytes) -> AccountPasskey | None:
-        """Read afresh even when the session already holds the passkey (the session check loads it), so its sign
+        """Read afresh even when the session already holds the passkey (a deletion lists them first), so its sign
         count is the stored one, not the one read before another request used it."""
         return await self.session.scalar(
             select(AccountPasskey)
@@ -267,18 +267,17 @@ class AccountRepository:
         await self.session.flush()
         return account_session
 
-    async def find_unexpired_session(
-        self, token_hash: str, *, now: datetime
-    ) -> tuple[AccountSession, AccountPasskey, Account] | None:
+    async def find_unexpired_session(self, token_hash: str, *, now: datetime) -> tuple[AccountSession, Account] | None:
         row = (
             await self.session.execute(
-                select(AccountSession, AccountPasskey, Account)
+                select(AccountSession, Account)
+                .select_from(AccountSession)
                 .join(AccountPasskey, AccountPasskey.id == AccountSession.account_passkey_id)
                 .join(Account, Account.id == AccountPasskey.account_id)
                 .where(AccountSession.token_hash == token_hash, AccountSession.expires_at > now)
             )
         ).one_or_none()
-        return None if row is None else (row[0], row[1], row[2])
+        return None if row is None else (row[0], row[1])
 
     async def list_unexpired_session_account_ids(
         self, account_session_ids: list[int], *, now: datetime

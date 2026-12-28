@@ -21,7 +21,7 @@ from app.payments.pages.service import PageService
 
 
 class StoreResources(BaseModel):
-    """Postgres and Redis, which every process role holds."""
+    """Postgres and Redis, as the API and most CLI commands read them."""
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
@@ -53,8 +53,10 @@ class APILifespanState(TypedDict):
     resources: APIResources
 
 
-class WatcherResources(StoreResources):
-    invoice_wiring: InvoiceWiring
+class WatcherResources(BaseModel):
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    database: Database
     chain_watchers: list[ChainWatcherService]
     monero_chain_watchers: list[MoneroChainWatcherService]
     # Makes each invoice schedule's due invoice (2026-10-21).

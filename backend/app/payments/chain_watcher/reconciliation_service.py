@@ -9,6 +9,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
 from app.infrastructure.postgres.models import WALArchiverStatus
 from app.infrastructure.postgres.wal_archiver import WALArchiverStatusReader
 from app.payments.account_events.service import AccountEventService
@@ -21,7 +22,6 @@ from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
@@ -29,7 +29,7 @@ from app.payments.invoices.models import InvoiceSettlementState
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus
-from app.payments.settlements.models import OperationValue, ReconciliationFinding
+from app.payments.settlements.models import OperationValue, ReconciliationFinding, RefundNeedingOwner
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -83,12 +83,20 @@ class ReconciliationService:
             case _:
                 return [await self.check_price_feeds(chain), await self.check_wal_archiving()]
 
+    async def list_refunds_needing_owner(self, chain: EVMChainConfiguration) -> list[RefundNeedingOwner]:
+        return [
+            refund
+            for refund in await self.settlement_service.list_refunds_needing_owner()
+            if refund.chain_key == chain.key
+        ]
+
     async def run_every_evm_check(self, chain: EVMChainConfiguration) -> list[ReconciliationCheckResult]:
+        refunds_needing_owner = await self.list_refunds_needing_owner(chain)
         return [
             await self.check_watcher_progress(chain, include_heartbeat=True),
             await self.check_price_feeds(chain),
-            await self.check_outgoing_operations(chain),
-            await self.check_operator_float(chain),
+            await self.check_outgoing_operations(chain, refunds_needing_owner=refunds_needing_owner),
+            await self.check_operator_float(chain, refunds_needing_owner=refunds_needing_owner),
             await self.check_unapplied_outcomes(chain),
             await self.check_settlement_consistency(chain),
             await self.check_sender_less_stray_payments(chain),
@@ -106,11 +114,12 @@ class ReconciliationService:
     async def run_alert_checks(self, chain: EVMChainConfiguration) -> list[ReconciliationCheckResult]:
         """The watcher's: a few reads each, nothing that grows with the deposit count. Its own heartbeat is left out
         (a watcher that runs this just ticked; the container healthcheck covers one that stopped)."""
+        refunds_needing_owner = await self.list_refunds_needing_owner(chain)
         return [
             await self.check_watcher_progress(chain, include_heartbeat=False),
             await self.check_price_feeds(chain),
-            await self.check_outgoing_operations(chain),
-            await self.check_operator_float(chain),
+            await self.check_outgoing_operations(chain, refunds_needing_owner=refunds_needing_owner),
+            await self.check_operator_float(chain, refunds_needing_owner=refunds_needing_owner),
             await self.check_wal_archiving(),
         ]
 
@@ -346,18 +355,15 @@ class ReconciliationService:
 
     # Outgoing operations
 
-    async def check_outgoing_operations(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
+    async def check_outgoing_operations(
+        self, chain: EVMChainConfiguration, *, refunds_needing_owner: list[RefundNeedingOwner]
+    ) -> ReconciliationCheckResult:
         now = datetime.now(UTC)
         # A mined operation waits for its block to be finalized, so the chain's finality is added to the normal age.
         stuck_after = STUCK_OPERATION_AGE + timedelta(seconds=chain.expected_finality_seconds)
         stuck_operations = await self.settlement_service.list_unresolved_operations_created_before(
             chain.key, created_before=now - stuck_after
         )
-        refunds_needing_owner = [
-            refund
-            for refund in await self.settlement_service.list_refunds_needing_owner()
-            if refund.chain_key == chain.key
-        ]
         sweep_blocked_invoices = await self.invoice_reconciliation_service.list_sweep_blocked_invoices(chain.key)
         stuck_static_deposit_sweeps = (
             await self.settlement_service.list_unresolved_static_deposit_sweeps_created_before(
@@ -388,10 +394,10 @@ class ReconciliationService:
             )
         for refund in refunds_needing_owner:
             amount_text = self.describe_amount(refund.amount_base_units, chain=chain, symbol=refund.asset_symbol)
-            waiting = refund.status == OperationStatus.WAITING_FOR_FLOAT.value
+            waiting = refund.status == OperationStatus.WAITING_FOR_FLOAT
             findings.append(
                 ReconciliationFinding(
-                    problem_key=f"refund_{refund.status}:{refund.operation_id}",
+                    problem_key=f"refund_{refund.status.value}:{refund.operation_id}",
                     # A refund waiting for float is alerted per asset by the float check.
                     alert_kind=None if waiting else "refund_needs_owner",
                     invoice_id=refund.invoice_id,
@@ -405,7 +411,7 @@ class ReconciliationService:
                         "operation": str(refund.operation_id),
                         "kind": "refund",
                         "invoice": refund.invoice_id,
-                        "status": refund.status,
+                        "status": refund.status.value,
                         "amount": amount_text,
                         "recipient": refund.recipient_address,
                     },
@@ -466,22 +472,21 @@ class ReconciliationService:
 
     # Operator float
 
-    async def check_operator_float(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
+    async def check_operator_float(
+        self, chain: EVMChainConfiguration, *, refunds_needing_owner: list[RefundNeedingOwner]
+    ) -> ReconciliationCheckResult:
         # Refunds are paid by the refund key alone; the sweepers' gas is the operator key check's.
-        key_addresses = self.wiring.operator_key_addresses.get(chain.key, {})
-        operator_address = next(
-            (address for address, role in key_addresses.items() if role == OperatorKeyRole.REFUND), None
-        )
+        operator_address = self.settlement_service.get_refund_key_address(chain.key)
         needed_by_symbol: dict[str, int] = {}
         waiting_count_by_symbol: dict[str, int] = {}
-        for refund in await self.settlement_service.list_refunds_needing_owner():
-            if refund.chain_key != chain.key or refund.status != OperationStatus.WAITING_FOR_FLOAT.value:
+        for refund in refunds_needing_owner:
+            if refund.status != OperationStatus.WAITING_FOR_FLOAT:
                 continue
             needed_by_symbol[refund.asset_symbol] = needed_by_symbol.get(refund.asset_symbol, 0) + (
                 refund.amount_base_units
             )
             waiting_count_by_symbol[refund.asset_symbol] = waiting_count_by_symbol.get(refund.asset_symbol, 0) + 1
-        if operator_address is None:
+        if operator_address == ZERO_ADDRESS:
             return ReconciliationCheckResult(
                 check_name="operator_float",
                 summary="no operator key in this process's settings; float not read",

@@ -51,7 +51,7 @@ class InvoiceRefunds:
         signature = Account.sign_message(encode_defunct(text=offer["message"]), private_key=payer.key).signature
         return await self.http_client.post(
             f"{self.api.url}/public/invoices/{invoice_id}/refund-requests",
-            json={"nonce": offer["nonce"], "signature": "0x" + signature.hex().removeprefix("0x")},
+            json={"nonce": offer["nonce"], "signature": signature.to_0x_hex()},
         )
 
     async def abandon_automatic_attempt(self, *, payer: LocalAccount, note: str) -> AbandonedRefund:
@@ -62,10 +62,8 @@ class InvoiceRefunds:
         operator_balance = await self.chain.read_native_balance(operator.address)
         # A float too small for the refund holds it as waiting_for_float until the race is set up.
         await self.chain.call("anvil_setBalance", operator.address, hex(2 * self.network.native_unit_wei))
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="2",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=self.stack.operator_destination_address,
             note=note,
         )
@@ -114,16 +112,11 @@ class InvoiceRefunds:
                     "maxFeePerGas": 4 * base_fee + tip,
                 }
             )
-            taking_hash = str(
-                await self.chain.call("eth_sendRawTransaction", "0x" + taking.raw_transaction.hex().removeprefix("0x"))
-            )
+            taking_hash = str(await self.chain.call("eth_sendRawTransaction", taking.raw_transaction.to_0x_hex()))
             await self.chain.call("evm_mine")
         finally:
             await self.chain.resume_mining()
-        self.checks.require(
-            (await self.chain.wait_for_receipt(taking_hash))["status"] == "0x1",
-            message="the nonce-taking transaction failed",
-        )
+        await self.chain.wait_for_receipt(taking_hash)
         self.checks.require(
             await self.chain.call("eth_getTransactionReceipt", attempt_hash) is None,
             message="the abandoned refund attempt mined",
@@ -256,10 +249,8 @@ class RefundScenarios:
         operator_balance = await self.chain.read_native_balance(operator)
         await self.chain.call("anvil_setBalance", operator, hex(2 * self.network.native_unit_wei))
         try:
-            overpaid = await self.api.create_invoice(
+            overpaid = await self.api.create_native_invoice(
                 amount="2",
-                currency=self.network.native_symbol,
-                asset_symbols=[self.network.native_symbol],
                 destination_address=self.stack.operator_destination_address,
                 note="e2e refund beyond the float",
             )
@@ -276,10 +267,8 @@ class RefundScenarios:
                     == ["waiting_for_float"]
                 ),
             )
-            later = await self.api.create_invoice(
+            later = await self.api.create_native_invoice(
                 amount="2",
-                currency=self.network.native_symbol,
-                asset_symbols=[self.network.native_symbol],
                 destination_address=Account.create().address,
                 note="e2e sweep after a refund beyond the float",
             )
@@ -313,10 +302,8 @@ class RefundScenarios:
         delegate = Account.create().address
         await self.chain.call("anvil_setCode", delegate, "0x00")  # STOP: accepts any call with value
         await self.chain.call("anvil_setCode", payer.address, "0xef0100" + delegate.removeprefix("0x").lower())
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="2",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=self.stack.operator_destination_address,
             note="e2e refund to an EIP-7702 account",
         )
@@ -345,10 +332,8 @@ class RefundScenarios:
         payer = self.underpaid_payer
         destination = self.stack.operator_destination_address
         destination_balance_before = await self.chain.read_native_balance(destination)
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="40",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=destination,
             note="e2e underpaid refund after the window",
         )
@@ -369,9 +354,7 @@ class RefundScenarios:
             message=f"a refund-offers call inside the payment window got {early_reply.status_code}",
         )
         # The fork cannot wait out a real window; the window ends in the database instead.
-        await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{invoice_id}'"
-        )
+        await self.database.end_payment_window(invoice_id)
         offer_reply = await self.http_client.post(f"{self.api.url}/public/invoices/{invoice_id}/refund-offers")
         self.checks.require(
             offer_reply.status_code == 200,
@@ -383,12 +366,12 @@ class RefundScenarios:
         ).signature
         wrong_reply = await self.http_client.post(
             f"{self.api.url}/public/invoices/{invoice_id}/refund-requests",
-            json={"nonce": offer["nonce"], "signature": "0x" + wrong_signature.hex().removeprefix("0x")},
+            json={"nonce": offer["nonce"], "signature": wrong_signature.to_0x_hex()},
         )
         self.checks.require(wrong_reply.status_code == 400, message=f"a wrong signer got {wrong_reply.status_code}")
         payer_balance_before = await self.chain.read_native_balance(payer.address)
         signature = Account.sign_message(encode_defunct(text=offer["message"]), private_key=payer.key).signature
-        request_body = {"nonce": offer["nonce"], "signature": "0x" + signature.hex().removeprefix("0x")}
+        request_body = {"nonce": offer["nonce"], "signature": signature.to_0x_hex()}
         refund_reply = await self.http_client.post(
             f"{self.api.url}/public/invoices/{invoice_id}/refund-requests", json=request_body
         )

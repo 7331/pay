@@ -502,11 +502,7 @@ class ChainReadingsService:
         """The quote live at the block's timestamp, else the feed price now; None when no price is readable."""
         block_time = datetime.fromtimestamp(block_timestamp, tz=UTC)
         quotes = await self.invoice_service.price_quote_service.list_quotes(invoice.id)
-        if (
-            live_quote := next(
-                (quote for quote in reversed(quotes) if QuoteFactsService().is_live_at(quote, moment=block_time)), None
-            )
-        ) is not None:
+        if (live_quote := self.invoice_rules.find_live_quote(quotes, moment=block_time)) is not None:
             return CreditPrices(
                 asset_price_in_fiat=QuoteFactsService().get_asset_price_in_fiat(live_quote),
                 asset_price_usd=live_quote.asset_price_usd,

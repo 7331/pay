@@ -516,26 +516,17 @@ class APITokenScenarios:
             WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE
         )
 
-    def read_delivered_invoice_id(self, record: dict[str, object]) -> object:
-        return self.documents.read_value(self.webhook_receiver.read_body(record), "data", "invoice", "id")
-
     async def check_invoice_callback_delivered(
         self, *, webhook_secret: str, invoice_id: str, callback_path: str
     ) -> dict[str, object]:
         """``invoice.paid`` reaches the invoice's callback URL (after the receiver's one 500 for its webhook-id,
         whichever copy took it) signed with the account webhook's secret, under the same webhook-id as the account
-        webhook's copy."""
-
-        def select_this_invoice_paid_records(records: list[dict[str, object]]) -> list[dict[str, object]]:
-            """The partly paid invoice's own ``invoice.paid`` goes to the webhook too: only this invoice's count."""
-            return [
-                record
-                for record in self.webhook_receiver.select_records(records, event_type="invoice.paid")
-                if self.read_delivered_invoice_id(record) == invoice_id
-            ]
+        webhook's copy. The partly paid invoice's own ``invoice.paid`` goes to the webhook too: only this invoice's
+        count."""
+        paid_event = {"event_type": "invoice.paid", "object_name": "invoice", "object_id": invoice_id}
 
         def paid_delivered_to_both(records: list[dict[str, object]]) -> bool:
-            paid_records = select_this_invoice_paid_records(records)
+            paid_records = self.webhook_receiver.select_records_about(records, **paid_event)
             return any(
                 record["path"] == callback_path and record["answered_status"] == 204 for record in paid_records
             ) and any(
@@ -549,10 +540,16 @@ class APITokenScenarios:
         self.webhook_receiver.check_signatures(records, webhook_secret=webhook_secret)
         callback_records = [record for record in records if record["path"] == callback_path]
         self.checks.require(
-            all(self.read_delivered_invoice_id(record) == invoice_id for record in callback_records),
+            all(
+                self.documents.read_value(self.webhook_receiver.read_body(record), "data", "invoice", "id")
+                == invoice_id
+                for record in callback_records
+            ),
             message="a callback for another invoice",
         )
-        paid_webhook_ids = self.webhook_receiver.read_webhook_ids(select_this_invoice_paid_records(records))
+        paid_webhook_ids = self.webhook_receiver.read_webhook_ids(
+            self.webhook_receiver.select_records_about(records, **paid_event)
+        )
         self.checks.require(
             len(paid_webhook_ids) == 1, message=f"invoice.paid went out under webhook-ids {paid_webhook_ids}"
         )

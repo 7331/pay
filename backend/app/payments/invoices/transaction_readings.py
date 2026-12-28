@@ -85,7 +85,6 @@ class ChainTransactionReader:
                     recipient=transaction.recipient,
                     sender=transaction.sender,
                     asset_symbol=ChainFactsService().get_native_asset(chain).symbol,
-                    token_address=None,
                     log_index=-1,
                     amount_base_units=transaction.value,
                 )
@@ -103,7 +102,6 @@ class ChainTransactionReader:
                     recipient=to_checksum_address("0x" + entry.topics[2][-40:]),
                     sender=to_checksum_address("0x" + entry.topics[1][-40:]),
                     asset_symbol=symbol_by_token.get(entry.address.lower()),
-                    token_address=entry.address,
                     log_index=entry.log_index,
                     amount_base_units=amount,
                 )

@@ -25,10 +25,8 @@ class InvoiceWiring(BaseModel):
     chainlink_clients: dict[str, ChainlinkAPIClient]
     ip_api_client: IPAPIClient | None
     # The Monero scanner sidecar; every call answers ``not_configured`` with no Monero chain enabled or
-    # ``PAY_MONERO_SIDECAR_URL`` empty.
+    # ``PAY_MONERO_SIDECAR_URL`` empty (its ``base_url`` is then empty, and Monero chains are left idle on purpose).
     monero_sidecar: MoneroSidecarAPIClient
-    # Whether ``PAY_MONERO_SIDECAR_URL`` is set: with none, Monero chains are left idle on purpose.
-    monero_sidecar_is_configured: bool
     # Each chain's refund and sweeper key addresses with their roles (no keys); chains with no refund key are absent.
     operator_key_addresses: dict[str, dict[str, OperatorKeyRole]]
     invoice_settings: InvoiceSettings

@@ -170,7 +170,7 @@ class OperatorKeyMaintenanceService:
             return latest_nonce_by_address
         highest_counts = await self.rpc_client.read_highest_transaction_counts(new_addresses, block_tag="latest")
         return latest_nonce_by_address | {
-            address: max(count, latest_nonce_by_address.get(address, 0))
+            address: max(count, latest_nonce_by_address[address])
             for address, count in zip(new_addresses, highest_counts, strict=True)
         }
 
@@ -202,10 +202,9 @@ class OperatorKeyMaintenanceService:
             ]
             # The allowance of each key for each coin its role is topped up in.
             allowance_keys = [
-                (address, asset)
+                (address, self.decisions.assets_by_symbol[rule.asset_symbol])
                 for address, role in self.key_addresses.items()
                 for rule in self.chain_facts_service.list_top_up_rules(self.chain, role=role)
-                if (asset := self.chain_facts_service.find_asset(self.chain, symbol=rule.asset_symbol)) is not None
             ]
             calls += [
                 self.safe_api_client.encode_get_token_allowance_call(
@@ -275,9 +274,10 @@ class OperatorKeyMaintenanceService:
                 if address in readings.balances
             },
             allowances={
-                symbol: self.format_allowance(allowance, asset=asset, block_timestamp=readings.block_timestamp)
+                symbol: self.format_allowance(
+                    allowance, asset=self.decisions.assets_by_symbol[symbol], block_timestamp=readings.block_timestamp
+                )
                 for symbol, allowance in readings.allowances.get(address, {}).items()
-                if (asset := self.chain_facts_service.find_asset(self.chain, symbol=symbol)) is not None
             },
         )
 

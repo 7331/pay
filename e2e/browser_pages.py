@@ -239,7 +239,7 @@ class InjectedBrowserWallet:
         message_text = bytes.fromhex(message_hex.removeprefix("0x")).decode()
         self.signed_messages.append(message_text)
         signature = self.account.sign_message(encode_defunct(hexstr=message_hex)).signature
-        return {"result": "0x" + signature.hex().removeprefix("0x")}
+        return {"result": signature.to_0x_hex()}
 
     def is_own_address(self, address: str) -> bool:
         return address.lower() == self.account.address.lower()

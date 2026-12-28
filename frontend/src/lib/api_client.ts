@@ -232,7 +232,6 @@ const apiErrorSentences: Record<string, string> = {
   webhook_url_invalid: "Webhook URL: an https:// URL with a host, at most 2048 characters, no spaces, user name, password or #fragment.",
   webhook_url_not_public: "Webhook URL: that address is not on the public internet.",
   discord_webhook_url_invalid: "Webhook URL: a Discord webhook URL, https://discord.com/api/webhooks/<id>/<token> (Copy Webhook URL), optionally with ?thread_id=<thread id>.",
-  event_type_not_supported: "There is no sample of that event.",
   schedule_not_found: "That schedule is gone. Reload the page.",
   schedule_cancelled: "This schedule was cancelled, so it can't change anymore.",
   schedule_completed: "This schedule reached its end, so it can't change anymore.",

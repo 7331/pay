@@ -54,7 +54,7 @@ class RefundNeedingOwner(BaseModel):
     operation_id: int
     invoice_id: str
     # needs_owner or waiting_for_float
-    status: str
+    status: OperationStatus
     chain_key: str
     operator_address: str
     nonce: int | None

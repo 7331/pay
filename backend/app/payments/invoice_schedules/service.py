@@ -9,7 +9,6 @@ from decimal import Decimal
 from http import HTTPStatus
 
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
@@ -52,11 +51,13 @@ RETRY_IN_SECONDS_BY_FAILURES = [60, 120, 300, 900, 1800, 3600]
 class InvoiceScheduleService:
     """An account's invoice schedules and the watcher's billing of their due periods, on one session."""
 
-    def __init__(self, session: AsyncSession, *, invoice_service: InvoiceService) -> None:
-        self.repository = InvoiceScheduleRepository(session=session)
+    def __init__(self, invoice_service: InvoiceService) -> None:
+        self.repository = InvoiceScheduleRepository(session=invoice_service.repository.session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
-        self.account_preferences_service = AccountPreferencesService(session, chains_service=self.chains_service)
+        self.account_preferences_service = AccountPreferencesService(
+            self.repository.session, chains_service=self.chains_service
+        )
 
     # The periods
 
@@ -441,30 +442,27 @@ class InvoiceScheduleService:
 
     # The watcher (runner_service.py)
 
-    async def list_due_invoice_schedule_ids(self, *, now: datetime, limit: int) -> list[str]:
-        return await self.repository.list_due_invoice_schedule_ids(now=now, limit=limit)
-
-    async def create_due_scheduled_invoice(self, invoice_schedule_id: str, *, now: datetime) -> str | None:
+    async def create_due_scheduled_invoice(self, invoice_schedule_id: str, *, now: datetime) -> None:
         """Makes the newest started period's invoice and moves the schedule on, in your transaction. Older periods
         nobody billed are skipped, so a watcher that was down for days makes one invoice and not a pile; one that was
-        down past the schedule's end date still bills the last period before it. Returns None when there was nothing to
+        down past the schedule's end date still bills the last period before it. Makes none when there is nothing to
         do or another runner has the schedule, and raises when the invoice cannot be made."""
         if (invoice_schedule := await self.repository.lock_due_invoice_schedule(invoice_schedule_id, now=now)) is None:
-            return None
+            return
         if self.has_reached_its_end(invoice_schedule):
             self.complete_invoice_schedule(invoice_schedule, now=now)
-            return None
+            return
         due_period_index = self.find_due_period_index(invoice_schedule, now=now)
         if due_period_index is None or due_period_index < invoice_schedule.next_period_index:
             self.wait_for_next_period(invoice_schedule)
-            return None
+            return
         period_start = self.compute_period_start(invoice_schedule, period_index=due_period_index)
         skipped_period_count = due_period_index - invoice_schedule.next_period_index
         if await self.invoice_service.invoice_schedule_period_is_billed(invoice_schedule.id, period_start=period_start):
             # Billed already (the schedule's own row says otherwise only if it was moved back by hand): move on.
             invoice_schedule.next_period_index = due_period_index + 1
             self.wait_for_next_period(invoice_schedule)
-            return None
+            return
         invoice = await self.invoice_service.invoice_creation.create_invoice(
             NewInvoice(
                 offer=InvoiceOffer(
@@ -519,7 +517,6 @@ class InvoiceScheduleService:
         else:
             self.wait_for_next_period(invoice_schedule)
         await self.repository.session.flush()
-        return invoice.id
 
     def wait_for_next_period(self, invoice_schedule: InvoiceSchedule) -> None:
         invoice_schedule.next_attempt_at = self.compute_period_start(

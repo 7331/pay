@@ -232,12 +232,6 @@ class DepositOnChain(BaseModel):
     deposit_address: str
 
 
-class DepositInCreationOrder(DepositOnChain):
-    """A deposit as the rescan pages through them: by its invoice's ``created_at``, then id."""
-
-    created_at: datetime
-
-
 class DepositCreationRange(BaseModel):
     """Deposits picked by when their invoice was made and whether it is closed; each rescan tier pages through one or
     more of these (2026-10-13). Every bound is optional: an empty range is every deposit of the chain."""
@@ -259,6 +253,12 @@ class DepositCreationPosition(BaseModel):
     invoice_id: str
 
 
+class DepositInCreationOrder(DepositCreationPosition):
+    """A deposit as the rescan pages through them: by its invoice's ``created_at``, then id."""
+
+    deposit_address: str
+
+
 class TransactionTransfer(BaseModel):
     """Money one transaction moved: its native value, or one token ``Transfer`` log. ``asset_symbol`` is None for a
     token the chain's list does not have."""
@@ -268,8 +268,6 @@ class TransactionTransfer(BaseModel):
     recipient: str
     sender: str
     asset_symbol: str | None
-    # None for the native coin.
-    token_address: str | None
     # The Transfer log's index for a token; -1 for the native value.
     log_index: int
     amount_base_units: int

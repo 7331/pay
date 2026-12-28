@@ -1,6 +1,5 @@
 from decimal import ROUND_CEILING, Decimal
 
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import (
     AssetConfiguration,
@@ -18,9 +17,6 @@ DEFAULT_ACCEPTED_ASSET_SYMBOLS = ("POL", "ETH", "USDC", "USDT")
 class ChainFactsService:
     """Answers what a chain's configuration implies: its assets by symbol, its fee limits in wei, its block counts, and
     whether it takes invoices or has a treasury."""
-
-    def __init__(self) -> None:
-        self.asset_facts_service = AssetFactsService()
 
     def takes_invoices(self, chain: ChainConfiguration) -> bool:
         """Whether a new invoice can be made on this chain right now."""
@@ -41,7 +37,7 @@ class ChainFactsService:
         return next((asset for asset in chain.assets if asset.symbol.casefold() == folded_symbol), None)
 
     def get_native_asset(self, chain: ChainConfiguration) -> AssetConfiguration:
-        return next(asset for asset in chain.assets if self.asset_facts_service.is_native(asset))
+        return next(asset for asset in chain.assets if asset.token_address is None)
 
     def list_default_accepted_asset_symbols(self, chain: ChainConfiguration) -> list[str]:
         """``DEFAULT_ACCEPTED_ASSET_SYMBOLS`` this chain lists, in its order; the first asset when it lists none."""

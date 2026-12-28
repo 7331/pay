@@ -308,12 +308,9 @@ class OperatorKeyScenarios:
 
     async def pay_pol_invoices_in_one_block(self, *, count: int, note: str) -> list[str]:
         """``count`` 2 POL invoices to fresh destinations, paid in one block by different payers; their ids, swept."""
-        native_symbol = self.network.native_symbol
         invoices = [
-            await self.stack.api.create_invoice(
+            await self.stack.api.create_native_invoice(
                 amount="2",
-                currency=native_symbol,
-                asset_symbols=[native_symbol],
                 destination_address=Account.create().address,
                 note=f"{note} {index}",
             )
@@ -424,7 +421,7 @@ class OperatorKeyScenarios:
         self.stack.environment.write_setting(
             f"PAY_TREASURY_SAFE_ADDRESS_{chain.network.environment_suffix}", value=safe_address
         )
-        await self.stack.compose.run("up", "-d", "--no-deps", "--force-recreate", "watcher")
+        await self.stack.watcher.recreate()
         setup_call_count = await self.check_setup_batch()
         execute_code, execute_output = await self.execute_setup()
         self.checks.require(
@@ -463,14 +460,13 @@ class OperatorKeyScenarios:
     async def check_setup_batch(self) -> int:
         """``treasury setup-transactions`` on a Safe with nothing set up; how many calls its batch holds."""
         batch_code, batch_output = await self.run_treasury_command("setup-transactions")
+        self.checks.require(batch_code == 0, message=f"setup-transactions: {batch_output[-800:]}")
         batch = self.read_setup_batch(batch_output)
-        transactions = self.documents.read_list(batch, "transactions") if "transactions" in batch else []
+        transactions = self.documents.read_list(batch, "transactions")
         # enableModule, four addDelegate (the refund key, three sweepers), six setAllowance (the refund key's POL, USDC
         # and USDT; each sweeper's POL).
         self.checks.require(
-            batch_code == 0
-            and len(transactions) == 1 + 4 + 3 + 3
-            and bool(self.documents.read_object(batch, "meta").get("checksum")),
+            len(transactions) == 1 + 4 + 3 + 3 and bool(self.documents.read_object(batch, "meta").get("checksum")),
             message=f"setup-transactions: {batch_output[-800:]}",
         )
         return len(transactions)
@@ -479,7 +475,7 @@ class OperatorKeyScenarios:
         """The batch is the indented object starting at its "version" key; the CLI's JSON log lines surround it. Its
         closing brace is the first one at the start of a line: a JSON text holds no line break inside a string."""
         if (batch_start := command_output.find('{\n  "version"')) < 0:
-            return {}
+            raise AssertionError(f"setup-transactions printed no batch: {command_output[-800:]}")
         batch_lines, closing_brace, _ = command_output[batch_start:].partition("\n}")
         return self.documents.object_reader.validate_json(batch_lines + closing_brace)
 

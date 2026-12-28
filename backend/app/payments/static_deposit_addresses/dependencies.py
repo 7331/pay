@@ -4,15 +4,14 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from app.lifespan.dependencies import DatabaseSession
 from app.payments.invoices.dependencies import InvoiceServiceDependency
 from app.payments.static_deposit_addresses.service import StaticDepositAddressService
 
 
 def get_static_deposit_address_service(
-    session: DatabaseSession, *, invoice_service: InvoiceServiceDependency
+    invoice_service: InvoiceServiceDependency,
 ) -> StaticDepositAddressService:
-    return StaticDepositAddressService(session, invoice_service=invoice_service)
+    return StaticDepositAddressService(invoice_service)
 
 
 StaticDepositAddressServiceDependency = Annotated[

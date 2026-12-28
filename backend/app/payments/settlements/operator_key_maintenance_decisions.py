@@ -10,6 +10,7 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration, TopUpRule
 from app.payments.settlements.enums import (
+    SENDER_FAILURE_REASONS,
     OperationFailureReason,
     OperationKind,
     OperationStatus,
@@ -24,16 +25,6 @@ from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 TOP_UP_GAS_ESTIMATE = 150_000
 KEY_OPERATION_STUCK_AGE = timedelta(minutes=30)
 TOP_UP_RETRY_AFTER_FAILURE = timedelta(minutes=30)
-# A failed top-up whose sender was at fault backs off that key as a sender for ``TOP_UP_RETRY_AFTER_FAILURE``, not the
-# key it fills: another key can send it on the next look (2026-10-14).
-SENDER_FAILURE_REASONS = frozenset(
-    {
-        OperationFailureReason.OPERATOR_KEY_UNUSABLE,
-        OperationFailureReason.OPERATOR_KEY_RETIRED,
-        OperationFailureReason.OPERATOR_GAS_SHORT,
-        OperationFailureReason.OPERATOR_KEY_FROZEN,
-    }
-)
 
 
 class OperatorKeyMaintenanceDecisions:
@@ -53,6 +44,8 @@ class OperatorKeyMaintenanceDecisions:
         self.decimal_amount_formatter = DecimalAmountFormatter()
         self.has_enabled_treasury = self.chain_facts_service.has_enabled_treasury(chain)
         self.native_asset = self.chain_facts_service.get_native_asset(chain)
+        # Every top-up rule names one of these (chains/configuration.py checks it at start).
+        self.assets_by_symbol = {asset.symbol: asset for asset in chain.assets}
 
     def decide(self, readings: OperatorKeyReadings) -> OperatorKeyPlan:
         freezes: dict[str, str] = {}
@@ -100,20 +93,17 @@ class OperatorKeyMaintenanceDecisions:
 
     def has_unmined_nonce(self, address: str, *, readings: OperatorKeyReadings) -> bool:
         """The key signed a transaction that is not mined yet, so whatever it signs next waits behind it."""
-        latest_nonce = readings.latest_nonce_by_address.get(address)
         next_nonce = readings.next_nonce_by_address.get(address)
-        return latest_nonce is not None and next_nonce is not None and next_nonce > latest_nonce
+        return next_nonce is not None and next_nonce > readings.latest_nonce_by_address[address]
 
     def is_used_elsewhere(self, address: str, *, readings: OperatorKeyReadings) -> bool:
         """Its ``latest`` nonce is past the allocator's. A key with no state row yet (``reconcile`` before the watcher
         saw it) is adopted, not frozen, on sight."""
-        latest_nonce = readings.latest_nonce_by_address.get(address)
         next_nonce = readings.next_nonce_by_address.get(address)
         return (
             address in readings.key_states
-            and latest_nonce is not None
             and next_nonce is not None
-            and latest_nonce > next_nonce
+            and readings.latest_nonce_by_address[address] > next_nonce
         )
 
     def list_recently_failed_top_ups(self, readings: OperatorKeyReadings) -> list[OutgoingOperation]:
@@ -136,7 +126,7 @@ class OperatorKeyMaintenanceDecisions:
         return str(state.id) if state is not None else "new"
 
     def build_key_used_elsewhere_finding(self, address: str, *, readings: OperatorKeyReadings) -> ReconciliationFinding:
-        state = readings.key_states.get(address)
+        state = readings.key_states[address]
         label = self.build_key_label(address, readings=readings)
         remove_delegate_instruction = (
             "Its treasury allowance still lets it pull up to a day's allowance from the Safe to any address: remove "
@@ -147,13 +137,13 @@ class OperatorKeyMaintenanceDecisions:
             else ""
         )
         return ReconciliationFinding(
-            problem_key=f"operator_key_used_elsewhere:{self.chain.key}:{state.id if state is not None else address}",
+            problem_key=f"operator_key_used_elsewhere:{self.chain.key}:{state.id}",
             alert_kind="operator_key_used_elsewhere",
             message=f"{label} on {self.chain.name} was used outside pay-7331 (its nonce passed what the "
             "gateway handed out): it is frozen and signs nothing here. "
             + remove_delegate_instruction
             + "Move what it holds and replace it; `operator unfreeze-key` only if that use was yours.",
-            columns={"key": label, "status": "frozen", "detail": state.reason if state is not None else ""},
+            columns={"key": label, "status": "frozen", "detail": state.reason},
         )
 
     # Top-ups
@@ -288,9 +278,9 @@ class OperatorKeyMaintenanceDecisions:
         top_ups: list[OutgoingOperation] = []
         findings: list[ReconciliationFinding] = []
         for rule in self.chain_facts_service.list_top_up_rules(self.chain, role=self.key_addresses[address]):
+            asset = self.assets_by_symbol[rule.asset_symbol]
             if (
-                (asset := self.chain_facts_service.find_asset(self.chain, symbol=rule.asset_symbol)) is None
-                or (balance := balances.get(rule.asset_symbol)) is None
+                (balance := balances[rule.asset_symbol]) is None
                 or balance >= self.asset_facts_service.convert_to_base_units(asset, amount=rule.low_amount)
                 or rule.asset_symbol in busy_symbols
             ):
@@ -430,7 +420,7 @@ class OperatorKeyMaintenanceDecisions:
             for operation in readings.recently_failed_key_operations
         ):
             return []
-        balances = readings.balances.get(address, {})
+        balances = readings.balances[address]
         native_balance = balances.get(self.native_asset.symbol)
         assets = self.chain_facts_service.list_top_up_assets(self.chain)
         token_returns = [

@@ -21,11 +21,10 @@ class InvoiceScheduleRepository:
         await self.session.refresh(invoice_schedule)
         return invoice_schedule
 
-    async def save_invoice_schedule(self, invoice_schedule: InvoiceSchedule) -> InvoiceSchedule:
+    async def save_invoice_schedule(self, invoice_schedule: InvoiceSchedule) -> None:
         """Writes the changes and reloads the row, so the database-set ``updated_at`` can be read without IO."""
         await self.session.flush()
         await self.session.refresh(invoice_schedule)
-        return invoice_schedule
 
     async def find_invoice_schedule(self, invoice_schedule_id: str, *, lock: bool = False) -> InvoiceSchedule | None:
         """``lock`` takes the row ``FOR UPDATE`` until the transaction ends: the account's changes and the watcher's

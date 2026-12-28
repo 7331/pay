@@ -64,12 +64,9 @@ class PriceQuoteService:
 
     def present_quote(self, quote: PriceQuote) -> QuoteValue:
         return QuoteValue(
-            asset_symbol=quote.asset_symbol,
-            fiat_currency=quote.fiat_currency,
             asset_price_usd=quote.asset_price_usd,
             fiat_price_usd=quote.fiat_price_usd,
             eur_price_usd=quote.eur_price_usd,
-            fiat_amount=quote.fiat_amount,
             amount_base_units=quote.amount_base_units,
             created_at=quote.created_at,
             expires_at=quote.expires_at,
@@ -87,7 +84,7 @@ class PriceQuoteService:
         return min(feed_price_usd, Decimal(1))
 
     def build_chain_prices_key(self, chain_key: str) -> str:
-        return RedisKeyBuilder().build("prices", "v1", "chain", chain_key)
+        return RedisKeyBuilder().build("prices", "v2", "chain", chain_key)
 
     def build_unavailable_key(self, chain_key: str) -> str:
         return RedisKeyBuilder().build("prices", "v1", "unavailable", chain_key)
@@ -96,9 +93,22 @@ class PriceQuoteService:
         cached = await self.redis.get(self.build_chain_prices_key(chain_key))
         return ChainPrices.model_validate_json(cached) if cached is not None else None
 
+    async def write_to_price_cache(self, key: str, *, value: str, lifetime_seconds: int) -> None:
+        try:
+            await self.redis.set(key, value, ex=lifetime_seconds)
+        except RedisError:
+            logger.warning("The price cache in Redis is unavailable; the feeds' answer is not kept")
+
     async def read_chain_prices(self, chain_key: str) -> ChainPrices:
-        """Every configured asset's USD price and EUR/USD, from Redis when a copy is fresh, else from the feeds. A
-        read that just found none fresh is answered from its short Redis mark instead."""
+        """``find_chain_prices``, or 503 ``price_unavailable`` when there are none."""
+        if (prices := await self.find_chain_prices(chain_key)) is None:
+            raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.PRICE_UNAVAILABLE)
+        return prices
+
+    async def find_chain_prices(self, chain_key: str) -> ChainPrices | None:
+        """Every configured asset's USD price and EUR/USD, from Redis when a copy is fresh, else from the feeds. None
+        when the feeds do not answer (stale, sequencer down, unreachable); the reads right after are answered from a
+        short Redis mark instead."""
         chain = self.chains_service.get_chain(chain_key)
         try:
             cached = await self.find_cached_chain_prices(chain_key)
@@ -111,35 +121,19 @@ class PriceQuoteService:
         if cached is not None and all(asset.symbol in cached.asset_prices_usd for asset in chain.assets):
             return cached
         if marked_unavailable:
-            raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.PRICE_UNAVAILABLE)
-        try:
-            prices = await self.read_feeds(chain)
-        except HTTPException as error:
-            if error.detail != RequestErrorCode.PRICE_UNAVAILABLE:
-                raise
-            try:
-                await self.redis.set(self.build_unavailable_key(chain_key), "1", ex=PRICE_UNAVAILABLE_CACHE_SECONDS)
-            except RedisError:
-                logger.warning("The price cache in Redis is unavailable; reading the feeds")
-            raise
-        try:
-            await self.redis.set(
-                self.build_chain_prices_key(chain_key), prices.model_dump_json(), ex=PRICE_CACHE_SECONDS
+            return None
+        if (prices := await self.read_feeds(chain)) is None:
+            await self.write_to_price_cache(
+                self.build_unavailable_key(chain_key), value="1", lifetime_seconds=PRICE_UNAVAILABLE_CACHE_SECONDS
             )
-        except RedisError:
-            logger.warning("The price cache in Redis is unavailable; reading the feeds")
+            return None
+        await self.write_to_price_cache(
+            self.build_chain_prices_key(chain_key), value=prices.model_dump_json(), lifetime_seconds=PRICE_CACHE_SECONDS
+        )
         return prices
 
-    async def find_chain_prices(self, chain_key: str) -> ChainPrices | None:
-        """None when the chain's feeds do not answer (stale, sequencer down, unreachable)."""
-        try:
-            return await self.read_chain_prices(chain_key)
-        except HTTPException as error:
-            if error.detail != RequestErrorCode.PRICE_UNAVAILABLE:
-                raise
-            return None
-
-    async def read_feeds(self, chain: ChainConfiguration) -> ChainPrices:
+    async def read_feeds(self, chain: ChainConfiguration) -> ChainPrices | None:
+        """None when no node gives a price of every feed within its age limit."""
         # Each asset feed's own limit (XMR/USD is a 24 h feed), EUR/USD the chain's.
         feeds = [
             *((asset.usd_feed, asset.maximum_price_age_seconds) for asset in chain.assets),
@@ -151,11 +145,9 @@ class PriceQuoteService:
             readings = await self.chainlink_clients[chain.key].read_feeds(
                 feeds, sequencer_uptime_feed=chain.sequencer_uptime_feed
             )
-        except httpx.HTTPError as error:
+        except httpx.HTTPError:
             logger.warning("Chainlink feeds could not be read", chain_key=chain.key)
-            raise HTTPException(
-                status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.PRICE_UNAVAILABLE
-            ) from error
+            return None
         now_timestamp = int(datetime.now(UTC).timestamp())
         for reading, (_, maximum_age_seconds) in zip(readings, feeds, strict=True):
             if (age_seconds := now_timestamp - reading.updated_at_timestamp) > maximum_age_seconds:
@@ -165,11 +157,8 @@ class PriceQuoteService:
                     feed_address=reading.feed_address,
                     age_seconds=age_seconds,
                 )
-                raise HTTPException(
-                    status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.PRICE_UNAVAILABLE
-                )
+                return None
         return ChainPrices(
-            chain_key=chain.key,
             asset_prices_usd={
                 asset.symbol: self.get_pegged_price_usd(asset, feed_price_usd=reading.price)
                 for asset, reading in zip(chain.assets, readings, strict=False)

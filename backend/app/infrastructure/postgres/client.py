@@ -43,18 +43,14 @@ class Database:
         *,
         application_name: str,
         pool_size: int,
-        maximum_overflow: int,
         side_transaction_pool_size: int | None = None,
     ) -> None:
-        self.engine = self.create_configured_engine(
-            dsn, application_name=application_name, pool_size=pool_size, maximum_overflow=maximum_overflow
-        )
+        self.engine = self.create_configured_engine(dsn, application_name=application_name, pool_size=pool_size)
         self.side_transaction_engine = (
             self.create_configured_engine(
                 dsn,
                 application_name=application_name,
                 pool_size=side_transaction_pool_size,
-                maximum_overflow=side_transaction_pool_size,
             )
             if side_transaction_pool_size is not None
             else None
@@ -66,13 +62,11 @@ class Database:
             info={SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY: self.side_transaction_engine},
         )
 
-    def create_configured_engine(
-        self, dsn: str, *, application_name: str, pool_size: int, maximum_overflow: int
-    ) -> AsyncEngine:
+    def create_configured_engine(self, dsn: str, *, application_name: str, pool_size: int) -> AsyncEngine:
         return create_async_engine(
             dsn,
             pool_size=pool_size,
-            max_overflow=maximum_overflow,
+            max_overflow=pool_size,
             pool_timeout=30,
             pool_use_lifo=True,
             pool_pre_ping=True,

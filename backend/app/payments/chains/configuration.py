@@ -10,8 +10,6 @@ from eth_utils import is_address, to_checksum_address
 from pydantic import Field, TypeAdapter, ValidationError, create_model
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.payments.chains.asset_facts_service import AssetFactsService
-from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.models import (
     AssetConfiguration,
@@ -53,10 +51,6 @@ class ChainEnvironmentOverrides(BaseSettings):
 class EnabledChainsReader:
     """Turns each enabled chain's chains.toml table and its environment overrides into its configuration, and raises for
     what this version cannot run."""
-
-    def __init__(self) -> None:
-        self.asset_facts_service = AssetFactsService()
-        self.chain_facts_service = ChainFactsService()
 
     def read_enabled_chains(self) -> list[ChainConfiguration]:
         """The enabled chains, in ``PAY_ENABLED_CHAINS`` order; an unknown key fails the start."""
@@ -103,12 +97,12 @@ class EnabledChainsReader:
             )
         if chain.finality_tag != SUPPORTED_FINALITY_TAG:
             raise ValueError(f"chains.{chain_key}: only finality_tag = {SUPPORTED_FINALITY_TAG!r} is supported")
-        if sum(self.asset_facts_service.is_native(asset) for asset in chain.assets) != 1:
+        if sum(asset.token_address is None for asset in chain.assets) != 1:
             raise ValueError(f"chains.{chain_key}: exactly one asset must be the native coin")
         if len({asset.symbol.casefold() for asset in chain.assets}) != len(chain.assets):
             raise ValueError(f"chains.{chain_key}: asset symbols must differ in more than case")
         for rule in chain.treasury.top_up_rules:
-            if self.chain_facts_service.find_asset(chain, symbol=rule.asset_symbol) is None:
+            if rule.asset_symbol not in {asset.symbol for asset in chain.assets}:
                 raise ValueError(f"chains.{chain_key}.treasury.top_ups names unknown asset {rule.asset_symbol}")
             if not Decimal(0) <= rule.low_amount <= rule.target_amount:
                 raise ValueError(
@@ -195,9 +189,10 @@ class EnabledChainsReader:
         ]
 
     def read_monero_nodes_override(self, chain_key: str, *, network: object) -> list[MoneroNodeConfiguration]:
-        """``PAY_MONERO_NODES_<CHAIN>`` as ``url=operator`` pairs with commas between them, or chains.toml's ``nodes``
-        when it is empty. Two hosts of one operator must carry the same name, because the cross-check counts operators.
-        Mainnet takes https only, and stagenet http too, since some of its nodes have nothing else."""
+        """``PAY_MONERO_NODES_<CHAIN>`` as ``url=operator`` pairs with commas between them, or an empty list when
+        it is empty (chains.toml's ``nodes`` then apply). Two hosts of one operator must carry the same name, because the
+        cross-check counts operators. Mainnet takes https only, and stagenet http too, since some of its nodes have
+        nothing else."""
         variable_name = f"PAY_MONERO_NODES_{chain_key.upper()}"
         allowed_schemes = {"https"} if network == MoneroNetwork.MAINNET else {"https", "http"}
         nodes: list[MoneroNodeConfiguration] = []

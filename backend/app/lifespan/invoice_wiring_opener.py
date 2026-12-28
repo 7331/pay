@@ -115,7 +115,6 @@ class InvoiceWiringOpener:
             chainlink_clients=chainlink_clients,
             ip_api_client=ip_api_client,
             monero_sidecar=monero_sidecar,
-            monero_sidecar_is_configured=bool(self.monero_sidecar_url),
             operator_key_addresses=operator_key_addresses,
             invoice_settings=self.invoice_settings,
             screening_settings=self.screening_settings,

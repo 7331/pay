@@ -56,7 +56,6 @@ class CLIResourcesOpener:
             application_settings.database_url,
             application_name="pay-cli",
             pool_size=DATABASE_POOL_SIZE,
-            maximum_overflow=DATABASE_POOL_SIZE,
         )
         try:
             await database.assert_at_head()

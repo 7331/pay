@@ -523,7 +523,7 @@ export interface paths {
         /**
          * Create Sign Up Options
          * @description WebAuthn registration options (``PublicKeyCredentialCreationOptionsJSON``) for a new account with this username
-         *     and payout address. Sign-up screening runs first, so a refused visitor is told before making a passkey.
+         *     and payout address. Sign-up screening runs first, so a visitor it turns away is told before making a passkey.
          */
         post: operations["create_sign_up_options"];
         delete?: never;
@@ -1317,7 +1317,7 @@ export interface components {
         };
         /**
          * @description One network's settings: a field left out keeps its saved value, and null clears it back to the server's default.
-         *     ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is refused, null too.
+         *     ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is an error, null too.
          */
         AccountChainSettingsRequest: {
             accepted_assets?: string[];
@@ -1645,8 +1645,9 @@ export interface components {
         };
         /**
          * @description `credential.toJSON()` of what navigator.credentials.get() returned for a fresh passkey check's options:
-         *     `POST /account/passkeys/registration-options` (from `POST /account/passkeys/addition-options`) and
-         *     `POST /account/passkeys/{id}/deletion` (from `POST /account/passkeys/{id}/deletion-options`).
+         *     `POST /account/passkeys/registration-options` (from `POST /account/passkeys/addition-options`),
+         *     `POST /account/passkeys/{id}/deletion` (from `POST /account/passkeys/{id}/deletion-options`) and
+         *     `POST /account/webhook/secret-rotation` (from `POST /account/webhook/change-options`).
          */
         FreshPasskeyCheckRequest: {
             credential: {
@@ -2032,12 +2033,6 @@ export interface components {
         RenameAccountPasskeyRequest: {
             label: string;
         };
-        /** @description POST /account/webhook/secret-rotation: `credential.toJSON()` of the passkey check. */
-        RotateAccountWebhookSecretRequest: {
-            credential: {
-                [key: string]: components["schemas"]["JsonValue"];
-            };
-        };
         /** @enum {string} */
         ScheduleInterval: "daily" | "weekly" | "monthly";
         SchedulePageResponse: {
@@ -2090,18 +2085,8 @@ export interface components {
             event_type: components["schemas"]["WebhookTestEventType"];
         };
         /**
-         * @description PUT /account/discord-webhook: the channel webhook's URL (Discord's "Copy Webhook URL") and `credential.toJSON()`
-         *     of the passkey check from `POST /account/discord-webhook/change-options`.
-         */
-        SetAccountDiscordWebhookRequest: {
-            credential: {
-                [key: string]: components["schemas"]["JsonValue"];
-            };
-            url: string;
-        };
-        /**
-         * @description PUT /account/webhook: the URL and `credential.toJSON()` of the passkey check from
-         *     `POST /account/webhook/change-options`.
+         * @description PUT /account/webhook and PUT /account/discord-webhook (the channel webhook's URL, Discord's "Copy Webhook URL"):
+         *     the URL and `credential.toJSON()` of the passkey check from that path's `/change-options`.
          */
         SetAccountWebhookRequest: {
             credential: {
@@ -2224,7 +2209,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccountSessionResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `origin_mismatch`, `support_contact_invalid`, `no_asset_picked`, `chain_not_enabled`, `chain_kind_not_supported`, `asset_not_supported`, `monero_wallet_missing`. */
+            /** @description Codes: `validation_error`, `origin_mismatch`, `support_contact_invalid`, `chain_not_enabled`, `chain_kind_not_supported`, `asset_not_supported`, `monero_wallet_missing`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2373,7 +2358,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SetAccountDiscordWebhookRequest"];
+                "application/json": components["schemas"]["SetAccountWebhookRequest"];
             };
         };
         responses: {
@@ -3131,7 +3116,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RotateAccountWebhookSecretRequest"];
+                "application/json": components["schemas"]["FreshPasskeyCheckRequest"];
             };
         };
         responses: {
@@ -3179,7 +3164,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccountWebhookDeliveryResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `origin_mismatch`, `event_type_not_supported`, `webhook_not_set`, `webhook_disabled`, `chain_not_enabled`. */
+            /** @description Codes: `validation_error`, `origin_mismatch`, `webhook_not_set`, `webhook_disabled`, `chain_not_enabled`. */
             400: {
                 headers: {
                     [name: string]: unknown;

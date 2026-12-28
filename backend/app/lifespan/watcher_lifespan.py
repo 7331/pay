@@ -126,7 +126,7 @@ class WatcherLifespan:
                 chain.key
                 for chain in enabled_chains
                 if heartbeat_service.is_watched(
-                    chain, monero_sidecar_is_configured=invoice_wiring.monero_sidecar_is_configured
+                    chain, monero_sidecar_is_configured=bool(invoice_wiring.monero_sidecar.base_url)
                 )
             }
             self.log_idle_chains(invoice_wiring, watched_chain_keys=watched_chain_keys)
@@ -151,13 +151,9 @@ class WatcherLifespan:
             )
             yield WatcherResources(
                 database=database,
-                redis_client=redis_client,
-                invoice_wiring=invoice_wiring,
                 chain_watchers=[
                     ChainWatcherService(
                         chain=chain,
-                        rpc_client=invoice_wiring.rpc_clients[chain.key],
-                        factory_client=invoice_wiring.factory_clients[chain.key],
                         settlement_runner=settlement_runner,
                         session_factory=database.session_factory,
                         redis=redis_client.client,

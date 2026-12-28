@@ -93,13 +93,16 @@ class InvoiceSchedules:
         return invoices
 
     async def wait_until_completed(self, invoice_schedule_id: str) -> dict[str, object]:
-        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
-        while (invoice_schedule := await self.read(invoice_schedule_id))["status"] != "completed":
-            self.checks.require(
-                time.monotonic() < deadline, message=f"one-invoice schedule not completed: {invoice_schedule}"
-            )
-            await asyncio.sleep(1)
-        return invoice_schedule
+        async def read_completed() -> dict[str, object] | None:
+            invoice_schedule = await self.read(invoice_schedule_id)
+            return invoice_schedule if invoice_schedule["status"] == "completed" else None
+
+        return await self.checks.wait_until(
+            read_completed,
+            description=f"completed one-invoice schedule {invoice_schedule_id}",
+            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
+            poll_interval_seconds=1,
+        )
 
     async def move_back(self, invoice_schedule_id: str, *, order_id_prefix: str, days: int) -> None:
         """Time travel: everything about the schedule happened ``days`` earlier, so its next period is due now: its
@@ -295,20 +298,16 @@ class InvoiceScheduleScenarios:
     ) -> dict[str, object]:
         """The invoice's one ``schedule.invoice_created``, signed, with the invoice and its URL; returns its body."""
         webhook_receiver = self.stack.webhook_receiver
-
-        def select_this_invoice_records(records: list[dict[str, object]]) -> list[dict[str, object]]:
-            return [
-                record
-                for record in webhook_receiver.select_records(records, event_type=SCHEDULED_INVOICE_CREATED)
-                if self.documents.read_value(webhook_receiver.read_body(record), "data", "invoice", "id")
-                == invoice["id"]
-            ]
-
+        created_event = {
+            "event_type": SCHEDULED_INVOICE_CREATED,
+            "object_name": "invoice",
+            "object_id": str(invoice["id"]),
+        }
         records = await webhook_receiver.wait_for_records(
             description=f"{SCHEDULED_INVOICE_CREATED} for {invoice['id']}",
-            condition=lambda records: bool(select_this_invoice_records(records)),
+            condition=lambda records: bool(webhook_receiver.select_records_about(records, **created_event)),
         )
-        matching = select_this_invoice_records(records)
+        matching = webhook_receiver.select_records_about(records, **created_event)
         self.checks.require(
             len(matching) == 1, message=f"{len(matching)} {SCHEDULED_INVOICE_CREATED} deliveries for {invoice['id']}"
         )

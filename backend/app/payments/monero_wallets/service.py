@@ -65,11 +65,9 @@ class MoneroWalletService:
     def present_wallet_value(self, wallet: AccountMoneroWallet) -> MoneroWalletValue:
         return MoneroWalletValue(
             id=wallet.id,
-            account_id=wallet.account_id,
             chain_key=wallet.chain_key,
             primary_address=wallet.primary_address,
             network=wallet.network,
-            major_index=wallet.major_index,
             next_minor_index=wallet.next_minor_index,
             confirmed_lookahead_minor_count=wallet.confirmed_lookahead_minor_count,
             created_at=wallet.created_at,
@@ -260,7 +258,7 @@ class MoneroWalletService:
             )
         subaddress_minor = await self.repository.take_next_minor(wallet.id)
         logger.info("Monero subaddress minor allocated", wallet_id=wallet.id, subaddress_minor=subaddress_minor)
-        if lookahead_warning := self.is_past_lookahead_warning(wallet_value, last_received_minor=last_received_minor):
+        if self.is_past_lookahead_warning(wallet_value, last_received_minor=last_received_minor):
             logger.warning(
                 "A Monero wallet's gap of subaddresses past its last received output reached the lookahead warning",
                 wallet_id=wallet.id,
@@ -271,7 +269,6 @@ class MoneroWalletService:
             monero_wallet_id=wallet.id,
             primary_address=wallet.primary_address,
             subaddress_minor=subaddress_minor,
-            lookahead_warning=lookahead_warning,
         )
 
     async def derive_invoice_subaddress(self, allocation: MoneroSubaddressAllocation) -> str:

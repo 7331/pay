@@ -110,7 +110,7 @@ class StackEnvironmentFile:
         }
         for chain in self.chains.enabled:
             suffix = chain.environment_suffix
-            settings[f"PAY_RPC_URLS_{suffix}"] = chain.anvil_container_url
+            settings[f"PAY_RPC_URLS_{suffix}"] = f"http://{chain.anvil_service}:8545"
             settings[f"PAY_FACTORY_ADDRESS_{suffix}"] = ""
             settings[f"PAY_OPERATOR_PRIVATE_KEY_{suffix}"] = DEV_PRIVATE_KEYS[0]
             settings[f"PAY_SWEEPER_PRIVATE_KEYS_{suffix}"] = ",".join(
@@ -223,11 +223,15 @@ class GatewayDatabase:
         output = await self.compose.run("exec", "-T", "postgres", "psql", "-U", "pay", "-d", "pay", "-tAc", statement)
         return output.strip()
 
-    async def expire_invoice_now(self, invoice_id: str, *, signed_out: bool = False) -> None:
-        """Five minutes is the shortest lifetime: move the deadline and let the watcher expire it. ``signed_out`` reads
-        the payer's view, for an invoice of an account other than the stack's own."""
+    async def end_payment_window(self, invoice_id: str) -> None:
+        """Five minutes is the shortest lifetime: move the deadline instead of waiting it out."""
         await self.run_sql(f"update invoices set expires_at = now() - interval '1 day' where id = '{invoice_id}'")  # noqa: S608
-        await self.api.wait_for_invoice(
+
+    async def expire_invoice_now(self, invoice_id: str, *, signed_out: bool = False) -> dict[str, object]:
+        """The invoice once the watcher expired it. ``signed_out`` reads the payer's view, for an invoice of an account
+        other than the stack's own."""
+        await self.end_payment_window(invoice_id)
+        return await self.api.wait_for_invoice(
             invoice_id,
             description="expired",
             condition=lambda current: current["status"] == "expired",
@@ -272,15 +276,14 @@ class GatewayDatabase:
         )
 
     async def wait_for_operation_id(self, invoice_id: str, *, kind: str) -> str:
-        deadline = time.monotonic() + 120
-        while not (
-            operation_id := await self.run_sql(
+        return await self.checks.wait_until(
+            lambda: self.run_sql(
                 f"SELECT id FROM outgoing_operations WHERE invoice_id = '{invoice_id}' AND kind = '{kind}' ORDER BY id LIMIT 1",  # noqa: S608
-            )
-        ):
-            self.checks.require(time.monotonic() < deadline, message=f"{invoice_id}: no {kind} recorded")
-            await asyncio.sleep(1)
-        return operation_id
+            ),
+            description=f"{kind} recorded for {invoice_id}",
+            timeout_seconds=120,
+            poll_interval_seconds=1,
+        )
 
     async def read_invoice_flag(self, invoice_id: str, *, condition: str) -> bool:
         """Whether the invoice's row meets ``condition``, written in SQL."""
@@ -436,6 +439,17 @@ class WebhookReceiverContainer:
     def select_records(self, records: list[dict[str, object]], *, event_type: str) -> list[dict[str, object]]:
         return [record for record in records if self.read_record_type(record) == event_type]
 
+    def select_records_about(
+        self, records: list[dict[str, object]], *, event_type: str, object_name: str, object_id: str
+    ) -> list[dict[str, object]]:
+        """The deliveries of ``event_type`` whose ``data`` holds that object (``invoice``, ``deposit_address``). An
+        earlier scenario's retried delivery, or another invoice's, can land on the receiver too."""
+        return [
+            record
+            for record in self.select_records(records, event_type=event_type)
+            if self.documents.read_value(self.read_body(record), "data", object_name, "id") == object_id
+        ]
+
     async def wait_for_records(
         self, *, description: str, condition: Callable[[list[dict[str, object]]], bool]
     ) -> list[dict[str, object]]:
@@ -521,7 +535,7 @@ class ForkStack:
         self.chain = self.clients[self.chains.primary.chain_key]
         self.api = GatewayAPI(
             self.addresses.api_url,
-            chain_key=self.chains.primary.chain_key,
+            network=self.chains.primary,
             http_client=self.http_client,
             forget_rate_limit_budgets=self.compose.forget_rate_limit_budgets,
             log=self.log,

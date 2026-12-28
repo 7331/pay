@@ -52,8 +52,8 @@ class ForkStackSettings(BaseSettings):
     fork_state_network: str = ""
     # What the stack's throwaway keys follow from (StackAccounts).
     account_seed: str = ""
-    # "1": the docs' example responses are written over the committed file instead of compared with it.
-    write_docs_responses: str = ""
+    # The docs' example responses are written over the committed file instead of compared with it.
+    write_docs_responses: bool = False
 
 
 class ForkChain(BaseModel):
@@ -76,10 +76,9 @@ class ForkChain(BaseModel):
     # A holder of a lot of USDC: anvil_dealERC20 finds no balance slot in USDC, so it is impersonated and pays.
     usdc_holder_address: str
     anvil_url: str
-    # The compose service and the host port of its anvil; the in-network RPC the watcher reads.
+    # The compose service and the host port of its anvil.
     anvil_service: str
     anvil_port: int
-    anvil_container_url: str
     # Polygon: ForkStackSettings.polygon_fork_url. Arbitrum's own
     # endpoint keeps the state of about the last 80 minutes (4,000 blocks back answered, 20,000 did not),
     # which is the longest a run on the Arbitrum fork can last (the fork reads remote state lazily, at its fork block).
@@ -111,7 +110,7 @@ class ForkChains:
         self.tables = tomllib.loads((REPOSITORY_ROOT / "backend/chains.toml").read_text())["chains"]
         # Aave v3 aPolUSDCn holds about 11M native USDC; aArbUSDCn about 37M.
         self.polygon = self.build_chain(
-            name="polygon", chain_key="local_fork", environment_suffix="LOCAL_FORK",
+            name="polygon", chain_key="local_fork",
             usdc_holder_address="0xA4D94019934D8333Ef880ABFFbF2FDd611C762BD", anvil_service="anvil",
             anvil_port=settings.anvil_port, fork_url=settings.polygon_fork_url,
             fork_block_number=settings.polygon_fork_block_number, fork_block_distance=20,
@@ -119,7 +118,7 @@ class ForkChains:
         )  # fmt: skip
         is_mixed = self.selection == "mixed"
         self.arbitrum = self.build_chain(
-            name="arbitrum", chain_key="local_arbitrum_fork", environment_suffix="LOCAL_ARBITRUM_FORK",
+            name="arbitrum", chain_key="local_arbitrum_fork",
             usdc_holder_address="0x724dc807b04555b71ed48a6896b6F41593b8C637",
             anvil_service="anvil-arbitrum" if is_mixed else "anvil",
             anvil_port=settings.anvil_arbitrum_port if is_mixed else settings.anvil_port,
@@ -131,7 +130,7 @@ class ForkChains:
         self.enabled = [self.primary] if self.second is None else [self.primary, self.second]
 
     def build_chain(
-        self, *, name: str, chain_key: str, environment_suffix: str, usdc_holder_address: str, anvil_service: str,
+        self, *, name: str, chain_key: str, usdc_holder_address: str, anvil_service: str,
         anvil_port: int, fork_url: str, fork_block_number: int | None, fork_block_distance: int,
         live_price_rpc_urls: tuple[str, ...],
     ) -> ForkChain:  # fmt: skip
@@ -139,11 +138,11 @@ class ForkChains:
         native_asset = next(asset for asset in table["assets"] if not asset["token_address"])
         usdc_asset = next(asset for asset in table["assets"] if asset["symbol"] == "USDC")
         return ForkChain(
-            name=name, chain_key=chain_key, environment_suffix=environment_suffix, display_name=table["name"],
+            name=name, chain_key=chain_key, environment_suffix=chain_key.upper(), display_name=table["name"],
             chain_id=table["chain_id"], native_symbol=native_asset["symbol"],
             native_usd_feed_address=native_asset["usd_feed"], usdc_address=usdc_asset["token_address"],
             usdc_holder_address=usdc_holder_address, anvil_url=f"http://127.0.0.1:{anvil_port}",
-            anvil_service=anvil_service, anvil_port=anvil_port, anvil_container_url=f"http://{anvil_service}:8545",
+            anvil_service=anvil_service, anvil_port=anvil_port,
             fork_url=fork_url, fork_block_number=fork_block_number, fork_block_distance=fork_block_distance,
             live_price_rpc_urls=live_price_rpc_urls,
             native_attribution_window_blocks=math.ceil(400 / float(table["seconds_per_block"])),
@@ -233,7 +232,7 @@ class ForkChainClient:
             "type": 2, "chainId": self.network.chain_id, "nonce": nonce, "to": HexStr(to), "value": value_wei,
             "data": HexStr(data), "gas": gas, "maxPriorityFeePerGas": tip, "maxFeePerGas": 2 * base_fee + tip,
         })  # fmt: skip
-        return "0x" + signed.raw_transaction.hex().removeprefix("0x")
+        return signed.raw_transaction.to_0x_hex()
 
     async def pay_native(self, to: str, *, sender: str, value_wei: int) -> str:
         """Mined; the transaction's hash."""
@@ -284,12 +283,7 @@ class ForkChainClient:
 
     async def fund_with_usdc(self, recipient: str, *, base_units: int) -> None:
         """Move USDC from the impersonated holder (ForkStack.warm_fork_state impersonates it and gives it gas)."""
-        transaction_hash = await self.send_transaction(
-            sender=self.network.usdc_holder_address,
-            to=self.network.usdc_address,
-            data=self.build_erc20_transfer_data(recipient, base_units=base_units),
-        )
-        await self.wait_for_receipt(transaction_hash)
+        await self.pay_usdc(recipient, sender=self.network.usdc_holder_address, base_units=base_units)
 
     def build_erc20_transfer_data(self, recipient: str, *, base_units: int) -> str:
         return "0xa9059cbb" + encode(["address", "uint256"], [recipient, base_units]).hex()

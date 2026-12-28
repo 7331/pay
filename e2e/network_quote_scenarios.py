@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal
-import re
 
 from eth_abi import decode
 from eth_account import Account
@@ -135,10 +134,7 @@ class NetworkQuoteScenarios:
                 abs(waiting_seconds - 3600) < 5,
                 message=f"the two-network invoice waits {waiting_seconds} s for the pick",
             )
-            self.checks.require(
-                re.fullmatch(r"inv_[0-9A-Za-z]+", str(both["id"])) is not None,
-                message=f"not an invoice id: {both['id']}",
-            )
+            self.database.check_invoice_id(str(both["id"]))
             stored_terms_sql = f"payment_terms_by_chain -> '{arbitrum_key}'"
             snapshot = await self.database.run_sql(
                 f"SELECT {stored_terms_sql} ->> 'lifetime_seconds', {stored_terms_sql} ->> 'accuracy_percent' FROM invoices WHERE id = '{both['id']}'",  # noqa: S608
