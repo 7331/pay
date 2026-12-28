@@ -22,8 +22,8 @@ import {
   buildExplorerTransactionUrl,
   formatAmountToSendForDisplay,
   formatDecimalForDisplay,
-  shortenHexString,
-  shortenMoneroAddress,
+  moneroAddressEnds,
+  shortenMiddle,
 } from "@/lib/amount_formatting"
 import type { PublicInvoice } from "@/lib/api_types"
 import { hasBrowserWallet } from "@/lib/browser_wallet"
@@ -33,6 +33,7 @@ import { invoiceIsPricedInMoney } from "@/lib/invoice_price"
 import { popSpring } from "@/lib/motion_presets"
 import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
 import { readPayerStrings } from "@/lib/payer_language"
+import { requireInvoiceWithCoin } from "@/lib/payment_options"
 import { formatCountdown, millisecondsUntil } from "@/lib/time_formatting"
 import { type InvoicePageActions, sentPaymentLockMilliseconds } from "@/pages/invoice_payment/invoice_page_actions"
 import {
@@ -50,13 +51,13 @@ import {
 import {
   describeFiatEquivalents,
   describeInvoiceStatusTitle,
-  formatEstimatedUsdValue,
+  describeUsdEstimate,
   invoiceIsOnMonero,
   padDecimalsToSamePlaces,
   readBackToShopUrlBeforePayment,
 } from "@/pages/invoice_payment/invoice_view_rules"
 
-type QrKind = "payment" | "address"
+type QRKind = "payment" | "address"
 
 // A mouse and hover: a desktop, where an `ethereum:` link has nothing to open unless a wallet extension injected itself.
 const desktopPointerMediaQuery = "(hover: hover) and (pointer: fine)"
@@ -64,63 +65,45 @@ const desktopPointerMediaQuery = "(hover: hover) and (pointer: fine)"
 // How long "Open in wallet" waits for the page to be hidden by a wallet app before saying none opened.
 const walletAppOpenWaitMilliseconds = 1500
 
-// After "Open in wallet": true once the page stayed visible for the wait, i.e. no app took the `ethereum:` link.
-function useOpenWalletFallback(): { openWalletFallbackIsShown: boolean; watchForWalletApp(): void } {
-  const [openWalletFallbackIsShown, setOpenWalletFallbackIsShown] = useState(false)
-  const fallbackTimer = useRef<number | undefined>(undefined)
-  const pageWasHiddenSinceTap = useRef(false)
-
-  useEffect(() => {
-    function notePageHidden() {
-      if (document.visibilityState !== "hidden") return
-      pageWasHiddenSinceTap.current = true
-      window.clearTimeout(fallbackTimer.current)
-    }
-    document.addEventListener("visibilitychange", notePageHidden)
-    return () => {
-      document.removeEventListener("visibilitychange", notePageHidden)
-      window.clearTimeout(fallbackTimer.current)
-    }
-  }, [])
-
-  function watchForWalletApp() {
-    window.clearTimeout(fallbackTimer.current)
-    pageWasHiddenSinceTap.current = false
-    fallbackTimer.current = window.setTimeout(() => {
-      if (!pageWasHiddenSinceTap.current && document.visibilityState === "visible") setOpenWalletFallbackIsShown(true)
-    }, walletAppOpenWaitMilliseconds)
-  }
-
-  return { openWalletFallbackIsShown, watchForWalletApp }
-}
-
-// After a copy or "Open in wallet" the payer leaves for the wallet: once the page was hidden and shows again, true, so
-// "I've paid" gets pointed at. `visibilitychange` fires when the tab's content is hidden or shown again (another tab
-// or app, a minimized window, the screen off), which blur and focus don't tell
+// After a copy or "Open in wallet" the payer leaves for the wallet app: once the page was hidden and shows again
+// `payerCameBack` is true, so "I've paid" gets pointed at. After "Open in wallet" a page that stays visible for the wait
+// means no app took the link. `visibilitychange` fires when the tab's content is hidden or shown again (another tab or
+// app, a minimized window, the screen off), which blur and focus don't tell
 // (https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API).
-function usePaymentCheckNudge(): { paymentCheckNudgeIsShown: boolean; armPaymentCheckNudge(): void } {
-  const [paymentCheckNudgeIsShown, setPaymentCheckNudgeIsShown] = useState(false)
-  const nudgeIsArmed = useRef(false)
-  const pageWasHiddenSinceArmed = useRef(false)
+function useTripToWalletApp() {
+  const [noWalletAppOpened, setNoWalletAppOpened] = useState(false)
+  const [payerCameBack, setPayerCameBack] = useState(false)
+  const payerIsLeaving = useRef(false)
+  const payerHasLeft = useRef(false)
+  const openWaitTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
     function notePageVisibility() {
-      if (!nudgeIsArmed.current) return
       if (document.visibilityState === "hidden") {
-        pageWasHiddenSinceArmed.current = true
-      } else if (pageWasHiddenSinceArmed.current) {
-        setPaymentCheckNudgeIsShown(true)
+        window.clearTimeout(openWaitTimer.current)
+        payerHasLeft.current = payerIsLeaving.current
+      } else if (payerHasLeft.current) {
+        setPayerCameBack(true)
       }
     }
     document.addEventListener("visibilitychange", notePageVisibility)
-    return () => document.removeEventListener("visibilitychange", notePageVisibility)
+    return () => {
+      document.removeEventListener("visibilitychange", notePageVisibility)
+      window.clearTimeout(openWaitTimer.current)
+    }
   }, [])
 
-  function armPaymentCheckNudge() {
-    nudgeIsArmed.current = true
+  function noteCopyForWallet() {
+    payerIsLeaving.current = true
   }
 
-  return { paymentCheckNudgeIsShown, armPaymentCheckNudge }
+  function noteWalletLinkTap() {
+    payerIsLeaving.current = true
+    window.clearTimeout(openWaitTimer.current)
+    openWaitTimer.current = window.setTimeout(() => setNoWalletAppOpened(true), walletAppOpenWaitMilliseconds)
+  }
+
+  return { noWalletAppOpened, payerCameBack, noteCopyForWallet, noteWalletLinkTap }
 }
 
 // What ends first: for the rest of an underpaid invoice its price, or its time for top-ups.
@@ -145,12 +128,7 @@ function CopyDepositAddressButton({ depositAddress, onCopy }: { depositAddress: 
         void copyText(depositAddress)
       }}
     >
-      <Copy />{" "}
-      {copyFeedback === "copied"
-        ? payerStrings.addressCopied
-        : copyFeedback === "copy_failed"
-          ? payerStrings.selectItAndCopyFeedback
-          : payerStrings.copyAddress}
+      <Copy /> {{ "": payerStrings.copyAddress, copied: payerStrings.addressCopied, copy_failed: payerStrings.selectItAndCopyFeedback }[copyFeedback]}
     </Button>
   )
 }
@@ -166,16 +144,14 @@ export function InvoiceSendPaymentScreen({
   pageActions: InvoicePageActions
   onOpenPaymentCheck(): void
 }) {
-  const [qrKind, setQrKind] = useState<QrKind>("payment")
+  const [qrKind, setQrKind] = useState<QRKind>("payment")
   // The send that the payer chose to show the QR for anyway, while it waits for the chain; a new send dims it again.
   const [qrShownAnywayForSendAt, setQrShownAnywayForSendAt] = useState<number | null>(null)
   const viewerIsOnDesktop = useMediaQuery(desktopPointerMediaQuery)
-  const { openWalletFallbackIsShown, watchForWalletApp } = useOpenWalletFallback()
-  const { paymentCheckNudgeIsShown, armPaymentCheckNudge } = usePaymentCheckNudge()
+  const { noWalletAppOpened, payerCameBack, noteCopyForWallet, noteWalletLinkTap } = useTripToWalletApp()
   const payerStrings = readPayerStrings()
-  const { asset, deposit_address: depositAddress } = invoice
-  if (!asset || !depositAddress) throw new Error("The send screen needs an invoice with a coin and a deposit address.")
-  const amountRemaining = invoice.amount_remaining ?? "0"
+  const { asset, chain, deposit_address: depositAddress, amount_remaining: amountRemaining, amount_received: amountReceived } = requireInvoiceWithCoin(invoice)
+  if (amountRemaining === null) throw new Error(`Invoice ${invoice.id} has no amount left to send on its send screen.`)
   const isUnderpaid = invoice.status === "underpaid"
   const deadline = findSendingDeadline(invoice)
   const isMoneroInvoice = invoiceIsOnMonero(invoice)
@@ -186,11 +162,10 @@ export function InvoiceSendPaymentScreen({
   const qrImagePath = `${publicInvoiceApiPath(invoice.id, "/qr.svg")}?kind=${qrKind}&remaining=${encodeURIComponent(amountRemaining)}`
 
   // Underpaid shows the rest beside what arrived, both to the same places so they line up.
-  const [shownAmountRemaining, shownAmountReceived] = isUnderpaid
-    ? padDecimalsToSamePlaces([amountRemaining, invoice.amount_received ?? "0"])
-    : [amountRemaining, invoice.amount_received ?? "0"]
-  const remainingUsdEstimate = isUnderpaid ? formatEstimatedUsdValue(amountRemaining, invoice) : ""
-  const sentPaymentAwaitingChainSince = pageActions.sentPaymentAwaitingChainSinceMilliseconds
+  const sendAmounts = [amountRemaining, amountReceived]
+  const [shownAmountRemaining, shownAmountReceived] = isUnderpaid ? padDecimalsToSamePlaces(sendAmounts) : sendAmounts
+  const fiatLine = isUnderpaid ? describeUsdEstimate(invoice, amountRemaining) : describeFiatEquivalents(invoice)
+  const { sentPaymentAwaitingChainSinceMilliseconds: sentPaymentAwaitingChainSince } = pageActions
   // A send the chain shows on its way to this deposit never offers "Send again": that would pay twice for sure.
   const sentPaymentLockHasRunOut =
     sentPaymentAwaitingChainSince !== null &&
@@ -198,7 +173,7 @@ export function InvoiceSendPaymentScreen({
     currentTimeMilliseconds - sentPaymentAwaitingChainSince >= sentPaymentLockMilliseconds
   const sentPaymentIsLocked = sentPaymentAwaitingChainSince !== null && !sentPaymentLockHasRunOut
   // Back from the wallet app after a copy or "Open in wallet": point at "I've paid" (not while a wallet send is locked).
-  const paymentCheckIsPointedAt = paymentCheckNudgeIsShown && !sentPaymentIsLocked
+  const paymentCheckIsPointedAt = payerCameBack && !sentPaymentIsLocked
   // A scan while a wallet send waits for the chain would pay twice: the QR dims until the payer insists.
   const qrIsDimmedForSentPayment = sentPaymentIsLocked && qrShownAnywayForSendAt !== sentPaymentAwaitingChainSince
   // The seller's "Back to shop" only before anything was sent from here or seen on chain.
@@ -211,47 +186,47 @@ export function InvoiceSendPaymentScreen({
 
   // Beside "Sent", then beside the "not seen" warning: never beside a second try's "You declined".
   const sentTransactionLink =
-    pageActions.sentTransactionHash && invoice.chain ? (
+    pageActions.sentTransactionHash ? (
       <>
         {" "}
-        <a className="underline underline-offset-2" href={buildExplorerTransactionUrl(invoice.chain.explorer_url, pageActions.sentTransactionHash)} target="_blank" rel="noopener noreferrer">
-          {shortenHexString(pageActions.sentTransactionHash, 6)}
+        <a className="underline underline-offset-2" href={buildExplorerTransactionUrl(chain.explorer_url, pageActions.sentTransactionHash)} target="_blank" rel="noopener noreferrer">
+          {shortenMiddle(pageActions.sentTransactionHash, { keptAtStart: 8, keptAtEnd: 6 })}
         </a>
       </>
     ) : null
 
-  const primaryAction = walletIsInjected ? (
-    <Button
-      id="pay_with_wallet_button"
-      variant={sentPaymentLockHasRunOut ? "outline" : "default"}
-      className={cn(primaryActionButtonClassName, "w-full")}
-      disabled={pageActions.walletIsBusy || sentPaymentIsLocked}
-      onClick={() => void pageActions.payWithBrowserWallet()}
-    >
-      {pageActions.walletIsBusy || sentPaymentIsLocked ? <Spinner /> : <Wallet />}
-      {pageActions.walletIsBusy
-        ? payerStrings.waitingForWallet
-        : sentPaymentIsLocked
-          ? payerStrings.waitingForConfirmation
-          : sentPaymentLockHasRunOut
-            ? payerStrings.sendAgain
-            : payerStrings.payWithWallet}
-    </Button>
-  ) : !opensWalletLink ? (
-    <CopyDepositAddressButton depositAddress={depositAddress} onCopy={armPaymentCheckNudge} />
-  ) : invoice.payment_uri ? (
-    <Button id="open_in_wallet_link" asChild className={cn(primaryActionButtonClassName, "w-full")}>
-      <a
-        href={invoice.payment_uri}
-        onClick={() => {
-          watchForWalletApp()
-          armPaymentCheckNudge()
-        }}
-      >
-        <Wallet /> {payerStrings.openInWallet}
-      </a>
-    </Button>
-  ) : null
+  function describeWalletButton(): string {
+    if (pageActions.walletIsBusy) return payerStrings.waitingForWallet
+    if (sentPaymentIsLocked) return payerStrings.waitingForConfirmation
+    return sentPaymentLockHasRunOut ? payerStrings.sendAgain : payerStrings.payWithWallet
+  }
+
+  function renderPrimaryAction() {
+    if (walletIsInjected) {
+      const isWaiting = pageActions.walletIsBusy || sentPaymentIsLocked
+      return (
+        <Button
+          id="pay_with_wallet_button"
+          variant={sentPaymentLockHasRunOut ? "outline" : "default"}
+          className={cn(primaryActionButtonClassName, "w-full")}
+          disabled={isWaiting}
+          onClick={() => void pageActions.payWithBrowserWallet()}
+        >
+          {isWaiting ? <Spinner /> : <Wallet />}
+          {describeWalletButton()}
+        </Button>
+      )
+    }
+    if (!opensWalletLink) return <CopyDepositAddressButton depositAddress={depositAddress} onCopy={noteCopyForWallet} />
+    if (!invoice.payment_uri) return null
+    return (
+      <Button id="open_in_wallet_link" asChild className={cn(primaryActionButtonClassName, "w-full")}>
+        <a href={invoice.payment_uri} onClick={noteWalletLinkTap}>
+          <Wallet /> {payerStrings.openInWallet}
+        </a>
+      </Button>
+    )
+  }
 
   return (
     <PageColumn
@@ -279,14 +254,14 @@ export function InvoiceSendPaymentScreen({
               {sentTransactionLink}
             </p>
           ) : null}
-          {openWalletFallbackIsShown && !walletIsInjected && opensWalletLink ? (
+          {noWalletAppOpened && !walletIsInjected && opensWalletLink ? (
             <p data-testid="invoice_open_wallet_fallback" role="status" className="text-center text-sm text-foreground">
               {payerStrings.noWalletOpened(isMoneroInvoice)}
             </p>
           ) : null}
           <RefundMessageLine refundRequest={pageActions.refundRequest} />
-          {primaryAction}
-          {invoice.refund_offer.is_available ? <RefundRequestButton invoiceUrl={invoice.url} refundRequest={pageActions.refundRequest} variant="secondary" /> : null}
+          {renderPrimaryAction()}
+          <RefundRequestButton invoice={invoice} refundRequest={pageActions.refundRequest} variant="secondary" />
           {/* The back button sits with the other buttons, so "I've paid" stays the quiet line under them all. */}
           {backToShopUrl ? <BackToShopLink href={backToShopUrl} /> : null}
           {paymentCheckIsPointedAt ? (
@@ -319,7 +294,7 @@ export function InvoiceSendPaymentScreen({
         <TapToCopyButton
           textToCopy={amountRemaining}
           accessibleLabel={payerStrings.copyAmountLabel(amountRemaining)}
-          onCopy={armPaymentCheckNudge}
+          onCopy={noteCopyForWallet}
           testId="invoice_amount_copy"
           feedbackShownBy="trailing_icon"
           copiedFeedbackText={payerStrings.copiedFeedback}
@@ -338,15 +313,9 @@ export function InvoiceSendPaymentScreen({
             </span>
           </span>
         </TapToCopyButton>
-        {isUnderpaid ? (
-          remainingUsdEstimate ? (
-            <p data-testid="invoice_remaining_fiat_amount" className="mt-1 text-[15px] text-muted-foreground tabular-nums">
-              {remainingUsdEstimate}
-            </p>
-          ) : null
-        ) : describeFiatEquivalents(invoice) ? (
-          <p data-testid="invoice_fiat_amount" className="mt-1 text-[15px] text-muted-foreground tabular-nums">
-            ≈ {describeFiatEquivalents(invoice)}
+        {fiatLine ? (
+          <p data-testid={isUnderpaid ? "invoice_remaining_fiat_amount" : "invoice_fiat_amount"} className="mt-1 text-[15px] text-muted-foreground tabular-nums">
+            {fiatLine}
           </p>
         ) : null}
         <InvoiceNote invoice={invoice} className="mt-1" />
@@ -370,7 +339,7 @@ export function InvoiceSendPaymentScreen({
         >
           <CoinLogo assetSymbol={asset.symbol} className="size-6" />
           <TriangleAlert className="size-3.5! shrink-0 text-warning" aria-hidden="true" />
-          {payerStrings.onlySendCoinOnChain(asset.symbol, invoice.chain?.name ?? "")}
+          {payerStrings.onlySendCoinOnChain(asset.symbol, chain.name)}
         </Badge>
       </section>
 
@@ -414,7 +383,7 @@ export function InvoiceSendPaymentScreen({
         <TapToCopyButton
           textToCopy={depositAddress}
           accessibleLabel={payerStrings.copyAddressLabel(depositAddress)}
-          onCopy={armPaymentCheckNudge}
+          onCopy={noteCopyForWallet}
           testId="invoice_address_copy"
           feedbackShownBy="trailing_icon"
           copiedFeedbackText={payerStrings.copiedFeedback}
@@ -424,7 +393,7 @@ export function InvoiceSendPaymentScreen({
           {isMoneroInvoice ? (
             // 95 characters would take three lines: Monero wallets show the first and last six, and copy the whole.
             <span data-testid="invoice_deposit_address" title={depositAddress} className="min-w-0 font-mono text-[15px] leading-snug">
-              {shortenMoneroAddress(depositAddress)}
+              {shortenMiddle(depositAddress, moneroAddressEnds)}
             </span>
           ) : (
             // 12px Geist Mono fits all 42 characters on one line from 390 px; narrower phones wrap it.

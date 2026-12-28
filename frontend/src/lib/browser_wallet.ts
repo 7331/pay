@@ -5,11 +5,12 @@ import * as z from "zod/mini"
 
 import { addressPattern, convertDecimalToBaseUnits } from "@/lib/amount_formatting"
 import { findApiError } from "@/lib/api_client"
-import type { InvoiceChain, PublicInvoice } from "@/lib/api_types"
+import type { InvoiceChain } from "@/lib/api_types"
 import { describePayerError } from "@/lib/payer_errors"
 import { readPayerStrings } from "@/lib/payer_language"
+import type { InvoiceWithCoin } from "@/lib/payment_options"
 
-interface Eip1193Provider {
+interface EIP1193Provider {
   request(arguments_: { method: string; params?: unknown[] }): Promise<unknown>
 }
 
@@ -28,7 +29,7 @@ const walletErrorSchema = z.object({
 
 declare global {
   interface Window {
-    ethereum?: Eip1193Provider
+    ethereum?: EIP1193Provider
   }
 }
 
@@ -38,14 +39,14 @@ export function hasBrowserWallet(): boolean {
   return Boolean(window.ethereum && typeof window.ethereum.request === "function")
 }
 
-function requireBrowserWallet(): Eip1193Provider {
+function requireBrowserWallet(): EIP1193Provider {
   if (!window.ethereum) throw new Error(readPayerStrings().noBrowserWallet)
   return window.ethereum
 }
 
 export async function requestWalletAccount(): Promise<string> {
-  const accounts = z.array(z.string()).safeParse(await requireBrowserWallet().request({ method: "eth_requestAccounts" })).data ?? []
-  const [firstAccount] = accounts
+  const accounts = z.array(z.string()).safeParse(await requireBrowserWallet().request({ method: "eth_requestAccounts" }))
+  const firstAccount = accounts.data?.[0]
   if (firstAccount === undefined) throw new Error(readPayerStrings().walletSharedNoAccount)
   return firstAccount
 }
@@ -69,21 +70,18 @@ function padTo32Bytes(hexWithoutPrefix: string): string {
 }
 
 function buildErc20TransferData(recipientAddress: string, baseUnits: bigint): string {
-  if (!addressPattern.test(recipientAddress)) throw new Error(`Not an address: ${recipientAddress}`)
   return erc20TransferSelector + padTo32Bytes(recipientAddress.slice(2)) + padTo32Bytes(baseUnits.toString(16))
 }
 
 // Sends `amount_remaining` of the invoice's asset to its deposit address (native or ERC-20); returns the tx hash. Null
 // when the wallet sent it but answered no hash: throwing then would invite a second payment.
-export async function sendInvoicePaymentFromWallet(invoice: PublicInvoice): Promise<string | null> {
+export async function sendInvoicePaymentFromWallet(invoice: InvoiceWithCoin): Promise<string | null> {
   const depositAddress = invoice.deposit_address
-  if (!invoice.chain || !invoice.asset || !invoice.amount_remaining || !depositAddress || !addressPattern.test(depositAddress)) {
-    throw new Error(readPayerStrings().noDepositAddressYet)
-  }
-  const sendingAccount = await requestWalletAccount()
-  await switchWalletToChain(invoice.chain)
+  if (!invoice.amount_remaining || !addressPattern.test(depositAddress)) throw new Error(readPayerStrings().noDepositAddressYet)
   const baseUnits = convertDecimalToBaseUnits(invoice.amount_remaining, invoice.asset.decimals)
   if (baseUnits <= 0n) throw new Error(readPayerStrings().nothingLeftToPay)
+  const sendingAccount = await requestWalletAccount()
+  await switchWalletToChain(invoice.chain)
   const transaction = invoice.asset.token_address
     ? { from: sendingAccount, to: invoice.asset.token_address, data: buildErc20TransferData(depositAddress, baseUnits) }
     : { from: sendingAccount, to: depositAddress, value: `0x${baseUnits.toString(16)}` }

@@ -7,7 +7,8 @@ const russianPluralRules = new Intl.PluralRules("ru")
 // "1 минуту", "2 минуты", "5 минут": the accusative after "через" and "примерно".
 function countInRussian(count: number, oneForm: string, fewForm: string, manyForm: string): string {
   const pluralCategory = russianPluralRules.select(count)
-  return `${count} ${pluralCategory === "one" ? oneForm : pluralCategory === "few" ? fewForm : manyForm}`
+  if (pluralCategory === "one") return `${count} ${oneForm}`
+  return `${count} ${pluralCategory === "few" ? fewForm : manyForm}`
 }
 
 const describeMinuteCount = (minuteCount: number) => countInRussian(minuteCount, "минуту", "минуты", "минут")

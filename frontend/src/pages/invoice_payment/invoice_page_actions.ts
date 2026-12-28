@@ -10,6 +10,7 @@ import type { PaymentCheckOutcome, PaymentCheckResponse, PublicInvoice, RefundOf
 import { describeWalletError, requestWalletAccount, sendInvoicePaymentFromWallet, signTextWithWallet } from "@/lib/browser_wallet"
 import { readPayerStrings } from "@/lib/payer_language"
 import { forgetSentWalletPayment, readSentWalletPayment, rememberSentWalletPayment, type SentWalletPayment } from "@/lib/payer_session_storage"
+import { invoiceHasCoin } from "@/lib/payment_options"
 import { readServerTimeMilliseconds } from "@/lib/server_clock"
 import { invoiceIsOnMonero } from "@/pages/invoice_payment/invoice_view_rules"
 
@@ -46,7 +47,7 @@ function describeRestoredSendOutcome(outcome: PaymentCheckOutcome, chainName: st
 
 // Changes whenever the chain shows the invoice anything new.
 function describeInvoiceProgressKey(invoice: PublicInvoice): string {
-  return [invoice.status, invoice.amount_received ?? "", invoice.payments.length, invoice.amount_remaining ?? ""].join("|")
+  return [invoice.status, invoice.amount_received, invoice.payments.length, invoice.amount_remaining].join("|")
 }
 
 export interface InvoicePageActions {
@@ -68,10 +69,9 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
   // undefined until this page load sends or hears back about the stored send; meanwhile the stored one stands, so the
   // first frame after a reload is already locked.
   const [decidedSentWalletPayment, setSentWalletPayment] = useState<SentWalletPayment | null | undefined>(undefined)
-  // An XMR invoice has no injected wallet and no refund path: nothing here touches a wallet for it.
-  const invoiceTakesBrowserWallet = invoice !== null && !invoiceIsOnMonero(invoice)
-  const storedSentWalletPayment =
-    decidedSentWalletPayment === undefined && invoice && invoiceTakesBrowserWallet ? readSentWalletPayment(invoice.id) : null
+  // Null without a coin and on Monero, which has no injected wallet: nothing here touches a wallet then.
+  const walletInvoice = invoice && invoiceHasCoin(invoice) && !invoiceIsOnMonero(invoice) ? invoice : null
+  const storedSentWalletPayment = decidedSentWalletPayment === undefined && walletInvoice ? readSentWalletPayment(walletInvoice.id) : null
   const sentWalletPayment = decidedSentWalletPayment === undefined ? storedSentWalletPayment : decidedSentWalletPayment
   const [sentPaymentIsSeenOnChain, setSentPaymentIsSeenOnChain] = useState(false)
   // The invoice whose stored send was already checked on the chain: once per page load, not on every poll.
@@ -84,19 +84,19 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
 
   async function payWithBrowserWallet() {
     // The ref, not the state, so two taps inside one frame cannot both reach the wallet.
-    if (!invoice || !invoiceTakesBrowserWallet || walletRequestIsOpen.current) return
+    if (!walletInvoice || walletRequestIsOpen.current) return
     walletRequestIsOpen.current = true
-    const invoiceProgressKeyWhenSent = describeInvoiceProgressKey(invoice)
+    const invoiceProgressKeyWhenSent = describeInvoiceProgressKey(walletInvoice)
     setWalletIsBusy(true)
     // An earlier send the invoice shows is done with. One it doesn't show yet stays until the wallet sends again: a
     // declined "Send again" must leave its lock and warning as they were.
     if (sentPaymentAwaitingChainSinceMilliseconds === null) setSentWalletPayment(null)
     setWalletMessage({ tone: "info", text: payerStrings.confirmPaymentInWallet })
     try {
-      const transactionHash = await sendInvoicePaymentFromWallet(invoice)
+      const transactionHash = await sendInvoicePaymentFromWallet(walletInvoice)
       const nextSentWalletPayment = { transactionHash, sentAtMilliseconds: readServerTimeMilliseconds(), invoiceProgressKeyWhenSent }
       madeNewSend.current = true
-      rememberSentWalletPayment(invoice.id, nextSentWalletPayment)
+      rememberSentWalletPayment(walletInvoice.id, nextSentWalletPayment)
       setSentWalletPayment(nextSentWalletPayment)
       setSentPaymentIsSeenOnChain(false)
       setWalletMessage({ tone: "success", text: payerStrings.sentPageUpdatesItself })
@@ -109,20 +109,20 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
   }
 
   const sentPaymentAwaitingChainSinceMilliseconds =
-    sentWalletPayment && invoice && describeInvoiceProgressKey(invoice) === sentWalletPayment.invoiceProgressKeyWhenSent
+    sentWalletPayment && walletInvoice && describeInvoiceProgressKey(walletInvoice) === sentWalletPayment.invoiceProgressKeyWhenSent
       ? sentWalletPayment.sentAtMilliseconds
       : null
   // A reload before the invoice moved: the stored send already locks the page; the chain says what became of it.
   const storedSendIsUndecided = decidedSentWalletPayment === undefined && sentPaymentAwaitingChainSinceMilliseconds !== null
   const storedSendAwaitsCheck = storedSendIsUndecided && storedSentWalletPayment?.transactionHash != null
   useEffect(() => {
-    if (!invoice || !storedSendAwaitsCheck || sentPaymentCheckedForInvoiceId.current === invoice.id) return
-    const storedSend = readSentWalletPayment(invoice.id)
+    if (!walletInvoice || !storedSendAwaitsCheck || sentPaymentCheckedForInvoiceId.current === walletInvoice.id) return
+    const checkedInvoiceId = walletInvoice.id
+    const chainName = walletInvoice.chain.name
+    const storedSend = readSentWalletPayment(checkedInvoiceId)
     if (!storedSend) return
     const { transactionHash, sentAtMilliseconds } = storedSend
-    sentPaymentCheckedForInvoiceId.current = invoice.id
-    const checkedInvoiceId = invoice.id
-    const chainName = invoice.chain?.name ?? ""
+    sentPaymentCheckedForInvoiceId.current = checkedInvoiceId
     function checkStoredSend(attemptNumber: number) {
       fetchApiJson<PaymentCheckResponse>(publicInvoiceApiPath(checkedInvoiceId, "/payment-checks"), {
         method: "POST",
@@ -167,21 +167,19 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
         })
     }
     checkStoredSend(1)
-  }, [invoice, storedSendAwaitsCheck, applyInvoice])
+  }, [walletInvoice, storedSendAwaitsCheck, applyInvoice])
   useEffect(() => () => window.clearTimeout(storedSendCheckRetryTimer.current), [])
 
   // The invoice moved since the send: the stored send has done its job.
-  const sentPaymentShowedProgress = sentWalletPayment !== null && invoice !== null && sentPaymentAwaitingChainSinceMilliseconds === null
+  const sentPaymentShowedProgress = sentWalletPayment !== null && walletInvoice !== null && sentPaymentAwaitingChainSinceMilliseconds === null
   useEffect(() => {
-    if (sentPaymentShowedProgress && invoice) forgetSentWalletPayment(invoice.id)
-  }, [sentPaymentShowedProgress, invoice])
+    if (sentPaymentShowedProgress && walletInvoice) forgetSentWalletPayment(walletInvoice.id)
+  }, [sentPaymentShowedProgress, walletInvoice])
 
   // While the stored send stands undecided: being checked, or, sent without a hash, only waiting for the invoice.
-  const storedSendMessage: ActionMessage | null = storedSendAwaitsCheck
-    ? { tone: "info", text: payerStrings.checkingLastPayment(invoice?.chain?.name ?? "") }
-    : storedSendIsUndecided
-      ? { tone: "success", text: payerStrings.sentPageUpdatesItself }
-      : null
+  let storedSendMessage: ActionMessage | null = null
+  if (storedSendAwaitsCheck && walletInvoice) storedSendMessage = { tone: "info", text: payerStrings.checkingLastPayment(walletInvoice.chain.name) }
+  else if (storedSendIsUndecided) storedSendMessage = { tone: "success", text: payerStrings.sentPageUpdatesItself }
 
   return {
     walletIsBusy,
@@ -215,7 +213,7 @@ function useRefundRequest(invoice: PublicInvoice | null, applyInvoice: (nextInvo
   const [message, setMessage] = useState<ActionMessage | null>(null)
 
   async function requestRefund() {
-    if (!invoice || invoiceIsOnMonero(invoice)) return
+    if (!invoice) return
     const payerStrings = readPayerStrings()
     setIsBusy(true)
     try {

@@ -84,7 +84,7 @@ export function NeedsYouSection({
 }
 
 // The receiver's wallet scans a fixed number of subaddresses past the last one paid; this many unpaid links in a row
-// would hide the next payment from it, and at the limit new XMR links are refused. Once the wider lookahead is confirmed
+// would hide the next payment from it, and at the limit the API makes no new XMR links. Once the wider lookahead is confirmed
 // there is nothing left to widen: one line says where new links stop, with no command and no button.
 function MoneroLookaheadNeedsYouRow({
   moneroWallet,

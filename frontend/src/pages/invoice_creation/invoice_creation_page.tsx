@@ -26,7 +26,7 @@ import {
   useChainList,
 } from "@/hooks/use_chain_list"
 import { readReceiverAddressForNextInvoice, useNavigateToCreatedLink } from "@/hooks/use_created_invoice_share"
-import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
+import { addressPattern, shortenMiddle } from "@/lib/amount_formatting"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
 import { isMoneyCurrency } from "@/lib/invoice_price"
@@ -316,7 +316,7 @@ function InvoiceCreationForm() {
               )}
             >
               <Wallet aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate font-mono">{shortenHexString(accountSession.payout_address, 6)}</span>
+              <span className="min-w-0 flex-1 truncate font-mono">{shortenMiddle(accountSession.payout_address, { keptAtStart: 8, keptAtEnd: 6 })}</span>
               <span aria-hidden="true" className="shrink-0 text-muted-foreground">
                 Change
               </span>
@@ -341,7 +341,6 @@ function InvoiceCreationForm() {
           )}
           <AcceptedCoinsRow
             makerNetworks={makerChains}
-            selectedNetworks={currencyIsCoin ? acceptingNetworks : selectedNetworks}
             acceptingNetworks={acceptingNetworks}
             onSelectedNetworkIdsChange={changeSelectedNetworkIds}
             acceptedSymbolsByNetworkId={acceptedSymbolsByNetworkId}

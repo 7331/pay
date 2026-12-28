@@ -15,7 +15,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { useScreenIsWide } from "@/hooks/use_media_query"
-import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
+import { addressPattern, shortenMiddle } from "@/lib/amount_formatting"
 import { sessionHasEnded } from "@/lib/api_client"
 import type { AccountSession } from "@/lib/api_types"
 import {
@@ -250,7 +250,7 @@ function SignedInAccountSummary({ accountSession }: { accountSession: AccountSes
         Signed in as @{accountSession.username}
       </p>
       <p className="mt-1 text-[15px] text-muted-foreground">
-        Paid to <span className="font-mono whitespace-nowrap">{shortenHexString(accountSession.payout_address, 6)}</span>
+        Paid to <span className="font-mono whitespace-nowrap">{shortenMiddle(accountSession.payout_address, { keptAtStart: 8, keptAtEnd: 6 })}</span>
       </p>
       <ErrorAlert className="mt-4">{signOutErrorMessage}</ErrorAlert>
       <Button

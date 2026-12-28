@@ -25,17 +25,15 @@ function describeDeliveryStatus(delivery: AccountWebhookDelivery): { label: stri
   return { label: delivery.attempt_count ? "Retrying" : "Queued", variant: "outline" }
 }
 
+function describeLastAnswer({ last_failure_reason: failureReason, last_response_status: responseStatus }: AccountWebhookDelivery): string {
+  if (failureReason && failureReason !== "http_status") return failureReasonDescriptions[failureReason] ?? failureReason
+  return responseStatus ? `answered ${responseStatus}` : ""
+}
+
 function describeDeliveryAttempt(delivery: AccountWebhookDelivery): string {
   const attemptsText = `${delivery.attempt_count} ${delivery.attempt_count === 1 ? "attempt" : "attempts"}`
-  const lastAnswerText = delivery.last_failure_reason
-    ? delivery.last_failure_reason === "http_status"
-      ? `answered ${delivery.last_response_status}`
-      : (failureReasonDescriptions[delivery.last_failure_reason] ?? delivery.last_failure_reason)
-    : delivery.last_response_status
-      ? `answered ${delivery.last_response_status}`
-      : ""
   const nextText = delivery.status === "pending" && delivery.next_attempt_at && delivery.attempt_count ? `, next ${formatShortTime(delivery.next_attempt_at)}` : ""
-  return [attemptsText, lastAnswerText].filter(Boolean).join(", ") + nextText
+  return [attemptsText, describeLastAnswer(delivery)].filter(Boolean).join(", ") + nextText
 }
 
 export function AccountWebhookDeliveryList({

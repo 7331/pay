@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { shortenMoneroAddress } from "@/lib/amount_formatting"
+import { moneroAddressEnds, shortenMiddle } from "@/lib/amount_formatting"
 import { describeError, findApiError } from "@/lib/api_client"
 import type { AccountMoneroWalletSettings as AccountMoneroWalletSettingsResponse, MoneroChainSummary } from "@/lib/api_types"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
@@ -27,6 +27,7 @@ import {
   describeMoneroAddressProblem,
   describePrivateViewKeyProblem,
   moneroLookaheadCommand,
+  readMoneroAddressStart,
   widenedMoneroLookaheadMinorCount,
 } from "@/lib/monero_wallet_settings"
 import { describePasskeyError, passkeysAreSupported, setAccountMoneroWalletWithPasskey } from "@/lib/passkey_access"
@@ -48,9 +49,9 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
 
   const wallet = walletSettings?.wallet?.chain_id === moneroChainId ? walletSettings.wallet : null
   const currentChain = walletSettings?.monero_chains.find((moneroChain) => moneroChain.id === moneroChainId)
-  const lookaheadIsWidened = (wallet?.confirmed_lookahead_minor_count ?? 0) >= widenedMoneroLookaheadMinorCount
+  const lookaheadIsWidened = wallet !== null && wallet.confirmed_lookahead_minor_count >= widenedMoneroLookaheadMinorCount
   let rowValueText: string | undefined
-  if (wallet) rowValueText = shortenMoneroAddress(wallet.primary_address)
+  if (wallet) rowValueText = shortenMiddle(wallet.primary_address, moneroAddressEnds)
   else if (walletSettings) rowValueText = "Off"
   let sheetTitle = "Monero wallet"
   if (showsWalletForm) sheetTitle = wallet ? "Change Monero wallet" : "Set a Monero wallet"
@@ -125,7 +126,7 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
                     accessibleLabel="Copy your Monero wallet address"
                     className="rounded-xl border px-3.5 py-3 text-left font-mono text-[15px]"
                   >
-                    {shortenMoneroAddress(wallet.primary_address)}
+                    {shortenMiddle(wallet.primary_address, moneroAddressEnds)}
                   </TapToCopyButton>
                 ) : (
                   <p id="settings_monero_wallet_state" className="rounded-xl border px-3.5 py-3 text-[15px] text-muted-foreground">
@@ -253,7 +254,6 @@ function MoneroWalletForm({
     }
   }
 
-  const exampleAddressStart = moneroChain.network === "mainnet" ? "4" : "5"
   return (
     <form onSubmit={(submitEvent) => void confirmWithPasskey(submitEvent)} noValidate className="flex flex-col">
       <FieldGroup className="gap-5">
@@ -264,7 +264,7 @@ function MoneroWalletForm({
             autoComplete="off"
             spellCheck={false}
             autoCapitalize="off"
-            placeholder={`e.g. ${exampleAddressStart}… (95 characters)`}
+            placeholder={`e.g. ${readMoneroAddressStart(moneroChain.network)}… (95 characters)`}
             value={typedAddress}
             aria-invalid={Boolean(addressError)}
             aria-describedby={addressError ? "settings_monero_address_error" : undefined}

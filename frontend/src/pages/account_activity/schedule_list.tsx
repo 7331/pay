@@ -137,7 +137,7 @@ function ScheduleDrawer({
               listName="its invoices"
               describeRow={(scheduledInvoice) => ({
                 title: formatShortTime(scheduledInvoice.schedule_period_start ?? scheduledInvoice.created_at),
-                line: describeInvoiceLine({ ...scheduledInvoice, note: "" }) || (scheduledInvoice.order_id ?? ""),
+                line: describeInvoiceLine({ ...scheduledInvoice, note: "" }) || scheduledInvoice.order_id,
               })}
             />
             {scheduleIsLive ? (

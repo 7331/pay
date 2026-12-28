@@ -2,9 +2,11 @@
 //
 // The browser wallet's last send for an invoice, kept in sessionStorage so a reload before the watcher saw the payment
 // keeps the send lock; a new tab starts without it
-// (https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage). A browser that refuses storage keeps the
-// lock for the page's life only.
+// (https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage). A browser without storage keeps the lock
+// for the page's life only.
 import * as z from "zod/mini"
+
+import type { PublicInvoice } from "@/lib/api_types"
 
 const sentWalletPaymentKeyPrefix = "pay_7331_sent_wallet_payment:"
 
@@ -36,7 +38,7 @@ export function rememberSentWalletPayment(invoiceId: string, sentWalletPayment: 
   try {
     window.sessionStorage.setItem(buildSentWalletPaymentKey(invoiceId), JSON.stringify(sentWalletPayment))
   } catch {
-    // Storage refused: the lock still holds for this page's life (the caller keeps it in state).
+    // No storage: the lock still holds for this page's life (the caller keeps it in state).
   }
 }
 
@@ -50,12 +52,13 @@ export function forgetSentWalletPayment(invoiceId: string): void {
 
 // The payer's one tap on "Pay 5.00 USDC on Polygon" before the address shows, remembered per
 // invoice, chain and coin in sessionStorage so a reload or a poll doesn't ask again; a new tab asks once more. `/l/`
-// writes it for the invoice its tap made, so that payer lands on the send screen. A browser that refuses storage (some
+// writes it for the invoice its tap made, so that payer lands on the send screen. A browser without storage (some
 // private modes) just asks again after a reload.
 const coinNetworkConfirmationKeyPrefix = "pay_7331_coin_network_confirmed:"
 
-export function buildCoinNetworkConfirmationKey(invoiceId: string, chainId: string, assetSymbol: string): string {
-  return `${coinNetworkConfirmationKeyPrefix}${invoiceId}:${chainId}:${assetSymbol}`
+// Null until a coin is picked: there is nothing to confirm yet.
+export function buildCoinNetworkConfirmationKey({ id, chain, asset }: PublicInvoice): string | null {
+  return chain && asset ? `${coinNetworkConfirmationKeyPrefix}${id}:${chain.id}:${asset.symbol}` : null
 }
 
 export function readCoinNetworkConfirmation(confirmationKey: string): boolean {
@@ -70,6 +73,6 @@ export function rememberCoinNetworkConfirmation(confirmationKey: string): void {
   try {
     window.sessionStorage.setItem(confirmationKey, "confirmed")
   } catch {
-    // Storage refused: the confirmation still holds for this page's life (the caller keeps it in state).
+    // No storage: the confirmation still holds for this page's life (the caller keeps it in state).
   }
 }

@@ -40,6 +40,7 @@ import {
 import { NeedsYouSection } from "@/pages/account_activity/needs_you_section"
 import { AccountPaymentLinkList } from "@/pages/account_activity/payment_link_list"
 import { AccountScheduleList } from "@/pages/account_activity/schedule_list"
+import { statusIsPaid } from "@/pages/invoice_payment/invoice_rules"
 
 const liveReloadDelayMilliseconds = 1000
 
@@ -354,7 +355,6 @@ function showEventToast(accountEvent: AccountEvent, openAccountEvent: (accountEv
   else toast.info(title, toastOptions)
 }
 
-const paidStatuses = new Set(["paid", "overpaid"])
 // The most rows the API answers at once.
 const largestPageSize = 200
 
@@ -366,7 +366,7 @@ async function readPaidUsdSince(paidFrom: Date): Promise<string> {
     if (cursor !== null) query.set("cursor", cursor)
     const page: AccountInvoicePage = await fetchApiJson<AccountInvoicePage>(`/api/v1/invoices?${query}`)
     for (const invoice of page.items) {
-      if (paidStatuses.has(invoice.status) && invoice.estimated_value.usd !== null) totalCents += Math.round(Number(invoice.estimated_value.usd) * 100)
+      if (statusIsPaid(invoice.status) && invoice.estimated_value.usd !== null) totalCents += Math.round(Number(invoice.estimated_value.usd) * 100)
     }
     cursor = page.next_cursor
   } while (cursor !== null)

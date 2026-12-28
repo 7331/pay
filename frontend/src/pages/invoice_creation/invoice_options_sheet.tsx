@@ -18,7 +18,9 @@ import { moneyCurrencyCodes } from "@/lib/invoice_price"
 import { cn } from "@/lib/class_names"
 import {
   lifetimePresets,
+  maximumLifetimeMinutes,
   maximumPayerQuantity,
+  minimumLifetimeMinutes,
   repeatIntervalChoices,
   type InvoiceOptionFieldErrors,
   type InvoiceOptionFieldName,
@@ -50,6 +52,10 @@ export function InvoiceOptionsSheet({
     onOptionsChange(changedOptions)
     fieldNames.forEach(onFieldErrorClear)
   }
+
+  let repeatNoteId: string | undefined
+  if (fieldErrors.repeatInterval) repeatNoteId = "repeat_interval_error"
+  else if (options.repeatInterval) repeatNoteId = "repeat_interval_description"
 
   return (
     <ResponsiveSheet isOpen={isOpen} onOpenChange={onOpenChange} title="Options" sheetId="invoice_options_sheet">
@@ -123,7 +129,7 @@ export function InvoiceOptionsSheet({
             }}
             className="grid w-full grid-cols-4"
             aria-label="Repeat"
-            aria-describedby={fieldErrors.repeatInterval ? "repeat_interval_error" : options.repeatInterval ? "repeat_interval_description" : undefined}
+            aria-describedby={repeatNoteId}
           >
             {repeatIntervalChoices.map((repeatChoice) => (
               <ToggleGroupItem
@@ -172,8 +178,8 @@ export function InvoiceOptionsSheet({
               id="lifetime_minutes_input"
               type="number"
               inputMode="numeric"
-              min={5}
-              max={720}
+              min={minimumLifetimeMinutes}
+              max={maximumLifetimeMinutes}
               step={1}
               aria-label="Time to pay in minutes"
               placeholder={options.repeatInterval ? "12 h" : "Network default"}
@@ -186,7 +192,7 @@ export function InvoiceOptionsSheet({
               className="px-3.5 text-base"
             />
             <InputGroupAddon align="inline-end">
-              <InputGroupText>minutes, 5 to 720</InputGroupText>
+              <InputGroupText>minutes, {minimumLifetimeMinutes} to {maximumLifetimeMinutes}</InputGroupText>
             </InputGroupAddon>
           </InputGroup>
           <FieldError id="lifetime_minutes_error">{fieldErrors.lifetimeMinutes}</FieldError>
@@ -281,7 +287,7 @@ export function InvoiceOptionsSheet({
               Pay to a smart-contract wallet (a Safe, say)
             </FieldLabel>
             <FieldDescription id="allow_contract_destination_description">
-              Without this tick a contract address is refused, in case it can't take POL.
+              Without this tick a contract address is an error, in case it can't take POL.
             </FieldDescription>
           </div>
         </Field>

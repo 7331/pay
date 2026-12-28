@@ -42,14 +42,16 @@ const messageFailureDescriptions: Partial<Record<AccountWebhookFailureReason, st
   discord_thread_required: "this is a forum channel, so set the URL with ?thread_id= of a post",
 }
 
+function describeMessageFailure({ last_failure_reason: failureReason, last_response_status: responseStatus }: AccountWebhookDelivery): string {
+  if (failureReason === null) return ""
+  if (failureReason === "http_status") return `Discord answered ${responseStatus}`
+  return messageFailureDescriptions[failureReason] ?? failureReason
+}
+
 function describeLatestMessage(latestMessage: AccountWebhookDelivery): string {
   const timeText = formatShortTime(latestMessage.created_at)
   if (latestMessage.status === "delivered") return `Last message sent ${timeText}.`
-  const reasonText = latestMessage.last_failure_reason
-    ? latestMessage.last_failure_reason === "http_status"
-      ? `Discord answered ${latestMessage.last_response_status}`
-      : (messageFailureDescriptions[latestMessage.last_failure_reason] ?? latestMessage.last_failure_reason)
-    : ""
+  const reasonText = describeMessageFailure(latestMessage)
   if (latestMessage.status === "failed") return `Last message (${timeText}) didn't go out: ${reasonText || "it gave up"}.`
   if (!latestMessage.attempt_count) return `Last message (${timeText}) is on its way.`
   const nextText = latestMessage.next_attempt_at ? `, trying again ${formatShortTime(latestMessage.next_attempt_at)}` : ""

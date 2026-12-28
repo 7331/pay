@@ -290,7 +290,7 @@ export function CSVExportSection() {
 function WebhookEventExamples() {
   const [shownEventType, setShownEventType] = useState("invoice.paid")
   const shownEvent = webhookEventExamples.find((eventExample) => eventExample.eventType === shownEventType)
-  if (!shownEvent) return null
+  if (!shownEvent) throw new Error(`The docs have no example of ${shownEventType}.`)
   return (
     <DocumentationCard title="Example body" textToCopy={shownEvent.body} copyLabel={`Copy the ${shownEventType} example`}>
       <div className="border-b p-2">

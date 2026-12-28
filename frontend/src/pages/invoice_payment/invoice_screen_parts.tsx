@@ -2,17 +2,23 @@
 // lines, the refund rows and the flag lines.
 import { ArrowLeft, ArrowUpRight, Check, ChevronDown, CircleAlert, Copy, Eye, Share, Undo2 } from "lucide-react"
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
+import { Link } from "react-router"
 
 import { BrandMark } from "@/components/brand_mark"
+import { PageColumn } from "@/components/page_column"
+import { RollingNumberText } from "@/components/rolling_number_text"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useCopyFeedback } from "@/hooks/use_copy_feedback"
-import { buildExplorerTransactionUrl, formatDecimalForDisplay, shortenHexString } from "@/lib/amount_formatting"
+import type { PageLoadError } from "@/hooks/use_invoice_polling"
+import { buildExplorerTransactionUrl, formatDecimalForDisplay, formatFiatAmount, shortenMiddle } from "@/lib/amount_formatting"
 import type { PublicInvoice } from "@/lib/api_types"
 import { hasBrowserWallet } from "@/lib/browser_wallet"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
+import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
 import { readPayerStrings } from "@/lib/payer_language"
 import { useInvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
 import type { RefundRequest } from "@/pages/invoice_payment/invoice_page_actions"
@@ -52,15 +58,86 @@ export function InvoiceTopBar({ trailing }: { trailing?: ReactNode }) {
 }
 
 // Every state has one heading the e2e reads; some screens show it, others keep it for screen readers only.
-export function InvoiceStatusHeading({ title, visible = true, className }: { title: string; visible?: boolean; className?: string }) {
+export function InvoiceStatusHeading({
+  title,
+  visible = true,
+  testId = "invoice_status",
+  className,
+}: {
+  title: string
+  visible?: boolean
+  testId?: string
+  className?: string
+}) {
   return (
     <h1
-      data-testid="invoice_status"
+      data-testid={testId}
       aria-live="polite"
       className={cn(visible ? "text-3xl font-semibold tracking-tight" : "sr-only", className)}
     >
       {title}
     </h1>
+  )
+}
+
+// The first load of `/i/` and `/l/`: a skeleton of the page (`children` its lower part), or why it could not load.
+export function FirstLoadScreen({ loadError, headingTestId, children }: { loadError: PageLoadError | null; headingTestId?: string; children: ReactNode }) {
+  const payerStrings = readPayerStrings()
+  if (!loadError) {
+    return (
+      <PageColumn topBar={<InvoiceTopBar />}>
+        <section aria-busy="true" className="flex flex-col items-center gap-4 pt-10">
+          <Skeleton className="h-14 w-48 rounded-2xl" />
+          <Skeleton className="h-5 w-32" />
+          {children}
+        </section>
+      </PageColumn>
+    )
+  }
+  return (
+    <PageColumn
+      topBar={<InvoiceTopBar />}
+      footer={
+        <Button asChild variant="secondary" className={cn(primaryActionButtonClassName, "w-full")}>
+          <Link to="/">{payerStrings.makeYourOwnInvoice}</Link>
+        </Button>
+      }
+    >
+      <section className="flex flex-1 flex-col items-center justify-center gap-2 pb-16 text-center">
+        <InvoiceStatusHeading title={loadError.linkIsDead ? payerStrings.thisLinkDoesNotWork : payerStrings.pageCouldNotLoad} testId={headingTestId} />
+        <p className="text-[15px] text-muted-foreground">{loadError.message}</p>
+      </section>
+    </PageColumn>
+  )
+}
+
+// A fiat amount in the page's biggest digits, with what it is worth in the other currency under it.
+export function FiatAmountHero({
+  amount,
+  currency,
+  estimatedValue,
+  testId,
+}: {
+  amount: string
+  currency: string
+  estimatedValue?: PublicInvoice["estimated_value"]
+  testId: string
+}) {
+  const otherCurrency = currency === "EUR" ? "USD" : "EUR"
+  const otherAmount = otherCurrency === "USD" ? estimatedValue?.usd : estimatedValue?.eur
+  return (
+    <>
+      <div
+        data-testid={testId}
+        className={cn(
+          "max-w-full font-semibold tracking-tighter break-all tabular-nums",
+          pickPayerAmountFontSizeClassName(formatFiatAmount(amount, currency), "text-6xl"),
+        )}
+      >
+        <RollingNumberText decimalText={amount} formatDisplayText={(decimalText) => formatFiatAmount(decimalText, currency)} />
+      </div>
+      {otherAmount ? <div className="mt-1 text-[15px] text-muted-foreground tabular-nums">≈ {formatFiatAmount(otherAmount, otherCurrency)}</div> : null}
+    </>
   )
 }
 
@@ -114,7 +191,7 @@ export function InvoiceContextLine({
   testId,
 }: {
   invoice: PublicInvoice
-  amountText: string
+  amountText: string | null
   amountTestId?: string
   testId?: string
 }) {
@@ -242,11 +319,13 @@ export function InvoiceRefundRows({ invoice }: { invoice: PublicInvoice }) {
         <li key={`${refund.transaction_hash ?? "pending"}_${refundIndex}`} data-testid="invoice_refund_row" className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5">
           <div className="min-w-0">
             <div className="font-mono text-sm font-medium break-all tabular-nums">
-              {formatDecimalForDisplay(refund.amount)} {refund.asset_symbol ?? invoice.asset?.symbol ?? ""}
+              {formatDecimalForDisplay(refund.amount)} {refund.asset_symbol ?? invoice.asset?.symbol}
             </div>
-            <div className="truncate text-xs text-muted-foreground">
-              {readPayerStrings().refundRowBackTo} <span className="font-mono">{shortenHexString(refund.to_address)}</span>
-            </div>
+            {refund.to_address ? (
+              <div className="truncate text-xs text-muted-foreground">
+                {readPayerStrings().refundRowBackTo} <span className="font-mono">{shortenMiddle(refund.to_address)}</span>
+              </div>
+            ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-2 text-sm">
             <span data-testid="invoice_refund_status" className={cn(refund.status === "final" ? "text-success" : "text-muted-foreground")}>
@@ -281,20 +360,21 @@ export function RefundMessageLine({ refundRequest: { message } }: { refundReques
 }
 
 export function RefundRequestButton({
-  invoiceUrl,
+  invoice,
   refundRequest,
   variant,
 }: {
-  invoiceUrl: string
+  invoice: PublicInvoice
   refundRequest: RefundRequest
   variant: "default" | "secondary"
 }) {
   const { copyFeedback, copyText } = useCopyFeedback()
   const payerStrings = readPayerStrings()
+  if (!invoice.refund_offer.is_available) return null
   const buttonClassName = cn(variant === "default" ? primaryActionButtonClassName : touchTargetButtonClassName, "w-full")
 
   async function copyInvoiceLinkForWallet() {
-    if (!(await copyText(invoiceUrl))) refundRequest.showMessage({ tone: "error", text: payerStrings.couldntCopyUseAddressBar })
+    if (!(await copyText(invoice.url))) refundRequest.showMessage({ tone: "error", text: payerStrings.couldntCopyUseAddressBar })
   }
 
   // No wallet in this browser: say how to get to one (the wallet app's own browser) and hand over the link.

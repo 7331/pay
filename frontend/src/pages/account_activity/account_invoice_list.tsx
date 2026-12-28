@@ -1,6 +1,6 @@
 // `/activity`'s "Invoices" tab: the account's invoices by day, newest first, older pages on "Load older".
 import { Ban, Check, CheckCheck, CircleAlert, Copy, ExternalLink, Share, Undo2 } from "lucide-react"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/confirm_dialog"
@@ -13,7 +13,7 @@ import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { useLinkSharing } from "@/hooks/use_link_sharing"
 import type { PagedList } from "@/hooks/use_paged_list"
-import { formatDecimalForDisplay, shortenHexString, sumSeenAmount } from "@/lib/amount_formatting"
+import { formatDecimalForDisplay, shortenMiddle, sumSeenAmount } from "@/lib/amount_formatting"
 import { describeError, fetchApiJson } from "@/lib/api_client"
 import type { AccountInvoice, AccountPaymentLink } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
@@ -22,7 +22,7 @@ import { listOfferedSymbols } from "@/lib/payment_options"
 import { formatClockTime, formatDayHeading, formatLocalDateTime } from "@/lib/time_formatting"
 import { InvoiceStatusBadge, PagedListView, RowSkeletons } from "@/pages/account_activity/account_list_parts"
 import { describeInvoiceAmount, describeSettleWithPayerLine, describeStrayHandlingForAccount } from "@/pages/account_activity/invoice_descriptions"
-import { listRefundsUnderway } from "@/pages/invoice_payment/invoice_refund_rules"
+import { listRefundsUnderway, statusIsPaid, statusIsUnpaid } from "@/pages/invoice_payment/invoice_rules"
 
 // An invoice the payer has not picked a coin for names its accepted coins up to this many, else how many.
 const acceptedCoinsNamedAtMost = 3
@@ -109,11 +109,6 @@ export function AccountInvoiceList({
 // One of the account's invoices in an overlay: what it is, the link, and what the account may do with it, each refund
 // and the cancel after a confirm. Money in a coin the invoice did not ask for goes back by itself where the rules allow,
 // so its block has nothing to tap.
-// Nothing paid yet: sharing the link is the job, so Share is the primary.
-const unpaidInvoiceStatuses = new Set(["awaiting_asset", "awaiting_payment"])
-// A payer can still pay into these, so the link is worth sharing; a closed invoice's link only shows its end.
-const shareableInvoiceStatuses = new Set(["awaiting_asset", "awaiting_payment", "underpaid"])
-
 export function InvoiceActionsOverlay({
   invoice,
   onClose,
@@ -139,11 +134,18 @@ export function InvoiceActionsOverlay({
   )
 }
 
+// What arrived, beside what was asked until the invoice is paid; null before a coin is picked.
+function describeReceivedAmount(invoice: AccountInvoice): string | null {
+  const { asset, amount_due: amountDue, amount_received: amountReceived } = invoice
+  if (!asset || amountDue === null || amountReceived === null) return null
+  if (statusIsPaid(invoice.status)) return `${formatDecimalForDisplay(amountReceived)} ${asset.symbol}`
+  return `${formatDecimalForDisplay(sumSeenAmount(invoice) ?? amountReceived)} of ${formatDecimalForDisplay(amountDue)} ${asset.symbol}`
+}
+
 function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice; onInvoiceChange(nextInvoice: AccountInvoice): void }) {
   const [busyAction, setBusyAction] = useState("")
   const amountText = describeInvoiceAmount(invoice)
   const { browserCanShare, copyFeedback, copyButtonText, copyLink, shareLink } = useLinkSharing({ linkUrl: invoice.url, amountText })
-  const assetSymbol = invoice.asset?.symbol ?? ""
 
   async function runInvoiceAction(actionName: string, { path, body, successText }: { path: string; body?: unknown; successText: string }) {
     setBusyAction(actionName)
@@ -159,18 +161,16 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
   }
 
   const settleWithPayerLine = describeSettleWithPayerLine(invoice)
-  const canCancel = unpaidInvoiceStatuses.has(invoice.status) && !invoice.is_payment_seen && !Number(invoice.amount_received ?? 0)
-  // The API refuses to accept an invoice whose own coin is being or was given back (any refund not `failed`).
+  const receivedText = describeReceivedAmount(invoice)
+  // Nothing paid yet: sharing the link is the job, so Share is the primary.
+  const shareIsPrimary = statusIsUnpaid(invoice.status)
+  const canCancel = shareIsPrimary && !invoice.is_payment_seen && sumSeenAmount(invoice) === null
+  // The API accepts no invoice whose own coin is being or was given back (any refund not `failed`).
   const canAcceptPartial = invoice.status === "underpaid" && listRefundsUnderway(invoice).length === 0
   // Only what the API offers (operator-destination invoices, past the window, plain-account senders, over the minimum);
-  // any other refund it would refuse.
-  const refundableSenders = invoice.refund_offer.is_available ? invoice.refund_offer.senders : []
-  const shareIsPrimary = unpaidInvoiceStatuses.has(invoice.status)
-  const linkIsShareable = shareableInvoiceStatuses.has(invoice.status)
-  const seenAmount = sumSeenAmount(invoice) ?? "0"
-  const receivedText = ["paid", "overpaid"].includes(invoice.status)
-    ? `${formatDecimalForDisplay(invoice.amount_received ?? seenAmount)} ${assetSymbol}`
-    : `${formatDecimalForDisplay(seenAmount)} of ${formatDecimalForDisplay(invoice.amount_due ?? "0")} ${assetSymbol}`
+  // it sends no other refund.
+  const { asset, refund_offer: refundOffer } = invoice
+  const refundableSenders = asset && refundOffer.is_available ? refundOffer.senders.map((sender) => ({ ...sender, amountText: `${formatDecimalForDisplay(sender.amount)} ${asset.symbol}` })) : []
 
   const copyLinkButton = (
     <Button id="copy_invoice_link_button" variant="secondary" className={cn(touchTargetButtonClassName, "w-full")} onClick={() => void copyLink()}>
@@ -197,12 +197,15 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
 
   // Without the Web Share API "Share link" is only a copy, so it never sits beside "Copy link".
   const firstLinkButton = shareIsPrimary && !browserCanShare ? null : copyLinkButton
-  const secondLinkButton = shareIsPrimary ? renderOpenInvoiceButton("secondary") : linkIsShareable && browserCanShare ? renderShareLinkButton("secondary") : null
+  let secondLinkButton: ReactNode = null
+  if (shareIsPrimary) secondLinkButton = renderOpenInvoiceButton("secondary")
+  // A payer can still top up an underpaid invoice; a closed one's link only shows its end.
+  else if (invoice.status === "underpaid" && browserCanShare) secondLinkButton = renderShareLinkButton("secondary")
 
   return (
     <div className="flex flex-col">
       <dl className="divide-y rounded-2xl border text-sm">
-        {invoice.amount_due ? (
+        {receivedText ? (
           <div className="flex min-h-11 items-center justify-between gap-3 px-4">
             <dt className="text-muted-foreground">Received</dt>
             <dd className="tabular-nums">{receivedText}</dd>
@@ -210,7 +213,7 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
         ) : null}
         <div className="flex min-h-11 items-center justify-between gap-3 px-4">
           <dt className="text-muted-foreground">Pays</dt>
-          <dd className="font-mono">{shortenHexString(invoice.destination_address, 6)}</dd>
+          <dd className="font-mono">{shortenMiddle(invoice.destination_address, { keptAtStart: 8, keptAtEnd: 6 })}</dd>
         </div>
         <div className="flex min-h-11 items-center justify-between gap-3 px-4">
           <dt className="text-muted-foreground">Made</dt>
@@ -231,7 +234,7 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
             {invoice.stray_payments.map((strayPayment, strayPaymentIndex) => (
               <li key={`${strayPayment.transaction_hash ?? "no_transaction"}_${strayPaymentIndex}`} data-testid="invoice_stray_payment_row" className="tabular-nums">
                 {formatDecimalForDisplay(strayPayment.amount)} {strayPayment.asset_symbol} from{" "}
-                <span className="font-mono">{strayPayment.from_address ? shortenHexString(strayPayment.from_address) : "a contract"}</span>
+                <span className="font-mono">{strayPayment.from_address ? shortenMiddle(strayPayment.from_address) : "a contract"}</span>
                 <span className="text-muted-foreground">
                   {" · "}
                   {strayPayment.is_final ? "not counted" : "confirming"}
@@ -239,7 +242,7 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
               </li>
             ))}
           </ul>
-          <p className="mt-1.5 text-muted-foreground">This invoice takes {assetSymbol || "another coin"} only, so it wasn't counted.</p>
+          <p className="mt-1.5 text-muted-foreground">This invoice takes {invoice.asset?.symbol ?? "another coin"} only, so it wasn't counted.</p>
           <p data-testid="stray_refund_handling_line" className="mt-1.5">
             {describeStrayHandlingForAccount(invoice)}
           </p>
@@ -254,15 +257,14 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
       </div>
       {canCancel || canAcceptPartial || refundableSenders.length > 0 ? <Separator className="my-4" /> : null}
       <div className="flex flex-col gap-2">
-        {refundableSenders.map((refundableSender) => {
-          const refundAmountText = `${formatDecimalForDisplay(refundableSender.amount)} ${assetSymbol}`
-          const senderText = shortenHexString(refundableSender.from_address)
+        {refundableSenders.map(({ from_address: fromAddress, amount, amountText: refundAmountText }) => {
+          const senderText = shortenMiddle(fromAddress)
           return (
             <ConfirmDialog
-              key={refundableSender.from_address}
+              key={fromAddress}
               trigger={
                 <Button data-testid="refund_sender_button" variant="secondary" className={cn(touchTargetButtonClassName, "w-full justify-start")} disabled={busyAction !== ""}>
-                  {busyAction === `refund_${refundableSender.from_address}` ? <Spinner /> : <Undo2 />}
+                  {busyAction === `refund_${fromAddress}` ? <Spinner /> : <Undo2 />}
                   Refund {refundAmountText} to {senderText}
                 </Button>
               }
@@ -276,9 +278,9 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
               confirmVariant="default"
               confirmButtonTestId="confirm_refund_sender_button"
               onConfirm={() =>
-                void runInvoiceAction(`refund_${refundableSender.from_address}`, {
+                void runInvoiceAction(`refund_${fromAddress}`, {
                   path: "/refunds",
-                  body: { to_address: refundableSender.from_address, amount: refundableSender.amount },
+                  body: { to_address: fromAddress, amount },
                   successText: "Refund queued.",
                 })
               }

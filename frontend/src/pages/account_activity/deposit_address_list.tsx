@@ -13,7 +13,7 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAccountResource } from "@/hooks/use_account_resource"
 import type { PagedList } from "@/hooks/use_paged_list"
-import { buildExplorerTransactionUrl, formatDecimalForDisplay, formatFiatAmount, shortenHexString } from "@/lib/amount_formatting"
+import { buildExplorerTransactionUrl, formatDecimalForDisplay, formatFiatAmount, shortenMiddle } from "@/lib/amount_formatting"
 import type { DepositAddress, DepositAddressPayment } from "@/lib/api_types"
 import { cn } from "@/lib/class_names"
 import { popSpring } from "@/lib/motion_presets"
@@ -49,7 +49,7 @@ export function AccountDepositAddressList({ depositAddressList, liveReloadCount 
                   <ItemTitle className="block w-full truncate">{depositAddress.customer_reference}</ItemTitle>
                   <ItemDescription className="truncate tabular-nums">
                     {[
-                      shortenHexString(depositAddress.address),
+                      shortenMiddle(depositAddress.address),
                       depositAddress.chain?.name ?? "network switched off",
                       depositAddress.last_payment_at ? `paid ${formatShortTime(depositAddress.last_payment_at)}` : "",
                     ]
@@ -85,7 +85,7 @@ const uncreditedReasonTexts: Record<NonNullable<DepositAddressPayment["uncredite
 function describeDepositAddressPaymentLine(payment: DepositAddressPayment): string {
   return [
     formatShortTime(payment.created_at),
-    payment.from_address ? `from ${shortenHexString(payment.from_address)}` : "",
+    payment.from_address ? `from ${shortenMiddle(payment.from_address)}` : "",
     payment.uncredited_reason ? uncreditedReasonTexts[payment.uncredited_reason] : "",
   ]
     .filter(Boolean)
@@ -138,7 +138,7 @@ function DepositAddressDetail({ depositAddress, reloadCount }: { depositAddress:
         {shownAddress.address}
       </TapToCopyButton>
       <p className="mt-2 px-1 text-sm text-muted-foreground">
-        Goes to <span className="font-mono">{shortenHexString(shownAddress.destination_address)}</span>, the payout address it was made with.
+        Goes to <span className="font-mono">{shortenMiddle(shownAddress.destination_address)}</span>, the payout address it was made with.
       </p>
       {shownAddress.is_sweep_blocked ? (
         <p className="mt-2 px-1 text-sm text-destructive">Sending its money to your wallet failed. The operator moves it by hand.</p>

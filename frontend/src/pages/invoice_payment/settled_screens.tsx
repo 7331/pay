@@ -11,16 +11,16 @@ import { ConfirmingProgressRing, SuccessCheckMark } from "@/components/success_c
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
-import { buildExplorerTransactionUrl, formatDecimalForDisplay, sumSeenAmount } from "@/lib/amount_formatting"
+import { buildExplorerTransactionUrl, formatDecimalForDisplay, formatInvoiceCoinAmount, sumSeenAmount } from "@/lib/amount_formatting"
 import { fetchApiJson } from "@/lib/api_client"
 import type { PublicInvoice } from "@/lib/api_types"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
 import { describePayerError } from "@/lib/payer_errors"
 import { readPayerStrings } from "@/lib/payer_language"
-import { readUsualFinalityMinutes } from "@/lib/payment_options"
+import { readUsualFinalityMinutes, requireInvoiceWithCoin } from "@/lib/payment_options"
 import type { InvoicePageActions } from "@/pages/invoice_payment/invoice_page_actions"
-import { invoiceWasRefunded } from "@/pages/invoice_payment/invoice_refund_rules"
+import { invoiceWasRefunded } from "@/pages/invoice_payment/invoice_rules"
 import {
   InvoiceContextLine,
   InvoiceFlagLines,
@@ -46,27 +46,20 @@ import {
 } from "@/pages/invoice_payment/invoice_view_rules"
 
 export function InvoiceConfirmingScreen({ invoice }: { invoice: PublicInvoice }) {
-  const assetSymbol = invoice.asset?.symbol ?? ""
+  if (invoiceIsOnMonero(invoice)) return <MoneroConfirmingScreen invoice={invoice} />
   const amountSeen = sumSeenAmount(invoice)
-  if (invoiceIsOnMonero(invoice)) return <MoneroConfirmingScreen invoice={invoice} amountSeen={amountSeen} />
+  const amountSeenText = formatInvoiceCoinAmount(invoice, amountSeen)
   // From the chain's own `expected_finality_seconds`: a few seconds on Polygon, about 15 minutes on Arbitrum.
-  const usualFinalityMinutes = readUsualFinalityMinutes(invoice.chain)
+  const usualFinalityMinutes = invoice.chain && readUsualFinalityMinutes(invoice.chain)
   const payerStrings = readPayerStrings()
   return (
     <PageColumn topBar={<InvoiceTopBar />}>
       <section className="flex flex-1 flex-col items-center justify-center gap-6 pb-16 text-center">
-        <ConfirmingProgressRing>
-          {amountSeen === null ? null : (
-            <span className="font-mono text-lg font-medium tabular-nums" aria-hidden="true">
-              <RollingNumberText decimalText={amountSeen} formatDisplayText={formatDecimalForDisplay} />
-              <span className="block text-xs text-muted-foreground">{assetSymbol}</span>
-            </span>
-          )}
-        </ConfirmingProgressRing>
+        <ConfirmingProgressRing>{amountSeen === null ? null : <AmountInsideRing invoice={invoice} amount={amountSeen} />}</ConfirmingProgressRing>
         <div>
           <InvoiceStatusHeading title={payerStrings.statusConfirming} />
           <p data-testid="invoice_confirming_amount" className="mt-2 text-[15px] text-muted-foreground">
-            {amountSeen === null ? null : `${payerStrings.confirmingReceived(`${formatDecimalForDisplay(amountSeen)} ${assetSymbol}`)} `}
+            {amountSeenText === null ? null : `${payerStrings.confirmingReceived(amountSeenText)} `}
             {usualFinalityMinutes === null ? payerStrings.finalInAFewSeconds : payerStrings.usuallyFinalWithinMinutes(usualFinalityMinutes)}
           </p>
           <InvoiceNote invoice={invoice} className="mt-1" />
@@ -78,30 +71,35 @@ export function InvoiceConfirmingScreen({ invoice }: { invoice: PublicInvoice })
   )
 }
 
+function AmountInsideRing({ invoice, amount }: { invoice: PublicInvoice; amount: string }) {
+  return (
+    <span className="font-mono text-lg font-medium tabular-nums" aria-hidden="true">
+      <RollingNumberText decimalText={amount} formatDisplayText={formatDecimalForDisplay} />
+      <span className="block text-xs text-muted-foreground">{invoice.asset?.symbol}</span>
+    </span>
+  )
+}
+
 // An XMR payment on its way: "Seen" while it sits in the pool (its amount is not on the wire, so the ring holds an eye),
 // then "Confirming 3 of 10" with the arc that far round and the amount credited so far. About 20 minutes in all, so the
 // line says roughly how long is left and the seller's contact stays in reach.
-function MoneroConfirmingScreen({ invoice, amountSeen }: { invoice: PublicInvoice; amountSeen: string | null }) {
-  const assetSymbol = invoice.asset?.symbol ?? ""
-  const confirmationProgress = describeMoneroConfirmationProgress(invoice)
-  const isOnlySeen = confirmationProgress.confirmations === null || amountSeen === null
+function MoneroConfirmingScreen({ invoice }: { invoice: PublicInvoice }) {
+  const amountSeen = sumSeenAmount(invoice)
+  const { title, arcFraction, blocksLeft } = describeMoneroConfirmationProgress(invoice)
   return (
     <PageColumn topBar={<InvoiceTopBar />}>
       <section className="flex flex-1 flex-col items-center justify-center gap-6 pb-16 text-center">
-        <ConfirmingProgressRing arcFraction={confirmationProgress.arcFraction}>
-          {isOnlySeen ? (
+        <ConfirmingProgressRing arcFraction={arcFraction}>
+          {blocksLeft === null || amountSeen === null ? (
             <Eye className="size-9 text-muted-foreground" aria-hidden="true" />
           ) : (
-            <span className="font-mono text-lg font-medium tabular-nums" aria-hidden="true">
-              <RollingNumberText decimalText={amountSeen} formatDisplayText={formatDecimalForDisplay} />
-              <span className="block text-xs text-muted-foreground">{assetSymbol}</span>
-            </span>
+            <AmountInsideRing invoice={invoice} amount={amountSeen} />
           )}
         </ConfirmingProgressRing>
         <div>
-          <InvoiceStatusHeading title={confirmationProgress.title} />
+          <InvoiceStatusHeading title={title} />
           <p data-testid="invoice_confirming_amount" className="mt-2 text-[15px] text-muted-foreground">
-            {describeMoneroConfirmingLine(invoice, `${formatDecimalForDisplay(amountSeen)} ${assetSymbol}`)}
+            {describeMoneroConfirmingLine(blocksLeft, formatInvoiceCoinAmount(invoice, amountSeen))}
           </p>
           <InvoiceNote invoice={invoice} className="mt-1" />
         </div>
@@ -126,7 +124,7 @@ export function InvoicePaidScreen({ invoice, pageActions }: { invoice: PublicInv
         shopUrlAfterPayment || pageActions.refundRequest.message || invoice.refund_offer.is_available ? (
           <>
             <RefundMessageLine refundRequest={pageActions.refundRequest} />
-            {invoice.refund_offer.is_available ? <RefundRequestButton invoiceUrl={invoice.url} refundRequest={pageActions.refundRequest} variant={shopUrlAfterPayment ? "secondary" : "default"} /> : null}
+            <RefundRequestButton invoice={invoice} refundRequest={pageActions.refundRequest} variant={shopUrlAfterPayment ? "secondary" : "default"} />
             {shopUrlAfterPayment ? (
               <Button id="return_to_shop_link" asChild className={cn(primaryActionButtonClassName, "w-full")}>
                 <a href={shopUrlAfterPayment} rel="noopener">
@@ -144,7 +142,7 @@ export function InvoicePaidScreen({ invoice, pageActions }: { invoice: PublicInv
           <InvoiceStatusHeading title={describeInvoiceStatusTitle(invoice)} />
           <InvoiceContextLine
             invoice={invoice}
-            amountText={invoice.amount_received ? `${formatDecimalForDisplay(invoice.amount_received)} ${invoice.asset?.symbol ?? ""}` : ""}
+            amountText={formatInvoiceCoinAmount(invoice, invoice.amount_received)}
             amountTestId="invoice_received_amount"
             testId="invoice_paid_amount_line"
           />
@@ -191,7 +189,6 @@ export function InvoiceRefundUnderwayScreen({ invoice }: { invoice: PublicInvoic
 }
 
 export function InvoiceClosedScreen({ invoice, pageActions }: { invoice: PublicInvoice; pageActions: InvoicePageActions }) {
-  const statusTitle = describeInvoiceStatusTitle(invoice)
   const isRefunded = invoiceWasRefunded(invoice)
   return (
     <PageColumn
@@ -200,7 +197,7 @@ export function InvoiceClosedScreen({ invoice, pageActions }: { invoice: PublicI
         pageActions.refundRequest.message || invoice.refund_offer.is_available ? (
           <>
             <RefundMessageLine refundRequest={pageActions.refundRequest} />
-            {invoice.refund_offer.is_available ? <RefundRequestButton invoiceUrl={invoice.url} refundRequest={pageActions.refundRequest} variant="default" /> : null}
+            <RefundRequestButton invoice={invoice} refundRequest={pageActions.refundRequest} variant="default" />
           </>
         ) : undefined
       }
@@ -214,7 +211,7 @@ export function InvoiceClosedScreen({ invoice, pageActions }: { invoice: PublicI
           </div>
         )}
         <div>
-          <InvoiceStatusHeading title={statusTitle} />
+          <InvoiceStatusHeading title={describeInvoiceStatusTitle(invoice)} />
           <InvoiceContextLine invoice={invoice} amountText={describeInvoiceAskedAmount(invoice)} />
           <OutcomeSentenceLine sentence={describeClosedInvoiceLine(invoice)} testId="invoice_closed_line" />
         </div>
@@ -242,7 +239,7 @@ export function InvoicePriceLapsedScreen({
   pageActions: InvoicePageActions
   onInvoiceChange(nextInvoice: PublicInvoice): void
 }) {
-  const assetSymbol = invoice.asset?.symbol ?? ""
+  const { asset, amount_received: amountReceived } = requireInvoiceWithCoin(invoice)
   const askedAmount = describeInvoiceAskedAmount(invoice)
   const refundLine = describeUnderpaidRefundLine(invoice)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -269,7 +266,7 @@ export function InvoicePriceLapsedScreen({
           <Button id="refresh_price_button" className={cn(primaryActionButtonClassName, "w-full")} disabled={isRefreshing} onClick={() => void refreshQuote()}>
             {isRefreshing ? <Spinner /> : <RefreshCw />} {payerStrings.refreshPrice}
           </Button>
-          {invoice.refund_offer.is_available ? <RefundRequestButton invoiceUrl={invoice.url} refundRequest={pageActions.refundRequest} variant="secondary" /> : null}
+          <RefundRequestButton invoice={invoice} refundRequest={pageActions.refundRequest} variant="secondary" />
         </>
       }
     >
@@ -283,7 +280,7 @@ export function InvoicePriceLapsedScreen({
           <InvoiceNote invoice={invoice} className="mt-1" />
         </div>
         <p data-testid="invoice_price_lapsed_line" className="text-[15px]">
-          {payerStrings.priceLapsedLine(formatDecimalForDisplay(invoice.amount_received), assetSymbol)} {describePriceLapsedNextStep(invoice)}
+          {payerStrings.priceLapsedLine(formatDecimalForDisplay(amountReceived), asset.symbol)} {describePriceLapsedNextStep(invoice)}
         </p>
         {refundLine ? <p data-testid="invoice_refund_note" className="text-[13px] text-muted-foreground">{refundLine}</p> : null}
         <InvoiceRefundRows invoice={invoice} />

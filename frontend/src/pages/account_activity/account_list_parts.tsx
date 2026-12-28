@@ -13,6 +13,7 @@ import { type PagedList, usePagedList } from "@/hooks/use_paged_list"
 import type { AccountInvoice, InvoiceStatus } from "@/lib/api_types"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
+import { statusIsUnpaid } from "@/pages/invoice_payment/invoice_rules"
 
 export function PagedListView<Row>({
   list,
@@ -97,7 +98,7 @@ export function DrawerInvoiceList({
   emptyText: string
   // What the error line calls these invoices.
   listName: string
-  describeRow(invoice: AccountInvoice): { title: string; line: string }
+  describeRow(invoice: AccountInvoice): { title: string; line: string | null }
 }) {
   const invoiceList = usePagedList<AccountInvoice>(invoicesPath, reloadCount)
   return (
@@ -155,8 +156,7 @@ const statusClassNames: Partial<Record<InvoiceStatus, string>> = {
 // `paymentIsSeen`: money is on its way and not counted yet (the invoice's `is_payment_seen`), so the badge says what the
 // payer page already says instead of "Unpaid".
 export function InvoiceStatusBadge({ invoiceStatus, paymentIsSeen = false }: { invoiceStatus: InvoiceStatus; paymentIsSeen?: boolean }) {
-  const statusIsUnpaid = invoiceStatus === "awaiting_payment" || invoiceStatus === "awaiting_asset"
-  if (statusIsUnpaid && paymentIsSeen) return <RowBadge className={statusClassNames.confirming}>Seen</RowBadge>
+  if (statusIsUnpaid(invoiceStatus) && paymentIsSeen) return <RowBadge className={statusClassNames.confirming}>Seen</RowBadge>
   return <RowBadge className={statusClassNames[invoiceStatus]}>{statusLabels[invoiceStatus] ?? invoiceStatus}</RowBadge>
 }
 

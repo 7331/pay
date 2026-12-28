@@ -16,7 +16,7 @@ import { fetchApiJson } from "@/lib/api_client"
 import type { PaymentCheckOutcome, PaymentCheckResponse, PublicInvoice } from "@/lib/api_types"
 import { describePayerError } from "@/lib/payer_errors"
 import { readPayerStrings } from "@/lib/payer_language"
-import { readUsualFinalityMinutes } from "@/lib/payment_options"
+import { type InvoiceWithCoin, readUsualFinalityMinutes } from "@/lib/payment_options"
 import { cn } from "@/lib/class_names"
 import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import { describeStrayPaymentLine, invoiceIsOnMonero } from "@/pages/invoice_payment/invoice_view_rules"
@@ -42,14 +42,14 @@ interface CheckSentence {
 
 // "1.00 USDC", or "Your payment" when the check names no amount.
 function describeCheckedAmount(paymentCheck: PaymentCheckResponse): string {
-  return paymentCheck.amount
-    ? `${formatDecimalForDisplay(paymentCheck.amount)} ${paymentCheck.asset_symbol ?? ""}`
+  return paymentCheck.amount && paymentCheck.asset_symbol
+    ? `${formatDecimalForDisplay(paymentCheck.amount)} ${paymentCheck.asset_symbol}`
     : readPayerStrings().checkYourPaymentFallback
 }
 
 // An XMR invoice's outcomes: the reread looks at the scanner's rows, a txid goes to the sidecar, which decodes it with
 // the view key. No wrong coin there (one coin), and a payment takes about 20 minutes to count.
-function describeMoneroPaymentCheckOutcome(paymentCheck: PaymentCheckResponse): string {
+function describeMoneroPaymentCheckOutcome(paymentCheck: PaymentCheckResponse, checkedInvoice: InvoiceWithCoin): string {
   const payerStrings = readPayerStrings()
   const amountText = describeCheckedAmount(paymentCheck)
   switch (paymentCheck.outcome) {
@@ -70,32 +70,32 @@ function describeMoneroPaymentCheckOutcome(paymentCheck: PaymentCheckResponse): 
     case "nothing_found":
       return payerStrings.checkNothingFoundMonero
     default:
-      return describeEvmPaymentCheckOutcome(paymentCheck)
+      return describeEVMPaymentCheckOutcome(paymentCheck, checkedInvoice)
   }
 }
 
-function describePaymentCheckOutcome(paymentCheck: PaymentCheckResponse): string {
-  return invoiceIsOnMonero(paymentCheck.invoice) ? describeMoneroPaymentCheckOutcome(paymentCheck) : describeEvmPaymentCheckOutcome(paymentCheck)
+function describePaymentCheckOutcome(paymentCheck: PaymentCheckResponse, checkedInvoice: InvoiceWithCoin): string {
+  return invoiceIsOnMonero(checkedInvoice)
+    ? describeMoneroPaymentCheckOutcome(paymentCheck, checkedInvoice)
+    : describeEVMPaymentCheckOutcome(paymentCheck, checkedInvoice)
 }
 
 // One plain sentence per outcome, in the invoice's own coin and network names.
-function describeEvmPaymentCheckOutcome(paymentCheck: PaymentCheckResponse): string {
+function describeEVMPaymentCheckOutcome(paymentCheck: PaymentCheckResponse, { asset, chain }: InvoiceWithCoin): string {
   const payerStrings = readPayerStrings()
-  const invoice = paymentCheck.invoice
-  const chainName = invoice.chain?.name ?? ""
-  const invoiceSymbol = invoice.asset?.symbol ?? ""
+  const chainName = chain.name
   const amountText = describeCheckedAmount(paymentCheck)
   switch (paymentCheck.outcome) {
     case "payment_counted":
       return payerStrings.checkFoundCounted(amountText)
     case "payment_confirming":
-      return payerStrings.checkFoundConfirming(amountText, chainName, readUsualFinalityMinutes(invoice.chain))
+      return payerStrings.checkFoundConfirming(amountText, chainName, readUsualFinalityMinutes(chain))
     case "payment_after_close":
       return payerStrings.checkAfterClose(amountText)
     case "wrong_coin_recorded":
-      return describeStrayPaymentLine(invoice) || payerStrings.checkWrongCoinRecorded(amountText)
+      return describeStrayPaymentLine(paymentCheck.invoice) || payerStrings.checkWrongCoinRecorded(amountText)
     case "wrong_coin_confirming":
-      return payerStrings.checkWrongCoinConfirming(amountText, invoiceSymbol, chainName)
+      return payerStrings.checkWrongCoinConfirming(amountText, asset.symbol, chainName)
     case "unlisted_token":
       return payerStrings.checkUnlistedToken
     case "other_address":
@@ -115,7 +115,7 @@ function describeEvmPaymentCheckOutcome(paymentCheck: PaymentCheckResponse): str
 
 // The reread's answer as news: it names all the money the deposit ever took, so on a short invoice the part the page
 // already showed when the sheet opened reads as found again, though the rest the payer just sent isn't there yet.
-function describeRereadOutcome(paymentCheck: PaymentCheckResponse, invoiceWhenOpened: PublicInvoice): CheckSentence {
+function describeRereadOutcome(paymentCheck: PaymentCheckResponse, invoiceWhenOpened: InvoiceWithCoin): CheckSentence {
   const { outcome, invoice } = paymentCheck
   const strayMoneyIsNew = invoice.stray_payments.length > invoiceWhenOpened.stray_payments.length
   const nothingMoreCounted =
@@ -123,10 +123,10 @@ function describeRereadOutcome(paymentCheck: PaymentCheckResponse, invoiceWhenOp
   if (nothingMoreCounted) {
     return strayMoneyIsNew
       ? { tone: "found", text: describeStrayPaymentLine(invoice) }
-      : { tone: "not_found", text: readPayerStrings().checkNothingNew(invoice.chain?.name ?? "") }
+      : { tone: "not_found", text: readPayerStrings().checkNothingNew(invoiceWhenOpened.chain.name) }
   }
   const foundThePayment = outcomesThatFoundThePayment.has(outcome) && (outcome !== "wrong_coin_recorded" || strayMoneyIsNew)
-  return { tone: foundThePayment ? "found" : "not_found", text: describePaymentCheckOutcome(paymentCheck) }
+  return { tone: foundThePayment ? "found" : "not_found", text: describePaymentCheckOutcome(paymentCheck, invoiceWhenOpened) }
 }
 
 export function PaymentCheckSheet({
@@ -135,14 +135,13 @@ export function PaymentCheckSheet({
   onOpenChange,
   onInvoiceChange,
 }: {
-  invoice: PublicInvoice
+  invoice: InvoiceWithCoin
   isOpen: boolean
   onOpenChange(nextIsOpen: boolean): void
   onInvoiceChange(nextInvoice: PublicInvoice): void
 }) {
   const [sheetPhase, setSheetPhase] = useState<SheetPhase>("rereading_deposit")
   const [checkSentence, setCheckSentence] = useState<CheckSentence | null>(null)
-  const [paymentWasFound, setPaymentWasFound] = useState(false)
   const [transactionHashText, setTransactionHashText] = useState("")
   const closeTimer = useRef<number | undefined>(undefined)
   // The latest props, for the reread that starts as the sheet opens.
@@ -153,7 +152,8 @@ export function PaymentCheckSheet({
     latestCallbacks.current = { onOpenChange, onInvoiceChange }
   })
   useEffect(() => () => window.clearTimeout(closeTimer.current), [])
-  const chainName = invoice.chain?.name ?? ""
+  const paymentWasFound = checkSentence?.tone === "found"
+  const chainName = invoice.chain.name
   const payerStrings = readPayerStrings()
   // Monero calls it a transaction id (64 hex, no 0x); EVM wallets a transaction hash.
   const isMoneroInvoice = invoiceIsOnMonero(invoice)
@@ -174,7 +174,6 @@ export function PaymentCheckSheet({
         setSheetPhase("asking_for_hash")
         if (rereadSentence.tone === "found") {
           // The sentence and "Done" show until the sheet closes by itself.
-          setPaymentWasFound(true)
           closeTimer.current = window.setTimeout(() => latestCallbacks.current.onOpenChange(false), foundPaymentCloseDelayMilliseconds)
         }
       })
@@ -199,8 +198,7 @@ export function PaymentCheckSheet({
       })
       onInvoiceChange(paymentCheck.invoice)
       const foundThePayment = outcomesThatFoundThePayment.has(paymentCheck.outcome)
-      setPaymentWasFound(foundThePayment)
-      setCheckSentence({ tone: foundThePayment ? "found" : "not_found", text: describePaymentCheckOutcome(paymentCheck) })
+      setCheckSentence({ tone: foundThePayment ? "found" : "not_found", text: describePaymentCheckOutcome(paymentCheck, invoice) })
     } catch (checkError) {
       setCheckSentence({ tone: "error", text: describePayerError(checkError) })
     } finally {

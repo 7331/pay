@@ -16,12 +16,12 @@ import type { AmountUnit } from "@/pages/invoice_creation/invoice_options"
 const maximumWholeDigits = 9
 // The page's own commas group digits ("1,234.50"), so commas in the field are dropped, except a "," or "." just typed,
 // which is the decimal point, and a pasted or filled "12,50" (one comma, one or two digits after, no dot), a decimal
-// comma. `insertedText` is the InputEvent's `data` (null for a paste in Chrome), `caretPosition` the caret after it.
-function readTypedAmountText(typedText: string, inputType: string, insertedText: string | null, caretPosition: number | null): string {
+// comma. The event's `data` is null for a paste in Chrome, and autofill sends an event without either field.
+function readTypedAmountText(typedText: string, { inputType, data: insertedText }: Partial<InputEvent>, caretPosition: number | null): string {
   if (inputType === "insertText" && (insertedText === "," || insertedText === ".") && caretPosition !== null) {
     return typedText.slice(0, caretPosition - 1).replace(/,/g, "") + "." + typedText.slice(caretPosition).replace(/,/g, "")
   }
-  const isWholeInsertion = inputType.startsWith("insert") && (insertedText === null || insertedText.length > 1)
+  const isWholeInsertion = inputType?.startsWith("insert") && (!insertedText || insertedText.length > 1)
   if (isWholeInsertion && /^\s*\d+,\d{1,2}\s*$/.test(typedText)) return typedText.trim().replace(",", ".")
   return typedText.replace(/,/g, "")
 }
@@ -100,9 +100,8 @@ export function BigAmountField({
 
   function changeTypedAmount(changeEvent: ChangeEvent<HTMLInputElement>) {
     stopCounting()
-    const inputEvent = changeEvent.nativeEvent as InputEvent
     const caretPosition = changeEvent.target.selectionStart
-    const typedAmountText = readTypedAmountText(changeEvent.target.value, inputEvent.inputType ?? "", inputEvent.data ?? null, caretPosition)
+    const typedAmountText = readTypedAmountText(changeEvent.target.value, changeEvent.nativeEvent as Partial<InputEvent>, caretPosition)
     const { amountText: sanitizedAmountText, wasCut } = sanitizeTypedAmount(typedAmountText, amountUnit.fractionDigits)
     if (caretPosition !== null) {
       const typedCharactersBeforeCaret = changeEvent.target.value.slice(0, caretPosition).replace(/,/g, "").length

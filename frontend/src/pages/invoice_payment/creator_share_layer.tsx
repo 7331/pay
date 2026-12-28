@@ -15,7 +15,7 @@ import { useAccountSession } from "@/hooks/use_account_session"
 import { type CreatedInvoiceShare, readCreatedInvoiceShare } from "@/hooks/use_created_invoice_share"
 import { useLinkSharing } from "@/hooks/use_link_sharing"
 import { useScreenIsWide } from "@/hooks/use_media_query"
-import { shortenHexString } from "@/lib/amount_formatting"
+import { shortenMiddle } from "@/lib/amount_formatting"
 import { fetchApiJson, findApiError } from "@/lib/api_client"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
@@ -77,7 +77,7 @@ function ReceiverAndCoinsLine({ receiverAddress, acceptedSymbols }: { receiverAd
   const unnamedCoinCount = acceptedSymbols.length - namedSymbols.length
   return (
     <p id="share_receiver_line" className="text-sm text-muted-foreground">
-      To <span className="font-mono text-foreground" title={receiverAddress}>{shortenHexString(receiverAddress, 4)}</span>
+      To <span className="font-mono text-foreground" title={receiverAddress}>{shortenMiddle(receiverAddress)}</span>
       {namedSymbols.length > 0 ? ` · ${namedSymbols.join(", ")}${unnamedCoinCount > 0 ? ` +${unnamedCoinCount}` : ""}` : null}
     </p>
   )
@@ -152,7 +152,6 @@ function CreatorShareContents({
 }) {
   const { linkUrl, amountText } = createdInvoiceShare
   const { browserCanShare, copyFeedback, shareLink } = useLinkSharing({ linkUrl, amountText })
-  const shareButtonText = browserCanShare ? "Share link" : "Copy link"
 
   return (
     <div className="flex min-w-0 flex-col">
@@ -171,7 +170,7 @@ function CreatorShareContents({
       <div className="mt-7 flex flex-col gap-2">
         <Button id="share_link_button" className={cn(primaryActionButtonClassName, "w-full")} onClick={() => void shareLink()}>
           {browserCanShare ? <Share /> : <Copy />}{" "}
-          {copyFeedback === "copied" ? "Link copied" : copyFeedback === "copy_failed" ? "Couldn't copy" : shareButtonText}
+          {{ "": browserCanShare ? "Share link" : "Copy link", copied: "Link copied", copy_failed: "Couldn't copy" }[copyFeedback]}
         </Button>
         <div className="grid grid-cols-2 gap-2">
           <Button id="make_another_invoice_button" variant="outline" className={cn(touchTargetButtonClassName, "w-full")} onClick={onMakeAnother}>
@@ -204,7 +203,8 @@ function useAccountOwnsResource(resourcePath: string | null): boolean {
       () => isCurrent && setOwnedKey(ownershipKey),
       (failure: unknown) => {
         // The page stays the payer's view, which works for the maker too.
-        if (!notTheOwnerStatuses.has(findApiError(failure)?.httpStatus ?? 0)) console.error("Couldn't tell whether this account made the page's link.", failure)
+        const httpStatus = findApiError(failure)?.httpStatus
+        if (httpStatus === undefined || !notTheOwnerStatuses.has(httpStatus)) console.error("Couldn't tell whether this account made the page's link.", failure)
       },
     )
     return () => {

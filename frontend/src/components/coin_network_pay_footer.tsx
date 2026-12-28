@@ -9,14 +9,13 @@ import { RiseInEntrance } from "@/components/rise_in_entrance"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { formatAmountToSendForDisplay } from "@/lib/amount_formatting"
+import type { PaymentOption } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { readPayerStrings } from "@/lib/payer_language"
 import { cn } from "@/lib/class_names"
 
 export function CoinNetworkPayFooter({
-  assetSymbol,
-  amountToSend,
-  chainName,
+  option: { asset, chain, amount },
   footnoteText,
   errorMessage,
   isCommitting,
@@ -25,10 +24,7 @@ export function CoinNetworkPayFooter({
   onBack,
   backWhenNothingToDeselect,
 }: {
-  assetSymbol: string
-  // Exact decimal string; shown rounded up like every amount the payer must send. Null without a price.
-  amountToSend: string | null
-  chainName: string
+  option: PaymentOption
   footnoteText: string
   errorMessage: string
   isCommitting: boolean
@@ -40,9 +36,9 @@ export function CoinNetworkPayFooter({
   backWhenNothingToDeselect?: ReactNode
 }) {
   const payerStrings = readPayerStrings()
-  const payButtonText = amountToSend
-    ? payerStrings.payAmountOnChain(formatAmountToSendForDisplay(amountToSend), assetSymbol, chainName)
-    : payerStrings.payWithCoinOnChain(assetSymbol, chainName)
+  const payButtonText = amount
+    ? payerStrings.payAmountOnChain(formatAmountToSendForDisplay(amount), asset.symbol, chain.name)
+    : payerStrings.payWithCoinOnChain(asset.symbol, chain.name)
   return (
     <RiseInEntrance className="flex flex-col gap-2">
       <ErrorAlert>{errorMessage}</ErrorAlert>

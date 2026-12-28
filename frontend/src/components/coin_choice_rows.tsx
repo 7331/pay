@@ -13,7 +13,6 @@ import { readPayerStrings } from "@/lib/payer_language"
 import { popSpring, settleSpring } from "@/lib/motion_presets"
 import {
   buildPaymentOptionKey,
-  buildPaymentOptionTestId,
   describePaymentOptionLabel,
   paymentOptionsSpanNetworks,
 } from "@/lib/payment_options"
@@ -47,7 +46,7 @@ export function CoinChoiceRows({
   return (
     <RadioGroup
       aria-label={readPayerStrings().payWithGroupLabel}
-      value={selectedOptionKey ?? ""}
+      value={selectedOptionKey}
       onValueChange={onSelectedOptionKeyChange}
       disabled={rowsAreDisabled}
       // One minmax(0, 1fr) column: an auto track grows to a row's widest content and pushes past a 360 px phone.
@@ -55,10 +54,8 @@ export function CoinChoiceRows({
     >
       {options.map((option, coinIndex) => {
         const optionKey = buildPaymentOptionKey(option)
-        const coinName = option.asset.name
         const isSelected = selectedOptionKey === optionKey
         const coinOptionInputId = buildCoinOptionInputId(optionKey)
-        const rowLabel = describePaymentOptionLabel(option, rowsNameTheirNetwork)
         return (
           <motion.div
             key={optionKey}
@@ -85,8 +82,8 @@ export function CoinChoiceRows({
               <Field orientation="horizontal" className="min-h-16 gap-3 has-[>[data-slot=field-content]]:items-center">
                 <CoinLogo assetSymbol={option.asset.symbol} />
                 <FieldContent className="min-w-0">
-                  <FieldTitle className="text-base font-semibold">{rowLabel}</FieldTitle>
-                  {coinName !== option.asset.symbol ? <FieldDescription className="truncate">{coinName}</FieldDescription> : null}
+                  <FieldTitle className="text-base font-semibold">{describePaymentOptionLabel(option, rowsNameTheirNetwork)}</FieldTitle>
+                  {option.asset.name !== option.asset.symbol ? <FieldDescription className="truncate">{option.asset.name}</FieldDescription> : null}
                 </FieldContent>
                 {option.amount ? (
                   <span className="font-mono text-[15px] font-normal tabular-nums">{formatAmountToSendForDisplay(option.amount)}</span>
@@ -94,7 +91,7 @@ export function CoinChoiceRows({
                 <RadioGroupItem
                   id={coinOptionInputId}
                   value={optionKey}
-                  data-testid={buildPaymentOptionTestId(option, rowsNameTheirNetwork)}
+                  data-testid={rowsNameTheirNetwork ? `coin_option_${option.asset.symbol}_${option.chain.id}` : `coin_option_${option.asset.symbol}`}
                   data-chain-id={option.chain.id}
                   className="size-6 border-2 border-muted-foreground/40 data-checked:border-foreground data-checked:bg-foreground [&_[data-slot=radio-group-indicator]]:size-6 [&_[data-slot=radio-group-indicator]_span]:bg-background"
                 />

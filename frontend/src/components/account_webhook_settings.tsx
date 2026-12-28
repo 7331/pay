@@ -280,7 +280,13 @@ export function AccountWebhookSettings() {
                 </div>
                 {webhookUrl ? (
                   <div className="flex min-w-0 gap-2">
-                    <Select value={testEventType} onValueChange={(nextEventType) => setTestEventType(testWebhookEventTypes.find((eventType) => eventType === nextEventType) ?? "webhook.test")}>
+                    <Select
+                      value={testEventType}
+                      onValueChange={(value) => {
+                        const pickedEventType = testWebhookEventTypes.find((eventType) => eventType === value)
+                        if (pickedEventType) setTestEventType(pickedEventType)
+                      }}
+                    >
                       <SelectTrigger
                         id="settings_test_webhook_event_type_select"
                         aria-label="Test event type"

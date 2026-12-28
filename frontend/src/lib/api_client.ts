@@ -159,216 +159,121 @@ function describeWaitTime(retryAfterSeconds: number | null): string {
 // A plain sentence for every code the API answers the pages with (the `...ErrorCode` enums in the backend's `enums.py`
 // files); a code only an API token's requests can get has none. A code a payer can meet also gets its sentence in the
 // payer's language, in lib/payer_errors.ts.
-function describeApiError(apiError: APIError): string {
-  switch (apiError.code) {
-    case "network_error":
-    case "answer_unreadable":
-      return apiError.message
+const apiErrorSentences: Record<string, string> = {
+  // `/` says when the next one closes (describeInvoiceCreationError); this is the sentence elsewhere.
+  too_many_open_invoices: "Too many open links from your network right now. Unpaid links close on their own when their time to pay runs out; try again after that.",
+  // The page that makes an invoice knows the currency (describeInvoiceCreationError); this is the sentence elsewhere.
+  amount_below_minimum: "Amount: below the smallest invoice this site makes.",
+  amount_below_asset_minimum: "Amount: below the smallest amount this coin can be sent in.",
+  amount_has_too_many_decimals: "Amount: too many decimals.",
+  amount_invalid: "Amount: must be a positive decimal number.",
+  crypto_price_needs_one_asset: "Currency: a crypto amount needs exactly one chain and that one asset.",
+  no_asset_picked: "Coins: tick at least one coin.",
+  monero_with_other_chains: "Coins: a Monero invoice is made on its own, not beside other chains.",
+  cursor_invalid: "Cursor: not a cursor this API returned.",
+  destination_required: "Paste the receiver's 0x address.",
+  destination_is_deposit_address: "That's one of this gateway's own deposit addresses. Use the receiver's own wallet address.",
+  destination_is_contract: "Money can't be sent to that address. Use a regular wallet address.",
+  destination_not_payable: "Money can't be sent to that address. Use a regular wallet address.",
+  invoice_not_found: "This invoice doesn't exist. Check you copied the whole link, or ask the seller to send it again.",
+  asset_already_picked: "A coin was already picked for this invoice. Reload the page.",
+  invoice_expired: "This invoice has already expired.",
+  invoice_cancelled: "This invoice was already cancelled.",
+  quote_blocked_by_refund: "A refund is on its way back to you, so this invoice takes no more payments.",
+  quote_not_refreshable: "This invoice can't get a new price right now. Reload the page.",
+  invoice_has_payment: "Money already came in on this invoice, so it can't be cancelled.",
+  invoice_payment_underway: "A payment to this invoice is still being confirmed. Try again once it is.",
+  invoice_already_refunded: "A refund went out on this invoice, so it can't be accepted as partly paid.",
+  invoice_not_underpaid: "Only an underpaid invoice can be accepted as partly paid.",
+  asset_not_picked: "Pick a coin first.",
+  deposit_address_not_found: "This customer address doesn't exist on your account. Reload the page.",
+  payment_link_not_found: "This link doesn't exist. Check you copied the whole link, or ask the seller to send it again.",
+  sold_out: "Sold out.",
+  payment_link_closed: "This link is closed.",
+  refund_receiver_paid_directly: "This invoice paid the receiver directly, so this site can't send a refund. Ask the receiver to send the money back.",
+  refund_too_early: "You can ask for an underpaid amount back once the time to pay is up.",
+  refund_underway: "A refund for this invoice is already on its way.",
+  refund_amount_too_large: "That's more than can be refunded to that sender.",
+  nothing_to_refund: "Nothing on this invoice can be refunded from here.",
+  refund_offer_not_found: "That refund offer is gone. Reload the page and try again.",
+  refund_offer_used: "That refund offer was already used or has run out. Reload the page and try again.",
+  refund_signature_invalid: "The signature isn't from the wallet that paid. Switch to the account that sent the money and try again.",
+  sign_up_vpn_not_allowed: "Sign-ups through a VPN, proxy or Tor aren't accepted here. Turn it off and try again.",
+  sign_up_data_centre_not_allowed: "Sign-ups from a data-centre network aren't accepted here. Try from your home or phone connection.",
+  sign_up_country_not_allowed: "Sign-ups from your country aren't accepted here.",
+  sign_up_screening_unavailable: "We couldn't check your network just now. Try again in a minute.",
+  price_unavailable: "Prices aren't available right now. Try again in a minute.",
+  service_unavailable: "The server can't finish that right now. Try again in a minute.",
+  factory_not_deployed: "Payments aren't set up on this network yet.",
+  chain_not_enabled: "That network isn't available here.",
+  asset_not_supported: "That coin isn't available here.",
+  unauthorized: "Sign in with your passkey first.",
+  account_gone: "This account no longer exists. Sign up again.",
+  account_session_expired: "Your sign-in ended. Sign in with your passkey again.",
+  passkey_account_gone: "This passkey's account no longer exists. Sign up again.",
+  passkey_unknown: "This passkey isn't registered here, or it was deleted. Pick another passkey, or sign up.",
+  payout_address_invalid: "Payout address: a 0x address money can be sent to is required.",
+  payout_address_is_deposit_address: "Payout address: that is a deposit address of this gateway.",
+  payout_address_unchanged: "Payout address: that is already your payout address.",
+  support_contact_invalid: "Support contact: an email address, a Telegram handle like @name (5 to 32 letters, digits or _), or an https:// link.",
+  passkey_response_invalid: "The passkey's answer didn't check out. Try again.",
+  passkey_challenge_expired: "The passkey check timed out or was already used. Try again.",
+  passkey_not_for_this_account: "That passkey belongs to another account. Use one of this account's passkeys.",
+  passkey_enrollment_link_not_found: "This passkey link isn't valid. Check it was copied whole, or ask for a new one.",
+  passkey_enrollment_link_used: "This passkey link was already used. Ask for a new one.",
+  passkey_enrollment_link_expired: "This passkey link has expired. Ask for a new one.",
+  passkey_already_registered: "This passkey is already registered here.",
+  username_taken: "That username is taken. Pick another.",
+  last_passkey: "This is your only passkey. Add another before deleting it.",
+  account_passkey_not_found: "That passkey is already gone. Reload the page.",
+  api_token_not_found: "That API token is already gone. Reload the page.",
+  too_many_api_tokens: "You have the most API tokens an account can have. Revoke one you don't use, then make a new one.",
+  webhook_not_set: "Set a webhook URL first.",
+  webhook_url_invalid: "Webhook URL: an https:// URL with a host, at most 2048 characters, no spaces, user name, password or #fragment.",
+  webhook_url_not_public: "Webhook URL: that address is not on the public internet.",
+  discord_webhook_url_invalid: "Webhook URL: a Discord webhook URL, https://discord.com/api/webhooks/<id>/<token> (Copy Webhook URL), optionally with ?thread_id=<thread id>.",
+  event_type_not_supported: "There is no sample of that event.",
+  schedule_not_found: "That schedule is gone. Reload the page.",
+  schedule_cancelled: "This schedule was cancelled, so it can't change anymore.",
+  schedule_completed: "This schedule reached its end, so it can't change anymore.",
+  schedule_needs_evm_chain: "Repeating invoices aren't made on Monero. Pick another network.",
+  too_many_schedules: "You have the most repeating invoices an account can have. Cancel one you don't need, then try again.",
+  order_id_prefix_used_by_invoice: "An invoice already has the order id this one's first invoice would get. Pick another, or leave it empty.",
+  order_id_prefix_used_by_schedule: "Another repeating invoice already uses that order id. Pick another, or leave it empty.",
+  webhook_disabled: "Your server answered 410 Gone, so the webhook is off. Set the URL again to turn it back on.",
+  webhook_delivery_not_found: "That delivery is gone. Reload the page.",
+  discord_webhook_not_set: "Set a Discord webhook URL first.",
+  not_operator_account: "Only the operator's account gets operator alerts.",
+  discord_webhook_in_use: "Another account already uses this Discord webhook. Make a new webhook in the channel's settings and paste its URL.",
+  monero_address_invalid: "That's not a Monero primary address for this network. Copy the address that starts with 4 (or 5 on stagenet) from your wallet.",
+  monero_view_key_mismatch: "That view key belongs to another wallet. Copy the secret view key of this address's wallet.",
+  monero_wallet_unchanged: "That's already your Monero wallet.",
+  monero_address_taken: "Another account uses this Monero wallet. Use a wallet of your own made for this.",
+  monero_wallet_change_conflict: "Your Monero wallet changed at the same moment somewhere else. Reload the page and try again.",
+  monero_wallet_missing: "Set a Monero wallet in Settings first.",
+  monero_lookahead_exhausted: "Your Monero wallet can't see more unpaid links yet. Widen its lookahead, then tap “I set it” in Settings.",
+  monero_sidecar_unavailable: "Monero isn't available right now. Try again in a minute.",
+  chain_kind_not_supported: "That network doesn't do this.",
+  origin_mismatch: "Account changes only work on this site's own address. Open it there and try again.",
+  not_found: "That isn't here anymore. Reload the page.",
+  bad_request: "That request couldn't be read. Reload the page and try again.",
+  method_not_allowed: "This page is out of date. Reload it and try again.",
+  internal_error: "Something broke on our side. Try again in a minute.",
+}
+
+function describeApiError({ code, message, field, retryAfterSeconds }: APIError): string {
+  switch (code) {
     case "too_many_discord_webhook_changes":
-      return `Too many Discord webhook changes today. Wait ${describeWaitTime(apiError.retryAfterSeconds)} and try again.`
+      return `Too many Discord webhook changes today. Wait ${describeWaitTime(retryAfterSeconds)} and try again.`
     case "rate_limited":
-      return `Too many tries from your network. Wait ${describeWaitTime(apiError.retryAfterSeconds)} and try again.`
-    case "too_many_open_invoices":
-      // `/` says when the next one closes (describeInvoiceCreationError); this is the sentence elsewhere.
-      return "Too many open links from your network right now. Unpaid links close on their own when their time to pay runs out; try again after that."
+      return `Too many tries from your network. Wait ${describeWaitTime(retryAfterSeconds)} and try again.`
     case "public_invoice_capacity_reached":
-      return `This site has too many open payment links right now. Wait ${describeWaitTime(apiError.retryAfterSeconds)} and try again.`
+      return `This site has too many open payment links right now. Wait ${describeWaitTime(retryAfterSeconds)} and try again.`
     case "validation_error":
-      return describeValidationError(apiError.field)
-    case "amount_below_minimum":
-      // The page that makes an invoice knows the currency (describeInvoiceCreationError); this is the sentence elsewhere.
-      return "Amount: below the smallest invoice this site makes."
-    case "amount_below_asset_minimum":
-      return "Amount: below the smallest amount this coin can be sent in."
-    case "amount_has_too_many_decimals":
-      return "Amount: too many decimals."
-    case "amount_invalid":
-      return "Amount: must be a positive decimal number."
-    case "crypto_price_needs_one_asset":
-      return "Currency: a crypto amount needs exactly one chain and that one asset."
-    case "no_asset_picked":
-      return "Coins: tick at least one coin."
-    case "monero_with_other_chains":
-      return "Coins: a Monero invoice is made on its own, not beside other chains."
-    case "cursor_invalid":
-      return "Cursor: not a cursor this API returned."
-    case "destination_required":
-      return "Paste the receiver's 0x address."
-    case "destination_is_deposit_address":
-      return "That's one of this gateway's own deposit addresses. Use the receiver's own wallet address."
-    case "destination_is_contract":
-    case "destination_not_payable":
-      return "Money can't be sent to that address. Use a regular wallet address."
-    case "invoice_not_found":
-      return "This invoice doesn't exist. Check you copied the whole link, or ask the seller to send it again."
-    case "asset_already_picked":
-      return "A coin was already picked for this invoice. Reload the page."
-    case "invoice_expired":
-      return "This invoice has already expired."
-    case "invoice_cancelled":
-      return "This invoice was already cancelled."
-    case "quote_blocked_by_refund":
-      return "A refund is on its way back to you, so this invoice takes no more payments."
-    case "quote_not_refreshable":
-      return "This invoice can't get a new price right now. Reload the page."
-    case "invoice_has_payment":
-      return "Money already came in on this invoice, so it can't be cancelled."
-    case "invoice_payment_underway":
-      return "A payment to this invoice is still being confirmed. Try again once it is."
-    case "invoice_already_refunded":
-      return "A refund went out on this invoice, so it can't be accepted as partly paid."
-    case "invoice_not_underpaid":
-      return "Only an underpaid invoice can be accepted as partly paid."
-    case "asset_not_picked":
-      return "Pick a coin first."
-    case "deposit_address_not_found":
-      return "This customer address doesn't exist on your account. Reload the page."
-    case "payment_link_not_found":
-      return "This link doesn't exist. Check you copied the whole link, or ask the seller to send it again."
-    case "sold_out":
-      return "Sold out."
-    case "payment_link_closed":
-      return "This link is closed."
-    case "refund_receiver_paid_directly":
-      return "This invoice paid the receiver directly, so this site can't send a refund. Ask the receiver to send the money back."
-    case "refund_too_early":
-      return "You can ask for an underpaid amount back once the time to pay is up."
-    case "refund_underway":
-      return "A refund for this invoice is already on its way."
-    case "refund_amount_too_large":
-      return "That's more than can be refunded to that sender."
-    case "nothing_to_refund":
-      return "Nothing on this invoice can be refunded from here."
-    case "refund_offer_not_found":
-      return "That refund offer is gone. Reload the page and try again."
-    case "refund_offer_used":
-      return "That refund offer was already used or has run out. Reload the page and try again."
-    case "refund_signature_invalid":
-      return "The signature isn't from the wallet that paid. Switch to the account that sent the money and try again."
-    case "sign_up_vpn_not_allowed":
-      return "Sign-ups through a VPN, proxy or Tor aren't accepted here. Turn it off and try again."
-    case "sign_up_data_centre_not_allowed":
-      return "Sign-ups from a data-centre network aren't accepted here. Try from your home or phone connection."
-    case "sign_up_country_not_allowed":
-      return "Sign-ups from your country aren't accepted here."
-    case "sign_up_screening_unavailable":
-      return "We couldn't check your network just now. Try again in a minute."
-    case "price_unavailable":
-      return "Prices aren't available right now. Try again in a minute."
-    case "service_unavailable":
-      return "The server can't finish that right now. Try again in a minute."
-    case "factory_not_deployed":
-      return "Payments aren't set up on this network yet."
-    case "chain_not_enabled":
-      return "That network isn't available here."
-    case "asset_not_supported":
-      return "That coin isn't available here."
-    case "unauthorized":
-      return "Sign in with your passkey first."
-    case "account_gone":
-      return "This account no longer exists. Sign up again."
-    case "account_session_expired":
-      return "Your sign-in ended. Sign in with your passkey again."
-    case "passkey_account_gone":
-      return "This passkey's account no longer exists. Sign up again."
-    case "passkey_unknown":
-      return "This passkey isn't registered here, or it was deleted. Pick another passkey, or sign up."
-    case "payout_address_invalid":
-      return "Payout address: a 0x address money can be sent to is required."
-    case "payout_address_is_deposit_address":
-      return "Payout address: that is a deposit address of this gateway."
-    case "payout_address_unchanged":
-      return "Payout address: that is already your payout address."
-    case "support_contact_invalid":
-      return "Support contact: an email address, a Telegram handle like @name (5 to 32 letters, digits or _), or an https:// link."
-    case "passkey_response_invalid":
-      return "The passkey's answer didn't check out. Try again."
-    case "passkey_challenge_expired":
-      return "The passkey check timed out or was already used. Try again."
-    case "passkey_not_for_this_account":
-      return "That passkey belongs to another account. Use one of this account's passkeys."
-    case "passkey_enrollment_link_not_found":
-      return "This passkey link isn't valid. Check it was copied whole, or ask for a new one."
-    case "passkey_enrollment_link_used":
-      return "This passkey link was already used. Ask for a new one."
-    case "passkey_enrollment_link_expired":
-      return "This passkey link has expired. Ask for a new one."
-    case "passkey_already_registered":
-      return "This passkey is already registered here."
-    case "username_taken":
-      return "That username is taken. Pick another."
-    case "last_passkey":
-      return "This is your only passkey. Add another before deleting it."
-    case "account_passkey_not_found":
-      return "That passkey is already gone. Reload the page."
-    case "api_token_not_found":
-      return "That API token is already gone. Reload the page."
-    case "too_many_api_tokens":
-      return "You have the most API tokens an account can have. Revoke one you don't use, then make a new one."
-    case "webhook_not_set":
-      return "Set a webhook URL first."
-    case "webhook_url_invalid":
-      return "Webhook URL: an https:// URL with a host, at most 2048 characters, no spaces, user name, password or #fragment."
-    case "webhook_url_not_public":
-      return "Webhook URL: that address is not on the public internet."
-    case "discord_webhook_url_invalid":
-      return "Webhook URL: a Discord webhook URL, https://discord.com/api/webhooks/<id>/<token> (Copy Webhook URL), optionally with ?thread_id=<thread id>."
-    case "event_type_not_supported":
-      return "There is no sample of that event."
-    case "schedule_not_found":
-      return "That schedule is gone. Reload the page."
-    case "schedule_cancelled":
-      return "This schedule was cancelled, so it can't change anymore."
-    case "schedule_completed":
-      return "This schedule reached its end, so it can't change anymore."
-    case "schedule_needs_evm_chain":
-      return "Repeating invoices aren't made on Monero. Pick another network."
-    case "too_many_schedules":
-      return "You have the most repeating invoices an account can have. Cancel one you don't need, then try again."
-    case "order_id_prefix_used_by_invoice":
-      return "An invoice already has the order id this one's first invoice would get. Pick another, or leave it empty."
-    case "order_id_prefix_used_by_schedule":
-      return "Another repeating invoice already uses that order id. Pick another, or leave it empty."
-    case "webhook_disabled":
-      return "Your server answered 410 Gone, so the webhook is off. Set the URL again to turn it back on."
-    case "webhook_delivery_not_found":
-      return "That delivery is gone. Reload the page."
-    case "discord_webhook_not_set":
-      return "Set a Discord webhook URL first."
-    case "not_operator_account":
-      return "Only the operator's account gets operator alerts."
-    case "discord_webhook_in_use":
-      return "Another account already uses this Discord webhook. Make a new webhook in the channel's settings and paste its URL."
-    case "monero_address_invalid":
-      return "That's not a Monero primary address for this network. Copy the address that starts with 4 (or 5 on stagenet) from your wallet."
-    case "monero_view_key_mismatch":
-      return "That view key belongs to another wallet. Copy the secret view key of this address's wallet."
-    case "monero_wallet_unchanged":
-      return "That's already your Monero wallet."
-    case "monero_address_taken":
-      return "Another account uses this Monero wallet. Use a wallet of your own made for this."
-    case "monero_wallet_change_conflict":
-      return "Your Monero wallet changed at the same moment somewhere else. Reload the page and try again."
-    case "monero_wallet_missing":
-      return "Set a Monero wallet in Settings first."
-    case "monero_lookahead_exhausted":
-      return "Your Monero wallet can't see more unpaid links yet. Widen its lookahead, then tap “I set it” in Settings."
-    case "monero_sidecar_unavailable":
-      return "Monero isn't available right now. Try again in a minute."
-    case "chain_kind_not_supported":
-      return "That network doesn't do this."
-    case "origin_mismatch":
-      return "Account changes only work on this site's own address. Open it there and try again."
-    case "not_found":
-      return "That isn't here anymore. Reload the page."
-    case "bad_request":
-      return "That request couldn't be read. Reload the page and try again."
-    case "method_not_allowed":
-      return "This page is out of date. Reload it and try again."
-    case "internal_error":
-      return "Something broke on our side. Try again in a minute."
+      return describeValidationError(field)
     default:
-      return apiError.message
+      // Without a sentence of its own: `fetchApiJson`'s own message, or "The server answered 418."
+      return (code !== null && apiErrorSentences[code]) || message
   }
 }
 

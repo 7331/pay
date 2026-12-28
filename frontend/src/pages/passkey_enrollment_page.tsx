@@ -26,14 +26,15 @@ import { cn } from "@/lib/class_names"
 
 type EnrollmentLinkState =
   | { kind: "loading" }
-  | { kind: "ready"; optionsJson: unknown; username: string }
+  | { kind: "ready"; username: string; unspentOptions: PublicKeyCredentialCreationOptionsJSON | null }
   | { kind: "unusable"; message: string }
   // Nobody said the link is bad: the network or the server failed.
   | { kind: "unanswered"; message: string }
 
-function readOptionsUsername(optionsJson: unknown): string {
-  const userName = (optionsJson as { user?: { name?: unknown } } | null)?.user?.name
-  return typeof userName === "string" ? userName : ""
+function readFirstLinkState(enrollmentToken: string): EnrollmentLinkState {
+  if (!enrollmentToken) return { kind: "unusable", message: "This passkey link is incomplete. Open the whole link you were sent." }
+  if (!passkeysAreSupported()) return { kind: "unusable", message: "This browser can't make passkeys. Open the link in Safari or Chrome." }
+  return { kind: "loading" }
 }
 
 export function PasskeyEnrollmentPage() {
@@ -45,13 +46,7 @@ export function PasskeyEnrollmentPage() {
 function PasskeyEnrollment({ enrollmentToken }: { enrollmentToken: string }) {
   const navigate = useNavigate()
   const { setAccountSession } = useAccountSession()
-  const [linkState, setLinkState] = useState<EnrollmentLinkState>(() =>
-    !enrollmentToken
-      ? { kind: "unusable", message: "This passkey link is incomplete. Open the whole link you were sent." }
-      : !passkeysAreSupported()
-        ? { kind: "unusable", message: "This browser can't make passkeys. Open the link in Safari or Chrome." }
-        : { kind: "loading" },
-  )
+  const [linkState, setLinkState] = useState<EnrollmentLinkState>(() => readFirstLinkState(enrollmentToken))
   const [isEnrolling, setIsEnrolling] = useState(false)
   const [errorMessage, setErrorMessage] = useState("")
 
@@ -59,7 +54,7 @@ function PasskeyEnrollment({ enrollmentToken }: { enrollmentToken: string }) {
   useEffect(() => {
     if (linkState.kind !== "loading") return
     readPasskeyEnrollmentOptions(enrollmentToken).then(
-      (optionsJson) => setLinkState({ kind: "ready", optionsJson, username: readOptionsUsername(optionsJson) }),
+      (options) => setLinkState({ kind: "ready", username: options.user.name, unspentOptions: options }),
       (optionsError: unknown) => {
         const apiError = findApiError(optionsError)
         const linkIsDead = apiError !== null && apiError.httpStatus >= 400 && apiError.httpStatus < 500 && apiError.httpStatus !== 429
@@ -74,13 +69,13 @@ function PasskeyEnrollment({ enrollmentToken }: { enrollmentToken: string }) {
     setErrorMessage("")
     try {
       // A failed try spent its challenge; the next one asks for fresh options.
-      const optionsJson = linkState.optionsJson ?? (await readPasskeyEnrollmentOptions(enrollmentToken))
-      const accountSession = await enrollPasskeyWithLink(enrollmentToken, { optionsJson, passkeyLabel: defaultPasskeyLabel() })
+      const options = linkState.unspentOptions ?? (await readPasskeyEnrollmentOptions(enrollmentToken))
+      const accountSession = await enrollPasskeyWithLink(enrollmentToken, { options, passkeyLabel: defaultPasskeyLabel() })
       setAccountSession(accountSession)
       toast.success("Passkey added. You're signed in.")
       navigate("/settings", { replace: true })
     } catch (enrollError) {
-      setLinkState({ ...linkState, optionsJson: null })
+      setLinkState({ ...linkState, unspentOptions: null })
       setErrorMessage(describePasskeyError(enrollError))
       setIsEnrolling(false)
     }
@@ -120,7 +115,7 @@ function PasskeyEnrollment({ enrollmentToken }: { enrollmentToken: string }) {
           <>
             <h1 className="text-3xl font-semibold tracking-tight">Add a passkey</h1>
             <p className="text-[15px] text-muted-foreground">
-              {linkState.username ? `For @${linkState.username}. ` : ""}This link works once.
+              For @{linkState.username}. This link works once.
             </p>
           </>
         ) : null}

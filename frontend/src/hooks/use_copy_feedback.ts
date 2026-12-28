@@ -18,7 +18,7 @@ async function copyTextToClipboard(text: string): Promise<void> {
   temporaryTextarea.select()
   const textWasCopied = document.execCommand("copy")
   temporaryTextarea.remove()
-  if (!textWasCopied) throw new Error("The browser refused the copy.")
+  if (!textWasCopied) throw new Error("The browser copied nothing.")
 }
 
 export function useCopyFeedback() {
@@ -31,7 +31,7 @@ export function useCopyFeedback() {
     const textWasCopied = await copyTextToClipboard(text).then(
       () => true,
       (copyError: unknown) => {
-        console.warn("The browser refused the copy.", copyError)
+        console.warn("The browser didn't copy the text.", copyError)
         return false
       },
     )

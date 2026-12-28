@@ -13,10 +13,14 @@ export const widenedMoneroLookaheadMinorCount = 1000
 const moneroPrimaryAddressPattern = /^[1-9A-HJ-NP-Za-km-z]{95}$/
 const privateViewKeyPattern = /^[0-9a-fA-F]{64}$/
 
+export function readMoneroAddressStart(network: MoneroChainSummary["network"]): "4" | "5" {
+  return network === "mainnet" ? "4" : "5"
+}
+
 export function describeMoneroAddressProblem(addressText: string, network: MoneroChainSummary["network"]): string {
   if (!addressText) return "Paste your wallet's primary address."
   if (!moneroPrimaryAddressPattern.test(addressText)) return "A primary address is 95 letters and digits. Copy it whole from your wallet."
-  const networkPrefix = network === "mainnet" ? "4" : "5"
+  const networkPrefix = readMoneroAddressStart(network)
   if (!addressText.startsWith(networkPrefix)) return `A ${network} primary address starts with ${networkPrefix}. Use account 0's address, not a subaddress.`
   return ""
 }

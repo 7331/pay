@@ -14,6 +14,8 @@ export const repeatIntervalChoices: { value: "" | ScheduleInterval; label: strin
   { value: "monthly", label: "Monthly" },
 ]
 export const maximumPayerQuantity = 1000
+export const minimumLifetimeMinutes = 5
+export const maximumLifetimeMinutes = 720
 
 // Time-to-pay presets read faster than minutes; the minutes field under them takes any whole number from 5 to 720.
 export const lifetimePresets = [
@@ -128,8 +130,8 @@ export function checkInvoiceOptions(options: InvoiceOptions): {
   if (repeatProblem) fieldErrors.repeatInterval = repeatProblem
   const lifetimeMinutesIsNetworkDefault = options.lifetimeMinutesText.trim() === "" && !options.lifetimeMinutesTextIsUnreadable
   const lifetimeMinutes = Number(options.lifetimeMinutesText)
-  if (!lifetimeMinutesIsNetworkDefault && (!Number.isInteger(lifetimeMinutes) || lifetimeMinutes < 5 || lifetimeMinutes > 720)) {
-    fieldErrors.lifetimeMinutes = "Pick a time, type whole minutes from 5 to 720 (12 hours), or leave it empty for the network default."
+  if (!lifetimeMinutesIsNetworkDefault && (!Number.isInteger(lifetimeMinutes) || lifetimeMinutes < minimumLifetimeMinutes || lifetimeMinutes > maximumLifetimeMinutes)) {
+    fieldErrors.lifetimeMinutes = `Pick a time, type whole minutes from ${minimumLifetimeMinutes} to ${maximumLifetimeMinutes} (12 hours), or leave it empty for the network default.`
   }
   const trimmedReturnUrl = options.returnUrl.trim()
   if (trimmedReturnUrl && !isWebPageUrl(trimmedReturnUrl)) fieldErrors.returnUrl = "That isn't a full link: start it with https://"

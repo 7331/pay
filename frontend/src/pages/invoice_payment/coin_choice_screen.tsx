@@ -8,20 +8,17 @@ import { CoinChoiceRows } from "@/components/coin_choice_rows"
 import { CoinNetworkPayFooter } from "@/components/coin_network_pay_footer"
 import { PageColumn } from "@/components/page_column"
 import { PaymentTrustLine } from "@/components/payment_trust_line"
-import { RollingNumberText } from "@/components/rolling_number_text"
 import { fetchApiJson } from "@/lib/api_client"
 import type { PublicInvoice } from "@/lib/api_types"
 import { describePayerError } from "@/lib/payer_errors"
-import { formatFiatAmount } from "@/lib/amount_formatting"
 import { readPayerStrings } from "@/lib/payer_language"
 import { invoiceIsPricedInMoney } from "@/lib/invoice_price"
 import { buildPaymentOptionKey, listInvoicePaymentOptions } from "@/lib/payment_options"
-import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
-import { cn } from "@/lib/class_names"
 import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import { useInvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
 import {
   BackToShopLink,
+  FiatAmountHero,
   InvoiceNote,
   InvoiceStatusHeading,
   InvoiceTopBar,
@@ -41,7 +38,8 @@ export function InvoiceCoinChoiceScreen({
 }) {
   // A pair already fixed (committed in another tab, or the only one) is picked and only confirmed; else every pair on
   // offer, each with its own estimate, and nothing is picked until the payer taps.
-  const { options: paymentOptions, pairIsFixed } = listInvoicePaymentOptions(invoice)
+  const pairIsFixed = invoice.asset !== null
+  const paymentOptions = listInvoicePaymentOptions(invoice)
   const [pickedOptionKey, setPickedOptionKey] = useState<string | null>(null)
   // One pair on offer and nothing to choose: it starts picked, with no Back.
   const onlyOption = paymentOptions.length === 1 ? paymentOptions[0] : null
@@ -52,13 +50,7 @@ export function InvoiceCoinChoiceScreen({
   const [errorMessage, setErrorMessage] = useState("")
   // The invoice's maker previews this screen; committing a coin for good is the payer's call alone.
   const { viewerMadeThisInvoice } = useInvoiceMakerView()
-  // Priced in a coin, the invoice shows its worth in dollars.
-  const { price } = invoice
-  const isPricedInMoney = invoiceIsPricedInMoney(invoice)
-  const otherCurrency = price.currency === "EUR" ? "USD" : "EUR"
-  const otherAmount = otherCurrency === "USD" ? invoice.estimated_value.usd : invoice.estimated_value.eur
-  const heroDecimalText = isPricedInMoney ? price.amount : invoice.estimated_value.usd
-  const heroCurrency = isPricedInMoney ? price.currency : "USD"
+  const { price, estimated_value: estimatedValue } = invoice
 
   async function payWithSelectedCoin() {
     if (!selectedOption) return
@@ -88,13 +80,10 @@ export function InvoiceCoinChoiceScreen({
 
   // The maker's own line stays English, like the rest of what only the maker sees.
   const payerStrings = readPayerStrings()
-  const footnoteText = selectedOption
-    ? pairIsFixed
-      ? payerStrings.sendOnChainOnly(selectedOption.chain.name)
-      : viewerMadeThisInvoice
-        ? "Your payer picks the coin."
-        : payerStrings.sendOnChainOnlyNoSwitching(selectedOption.chain.name)
-    : ""
+  function describeFootnote(chainName: string): string {
+    if (pairIsFixed) return payerStrings.sendOnChainOnly(chainName)
+    return viewerMadeThisInvoice ? "Your payer picks the coin." : payerStrings.sendOnChainOnlyNoSwitching(chainName)
+  }
 
   return (
     <PageColumn
@@ -102,10 +91,8 @@ export function InvoiceCoinChoiceScreen({
       footer={
         selectedOption ? (
           <CoinNetworkPayFooter
-            assetSymbol={selectedOption.asset.symbol}
-            amountToSend={selectedOption.amount}
-            chainName={selectedOption.chain.name}
-            footnoteText={footnoteText}
+            option={selectedOption}
+            footnoteText={describeFootnote(selectedOption.chain.name)}
             errorMessage={errorMessage}
             isCommitting={isCommitting}
             // The maker may confirm a fixed coin (it changes nothing on the server) to preview the send screen.
@@ -120,23 +107,11 @@ export function InvoiceCoinChoiceScreen({
       }
     >
       <section className="flex flex-col items-center pt-8 pb-6 text-center">
-        {heroDecimalText ? (
-          <div
-            data-testid="invoice_fiat_total"
-            className={cn(
-              "max-w-full font-semibold tracking-tighter break-all tabular-nums",
-              pickPayerAmountFontSizeClassName(formatFiatAmount(heroDecimalText, heroCurrency), "text-6xl"),
-            )}
-          >
-            <RollingNumberText
-              decimalText={heroDecimalText}
-              formatDisplayText={(fiatDecimalText: string | null) => formatFiatAmount(fiatDecimalText, heroCurrency)}
-            />
-          </div>
+        {/* Priced in a coin, the invoice shows its worth in dollars, when there is a price to read. */}
+        {invoiceIsPricedInMoney(invoice) && price.amount ? (
+          <FiatAmountHero amount={price.amount} currency={price.currency} estimatedValue={estimatedValue} testId="invoice_fiat_total" />
         ) : null}
-        {isPricedInMoney && otherAmount ? (
-          <div className="mt-1 text-[15px] text-muted-foreground tabular-nums">≈ {formatFiatAmount(otherAmount, otherCurrency)}</div>
-        ) : null}
+        {!invoiceIsPricedInMoney(invoice) && estimatedValue.usd ? <FiatAmountHero amount={estimatedValue.usd} currency="USD" testId="invoice_fiat_total" /> : null}
         <InvoiceNote invoice={invoice} className="mt-3 text-base text-foreground" />
       </section>
       {pairIsFixed ? (

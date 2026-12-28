@@ -23,9 +23,9 @@ import { describeError } from "@/lib/api_client"
 import type { AccountPasskey, AccountPasskeyList } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
-  addAccountPasskeyWithPasskey,
+  addAccountPasskey,
   defaultPasskeyLabel,
-  deleteAccountPasskeyWithPasskey,
+  deleteAccountPasskey,
   describePasskeyError,
   passkeysAreSupported,
   renameAccountPasskey,
@@ -48,7 +48,7 @@ export function AccountPasskeySettings() {
   async function addPasskey() {
     setIsAddingPasskey(true)
     try {
-      const addedPasskey = await addAccountPasskeyWithPasskey(defaultPasskeyLabel())
+      const addedPasskey = await addAccountPasskey(defaultPasskeyLabel())
       toast.success(`Passkey "${addedPasskey.label}" added.`)
       await passkeyList.reload()
     } catch (addFailure) {
@@ -62,7 +62,7 @@ export function AccountPasskeySettings() {
   async function deletePasskey(accountPasskey: AccountPasskey) {
     setDeletingPasskeyId(accountPasskey.id)
     try {
-      await deleteAccountPasskeyWithPasskey(accountPasskey.id)
+      await deleteAccountPasskey(accountPasskey.id)
       toast.success(`Passkey "${accountPasskey.label}" deleted.`)
       // Deleting the passkey this session came from signs it out.
       await refreshAccountSession()

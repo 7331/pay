@@ -37,7 +37,7 @@ export function TapToCopyButton({
   copyFailedFeedbackText?: string
 }) {
   const { copyFeedback, copyText } = useCopyFeedback()
-  const copyFeedbackText = copyFeedback === "copied" ? copiedFeedbackText : copyFeedback === "copy_failed" ? copyFailedFeedbackText : ""
+  const copyFeedbackText = { "": "", copied: copiedFeedbackText, copy_failed: copyFailedFeedbackText }[copyFeedback]
 
   return (
     <motion.button

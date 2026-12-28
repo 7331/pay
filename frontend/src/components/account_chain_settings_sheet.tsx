@@ -20,7 +20,12 @@ import { describeError } from "@/lib/api_client"
 import type { AccountChainSettings, AccountSession, ListedChain, UpdateAccountRequest } from "@/lib/api_types"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
-import { describeUnderpaymentTolerancePercentProblem, normalizeUnderpaymentTolerancePercentText } from "@/pages/invoice_creation/invoice_options"
+import {
+  describeUnderpaymentTolerancePercentProblem,
+  maximumLifetimeMinutes,
+  minimumLifetimeMinutes,
+  normalizeUnderpaymentTolerancePercentText,
+} from "@/pages/invoice_creation/invoice_options"
 
 const inputClassName = "h-12 w-full min-w-0 rounded-xl px-3.5 text-base"
 const secondsPerMinute = 60
@@ -41,7 +46,9 @@ interface TypedChainSettings {
 function describeLifetimeMinutesProblem(minutesText: string, isUnreadable: boolean): string {
   if (!minutesText.trim() && !isUnreadable) return ""
   const minutes = Number(minutesText)
-  return Number.isInteger(minutes) && minutes >= 5 && minutes <= 720 ? "" : "Whole minutes from 5 to 720, or empty for the default."
+  return Number.isInteger(minutes) && minutes >= minimumLifetimeMinutes && minutes <= maximumLifetimeMinutes
+    ? ""
+    : `Whole minutes from ${minimumLifetimeMinutes} to ${maximumLifetimeMinutes}, or empty for the default.`
 }
 
 function describeConfirmationsProblem(countText: string, isUnreadable: boolean): string {
@@ -50,22 +57,29 @@ function describeConfirmationsProblem(countText: string, isUnreadable: boolean):
   return Number.isInteger(count) && count >= 1 && count <= 100 ? "" : "A whole number from 1 to 100, or empty for the default."
 }
 
-// The saved numbers as their fields show them; empty where the network's default stands.
+// The saved values as their fields show them; empty where the network's default stands.
 function formatSavedTexts(savedSettings: AccountChainSettings | undefined) {
-  const { invoice_lifetime_seconds: lifetimeSeconds, required_confirmations: confirmations } = savedSettings ?? {}
+  const formatFieldText = (savedValue: string | number | null | undefined) => (savedValue == null ? "" : String(savedValue))
+  const lifetimeSeconds = savedSettings?.invoice_lifetime_seconds
   return {
-    lifetimeMinutesText: lifetimeSeconds == null ? "" : String(lifetimeSeconds / secondsPerMinute),
-    underpaymentTolerancePercentText: savedSettings?.underpayment_tolerance_percent ?? "",
-    confirmationsText: confirmations == null ? "" : String(confirmations),
+    lifetimeMinutesText: formatFieldText(lifetimeSeconds && lifetimeSeconds / secondsPerMinute),
+    underpaymentTolerancePercentText: formatFieldText(savedSettings?.underpayment_tolerance_percent),
+    confirmationsText: formatFieldText(savedSettings?.required_confirmations),
   }
 }
 
 // Only typed fields are judged: a value saved through the API stands as it is.
-function describeChainSettingsProblems(typedSettings: TypedChainSettings): ChainSettingsProblems {
+function describeChainSettingsProblems({
+  lifetimeMinutesText = "",
+  lifetimeMinutesIsUnreadable = false,
+  underpaymentTolerancePercentText = "",
+  confirmationsText = "",
+  confirmationsIsUnreadable = false,
+}: TypedChainSettings) {
   return {
-    lifetimeMinutes: describeLifetimeMinutesProblem(typedSettings.lifetimeMinutesText ?? "", typedSettings.lifetimeMinutesIsUnreadable ?? false),
-    underpaymentTolerancePercent: describeUnderpaymentTolerancePercentProblem(typedSettings.underpaymentTolerancePercentText ?? ""),
-    confirmations: describeConfirmationsProblem(typedSettings.confirmationsText ?? "", typedSettings.confirmationsIsUnreadable ?? false),
+    lifetimeMinutes: describeLifetimeMinutesProblem(lifetimeMinutesText, lifetimeMinutesIsUnreadable),
+    underpaymentTolerancePercent: describeUnderpaymentTolerancePercentProblem(underpaymentTolerancePercentText),
+    confirmations: describeConfirmationsProblem(confirmationsText, confirmationsIsUnreadable),
   }
 }
 
@@ -180,12 +194,6 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
   )
 }
 
-interface ChainSettingsProblems {
-  lifetimeMinutes: string
-  underpaymentTolerancePercent: string
-  confirmations: string
-}
-
 function ChainSettingsSection({
   chain,
   savedSettings,
@@ -212,9 +220,8 @@ function ChainSettingsSection({
       {acceptedSymbols ? (
         <>
           <AcceptedCoinPicker
-            chainAssets={chain.assets}
-            networkId={chain.id}
-            networkName={chain.name}
+            network={chain}
+            isOneOfSeveral
             acceptedSymbols={acceptedSymbols}
             onAcceptedSymbolsChange={(nextSymbols) => onTypedSettingsChange({ acceptedSymbols: nextSymbols })}
           />

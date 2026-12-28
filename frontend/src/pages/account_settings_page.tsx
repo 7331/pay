@@ -25,7 +25,7 @@ import { Input } from "@/components/ui/input"
 import { ItemGroup } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
+import { addressPattern, shortenMiddle } from "@/lib/amount_formatting"
 import { describeError, findApiError } from "@/lib/api_client"
 import type { AccountSession } from "@/lib/api_types"
 import { changePayoutAddressWithPasskey, describePasskeyError } from "@/lib/passkey_access"
@@ -101,7 +101,7 @@ function SignedInAccountSettings({ accountSession }: { accountSession: AccountSe
           <AccountSettingsRow
             id="settings_payout_address_row"
             title="Payout"
-            valueText={shortenHexString(accountSession.payout_address)}
+            valueText={shortenMiddle(accountSession.payout_address)}
             valueIsMonospace
             onOpen={() => setOpenedSheet("payout_address")}
           />
@@ -168,7 +168,7 @@ function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { current
     try {
       const updatedSession = await changePayoutAddressWithPasskey(newPayoutAddress)
       setAccountSession(updatedSession)
-      toast.success(`Payout address changed to ${shortenHexString(updatedSession.payout_address)}.`)
+      toast.success(`Payout address changed to ${shortenMiddle(updatedSession.payout_address)}.`)
       setPasskeyPromptIsOpen(false)
       setNewPayoutAddress("")
       onClose()
@@ -186,7 +186,7 @@ function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { current
       title="Payout address"
       description={
         <>
-          New links pay here. Links you already made keep paying <span className="font-mono">{shortenHexString(currentPayoutAddress)}</span>.
+          New links pay here. Links you already made keep paying <span className="font-mono">{shortenMiddle(currentPayoutAddress)}</span>.
         </>
       }
       testId="settings_payout_address_sheet"
@@ -230,8 +230,9 @@ function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSessi
   const [supportContactError, setSupportContactError] = useState("")
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
-  const supportContactText = typedSupportContact ?? accountSession.support_contact ?? ""
-  const supportContactChanged = typedSupportContact !== null && typedSupportContact.trim() !== (accountSession.support_contact ?? "")
+  const savedSupportContact = accountSession.support_contact ?? ""
+  const supportContactText = typedSupportContact ?? savedSupportContact
+  const supportContactChanged = supportContactText.trim() !== savedSupportContact
 
   function changeOpenState(nextIsOpen: boolean) {
     if (isSaving || nextIsOpen) return
