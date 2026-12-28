@@ -254,17 +254,19 @@ class AccountPasskeyListResponse(ApiResponse):
 
 
 class AccountChainSettingsResponse(ApiResponse):
-    """What the account's invoices take on one network when their maker names nothing else. A null number stands at the
-    server's default, which ``GET /chains`` lists per network."""
+    """What the account's invoices take on one network when their maker names nothing else. A null
+    ``underpayment_tolerance_percent``, ``invoice_lifetime_seconds`` or, on a Monero network, ``required_confirmations``
+    stands at the server's default, which ``GET /chains`` lists per network. ``required_confirmations`` is always null on
+    any other network, and ``accepted_assets`` is null only on a Monero network the account has no wallet on."""
 
-    # The symbols of the coins its invoices start with ticked: saved, else the network's defaults. Null on a Monero
-    # network the account has no wallet on: its invoices cannot offer that network.
+    # The symbols of the coins its invoices start with ticked: saved, else the network's defaults. Null: its invoices
+    # cannot offer that network.
     accepted_assets: list[str] | None
     # The accepted shortfall in percent, a decimal string.
     underpayment_tolerance_percent: str | None
     # The payment window.
     invoice_lifetime_seconds: int | None
-    # The confirmations an XMR invoice counts final at. Always null on a network that is not Monero.
+    # The confirmations an XMR invoice counts final at.
     required_confirmations: int | None
 
 
