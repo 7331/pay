@@ -3,43 +3,38 @@
 import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 
-import { LoadProblem } from "@/components/load_problem"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
-import { Skeleton } from "@/components/ui/skeleton"
+import { ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import type { PagedList } from "@/hooks/use_paged_list"
 import type { AccountPaymentLink } from "@/lib/api_types"
-import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
+import { OpenableRowCard, PagedListView } from "@/pages/account_activity/paged_list_view"
 import { describePaymentLinkAmount, describePaymentLinkSales } from "@/pages/account_activity/payment_link_descriptions"
 import { PaymentLinkDrawer } from "@/pages/account_activity/payment_link_drawer"
 import { PaymentLinkStatusBadge } from "@/pages/account_activity/payment_link_status_badge"
 
 export function AccountPaymentLinkList({ paymentLinkList, liveReloadCount }: { paymentLinkList: PagedList<AccountPaymentLink>; liveReloadCount: number }) {
-  const { rows: paymentLinks } = paymentLinkList
   const [openedPaymentLinkId, setOpenedPaymentLinkId] = useState<string | null>(null)
-  const openedPaymentLink = paymentLinks?.find((paymentLink) => paymentLink.id === openedPaymentLinkId) ?? null
+  const openedPaymentLink = paymentLinkList.rows?.find((paymentLink) => paymentLink.id === openedPaymentLinkId) ?? null
 
   return (
     <>
-      <LoadProblem name="links" loadError={paymentLinkList.loadError} neverLoaded={paymentLinkList.rows === null} onRetry={paymentLinkList.reloadShownRows} />
-      {paymentLinks === null && !paymentLinkList.loadError ? (
-        <div className="flex flex-col gap-2">
-          {[0, 1].map((placeholderIndex) => (
-            <Skeleton key={placeholderIndex} className="h-16 w-full rounded-2xl" />
-          ))}
-        </div>
-      ) : paymentLinks === null ? null : paymentLinks.length === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyTitle>No links for several payers yet</EmptyTitle>
-            <EmptyDescription>In New, Options, set "How many payers" above 1.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <ItemGroup id="payment_link_list" className="gap-2">
-          {paymentLinks.map((paymentLink) => (
-            <Item key={paymentLink.id} asChild variant="outline" className="min-h-16 rounded-2xl">
-              <button type="button" data-testid="payment_link_row" onClick={() => setOpenedPaymentLinkId(paymentLink.id)} className="w-full text-left">
+      <PagedListView
+        list={paymentLinkList}
+        name="links"
+        loadOlderButtonId="load_older_payment_links_button"
+        emptyContent={
+          <Empty>
+            <EmptyHeader>
+              <EmptyTitle>No links for several payers yet</EmptyTitle>
+              <EmptyDescription>In New, Options, set "How many payers" above 1.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        }
+      >
+        {(shownRows) => (
+          <ItemGroup id="payment_link_list" className="gap-2">
+            {shownRows.map((paymentLink) => (
+              <OpenableRowCard key={paymentLink.id} testId="payment_link_row" onOpen={() => setOpenedPaymentLinkId(paymentLink.id)}>
                 <ItemContent className="min-w-0">
                   <ItemTitle className="tabular-nums">
                     {describePaymentLinkAmount(paymentLink)} <span className="font-normal text-muted-foreground">× {paymentLink.quantity}</span>
@@ -52,12 +47,11 @@ export function AccountPaymentLinkList({ paymentLinkList, liveReloadCount }: { p
                   <PaymentLinkStatusBadge paymentLinkStatus={paymentLink.status} />
                   <ChevronRight className="size-4 text-muted-foreground" />
                 </ItemActions>
-              </button>
-            </Item>
-          ))}
-        </ItemGroup>
-      )}
-      <LoadOlderButton id="load_older_payment_links_button" list={paymentLinkList} />
+              </OpenableRowCard>
+            ))}
+          </ItemGroup>
+        )}
+      </PagedListView>
       <PaymentLinkDrawer
         paymentLink={openedPaymentLink}
         reloadCount={liveReloadCount}

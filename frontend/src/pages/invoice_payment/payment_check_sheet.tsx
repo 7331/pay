@@ -2,15 +2,14 @@
 // invoice's deposit on the chain. When the payment shows, it says so and closes, and the page takes the fresh invoice
 // through the polling hand-off. When nothing shows, it asks for the transaction hash and says in one sentence what the
 // chain shows of it. The check records only what the chain proves; it never counts a payment by itself.
-import { ClipboardPaste, X } from "lucide-react"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 
+import { PastedCodeField } from "@/components/receiver_address_field"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { RiseInEntrance } from "@/components/rise_in_entrance"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { formatDecimalForDisplay } from "@/lib/amount_formatting"
 import { fetchApiJson } from "@/lib/api_client"
@@ -22,8 +21,6 @@ import { cn } from "@/lib/class_names"
 import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import { describeStrayPaymentLine, invoiceIsOnMonero } from "@/pages/invoice_payment/invoice_view_rules"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
-
-const clipboardCanBeRead = typeof navigator !== "undefined" && typeof navigator.clipboard?.readText === "function"
 
 // Long enough to read one sentence before the sheet closes over the updated page.
 const foundPaymentCloseDelayMilliseconds = 2400
@@ -211,14 +208,6 @@ export function PaymentCheckSheet({
     }
   }
 
-  async function pasteTransactionHash() {
-    try {
-      setTransactionHashText((await navigator.clipboard.readText()).replace(/\s+/g, ""))
-    } catch {
-      setCheckSentence({ tone: "error", text: payerStrings.clipboardNotAllowed })
-    }
-  }
-
   const sentenceLine = checkSentence ? (
     <RiseInEntrance key={checkSentence.text}>
       <Alert
@@ -254,37 +243,18 @@ export function PaymentCheckSheet({
           <form className="flex flex-col gap-4" onSubmit={(submitEvent) => void checkTransactionHash(submitEvent)}>
             <Field>
               <FieldLabel htmlFor="transaction_hash_input">{transactionReferenceName}</FieldLabel>
-              <InputGroup className="min-h-12 rounded-xl">
-                <InputGroupTextarea
-                  id="transaction_hash_input"
-                  rows={1}
-                  autoComplete="off"
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  placeholder={payerStrings.examplePlaceholder(isMoneroInvoice ? "9f3c1a…e07b4d" : "0x5c50…a3e1")}
-                  value={transactionHashText}
-                  disabled={sheetPhase === "checking_hash"}
-                  onChange={(changeEvent) => setTransactionHashText(changeEvent.target.value.replace(/\s+/g, ""))}
-                  onKeyDown={(keyboardEvent) => {
-                    if (keyboardEvent.key !== "Enter" || keyboardEvent.nativeEvent.isComposing) return
-                    keyboardEvent.preventDefault()
-                    keyboardEvent.currentTarget.form?.requestSubmit()
-                  }}
-                  className="min-h-0 px-3.5 py-3 font-mono text-[14px] leading-6 break-all placeholder:font-sans placeholder:text-muted-foreground"
-                />
-                <InputGroupAddon align="inline-end">
-                  {transactionHashText ? (
-                    <InputGroupButton size="icon-sm" className="size-11 rounded-lg" aria-label={isMoneroInvoice ? payerStrings.clearTransactionId : payerStrings.clearTransactionHash} onClick={() => setTransactionHashText("")}>
-                      <X />
-                    </InputGroupButton>
-                  ) : clipboardCanBeRead ? (
-                    <InputGroupButton id="paste_transaction_hash_button" size="sm" className="h-11 rounded-lg px-3" onClick={() => void pasteTransactionHash()}>
-                      <ClipboardPaste /> {payerStrings.paste}
-                    </InputGroupButton>
-                  ) : null}
-                </InputGroupAddon>
-              </InputGroup>
+              <PastedCodeField
+                inputId="transaction_hash_input"
+                codeText={transactionHashText}
+                placeholder={payerStrings.examplePlaceholder(isMoneroInvoice ? "9f3c1a…e07b4d" : "0x5c50…a3e1")}
+                pasteButtonId="paste_transaction_hash_button"
+                pasteButtonText={payerStrings.paste}
+                clearButtonLabel={isMoneroInvoice ? payerStrings.clearTransactionId : payerStrings.clearTransactionHash}
+                isDisabled={sheetPhase === "checking_hash"}
+                className="text-[14px]"
+                onCodeTextChange={setTransactionHashText}
+                onPasteBlocked={() => setCheckSentence({ tone: "error", text: payerStrings.clipboardNotAllowed })}
+              />
               <FieldDescription>
                 {isMoneroInvoice ? payerStrings.transactionIdHelp : payerStrings.transactionHashHelp}
               </FieldDescription>

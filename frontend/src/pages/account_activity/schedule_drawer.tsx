@@ -5,17 +5,7 @@ import { Ban, Pause, Play } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/confirm_dialog"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Separator } from "@/components/ui/separator"
@@ -131,37 +121,18 @@ export function ScheduleDrawer({
                     {runningAction === "resume" ? <Spinner /> : <Play />} Resume
                   </Button>
                 )}
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button
-                      id="cancel_schedule_button"
-                      variant="destructive"
-                      className={cn(touchTargetButtonClassName, "w-full justify-start")}
-                      disabled={runningAction !== null}
-                    >
+                <ConfirmDialog
+                  trigger={
+                    <Button id="cancel_schedule_button" variant="destructive" className={cn(touchTargetButtonClassName, "w-full justify-start")} disabled={runningAction !== null}>
                       {runningAction === "cancel" ? <Spinner /> : <Ban />} Cancel schedule
                     </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Cancel this {describeScheduleAmount(schedule)} schedule?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        No new invoice after this. Invoices already made can still be paid. This can't be undone.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel className={touchTargetButtonClassName}>Keep it</AlertDialogCancel>
-                      <AlertDialogAction
-                        id="confirm_cancel_schedule_button"
-                        variant="destructive"
-                        className={touchTargetButtonClassName}
-                        onClick={() => void runScheduleAction(schedule, "cancel")}
-                      >
-                        Cancel schedule
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                  }
+                  title={`Cancel this ${describeScheduleAmount(schedule)} schedule?`}
+                  description="No new invoice after this. Invoices already made can still be paid. This can't be undone."
+                  confirmContent="Cancel schedule"
+                  confirmButtonId="confirm_cancel_schedule_button"
+                  onConfirm={() => void runScheduleAction(schedule, "cancel")}
+                />
               </div>
             ) : null}
           </div>

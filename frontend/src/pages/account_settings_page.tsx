@@ -4,13 +4,14 @@
 import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
-import { AccountApiTokenSettings } from "@/components/account_api_token_settings"
+import { AccountAPITokenSettings } from "@/components/account_api_token_settings"
 import { AccountChainSettingsSheet } from "@/components/account_chain_settings_sheet"
 import { AccountInvoiceExportSettings } from "@/components/account_invoice_export_settings"
 import { AccountDiscordWebhookSettings } from "@/components/account_discord_webhook_settings"
 import { AccountPasskeySettings } from "@/components/account_passkey_settings"
 import { AccountSettingsRow } from "@/components/account_settings_row"
 import { AccountWebhookSettings } from "@/components/account_webhook_settings"
+import { ErrorAlert } from "@/components/error_alert"
 import { PageColumn } from "@/components/page_column"
 import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
 import { ReceiverAddressField } from "@/components/receiver_address_field"
@@ -18,7 +19,6 @@ import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { SignInGate } from "@/components/sign_in_gate"
 import { SiteTopBar } from "@/components/site_top_bar"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -26,8 +26,7 @@ import { ItemGroup } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
-import { saveAccountSettings } from "@/lib/account_settings_requests"
-import { describeError, findApiError, sessionHasEnded } from "@/lib/api_client"
+import { describeError, findApiError } from "@/lib/api_client"
 import type { AccountSession } from "@/lib/api_types"
 import { changePayoutAddressWithPasskey, describePasskeyError } from "@/lib/passkey_access"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
@@ -125,7 +124,7 @@ function SignedInAccountSettings({ accountSession }: { accountSession: AccountSe
         <ItemGroup id="settings_connect_rows" className="gap-0 rounded-2xl border">
           <AccountDiscordWebhookSettings />
           <AccountWebhookSettings />
-          <AccountApiTokenSettings />
+          <AccountAPITokenSettings />
         </ItemGroup>
         <SettingsGroupHeading>Records</SettingsGroupHeading>
         <ItemGroup id="settings_records_rows" className="gap-0 rounded-2xl border">
@@ -142,7 +141,7 @@ function SignedInAccountSettings({ accountSession }: { accountSession: AccountSe
 // The address now (tap to copy), then the new one and a fresh passkey check of this account: the API asks for one of
 // its passkeys with user verification and changes nothing until it verifies.
 function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { currentPayoutAddress: string; isOpen: boolean; onClose(): void }) {
-  const { setAccountSession, refreshAccountSession } = useAccountSession()
+  const { setAccountSession, refreshSessionIfEnded } = useAccountSession()
   const [newPayoutAddress, setNewPayoutAddress] = useState("")
   const [newPayoutAddressError, setNewPayoutAddressError] = useState("")
   const [changeError, setChangeError] = useState("")
@@ -175,10 +174,7 @@ function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { current
       onClose()
     } catch (changeFailure) {
       setPasskeyPromptIsOpen(false)
-      if (sessionHasEnded(changeFailure)) {
-        await refreshAccountSession()
-        return
-      }
+      if (await refreshSessionIfEnded(changeFailure)) return
       setChangeError(describePasskeyError(changeFailure))
     }
   }
@@ -218,11 +214,7 @@ function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { current
           }}
           onErrorTextChange={setNewPayoutAddressError}
         />
-        {changeError ? (
-          <Alert id="settings_payout_address_change_message" variant="destructive" className="mt-4">
-            <AlertDescription>{changeError}</AlertDescription>
-          </Alert>
-        ) : null}
+        <ErrorAlert id="settings_payout_address_change_message" className="mt-4">{changeError}</ErrorAlert>
         <PasskeyConfirmButtons confirmButtonId="settings_confirm_payout_address_button" passkeyPromptIsOpen={passkeyPromptIsOpen} />
       </form>
     </ResponsiveSheet>
@@ -232,7 +224,7 @@ function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { current
 // The contact payers see as "Need help? Contact the seller" on this account's invoices; empty turns it off. "Save" sends
 // only `support_contact`.
 function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSession: AccountSession; isOpen: boolean; onClose(): void }) {
-  const { setAccountSession, refreshAccountSession } = useAccountSession()
+  const { saveAccountSettings } = useAccountSession()
   // null until typed: the saved contact.
   const [typedSupportContact, setTypedSupportContact] = useState<string | null>(null)
   const [supportContactError, setSupportContactError] = useState("")
@@ -258,7 +250,7 @@ function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSessi
     if (nextSupportContactError) return
     setIsSaving(true)
     try {
-      setAccountSession(await saveAccountSettings({ support_contact: supportContactText.trim() || null }, refreshAccountSession))
+      await saveAccountSettings({ support_contact: supportContactText.trim() || null })
       toast.success(supportContactText.trim() ? "Support contact saved." : "Support contact removed.")
       setTypedSupportContact(null)
       onClose()
@@ -300,11 +292,7 @@ function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSessi
           />
           <FieldError id="settings_support_contact_error">{supportContactError}</FieldError>
         </Field>
-        {saveError ? (
-          <Alert id="settings_support_contact_message" variant="destructive" className="mt-4">
-            <AlertDescription>{saveError}</AlertDescription>
-          </Alert>
-        ) : null}
+        <ErrorAlert id="settings_support_contact_message" className="mt-4">{saveError}</ErrorAlert>
         <Button
           id="settings_save_support_contact_button"
           type="submit"

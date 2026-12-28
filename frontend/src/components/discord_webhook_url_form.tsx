@@ -1,12 +1,12 @@
 // The Discord sheet's URL step (account_discord_webhook_settings.tsx): the URL, then a fresh passkey check of this account.
 import { useState, type FormEvent } from "react"
 
+import { ErrorAlert } from "@/components/error_alert"
 import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { describeError, findApiError, sessionHasEnded } from "@/lib/api_client"
+import { describeError, findApiError } from "@/lib/api_client"
 import type { AccountDiscordWebhook } from "@/lib/api_types"
 import { describePasskeyError, setAccountDiscordWebhookWithPasskey } from "@/lib/passkey_access"
 
@@ -34,26 +34,22 @@ function checkDiscordWebhookUrl(typedUrl: string): string {
   return isDiscordWebhookUrl ? "" : "Use the URL from Discord's Copy Webhook URL: https://discord.com/api/webhooks/…"
 }
 
-export function DiscordWebhookUrlForm({
+export function DiscordWebhookURLForm({
+  passkeyPromptIsOpen,
   onPasskeyPromptChange,
   onBack,
   onSaved,
 }: {
+  passkeyPromptIsOpen: boolean
   onPasskeyPromptChange(passkeyPromptIsOpen: boolean): void
   onBack(): void
   onSaved(updatedDiscordWebhook: AccountDiscordWebhook): void
 }) {
-  const { refreshAccountSession } = useAccountSession()
+  const { refreshSessionIfEnded } = useAccountSession()
   // The URL holds the webhook's token: it lives only in this form, gone once the form unmounts.
   const [typedUrl, setTypedUrl] = useState("")
   const [urlError, setUrlError] = useState("")
   const [saveError, setSaveError] = useState("")
-  const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
-
-  function changePasskeyPromptState(nextPasskeyPromptIsOpen: boolean) {
-    setPasskeyPromptIsOpen(nextPasskeyPromptIsOpen)
-    onPasskeyPromptChange(nextPasskeyPromptIsOpen)
-  }
 
   async function confirmWithPasskey(submitEvent: FormEvent) {
     submitEvent.preventDefault()
@@ -62,20 +58,16 @@ export function DiscordWebhookUrlForm({
     const nextUrlError = checkDiscordWebhookUrl(trimmedUrl)
     setUrlError(nextUrlError)
     if (nextUrlError) return
-    changePasskeyPromptState(true)
+    onPasskeyPromptChange(true)
     try {
-      const updatedDiscordWebhook = await setAccountDiscordWebhookWithPasskey(trimmedUrl)
-      changePasskeyPromptState(false)
-      onSaved(updatedDiscordWebhook)
+      onSaved(await setAccountDiscordWebhookWithPasskey(trimmedUrl))
     } catch (saveFailure) {
-      changePasskeyPromptState(false)
-      if (sessionHasEnded(saveFailure)) {
-        await refreshAccountSession()
-        return
-      }
+      if (await refreshSessionIfEnded(saveFailure)) return
       const apiError = findApiError(saveFailure)
       if (apiError?.field === "url" || apiError?.code === "discord_webhook_url_invalid") setUrlError(describeError(saveFailure))
       else setSaveError(describePasskeyError(saveFailure))
+    } finally {
+      onPasskeyPromptChange(false)
     }
   }
 
@@ -102,11 +94,7 @@ export function DiscordWebhookUrlForm({
         />
         <FieldError id="settings_discord_webhook_url_error">{urlError}</FieldError>
       </Field>
-      {saveError ? (
-        <Alert id="settings_discord_webhook_change_message" variant="destructive" className="mt-4">
-          <AlertDescription>{saveError}</AlertDescription>
-        </Alert>
-      ) : null}
+      <ErrorAlert id="settings_discord_webhook_change_message" className="mt-4">{saveError}</ErrorAlert>
       <PasskeyConfirmButtons confirmButtonId="settings_confirm_discord_webhook_button" passkeyPromptIsOpen={passkeyPromptIsOpen} onBack={onBack} />
     </form>
   )

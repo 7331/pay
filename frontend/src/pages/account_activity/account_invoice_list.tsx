@@ -1,8 +1,6 @@
 // `/activity`'s "Invoices" tab: the account's invoices by day, newest first, older pages on "Load older".
-import { LoadProblem } from "@/components/load_problem"
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
-import { Skeleton } from "@/components/ui/skeleton"
 import type { PagedList } from "@/hooks/use_paged_list"
 import type { AccountInvoice, AccountPaymentLink } from "@/lib/api_types"
 import { cn } from "@/lib/class_names"
@@ -10,7 +8,7 @@ import { listOfferedSymbols } from "@/lib/payment_options"
 import { formatClockTime, formatDayHeading } from "@/lib/time_formatting"
 import { describeInvoiceAmount } from "@/pages/account_activity/invoice_descriptions"
 import { InvoiceStatusBadge } from "@/pages/account_activity/invoice_status_badge"
-import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
+import { PagedListView, RowSkeletons } from "@/pages/account_activity/paged_list_view"
 
 // An invoice the payer has not picked a coin for names its accepted coins up to this many, else how many.
 const acceptedCoinsNamedAtMost = 3
@@ -50,57 +48,46 @@ export function AccountInvoiceList({
   paymentLinks: AccountPaymentLink[]
   onOpenInvoice(invoiceId: string): void
 }) {
-  const loadProblem = <LoadProblem name="invoices" loadError={invoiceList.loadError} neverLoaded={invoiceList.rows === null} onRetry={invoiceList.reloadShownRows} />
-  if (invoiceList.rows === null) {
-    if (invoiceList.loadError) return loadProblem
-    return (
-      <div className="mt-2 flex flex-col gap-2">
-        {[0, 1, 2].map((placeholderIndex) => (
-          <Skeleton key={placeholderIndex} className="h-16 w-full rounded-2xl" />
-        ))}
-      </div>
-    )
-  }
-  if (invoiceList.rows.length === 0) {
-    return (
-      <>
-        {loadProblem}
+  const paymentLinkById = new Map(paymentLinks.map((paymentLink) => [paymentLink.id, paymentLink]))
+  return (
+    <PagedListView
+      list={invoiceList}
+      name="invoices"
+      skeleton={<RowSkeletons rowCount={3} className="mt-2" />}
+      emptyContent={
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No invoices yet</EmptyTitle>
           </EmptyHeader>
         </Empty>
-      </>
-    )
-  }
-  const paymentLinkById = new Map(paymentLinks.map((paymentLink) => [paymentLink.id, paymentLink]))
-  return (
-    <>
-      {loadProblem}
-      <div id="invoice_list">
-        {groupInvoicesByDay(invoiceList.rows).map((dayGroup) => (
-          <section key={dayGroup.dayKey}>
-            <h2 className="mt-3 mb-1.5 px-1 text-sm font-medium text-muted-foreground">{dayGroup.dayHeading}</h2>
-            <ItemGroup className="gap-0 rounded-2xl border">
-              {dayGroup.invoices.map((invoice) => (
-                <Item key={invoice.id} asChild size="sm" className="min-h-16 rounded-none border-b-border first:rounded-t-2xl last:rounded-b-2xl last:border-b-transparent">
-                  <button type="button" data-testid="invoice_row" onClick={() => onOpenInvoice(invoice.id)} className="w-full text-left">
-                    <ItemContent className="min-w-0">
-                      <ItemTitle className={cn("block w-full truncate", !invoice.note && "font-normal text-muted-foreground")}>{invoice.note || "No note"}</ItemTitle>
-                      <ItemDescription className="truncate">{describeInvoiceRowLine(invoice, paymentLinkById)}</ItemDescription>
-                    </ItemContent>
-                    <ItemActions className="flex-col items-end gap-1">
-                      <span className="font-medium tabular-nums">{describeInvoiceAmount(invoice)}</span>
-                      <InvoiceStatusBadge invoiceStatus={invoice.status} paymentIsSeen={invoice.is_payment_seen} />
-                    </ItemActions>
-                  </button>
-                </Item>
-              ))}
-            </ItemGroup>
-          </section>
-        ))}
-      </div>
-      <LoadOlderButton id="load_older_invoices_button" list={invoiceList} />
-    </>
+      }
+      loadOlderButtonId="load_older_invoices_button"
+    >
+      {(invoices) => (
+        <div id="invoice_list">
+          {groupInvoicesByDay(invoices).map((dayGroup) => (
+            <section key={dayGroup.dayKey}>
+              <h2 className="mt-3 mb-1.5 px-1 text-sm font-medium text-muted-foreground">{dayGroup.dayHeading}</h2>
+              <ItemGroup className="gap-0 rounded-2xl border">
+                {dayGroup.invoices.map((invoice) => (
+                  <Item key={invoice.id} asChild size="sm" className="min-h-16 rounded-none border-b-border first:rounded-t-2xl last:rounded-b-2xl last:border-b-transparent">
+                    <button type="button" data-testid="invoice_row" onClick={() => onOpenInvoice(invoice.id)} className="w-full text-left">
+                      <ItemContent className="min-w-0">
+                        <ItemTitle className={cn("block w-full truncate", !invoice.note && "font-normal text-muted-foreground")}>{invoice.note || "No note"}</ItemTitle>
+                        <ItemDescription className="truncate">{describeInvoiceRowLine(invoice, paymentLinkById)}</ItemDescription>
+                      </ItemContent>
+                      <ItemActions className="flex-col items-end gap-1">
+                        <span className="font-medium tabular-nums">{describeInvoiceAmount(invoice)}</span>
+                        <InvoiceStatusBadge invoiceStatus={invoice.status} paymentIsSeen={invoice.is_payment_seen} />
+                      </ItemActions>
+                    </button>
+                  </Item>
+                ))}
+              </ItemGroup>
+            </section>
+          ))}
+        </div>
+      )}
+    </PagedListView>
   )
 }

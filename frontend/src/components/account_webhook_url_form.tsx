@@ -1,12 +1,12 @@
 // The webhook sheet's URL step (account_webhook_settings.tsx): the URL, then a fresh passkey check of this account.
 import { useState, type FormEvent } from "react"
 
+import { ErrorAlert } from "@/components/error_alert"
 import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { describeError, findApiError, sessionHasEnded } from "@/lib/api_client"
+import { describeError, findApiError } from "@/lib/api_client"
 import type { ChangedAccountWebhook } from "@/lib/api_types"
 import { describePasskeyError, setAccountWebhookWithPasskey } from "@/lib/passkey_access"
 
@@ -16,27 +16,23 @@ const webhookUrlProtocols = new Set(["https:", window.location.protocol])
 
 const maximumWebhookUrlLength = 2048
 
-export function AccountWebhookUrlForm({
+export function AccountWebhookURLForm({
   currentWebhookUrl,
+  passkeyPromptIsOpen,
   onPasskeyPromptChange,
   onBack,
   onSaved,
 }: {
   currentWebhookUrl: string | null
+  passkeyPromptIsOpen: boolean
   onPasskeyPromptChange(passkeyPromptIsOpen: boolean): void
   onBack(): void
   onSaved(updatedWebhook: ChangedAccountWebhook): void
 }) {
-  const { refreshAccountSession } = useAccountSession()
+  const { refreshSessionIfEnded } = useAccountSession()
   const [webhookUrlText, setWebhookUrlText] = useState(currentWebhookUrl ?? "")
   const [webhookUrlError, setWebhookUrlError] = useState("")
   const [saveError, setSaveError] = useState("")
-  const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
-
-  function changePasskeyPromptState(nextPasskeyPromptIsOpen: boolean) {
-    setPasskeyPromptIsOpen(nextPasskeyPromptIsOpen)
-    onPasskeyPromptChange(nextPasskeyPromptIsOpen)
-  }
 
   async function confirmWithPasskey(submitEvent: FormEvent) {
     submitEvent.preventDefault()
@@ -52,21 +48,17 @@ export function AccountWebhookUrlForm({
     }
     setWebhookUrlError(nextUrlError)
     if (nextUrlError) return
-    changePasskeyPromptState(true)
+    onPasskeyPromptChange(true)
     try {
-      const updatedWebhook = await setAccountWebhookWithPasskey(trimmedUrl)
-      changePasskeyPromptState(false)
-      onSaved(updatedWebhook)
+      onSaved(await setAccountWebhookWithPasskey(trimmedUrl))
     } catch (saveFailure) {
-      changePasskeyPromptState(false)
-      if (sessionHasEnded(saveFailure)) {
-        await refreshAccountSession()
-        return
-      }
+      if (await refreshSessionIfEnded(saveFailure)) return
       const apiError = findApiError(saveFailure)
       if (apiError?.field === "url" || apiError?.code === "webhook_url_invalid" || apiError?.code === "webhook_url_not_public")
         setWebhookUrlError(describeError(saveFailure))
       else setSaveError(describePasskeyError(saveFailure))
+    } finally {
+      onPasskeyPromptChange(false)
     }
   }
 
@@ -93,11 +85,7 @@ export function AccountWebhookUrlForm({
         />
         <FieldError id="settings_webhook_url_error">{webhookUrlError}</FieldError>
       </Field>
-      {saveError ? (
-        <Alert id="settings_webhook_change_message" variant="destructive" className="mt-4">
-          <AlertDescription>{saveError}</AlertDescription>
-        </Alert>
-      ) : null}
+      <ErrorAlert id="settings_webhook_change_message" className="mt-4">{saveError}</ErrorAlert>
       <PasskeyConfirmButtons confirmButtonId="settings_confirm_webhook_button" passkeyPromptIsOpen={passkeyPromptIsOpen} onBack={onBack} />
     </form>
   )

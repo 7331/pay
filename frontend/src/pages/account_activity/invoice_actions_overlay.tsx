@@ -2,28 +2,16 @@
 // and the cancel after a confirm. Money in a coin the invoice did not ask for goes back by itself where the rules allow,
 // so its block has nothing to tap.
 import { Ban, Check, CheckCheck, CircleAlert, Copy, ExternalLink, Share, Undo2 } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useState } from "react"
 import { toast } from "sonner"
 
+import { ConfirmDialog } from "@/components/confirm_dialog"
 import { OneLineLinkText } from "@/components/one_line_link_text"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
+import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { useLinkSharing } from "@/hooks/use_link_sharing"
-import { useMediaQuery } from "@/hooks/use_media_query"
 import { formatDecimalForDisplay, shortenHexString } from "@/lib/amount_formatting"
 import { describeError, fetchApiJson } from "@/lib/api_client"
 import type { AccountInvoice } from "@/lib/api_types"
@@ -39,8 +27,6 @@ import { InvoiceStatusBadge } from "@/pages/account_activity/invoice_status_badg
 import { listRefundsUnderway } from "@/pages/invoice_payment/invoice_refund_rules"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 
-// shadcn's `md` breakpoint, as in the account sheet.
-const wideScreenMediaQuery = "(min-width: 768px)"
 // Nothing paid yet: sharing the link is the job, so Share is the primary.
 const unpaidInvoiceStatuses = new Set(["awaiting_asset", "awaiting_payment"])
 // A payer can still pay into these, so the link is worth sharing; a closed invoice's link only shows its end.
@@ -55,45 +41,19 @@ export function InvoiceActionsOverlay({
   onClose(): void
   onInvoiceChange(nextInvoice: AccountInvoice): void
 }) {
-  const isWideScreen = useMediaQuery(wideScreenMediaQuery)
-  const changeOpen = (isOpen: boolean) => {
-    if (!isOpen) onClose()
-  }
-  const titleText = invoice ? describeInvoiceAmount(invoice) : ""
-  const descriptionText = invoice?.note || "No note"
-  const titleRow = (title: ReactNode) => (
-    <div className="flex w-full items-center justify-between gap-3">
-      {title}
-      {invoice ? <InvoiceStatusBadge invoiceStatus={invoice.status} paymentIsSeen={invoice.is_payment_seen} /> : null}
-    </div>
-  )
-  const actions = invoice ? <InvoiceActions key={invoice.id} invoice={invoice} onInvoiceChange={onInvoiceChange} /> : null
-
-  if (isWideScreen) {
-    return (
-      <Dialog open={invoice !== null} onOpenChange={changeOpen}>
-        <DialogContent data-testid="invoice_actions_overlay" className="max-h-[90dvh] gap-0 overflow-y-auto rounded-3xl p-6 sm:max-w-[440px]">
-          <DialogHeader className="pb-4 text-left">
-            {titleRow(<DialogTitle className="text-3xl font-semibold tracking-tight tabular-nums">{titleText}</DialogTitle>)}
-            <DialogDescription className="text-[15px]">{descriptionText}</DialogDescription>
-          </DialogHeader>
-          {actions}
-        </DialogContent>
-      </Dialog>
-    )
-  }
   return (
-    <Drawer open={invoice !== null} onOpenChange={changeOpen}>
-      <DrawerContent data-testid="invoice_actions_overlay">
-        <div className="mx-auto w-full max-w-[440px] overflow-y-auto px-5 pb-[max(env(safe-area-inset-bottom),1.25rem)]">
-          <DrawerHeader className="items-start px-0 pt-5 text-left md:text-left">
-            {titleRow(<DrawerTitle className="text-3xl font-semibold tracking-tight tabular-nums">{titleText}</DrawerTitle>)}
-            <DrawerDescription className="text-[15px]">{descriptionText}</DrawerDescription>
-          </DrawerHeader>
-          {actions}
-        </div>
-      </DrawerContent>
-    </Drawer>
+    <ResponsiveSheet
+      isOpen={invoice !== null}
+      onOpenChange={(isOpen) => !isOpen && onClose()}
+      title={invoice ? describeInvoiceAmount(invoice) : ""}
+      titleClassName="text-3xl tabular-nums"
+      titleAside={invoice ? <InvoiceStatusBadge invoiceStatus={invoice.status} paymentIsSeen={invoice.is_payment_seen} /> : null}
+      description={invoice?.note || "No note"}
+      dialogClassName="p-6"
+      testId="invoice_actions_overlay"
+    >
+      {invoice ? <InvoiceActions key={invoice.id} invoice={invoice} onInvoiceChange={onInvoiceChange} /> : null}
+    </ResponsiveSheet>
   )
 }
 
@@ -216,42 +176,31 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
           const refundAmountText = `${formatDecimalForDisplay(refundableSender.amount)} ${assetSymbol}`
           const senderText = shortenHexString(refundableSender.from_address)
           return (
-            <AlertDialog key={refundableSender.from_address}>
-              <AlertDialogTrigger asChild>
+            <ConfirmDialog
+              key={refundableSender.from_address}
+              trigger={
                 <Button data-testid="refund_sender_button" variant="secondary" className={cn(touchTargetButtonClassName, "w-full justify-start")} disabled={busyAction !== ""}>
                   {busyAction === `refund_${refundableSender.from_address}` ? <Spinner /> : <Undo2 />}
                   Refund {refundAmountText} to {senderText}
                 </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    Refund {refundAmountText} to {senderText}?
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {invoice.status === "underpaid"
-                      ? "It goes back to the wallet that sent it, and this invoice closes. This can't be undone."
-                      : "The extra goes back to the wallet that sent it. This can't be undone."}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel className={touchTargetButtonClassName}>Keep it</AlertDialogCancel>
-                  <AlertDialogAction
-                    data-testid="confirm_refund_sender_button"
-                    className={touchTargetButtonClassName}
-                    onClick={() =>
-                      void runInvoiceAction(`refund_${refundableSender.from_address}`, {
-                        path: "/refunds",
-                        body: { to_address: refundableSender.from_address, amount: refundableSender.amount },
-                        successText: "Refund queued.",
-                      })
-                    }
-                  >
-                    Refund {refundAmountText}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+              }
+              title={`Refund ${refundAmountText} to ${senderText}?`}
+              description={
+                invoice.status === "underpaid"
+                  ? "It goes back to the wallet that sent it, and this invoice closes. This can't be undone."
+                  : "The extra goes back to the wallet that sent it. This can't be undone."
+              }
+              confirmContent={`Refund ${refundAmountText}`}
+              confirmVariant="default"
+              confirmButtonTestId="confirm_refund_sender_button"
+              onConfirm={() =>
+                void runInvoiceAction(`refund_${refundableSender.from_address}`, {
+                  path: "/refunds",
+                  body: { to_address: refundableSender.from_address, amount: refundableSender.amount },
+                  successText: "Refund queued.",
+                })
+              }
+            />
           )
         })}
         {canAcceptPartial ? (
@@ -260,30 +209,18 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
           </Button>
         ) : null}
         {canCancel ? (
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
+          <ConfirmDialog
+            trigger={
               <Button id="cancel_invoice_button" variant="destructive" className={cn(touchTargetButtonClassName, "w-full justify-start")} disabled={busyAction !== ""}>
                 {busyAction === "cancel" ? <Spinner /> : <Ban />} Cancel invoice
               </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Cancel this {amountText} invoice?</AlertDialogTitle>
-                <AlertDialogDescription>The link stops working for the payer. This can't be undone.</AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel className={touchTargetButtonClassName}>Keep it</AlertDialogCancel>
-                <AlertDialogAction
-                  id="confirm_cancel_invoice_button"
-                  variant="destructive"
-                  className={touchTargetButtonClassName}
-                  onClick={() => void runInvoiceAction("cancel", { path: "/cancel", successText: "Invoice cancelled." })}
-                >
-                  Cancel invoice
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+            }
+            title={`Cancel this ${amountText} invoice?`}
+            description="The link stops working for the payer. This can't be undone."
+            confirmContent="Cancel invoice"
+            confirmButtonId="confirm_cancel_invoice_button"
+            onConfirm={() => void runInvoiceAction("cancel", { path: "/cancel", successText: "Invoice cancelled." })}
+          />
         ) : null}
       </div>
       <div className="mt-4 flex flex-col">{shareIsPrimary ? renderShareLinkButton("default") : renderOpenInvoiceButton("default")}</div>

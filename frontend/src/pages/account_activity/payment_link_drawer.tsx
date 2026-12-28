@@ -4,17 +4,7 @@ import { Ban, Check, Copy, ExternalLink, Share } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/confirm_dialog"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Separator } from "@/components/ui/separator"
@@ -108,27 +98,19 @@ export function PaymentLinkDrawer({
               })}
             />
             {paymentLink.status !== "closed" ? (
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
+              <ConfirmDialog
+                trigger={
                   <Button id="close_payment_link_button" variant="destructive" className={cn(touchTargetButtonClassName, "mt-4 w-full justify-start")} disabled={isClosing}>
                     {isClosing ? <Spinner /> : <Ban />} Close link
                   </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Close this {describePaymentLinkAmount(paymentLink)} link?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      Nobody new can pay it. Invoices already started can still be paid. This can't be undone.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel className={touchTargetButtonClassName}>Keep it open</AlertDialogCancel>
-                    <AlertDialogAction id="confirm_close_payment_link_button" variant="destructive" className={touchTargetButtonClassName} onClick={() => void closePaymentLink(paymentLink)}>
-                      Close link
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+                }
+                title={`Close this ${describePaymentLinkAmount(paymentLink)} link?`}
+                description="Nobody new can pay it. Invoices already started can still be paid. This can't be undone."
+                cancelText="Keep it open"
+                confirmContent="Close link"
+                confirmButtonId="confirm_close_payment_link_button"
+                onConfirm={() => void closePaymentLink(paymentLink)}
+              />
             ) : null}
             <DrawerFooter className="px-0">
               <Button asChild className={cn(primaryActionButtonClassName, "w-full")}>

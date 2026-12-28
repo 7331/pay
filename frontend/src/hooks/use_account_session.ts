@@ -2,21 +2,26 @@
 // components/account_session_provider.tsx, so the provider file exports only a component (React Fast Refresh).
 import { createContext, useContext } from "react"
 
-import type { AccountSession } from "@/lib/api_types"
+import type { AccountSession, UpdateAccountRequest } from "@/lib/api_types"
 
 // "unanswered": the first read got no answer, so nobody knows yet whether this browser is signed in.
 export type AccountSessionReadState = "loading" | "unanswered" | "known"
+
+// Signed out the sheet opens on the passkey sign-in; "New here?" elsewhere opens it with the sign-up form shown.
+export type AccountSheetState = "closed" | "open" | "open_on_sign_up"
 
 export interface AccountSessionContextValue {
   accountSession: AccountSession | null
   sessionReadState: AccountSessionReadState
   setAccountSession(accountSession: AccountSession | null): void
   refreshAccountSession(): Promise<void>
-  accountSheetIsOpen: boolean
-  setAccountSheetIsOpen(isOpen: boolean): void
-  // Signed out the sheet opens on the passkey sign-in; "New here?" elsewhere opens it with the sign-up form shown.
-  accountSheetStartsOnSignUp: boolean
-  openAccountSheetOnSignUp(): void
+  // Whether an account call failed because the session is over. The session is read again then, so the page shows the
+  // sign-in gate and the caller has nothing to say.
+  refreshSessionIfEnded(failure: unknown): Promise<boolean>
+  // `PATCH /api/v1/account`: only the fields that changed, `null` for one back at its default. Throws the API's error.
+  saveAccountSettings(changedSettings: UpdateAccountRequest): Promise<void>
+  accountSheetState: AccountSheetState
+  setAccountSheetState(accountSheetState: AccountSheetState): void
   // A valid receiver address typed on `/`: the sign-up form starts its payout address from it ("" for none).
   signUpPayoutAddressSuggestion: string
   setSignUpPayoutAddressSuggestion(payoutAddress: string): void

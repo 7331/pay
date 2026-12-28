@@ -6,7 +6,7 @@ import type { AccountEvent } from "@/lib/api_types"
 import { cn } from "@/lib/class_names"
 import { formatShortTime } from "@/lib/time_formatting"
 import { accountEventTitles, accountEventTones, describeAccountEventLine, type AccountEventTone } from "@/pages/account_activity/invoice_descriptions"
-import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
+import { LoadOlderButton } from "@/pages/account_activity/paged_list_view"
 
 const toneDotClassNames: Record<AccountEventTone, string> = {
   success: "bg-success",

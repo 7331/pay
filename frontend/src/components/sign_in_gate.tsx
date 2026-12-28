@@ -3,8 +3,8 @@
 import { Fingerprint } from "lucide-react"
 import { useState } from "react"
 
-import { LoadProblem } from "@/components/load_problem"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { ErrorAlert } from "@/components/error_alert"
+import { LoadState } from "@/components/load_state"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -14,7 +14,7 @@ import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/
 import { cn } from "@/lib/class_names"
 
 export function SignInGate({ title }: { title: string }) {
-  const { sessionReadState, refreshAccountSession, setAccountSession, openAccountSheetOnSignUp } = useAccountSession()
+  const { sessionReadState, refreshAccountSession, setAccountSession, setAccountSheetState } = useAccountSession()
   const [signingIn, setSigningIn] = useState(false)
   const [errorMessage, setErrorMessage] = useState("")
 
@@ -35,7 +35,7 @@ export function SignInGate({ title }: { title: string }) {
     return (
       <section className="mt-12">
         <h1 className="text-4xl font-semibold tracking-tight">{title}</h1>
-        <LoadProblem name="your account" loadError="The server didn't answer. Check your connection." neverLoaded onRetry={() => void refreshAccountSession()} />
+        <LoadState name="your account" loadError="The server didn't answer. Check your connection." neverLoaded onRetry={() => void refreshAccountSession()} />
       </section>
     )
   }
@@ -45,15 +45,11 @@ export function SignInGate({ title }: { title: string }) {
         <h1 className="text-4xl font-semibold tracking-tight">{title}</h1>
       </div>
       <div className="flex-1" />
-      {errorMessage ? (
-        <Alert variant="destructive" className="mb-3">
-          <AlertDescription>{errorMessage}</AlertDescription>
-        </Alert>
-      ) : null}
+      <ErrorAlert className="mb-3">{errorMessage}</ErrorAlert>
       <Button id="gate_sign_in_button" className={cn(primaryActionButtonClassName, "w-full")} disabled={signingIn || !passkeysAreSupported()} onClick={() => void signIn()}>
         {signingIn ? <Spinner /> : <Fingerprint />} Sign in with passkey
       </Button>
-      <Button id="gate_sign_up_button" variant="ghost" className={cn(touchTargetButtonClassName, "mt-2 w-full")} onClick={openAccountSheetOnSignUp}>
+      <Button id="gate_sign_up_button" variant="ghost" className={cn(touchTargetButtonClassName, "mt-2 w-full")} onClick={() => setAccountSheetState("open_on_sign_up")}>
         New here? Create an account
       </Button>
     </section>

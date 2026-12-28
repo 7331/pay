@@ -5,11 +5,11 @@ import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
-import { LoadProblem } from "@/components/load_problem"
+import { ErrorAlert } from "@/components/error_alert"
+import { LoadState } from "@/components/load_state"
 import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -18,7 +18,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { shortenMoneroAddress } from "@/lib/amount_formatting"
-import { describeError, findApiError, sessionHasEnded } from "@/lib/api_client"
+import { describeError, findApiError } from "@/lib/api_client"
 import type { AccountMoneroWalletSettings as AccountMoneroWalletSettingsResponse, MoneroChainSummary } from "@/lib/api_types"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
@@ -34,7 +34,7 @@ import { cn } from "@/lib/class_names"
 
 // The wallet of one Monero chain: its row, then its sheet once tapped.
 export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: string }) {
-  const { refreshAccountSession } = useAccountSession()
+  const { refreshSessionIfEnded } = useAccountSession()
   const {
     resource: walletSettings,
     loadError,
@@ -49,11 +49,11 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
   const wallet = walletSettings?.wallet?.chain_id === moneroChainId ? walletSettings.wallet : null
   const currentChain = walletSettings?.monero_chains.find((moneroChain) => moneroChain.id === moneroChainId)
   const lookaheadIsWidened = (wallet?.confirmed_lookahead_minor_count ?? 0) >= widenedMoneroLookaheadMinorCount
-  const loadProblem = <LoadProblem name="your Monero wallet" loadError={loadError} neverLoaded={walletSettings === null} onRetry={() => void reloadWalletSettings()} />
-  let rowValueText = "…"
+  let rowValueText: string | undefined
   if (wallet) rowValueText = shortenMoneroAddress(wallet.primary_address)
   else if (walletSettings) rowValueText = "Off"
-  else if (loadError) rowValueText = "Can't load"
+  let sheetTitle = "Monero wallet"
+  if (showsWalletForm) sheetTitle = wallet ? "Change Monero wallet" : "Set a Monero wallet"
 
   async function confirmWidenedLookahead() {
     if (!wallet) return
@@ -62,8 +62,8 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
       setWalletSettings(await confirmMoneroLookahead(wallet.chain_id))
       toast.success(`Saved: your wallet looks ${widenedMoneroLookaheadMinorCount} subaddresses ahead.`)
     } catch (confirmFailure) {
-      if (sessionHasEnded(confirmFailure)) await refreshAccountSession()
-      else toast.error(describeError(confirmFailure))
+      if (await refreshSessionIfEnded(confirmFailure)) return
+      toast.error(describeError(confirmFailure))
     } finally {
       setIsConfirmingLookahead(false)
     }
@@ -77,7 +77,7 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
           title="Wallet"
           valueText={rowValueText}
           valueIsMonospace={Boolean(wallet)}
-          valueTone={loadError && !walletSettings ? "problem" : "default"}
+          loadError={loadError}
           onOpen={() => setSheetIsOpen(true)}
         />
       </div>
@@ -89,7 +89,7 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
           setSheetIsOpen(nextIsOpen)
           if (!nextIsOpen) setShowsWalletForm(false)
         }}
-        title={showsWalletForm ? (wallet ? "Change Monero wallet" : "Set a Monero wallet") : "Monero wallet"}
+        title={sheetTitle}
         description={showsWalletForm ? "XMR links pay this wallet directly, each at a new subaddress. The view key lets this site see payments; it can't spend." : undefined}
         testId="settings_monero_wallet_sheet"
       >
@@ -97,7 +97,8 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
           <MoneroWalletForm
             key={currentChain.id}
             moneroChain={currentChain}
-            currentPrimaryAddress={wallet?.chain_id === currentChain.id ? wallet.primary_address : null}
+            currentPrimaryAddress={wallet?.primary_address}
+            passkeyPromptIsOpen={passkeyPromptIsOpen}
             onPasskeyPromptChange={setPasskeyPromptIsOpen}
             onBack={() => setShowsWalletForm(false)}
             onSaved={(updatedWalletSettings) => {
@@ -106,63 +107,71 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
               toast.success("Monero wallet set. New XMR links pay it.")
             }}
           />
-        ) : walletSettings === null ? (
-          loadError ? loadProblem : <Skeleton className="h-16 w-full rounded-2xl" />
         ) : (
           <div className="flex flex-col gap-3">
-            {loadProblem}
-            {wallet ? (
-              <TapToCopyButton
-                id="settings_monero_wallet_address"
-                textToCopy={wallet.primary_address}
-                accessibleLabel="Copy your Monero wallet address"
-                className="rounded-xl border px-3.5 py-3 text-left font-mono text-[15px]"
-              >
-                {shortenMoneroAddress(wallet.primary_address)}
-              </TapToCopyButton>
-            ) : (
-              <p id="settings_monero_wallet_state" className="rounded-xl border px-3.5 py-3 text-[15px] text-muted-foreground">
-                No Monero wallet yet
-              </p>
-            )}
-            {wallet ? (
-              <div id="settings_monero_lookahead" className="flex flex-col gap-2 rounded-xl border px-3.5 py-3 text-[15px]">
-                {lookaheadIsWidened ? (
-                  <p>Your wallet looks {wallet.confirmed_lookahead_minor_count} subaddresses ahead.</p>
+            <LoadState
+              name="your Monero wallet"
+              loadError={loadError}
+              neverLoaded={walletSettings === null}
+              skeleton={<Skeleton className="h-16 w-full rounded-2xl" />}
+              onRetry={() => void reloadWalletSettings()}
+            />
+            {walletSettings ? (
+              <>
+                {wallet ? (
+                  <TapToCopyButton
+                    id="settings_monero_wallet_address"
+                    textToCopy={wallet.primary_address}
+                    accessibleLabel="Copy your Monero wallet address"
+                    className="rounded-xl border px-3.5 py-3 text-left font-mono text-[15px]"
+                  >
+                    {shortenMoneroAddress(wallet.primary_address)}
+                  </TapToCopyButton>
                 ) : (
-                  <>
-                    <p>So your wallet keeps seeing new links, run this in monero-wallet-cli:</p>
-                    <MoneroLookaheadCommand />
-                    <Button
-                      id="settings_confirm_monero_lookahead_button"
-                      type="button"
-                      variant="secondary"
-                      className={cn(touchTargetButtonClassName, "self-start")}
-                      disabled={isConfirmingLookahead}
-                      onClick={() => void confirmWidenedLookahead()}
-                    >
-                      {isConfirmingLookahead ? <Spinner /> : null}I set it
-                    </Button>
-                  </>
+                  <p id="settings_monero_wallet_state" className="rounded-xl border px-3.5 py-3 text-[15px] text-muted-foreground">
+                    No Monero wallet yet
+                  </p>
                 )}
-                {/* wallet2 applies a wider lookahead at once only from v0.18.4.1, and can miss two payments past the
-                    lookahead in one refresh batch. */}
-                <p id="settings_monero_wallet_version_note" className="text-sm text-muted-foreground">
-                  Use Monero wallet v0.18.4.1 or newer. If a paid invoice doesn't show in your wallet, run{" "}
-                  <code className="font-mono">rescan_bc</code> in it.
-                </p>
-              </div>
-            ) : null}
-            {passkeysAreSupported() ? (
-              <Button
-                id="settings_set_monero_wallet_button"
-                type="button"
-                variant="secondary"
-                className={cn(touchTargetButtonClassName, "self-start")}
-                onClick={() => setShowsWalletForm(true)}
-              >
-                {wallet ? "Change" : "Set"}
-              </Button>
+                {wallet ? (
+                  <div id="settings_monero_lookahead" className="flex flex-col gap-2 rounded-xl border px-3.5 py-3 text-[15px]">
+                    {lookaheadIsWidened ? (
+                      <p>Your wallet looks {wallet.confirmed_lookahead_minor_count} subaddresses ahead.</p>
+                    ) : (
+                      <>
+                        <p>So your wallet keeps seeing new links, run this in monero-wallet-cli:</p>
+                        <MoneroLookaheadCommand />
+                        <Button
+                          id="settings_confirm_monero_lookahead_button"
+                          type="button"
+                          variant="secondary"
+                          className={cn(touchTargetButtonClassName, "self-start")}
+                          disabled={isConfirmingLookahead}
+                          onClick={() => void confirmWidenedLookahead()}
+                        >
+                          {isConfirmingLookahead ? <Spinner /> : null}I set it
+                        </Button>
+                      </>
+                    )}
+                    {/* wallet2 applies a wider lookahead at once only from v0.18.4.1, and can miss two payments past the
+                        lookahead in one refresh batch. */}
+                    <p id="settings_monero_wallet_version_note" className="text-sm text-muted-foreground">
+                      Use Monero wallet v0.18.4.1 or newer. If a paid invoice doesn't show in your wallet, run{" "}
+                      <code className="font-mono">rescan_bc</code> in it.
+                    </p>
+                  </div>
+                ) : null}
+                {passkeysAreSupported() ? (
+                  <Button
+                    id="settings_set_monero_wallet_button"
+                    type="button"
+                    variant="secondary"
+                    className={cn(touchTargetButtonClassName, "self-start")}
+                    onClick={() => setShowsWalletForm(true)}
+                  >
+                    {wallet ? "Change" : "Set"}
+                  </Button>
+                ) : null}
+              </>
             ) : null}
           </div>
         )}
@@ -188,29 +197,25 @@ export function MoneroLookaheadCommand({ id = "settings_monero_lookahead_command
 function MoneroWalletForm({
   moneroChain,
   currentPrimaryAddress,
+  passkeyPromptIsOpen,
   onPasskeyPromptChange,
   onBack,
   onSaved,
 }: {
   moneroChain: MoneroChainSummary
-  currentPrimaryAddress: string | null
+  currentPrimaryAddress: string | undefined
+  passkeyPromptIsOpen: boolean
   onPasskeyPromptChange(passkeyPromptIsOpen: boolean): void
   onBack(): void
   onSaved(updatedWalletSettings: AccountMoneroWalletSettingsResponse): void
 }) {
-  const { refreshAccountSession } = useAccountSession()
+  const { refreshAccountSession, refreshSessionIfEnded } = useAccountSession()
   const [typedAddress, setTypedAddress] = useState("")
   // Only here, while the form is open: gone once it unmounts, never stored.
   const [typedViewKey, setTypedViewKey] = useState("")
   const [addressError, setAddressError] = useState("")
   const [viewKeyError, setViewKeyError] = useState("")
   const [saveError, setSaveError] = useState("")
-  const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
-
-  function changePasskeyPromptState(nextPasskeyPromptIsOpen: boolean) {
-    setPasskeyPromptIsOpen(nextPasskeyPromptIsOpen)
-    onPasskeyPromptChange(nextPasskeyPromptIsOpen)
-  }
 
   async function confirmWithPasskey(submitEvent: FormEvent) {
     submitEvent.preventDefault()
@@ -226,29 +231,25 @@ function MoneroWalletForm({
     setAddressError(nextAddressError)
     setViewKeyError(nextViewKeyError)
     if (nextAddressError || nextViewKeyError) return
-    changePasskeyPromptState(true)
+    onPasskeyPromptChange(true)
     try {
       const updatedWalletSettings = await setAccountMoneroWalletWithPasskey({
         chainId: moneroChain.id,
         primaryAddress: trimmedAddress,
         privateViewKey: trimmedViewKey,
       })
-      changePasskeyPromptState(false)
-      setTypedViewKey("")
       onSaved(updatedWalletSettings)
       // The session's accepted coins list XMR on a chain only once a wallet is set there.
       void refreshAccountSession()
     } catch (saveFailure) {
-      changePasskeyPromptState(false)
-      if (sessionHasEnded(saveFailure)) {
-        await refreshAccountSession()
-        return
-      }
+      if (await refreshSessionIfEnded(saveFailure)) return
       const failureCode = findApiError(saveFailure)?.code
       if (failureCode === "monero_address_invalid" || failureCode === "monero_address_taken" || failureCode === "monero_wallet_unchanged") {
         setAddressError(describeError(saveFailure))
       } else if (failureCode === "monero_view_key_mismatch") setViewKeyError(describeError(saveFailure))
       else setSaveError(describePasskeyError(saveFailure))
+    } finally {
+      onPasskeyPromptChange(false)
     }
   }
 
@@ -313,11 +314,7 @@ function MoneroWalletForm({
           When Activity asks, run <span className="font-mono text-foreground">{moneroLookaheadCommand}</span> in the wallet and tap “I set it”.
         </li>
       </ul>
-      {saveError ? (
-        <Alert id="settings_monero_wallet_change_message" variant="destructive" className="mt-4">
-          <AlertDescription>{saveError}</AlertDescription>
-        </Alert>
-      ) : null}
+      <ErrorAlert id="settings_monero_wallet_change_message" className="mt-4">{saveError}</ErrorAlert>
       <PasskeyConfirmButtons confirmButtonId="settings_confirm_monero_wallet_button" passkeyPromptIsOpen={passkeyPromptIsOpen} onBack={onBack} />
     </form>
   )

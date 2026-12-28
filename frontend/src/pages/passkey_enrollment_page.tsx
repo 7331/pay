@@ -8,7 +8,7 @@ import { useLocation, useNavigate } from "react-router"
 import { toast } from "sonner"
 
 import { BrandMark } from "@/components/brand_mark"
-import { LoadProblem } from "@/components/load_problem"
+import { LoadState } from "@/components/load_state"
 import { PageColumn } from "@/components/page_column"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -132,7 +132,7 @@ function PasskeyEnrollment({ enrollmentToken }: { enrollmentToken: string }) {
             </p>
           </>
         ) : null}
-        <LoadProblem name="this link" loadError={linkState.kind === "unanswered" ? linkState.message : ""} neverLoaded onRetry={() => setLinkState({ kind: "loading" })} />
+        <LoadState name="this link" loadError={linkState.kind === "unanswered" ? linkState.message : ""} neverLoaded onRetry={() => setLinkState({ kind: "loading" })} />
       </section>
     </PageColumn>
   )

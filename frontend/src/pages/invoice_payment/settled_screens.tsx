@@ -5,10 +5,10 @@ import { ArrowUpRight, Clock, Eye, RefreshCw, Store, Undo2, X } from "lucide-rea
 import { useState } from "react"
 
 import { ConfirmingProgressRing } from "@/components/confirming_progress_ring"
+import { ErrorAlert } from "@/components/error_alert"
 import { PageColumn } from "@/components/page_column"
 import { RollingNumberText } from "@/components/rolling_number_text"
 import { SuccessCheckMark } from "@/components/success_check_mark"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { buildExplorerTransactionUrl, formatDecimalForDisplay } from "@/lib/amount_formatting"
@@ -265,11 +265,7 @@ export function InvoicePriceLapsedScreen({
       topBar={<InvoiceTopBar />}
       footer={
         <>
-          {errorMessage ? (
-            <Alert variant="destructive">
-              <AlertDescription>{errorMessage}</AlertDescription>
-            </Alert>
-          ) : null}
+          <ErrorAlert>{errorMessage}</ErrorAlert>
           <RefundMessageLine refundRequest={pageActions.refundRequest} />
           <Button id="refresh_price_button" className={cn(primaryActionButtonClassName, "w-full")} disabled={isRefreshing} onClick={() => void refreshQuote()}>
             {isRefreshing ? <Spinner /> : <RefreshCw />} {payerStrings.refreshPrice}

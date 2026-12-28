@@ -7,8 +7,8 @@ import { toast } from "sonner"
 
 import { AcceptedCoinPicker } from "@/components/accepted_coin_picker"
 import { AccountMoneroWalletSettings } from "@/components/account_monero_wallet_settings"
+import { ErrorAlert } from "@/components/error_alert"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -19,7 +19,6 @@ import { useChainList } from "@/hooks/use_chain_list"
 import { describeError } from "@/lib/api_client"
 import { describeUnderpaymentTolerancePercentProblem, normalizeUnderpaymentTolerancePercentText } from "@/lib/underpayment_tolerance_percent_text"
 import type { AccountChainSettings, AccountSession, ListedChain, UpdateAccountRequest } from "@/lib/api_types"
-import { saveAccountSettings } from "@/lib/account_settings_requests"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
 
@@ -92,7 +91,7 @@ function collectChangedChainSettings(typedSettings: TypedChainSettings, savedSet
 }
 
 export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: { accountSession: AccountSession; isOpen: boolean; onClose(): void }) {
-  const { setAccountSession, refreshAccountSession } = useAccountSession()
+  const { saveAccountSettings } = useAccountSession()
   const { chains, chainLoadError } = useChainList()
   const [typedSettingsByChain, setTypedSettingsByChain] = useState<Record<string, TypedChainSettings>>({})
   const [isSaving, setIsSaving] = useState(false)
@@ -129,7 +128,7 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
     setSaveError("")
     setIsSaving(true)
     try {
-      setAccountSession(await saveAccountSettings({ chain_settings: changedSettingsByChain }, refreshAccountSession))
+      await saveAccountSettings({ chain_settings: changedSettingsByChain })
       toast.success("Coins and network defaults saved.")
       forgetTypedSettings()
       onClose()
@@ -164,11 +163,9 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
             <Skeleton className="h-11 w-full rounded-full" />
           )}
         </div>
-        {saveError || chainLoadError ? (
-          <Alert id="settings_accepted_coins_message" variant="destructive" className="mt-4">
-            <AlertDescription>{saveError || `Can't load the networks: ${chainLoadError}`}</AlertDescription>
-          </Alert>
-        ) : null}
+        <ErrorAlert id="settings_accepted_coins_message" className="mt-4">
+          {saveError || (chainLoadError && `Can't load the networks: ${chainLoadError}`)}
+        </ErrorAlert>
         <Button
           id="settings_save_accepted_coins_button"
           type="submit"

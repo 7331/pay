@@ -8,10 +8,10 @@ import { useEffect, useState, type FormEvent } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router"
 import { toast } from "sonner"
 
+import { ErrorAlert } from "@/components/error_alert"
 import { PageColumn } from "@/components/page_column"
 import { ReceiverAddressField } from "@/components/receiver_address_field"
 import { SiteTopBar } from "@/components/site_top_bar"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -21,7 +21,6 @@ import { listChainsForMaker, pickStartingNetworkIds, useChainList } from "@/hook
 import { readReceiverAddressForNextInvoice, useNavigateToCreatedInvoice } from "@/hooks/use_created_invoice_share"
 import { useNavigateToCreatedPaymentLink } from "@/hooks/use_created_payment_link_share"
 import { addressPattern, formatFiatAmount, shortenHexString } from "@/lib/amount_formatting"
-import { sessionHasEnded } from "@/lib/api_client"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { describeInvoiceCreationError } from "@/lib/invoice_creation_errors"
 import { formatPrice, isMoneyCurrency } from "@/lib/invoice_price"
@@ -71,7 +70,7 @@ export function InvoiceCreationPage() {
 }
 
 function InvoiceCreationForm() {
-  const { accountSession, refreshAccountSession, setSignUpPayoutAddressSuggestion } = useAccountSession()
+  const { accountSession, refreshAccountSession, refreshSessionIfEnded, setSignUpPayoutAddressSuggestion } = useAccountSession()
   const { chains: listedChains, chainLoadError } = useChainList()
   const makerChains = listChainsForMaker(listedChains, accountSession)
   const pageLocation = useLocation()
@@ -260,7 +259,7 @@ function InvoiceCreationForm() {
       // Signed in, the ticked coins of a money-priced link are now the account's starting coins.
       if (accountSession) void refreshAccountSession()
     } catch (createError) {
-      if (sessionHasEnded(createError)) await refreshAccountSession()
+      await refreshSessionIfEnded(createError)
       setFormError(
         describeInvoiceCreationError(createError, { amountText: normalizedAmount, currencyCode: effectiveOptions.currencyCode }),
       )
@@ -279,11 +278,7 @@ function InvoiceCreationForm() {
         topBar={<SiteTopBar />}
         footer={
           <>
-            {formError || chainLoadError ? (
-              <Alert id="form_message_area" variant="destructive">
-                <AlertDescription>{formError || `Can't load the coins: ${chainLoadError}`}</AlertDescription>
-              </Alert>
-            ) : null}
+            <ErrorAlert id="form_message_area">{formError || (chainLoadError && `Can't load the coins: ${chainLoadError}`)}</ErrorAlert>
             <Button id="create_button" type="submit" className={cn(primaryActionButtonClassName, "w-full")} disabled={isCreating || acceptingNetworks.length === 0}>
               {isCreating ? <Spinner /> : null}
               {isCreating ? "Creating link…" : createButtonText}

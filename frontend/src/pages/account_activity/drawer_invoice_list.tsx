@@ -2,13 +2,12 @@
 // its payer page in a new tab.
 import { ChevronRight } from "lucide-react"
 
-import { LoadProblem } from "@/components/load_problem"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { usePagedList } from "@/hooks/use_paged_list"
 import type { AccountInvoice } from "@/lib/api_types"
 import { InvoiceStatusBadge } from "@/pages/account_activity/invoice_status_badge"
-import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
+import { PagedListView } from "@/pages/account_activity/paged_list_view"
 
 // Keyed by the link or schedule: another one's drawer starts from an empty list.
 export function DrawerInvoiceList({
@@ -29,39 +28,35 @@ export function DrawerInvoiceList({
   describeRow(invoice: AccountInvoice): { title: string; line: string }
 }) {
   const invoiceList = usePagedList<AccountInvoice>(invoicesPath, reloadCount)
-  const loadProblem = <LoadProblem name={listName} loadError={invoiceList.loadError} neverLoaded={invoiceList.rows === null} onRetry={invoiceList.reloadShownRows} />
-  if (invoiceList.rows === null) return invoiceList.loadError ? loadProblem : <Skeleton className="h-14 w-full rounded-2xl" />
-  if (invoiceList.rows.length === 0) {
-    return (
-      <>
-        {loadProblem}
-        <p className="px-1 py-3 text-sm text-muted-foreground">{emptyText}</p>
-      </>
-    )
-  }
   return (
-    <>
-      {loadProblem}
-      <ItemGroup id={listId} className="gap-0 rounded-2xl border">
-        {invoiceList.rows.map((invoice) => {
-          const { title, line } = describeRow(invoice)
-          return (
-            <Item key={invoice.id} asChild size="sm" className="min-h-14 rounded-none border-b-border last:border-b-transparent">
-              <a href={`/i/${encodeURIComponent(invoice.id)}`} target="_blank" rel="noopener noreferrer">
-                <ItemContent className="min-w-0">
-                  <ItemTitle className="tabular-nums">{title}</ItemTitle>
-                  <ItemDescription className="truncate">{line}</ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <InvoiceStatusBadge invoiceStatus={invoice.status} paymentIsSeen={invoice.is_payment_seen} />
-                  <ChevronRight className="size-4 text-muted-foreground" />
-                </ItemActions>
-              </a>
-            </Item>
-          )
-        })}
-      </ItemGroup>
-      <LoadOlderButton id={`load_older_${listId}_button`} list={invoiceList} />
-    </>
+    <PagedListView
+      list={invoiceList}
+      name={listName}
+      skeleton={<Skeleton className="h-14 w-full rounded-2xl" />}
+      emptyContent={<p className="px-1 py-3 text-sm text-muted-foreground">{emptyText}</p>}
+      loadOlderButtonId={`load_older_${listId}_button`}
+    >
+      {(invoices) => (
+        <ItemGroup id={listId} className="gap-0 rounded-2xl border">
+          {invoices.map((invoice) => {
+            const { title, line } = describeRow(invoice)
+            return (
+              <Item key={invoice.id} asChild size="sm" className="min-h-14 rounded-none border-b-border last:border-b-transparent">
+                <a href={`/i/${encodeURIComponent(invoice.id)}`} target="_blank" rel="noopener noreferrer">
+                  <ItemContent className="min-w-0">
+                    <ItemTitle className="tabular-nums">{title}</ItemTitle>
+                    <ItemDescription className="truncate">{line}</ItemDescription>
+                  </ItemContent>
+                  <ItemActions>
+                    <InvoiceStatusBadge invoiceStatus={invoice.status} paymentIsSeen={invoice.is_payment_seen} />
+                    <ChevronRight className="size-4 text-muted-foreground" />
+                  </ItemActions>
+                </a>
+              </Item>
+            )
+          })}
+        </ItemGroup>
+      )}
+    </PagedListView>
   )
 }

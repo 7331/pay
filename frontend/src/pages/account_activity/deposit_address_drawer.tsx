@@ -2,7 +2,7 @@
 // most). An address has no off switch: every final payment to it is counted.
 import { AnimatePresence, motion } from "motion/react"
 
-import { LoadProblem } from "@/components/load_problem"
+import { LoadState } from "@/components/load_state"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
@@ -83,40 +83,41 @@ function DepositAddressDetail({ depositAddress, reloadCount }: { depositAddress:
       ) : null}
       <Separator className="my-4" />
       <h2 className="mb-2 px-1 text-sm font-medium text-muted-foreground">Payments</h2>
-      <LoadProblem name="the payments" loadError={loadError} neverLoaded={addressDetail === null} onRetry={() => void reload()} />
-      {addressDetail ? (
-        addressDetail.payments.length === 0 ? (
-          <p className="px-1 py-3 text-sm text-muted-foreground">Nothing yet.</p>
-        ) : (
-          <ItemGroup id="deposit_address_payment_list" className="gap-0 rounded-2xl border">
-            <AnimatePresence initial={false}>
-              {addressDetail.payments.map((payment) => (
-                <motion.div key={payment.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} transition={popSpring}>
-                  <Item asChild size="sm" className="min-h-14 rounded-none border-b-border">
-                    <a
-                      href={payment.transaction_hash && shownAddress.chain ? buildExplorerTransactionUrl(shownAddress.chain.explorer_url, payment.transaction_hash) : undefined}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid="deposit_address_payment_row"
-                    >
-                      <ItemContent className="min-w-0">
-                        <ItemTitle className={cn("tabular-nums", !payment.is_credited && "text-muted-foreground")}>
-                          {payment.amount === null ? null : `${formatDecimalForDisplay(payment.amount)} `}
-                          {payment.asset_symbol}
-                          {payment.is_credited && payment.value_usd ? <span className="font-normal text-muted-foreground"> · {formatFiatAmount(payment.value_usd, "USD")}</span> : null}
-                        </ItemTitle>
-                        <ItemDescription className="line-clamp-2">{describeDepositAddressPaymentLine(payment)}</ItemDescription>
-                      </ItemContent>
-                    </a>
-                  </Item>
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </ItemGroup>
-        )
-      ) : loadError ? null : (
-        <Skeleton className="h-14 w-full rounded-2xl" />
-      )}
+      <LoadState
+        name="the payments"
+        loadError={loadError}
+        neverLoaded={addressDetail === null}
+        skeleton={<Skeleton className="h-14 w-full rounded-2xl" />}
+        onRetry={() => void reload()}
+      />
+      {addressDetail?.payments.length === 0 ? <p className="px-1 py-3 text-sm text-muted-foreground">Nothing yet.</p> : null}
+      {addressDetail?.payments.length ? (
+        <ItemGroup id="deposit_address_payment_list" className="gap-0 rounded-2xl border">
+          <AnimatePresence initial={false}>
+            {addressDetail.payments.map((payment) => (
+              <motion.div key={payment.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} transition={popSpring}>
+                <Item asChild size="sm" className="min-h-14 rounded-none border-b-border">
+                  <a
+                    href={payment.transaction_hash && shownAddress.chain ? buildExplorerTransactionUrl(shownAddress.chain.explorer_url, payment.transaction_hash) : undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="deposit_address_payment_row"
+                  >
+                    <ItemContent className="min-w-0">
+                      <ItemTitle className={cn("tabular-nums", !payment.is_credited && "text-muted-foreground")}>
+                        {payment.amount === null ? null : `${formatDecimalForDisplay(payment.amount)} `}
+                        {payment.asset_symbol}
+                        {payment.is_credited && payment.value_usd ? <span className="font-normal text-muted-foreground"> · {formatFiatAmount(payment.value_usd, "USD")}</span> : null}
+                      </ItemTitle>
+                      <ItemDescription className="line-clamp-2">{describeDepositAddressPaymentLine(payment)}</ItemDescription>
+                    </ItemContent>
+                  </a>
+                </Item>
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </ItemGroup>
+      ) : null}
     </div>
   )
 }

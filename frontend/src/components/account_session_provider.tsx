@@ -2,15 +2,15 @@
 // GET /api/v1/sessions/current once at start and after every sign-in, sign-up or sign-out.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
-import { AccountSessionContext, type AccountSessionReadState } from "@/hooks/use_account_session"
-import type { AccountSession } from "@/lib/api_types"
+import { AccountSessionContext, type AccountSessionReadState, type AccountSheetState } from "@/hooks/use_account_session"
+import { fetchApiJson, sessionHasEnded } from "@/lib/api_client"
+import type { AccountSession, UpdateAccountRequest } from "@/lib/api_types"
 import { readCurrentAccountSession } from "@/lib/passkey_access"
 
 export function AccountSessionProvider({ children }: { children: ReactNode }) {
   const [accountSession, setAccountSession] = useState<AccountSession | null>(null)
   const [sessionReadState, setSessionReadState] = useState<AccountSessionReadState>("loading")
-  const [accountSheetIsOpen, setAccountSheetIsOpen] = useState(false)
-  const [accountSheetStartsOnSignUp, setAccountSheetStartsOnSignUp] = useState(false)
+  const [accountSheetState, setAccountSheetState] = useState<AccountSheetState>("closed")
   const [signUpPayoutAddressSuggestion, setSignUpPayoutAddressSuggestion] = useState("")
 
   // Reads are numbered as they leave: one that left before the newest known session (a later read's, or a sign-in's,
@@ -67,14 +67,26 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("visibilitychange", refreshWhenShown)
   }, [rereadsWhenShown, refreshAccountSession])
 
-  const changeAccountSheetIsOpen = useCallback((isOpen: boolean) => {
-    setAccountSheetIsOpen(isOpen)
-    if (!isOpen) setAccountSheetStartsOnSignUp(false)
-  }, [])
-  const openAccountSheetOnSignUp = useCallback(() => {
-    setAccountSheetStartsOnSignUp(true)
-    setAccountSheetIsOpen(true)
-  }, [])
+  const refreshSessionIfEnded = useCallback(
+    async (failure: unknown) => {
+      if (!sessionHasEnded(failure)) return false
+      await refreshAccountSession()
+      return true
+    },
+    [refreshAccountSession],
+  )
+
+  const saveAccountSettings = useCallback(
+    async (changedSettings: UpdateAccountRequest) => {
+      try {
+        changeAccountSession(await fetchApiJson<AccountSession>("/api/v1/account", { method: "PATCH", body: changedSettings }))
+      } catch (saveFailure) {
+        await refreshSessionIfEnded(saveFailure)
+        throw saveFailure
+      }
+    },
+    [changeAccountSession, refreshSessionIfEnded],
+  )
 
   const contextValue = useMemo(
     () => ({
@@ -82,10 +94,10 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
       sessionReadState,
       setAccountSession: changeAccountSession,
       refreshAccountSession,
-      accountSheetIsOpen,
-      setAccountSheetIsOpen: changeAccountSheetIsOpen,
-      accountSheetStartsOnSignUp,
-      openAccountSheetOnSignUp,
+      refreshSessionIfEnded,
+      saveAccountSettings,
+      accountSheetState,
+      setAccountSheetState,
       signUpPayoutAddressSuggestion,
       setSignUpPayoutAddressSuggestion,
     }),
@@ -94,10 +106,9 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
       sessionReadState,
       changeAccountSession,
       refreshAccountSession,
-      accountSheetIsOpen,
-      changeAccountSheetIsOpen,
-      accountSheetStartsOnSignUp,
-      openAccountSheetOnSignUp,
+      refreshSessionIfEnded,
+      saveAccountSettings,
+      accountSheetState,
       signUpPayoutAddressSuggestion,
     ],
   )

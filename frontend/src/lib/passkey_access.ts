@@ -86,9 +86,9 @@ export async function setAccountWebhookWithPasskey(webhookUrl: string): Promise<
   return fetchApiJson<ChangedAccountWebhook>("/api/v1/account/webhook", { method: "PUT", body: { url: webhookUrl, credential } })
 }
 
-export async function rotateAccountWebhookSecretWithPasskey(): Promise<ChangedAccountWebhook> {
+export async function rotateAccountWebhookSecretWithPasskey(): Promise<ChangedAccountWebhook & { secret: string }> {
   const credential = await requestPasskeyApproval("/api/v1/account/webhook/change-options")
-  return fetchApiJson<ChangedAccountWebhook>("/api/v1/account/webhook/secret-rotation", { method: "POST", body: { credential } })
+  return fetchApiJson<ChangedAccountWebhook & { secret: string }>("/api/v1/account/webhook/secret-rotation", { method: "POST", body: { credential } })
 }
 
 // Behind a fresh passkey check: it decides where payment news goes.

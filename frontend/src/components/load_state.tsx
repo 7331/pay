@@ -1,21 +1,25 @@
-// Something that could not be read, with "Try again": in place of what never loaded, above what did (that stays).
-// Nothing while it reads fine.
+// Above or in place of what a read brings: the skeleton while the first read is on its way, and "Try again" when a read
+// failed. What an earlier read brought stays under it.
+import type { ReactNode } from "react"
+
 import { Button } from "@/components/ui/button"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
 
-export function LoadProblem({
+export function LoadState({
   name,
   loadError,
   neverLoaded,
+  skeleton = null,
   onRetry,
 }: {
   // "invoices", "your passkeys": what "Can't load …" ends on.
   name: string
   loadError: string
   neverLoaded: boolean
+  skeleton?: ReactNode
   onRetry(): void
 }) {
-  if (!loadError) return null
+  if (!loadError) return neverLoaded ? skeleton : null
   return (
     <div data-testid="load_problem" role="alert" className="flex flex-col items-center gap-1 py-3 text-center text-sm text-destructive">
       <p>

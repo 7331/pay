@@ -4,8 +4,8 @@
 import { ArrowLeft } from "lucide-react"
 import type { ReactNode } from "react"
 
+import { ErrorAlert } from "@/components/error_alert"
 import { RiseInEntrance } from "@/components/rise_in_entrance"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { formatAmountToSendForDisplay } from "@/lib/amount_formatting"
@@ -45,11 +45,7 @@ export function CoinNetworkPayFooter({
     : payerStrings.payWithCoinOnChain(assetSymbol, chainName)
   return (
     <RiseInEntrance className="flex flex-col gap-2">
-      {errorMessage ? (
-        <Alert variant="destructive">
-          <AlertDescription>{errorMessage}</AlertDescription>
-        </Alert>
-      ) : null}
+      <ErrorAlert>{errorMessage}</ErrorAlert>
       <Button
         id="pay_with_coin_button"
         className={cn(primaryActionButtonClassName, "h-auto min-h-13 w-full py-3 whitespace-normal")}

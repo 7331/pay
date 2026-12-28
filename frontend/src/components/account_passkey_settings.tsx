@@ -7,19 +7,9 @@ import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
-import { LoadProblem } from "@/components/load_problem"
+import { ConfirmDialog } from "@/components/confirm_dialog"
+import { LoadState } from "@/components/load_state"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
@@ -29,7 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { describeError, sessionHasEnded } from "@/lib/api_client"
+import { describeError } from "@/lib/api_client"
 import type { AccountPasskey, AccountPasskeyList } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
@@ -44,7 +34,7 @@ import { formatShortTime } from "@/lib/time_formatting"
 import { cn } from "@/lib/class_names"
 
 export function AccountPasskeySettings() {
-  const { refreshAccountSession } = useAccountSession()
+  const { refreshAccountSession, refreshSessionIfEnded } = useAccountSession()
   const passkeyList = useAccountResource<AccountPasskeyList>("/api/v1/account/passkeys")
   const accountPasskeys = passkeyList.resource?.items
   const [sheetIsOpen, setSheetIsOpen] = useState(false)
@@ -62,8 +52,8 @@ export function AccountPasskeySettings() {
       toast.success(`Passkey "${addedPasskey.label}" added.`)
       await passkeyList.reload()
     } catch (addFailure) {
-      if (sessionHasEnded(addFailure)) await refreshAccountSession()
-      else toast.error(describePasskeyError(addFailure))
+      if (await refreshSessionIfEnded(addFailure)) return
+      toast.error(describePasskeyError(addFailure))
     } finally {
       setIsAddingPasskey(false)
     }
@@ -78,8 +68,8 @@ export function AccountPasskeySettings() {
       await refreshAccountSession()
       await passkeyList.reload()
     } catch (deleteFailure) {
-      if (sessionHasEnded(deleteFailure)) await refreshAccountSession()
-      else toast.error(describePasskeyError(deleteFailure))
+      if (await refreshSessionIfEnded(deleteFailure)) return
+      toast.error(describePasskeyError(deleteFailure))
     } finally {
       setDeletingPasskeyId(null)
     }
@@ -91,8 +81,8 @@ export function AccountPasskeySettings() {
       <AccountSettingsRow
         id="settings_passkeys_row"
         title="Passkeys"
-        valueText={accountPasskeys?.length ?? (passkeyList.loadError ? "Can't load" : "…")}
-        valueTone={passkeyList.loadError && !accountPasskeys ? "problem" : "default"}
+        valueText={accountPasskeys?.length}
+        loadError={passkeyList.loadError}
         onOpen={() => setSheetIsOpen(true)}
       />
       <ResponsiveSheet
@@ -116,10 +106,14 @@ export function AccountPasskeySettings() {
           />
         ) : (
           <div className="flex flex-col gap-3">
-            <LoadProblem name="your passkeys" loadError={passkeyList.loadError} neverLoaded={!accountPasskeys} onRetry={() => void passkeyList.reload()} />
-            {!accountPasskeys ? (
-              passkeyList.loadError ? null : <Skeleton className="h-16 w-full rounded-2xl" />
-            ) : (
+            <LoadState
+              name="your passkeys"
+              loadError={passkeyList.loadError}
+              neverLoaded={!accountPasskeys}
+              skeleton={<Skeleton className="h-16 w-full rounded-2xl" />}
+              onRetry={() => void passkeyList.reload()}
+            />
+            {accountPasskeys ? (
               <ItemGroup className="gap-2">
                 {accountPasskeys.map((accountPasskey) => (
                   <Item key={accountPasskey.id} variant="outline" className="min-h-14 rounded-2xl" data-testid="settings_passkey_row">
@@ -151,8 +145,8 @@ export function AccountPasskeySettings() {
                       >
                         <Pencil />
                       </Button>
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
+                      <ConfirmDialog
+                        trigger={
                           <Button
                             type="button"
                             variant="ghost"
@@ -164,33 +158,23 @@ export function AccountPasskeySettings() {
                           >
                             {deletingPasskeyId === accountPasskey.id ? <Spinner /> : <Trash2 />}
                           </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>Delete "{accountPasskey.label}"?</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              It can't sign in here anymore, and anyone signed in with it is signed out. You confirm with one of your passkeys.
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel className={touchTargetButtonClassName}>Keep it</AlertDialogCancel>
-                            <AlertDialogAction
-                              variant="destructive"
-                              className={touchTargetButtonClassName}
-                              data-testid="settings_confirm_delete_passkey_button"
-                              onClick={() => void deletePasskey(accountPasskey)}
-                            >
-                              <Fingerprint />
-                              Confirm with passkey
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
+                        }
+                        title={`Delete "${accountPasskey.label}"?`}
+                        description="It can't sign in here anymore, and anyone signed in with it is signed out. You confirm with one of your passkeys."
+                        confirmContent={
+                          <>
+                            <Fingerprint />
+                            Confirm with passkey
+                          </>
+                        }
+                        confirmButtonTestId="settings_confirm_delete_passkey_button"
+                        onConfirm={() => void deletePasskey(accountPasskey)}
+                      />
                     </ItemActions>
                   </Item>
                 ))}
               </ItemGroup>
-            )}
+            ) : null}
             {passkeysAreSupported() ? (
               <Button
                 id="settings_add_passkey_button"
@@ -214,7 +198,7 @@ export function AccountPasskeySettings() {
 const maximumPasskeyNameLength = 100
 
 function PasskeyRenameForm({ renamedPasskey, onDone }: { renamedPasskey: AccountPasskey; onDone(passkeyWasRenamed: boolean): void }) {
-  const { refreshAccountSession } = useAccountSession()
+  const { refreshSessionIfEnded } = useAccountSession()
   const [labelText, setLabelText] = useState(renamedPasskey.label)
   const [renameError, setRenameError] = useState("")
   const [isRenaming, setIsRenaming] = useState(false)
@@ -237,8 +221,8 @@ function PasskeyRenameForm({ renamedPasskey, onDone }: { renamedPasskey: Account
       onDone(true)
     } catch (renameFailure) {
       setIsRenaming(false)
-      if (sessionHasEnded(renameFailure)) await refreshAccountSession()
-      else setRenameError(describeError(renameFailure))
+      if (await refreshSessionIfEnded(renameFailure)) return
+      setRenameError(describeError(renameFailure))
     }
   }
 

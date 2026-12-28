@@ -4,10 +4,10 @@
 import { Fragment, useState } from "react"
 import { Link, useParams } from "react-router"
 
+import { ErrorAlert } from "@/components/error_alert"
 import { InterfaceLabelsContext } from "@/components/interface_labels_context"
 import { PageColumn } from "@/components/page_column"
 import { PageContentRisesInContext } from "@/components/page_content_rises_in_context"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useCurrentTimeEverySecond } from "@/hooks/use_current_time_every_second"
@@ -151,11 +151,9 @@ function InvoicePaymentScreens({ invoiceId }: { invoiceId: string }) {
 
   return (
     <>
-      {connectionProblemMessage ? (
-        <Alert variant="destructive" className="fixed inset-x-3 top-3 z-50 mx-auto w-auto max-w-[416px] shadow-lg">
-          <AlertDescription>{payerStrings.connectionProblemStillTrying(connectionProblemMessage)}</AlertDescription>
-        </Alert>
-      ) : null}
+      <ErrorAlert className="fixed inset-x-3 top-3 z-50 mx-auto w-auto max-w-[416px] shadow-lg">
+        {connectionProblemMessage && payerStrings.connectionProblemStillTrying(connectionProblemMessage)}
+      </ErrorAlert>
       {/* A state change remounts the screen: its content rises in, the top bar stays still and no frame goes blank. */}
       <PageContentRisesInContext value={true}>
         <Fragment key={`${viewKind}:${invoice.status}:${coinNetworkIsConfirmed}`}>{screen}</Fragment>

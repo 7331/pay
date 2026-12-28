@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import type { CreatedInvoiceShare } from "@/hooks/use_created_invoice_share"
 import { useLinkSharing } from "@/hooks/use_link_sharing"
-import { useMediaQuery } from "@/hooks/use_media_query"
+import { useScreenIsWide } from "@/hooks/use_media_query"
 import { shortenHexString } from "@/lib/amount_formatting"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
@@ -45,7 +45,7 @@ export function CreatorShareOverlay({
   onOpenChange(isOpen: boolean): void
   onMakeAnother(): void
 }) {
-  const isWideScreen = useMediaQuery("(min-width: 768px)")
+  const screenIsWide = useScreenIsWide()
   const descriptionContent = (
     <>
       <span className="font-medium text-foreground tabular-nums">{createdInvoiceShare.amountText}</span>
@@ -62,7 +62,7 @@ export function CreatorShareOverlay({
     <CreatorShareContents createdInvoiceShare={createdInvoiceShare} onDone={() => onOpenChange(false)} onMakeAnother={onMakeAnother} />
   )
 
-  if (isWideScreen) {
+  if (screenIsWide) {
     return (
       <Dialog open={isOpen} onOpenChange={onOpenChange}>
         <DialogContent data-testid="creator_share_overlay" className="sm:max-w-[400px]">
