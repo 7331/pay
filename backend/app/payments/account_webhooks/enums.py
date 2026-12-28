@@ -6,7 +6,7 @@ from app.payments.account_events.enums import AccountEventType
 from app.payments.invoices.enums import InvoiceEventType
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType
 
-# Every invoice and static deposit address event is stored as an account event, and reading one whose type is not an
+# Every invoice and deposit address event is stored as an account event, and reading one whose type is not an
 # AccountEventType fails. Those enums sit in domains above account_events, so the cover is checked here, the first
 # domain that sees all three.
 UNCOVERED_ACCOUNT_EVENT_TYPES = {*InvoiceEventType, *StaticDepositAddressEventType} - set(AccountEventType)

@@ -71,7 +71,7 @@ class AccountAccess(BaseModel):
 
 class AccountApiTokenAccess(BaseModel):
     """The account a bearer API token stands for. Only the routes an account's server calls take
-    it: its invoices, its quantity links, its invoice and static deposit address events (2026-10-21) and its static
+    it: its invoices, its quantity links, its invoice and deposit address events (2026-10-21) and its static
     deposit addresses (PLAN.md section 17); never a route that changes where money
     or notifications go."""
 

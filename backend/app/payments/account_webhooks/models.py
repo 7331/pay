@@ -140,7 +140,7 @@ class RotateAccountWebhookSecretRequest(ApiRequest):
 
 
 class SendTestWebhookEventRequest(ApiRequest):
-    """POST /account/webhook/test-events: ``webhook.test`` (a message) or one of the invoice or static deposit address
+    """POST /account/webhook/test-events: ``webhook.test`` (a message) or one of the invoice or deposit address
     event types, sent with a sample. Left out (no body), ``webhook.test``."""
 
     event_type: WebhookTestEventType = WebhookTestEventType.WEBHOOK_TEST
@@ -208,7 +208,7 @@ class SetOperatorAlertRepeatRequest(ApiRequest):
     """PUT /account/discord-webhook/operator-alert-repeat: hours between reminders of a lasting operator alert, 0 for
     none (alert once per problem)."""
 
-    repeat_hours: int = Field(ge=0, le=OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM)
+    operator_alert_repeat_hours: int = Field(ge=0, le=OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM)
 
 
 class AccountWebhookSet(LogEvent):

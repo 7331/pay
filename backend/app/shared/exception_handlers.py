@@ -1,3 +1,6 @@
+from collections.abc import Sequence
+import re
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -13,6 +16,12 @@ from app.shared.request import RequestReader
 
 logger = EventLogger(__name__)
 
+# The request fields whose inner fields are named too, and how many names deep: `price.amount`, `accepted_assets.polygon`,
+# `chain_settings.polygon.required_confirmations`. Any other field is named alone: what lies inside it is the caller's own
+# (a metadata key) or a position in a list.
+NAMED_DEPTH_BY_FIELD = {"price": 2, "accepted_assets": 2, "chain_settings": 3}
+FIELD_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
+
 
 class ExceptionHandlers:
     """Maps refusals, the router's own errors and Redis errors to one JSON shape; an unhandled error gets the same shape
@@ -21,6 +30,19 @@ class ExceptionHandlers:
     def __init__(self) -> None:
         self.error_responder = ErrorResponder()
         self.request_reader = RequestReader()
+
+    def name_invalid_field(self, location: Sequence[str | int]) -> str:
+        """The request's field from a validation error's ``loc``: the source (body, query, header, path), then the
+        field, then whatever lies inside it."""
+        if len(location) < 2:  # the source alone: the body as a whole
+            return str(location[0]) if location else ""
+        field = str(location[1])
+        names = [field]
+        for inner_part in location[2 : 1 + NAMED_DEPTH_BY_FIELD.get(field, 1)]:
+            if not FIELD_NAME_PATTERN.fullmatch(str(inner_part)):
+                break
+            names.append(str(inner_part))
+        return ".".join(names)
 
     def register_exception_handlers(self, app: FastAPI) -> None:
         # Starlette's, which every refusal is (``ApiRefusalBuilder``), so the router's own errors are caught too, not
@@ -37,10 +59,7 @@ class ExceptionHandlers:
             first_error = error.errors()[0] if error.errors() else None
             field = ""
             if first_error:
-                # The request's own field, not the deepest part: ``loc`` is the source (body, query, header, path), then
-                # the field, then whatever lies inside it (a metadata key, a list index).
-                location = first_error["loc"]
-                field = str(location[1] if len(location) > 1 else location[0]) if location else ""
+                field = self.name_invalid_field(first_error["loc"])
             return self.error_responder.api_refusal_response(
                 ApiRefusalBuilder().build(
                     ApiErrorCode.VALIDATION_ERROR, message=f"{field}: invalid value" if field else "invalid request"

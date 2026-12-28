@@ -9,7 +9,7 @@ check from ``POST /account/webhook/change-options``.
 - ``POST /account/webhook/secret-rotation`` (``{"credential"}``): a new secret, answered once.
 - ``DELETE /account/webhook``: removes it; pending deliveries fail.
 - ``POST /account/webhook/test-events`` (``{"event_type"}``, optional): queues a test (202): ``webhook.test`` with a
-  message, or a sample invoice in the state that event type leaves one in, marked ``"test": true`` (2026-10-21).
+  message, or a sample invoice in the state that event type leaves one in, marked ``"is_test": true`` (2026-10-21).
 - ``POST /account/webhook/deliveries/{id}/resend``: queues that message again, same ``webhook-id`` and body.
 - Both are 409 ``webhook_disabled`` while a 410 keeps the webhook disabled.
 
@@ -22,7 +22,7 @@ The Discord webhook (2026-10-13, PLAN.md section 8.4), the same rules (a fresh p
   ``DISCORD_WEBHOOK_CHANGES_PER_DAY`` a day per account, counted once the URL and passkey check pass (else 429
   ``rate_limited``): every new webhook can earn the API's IP invalid requests from Discord until it is found deleted,
   and those are limited per IP (store.py). 409 ``discord_webhook_in_use`` when another account has that webhook.
-- ``PUT /account/discord-webhook/operator-alert-repeat`` (``{"repeat_hours"}``, 0 to 168): on the operator's account
+- ``PUT /account/discord-webhook/operator-alert-repeat`` (``{"operator_alert_repeat_hours"}``, 0 to 168): on the operator's account
   only (else 409 ``not_operator_account``) and with a webhook set (else 409 ``discord_webhook_not_set``), how often an
   operator alert that lasts is raised again; 0 alerts once per problem (2026-10-18). Session only: it changes no
   destination.
@@ -246,7 +246,7 @@ async def set_operator_alert_repeat(
 ) -> AccountDiscordWebhookResponse:
     response.headers.update(NO_STORE_HEADERS)
     return await account_discord_webhook_service.set_operator_alert_repeat_hours(
-        account_access, repeat_hours=set_request.repeat_hours
+        account_access, repeat_hours=set_request.operator_alert_repeat_hours
     )
 
 
