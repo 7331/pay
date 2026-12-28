@@ -116,6 +116,7 @@ from fork_stack import (
     last_refund_final,
     last_sweep_final,
     read_invoice,
+    read_list_pages,
     read_native_balance,
     read_public_invoice,
     read_usdc_balance,
@@ -604,8 +605,8 @@ def scenario_account_form_usdc_paid_with_browser_wallet(context: FlowContext, *,
     invoice_id = read_invoice_id_from_url(link_url)
     check(link_url == f"{PUBLIC_BASE_URL}/i/{invoice_id}", f"account page link {link_url}")
     invoice = read_public_invoice(context, invoice_id)
-    fiat = dict(invoice["fiat"])  # ty: ignore[no-matching-overload]
-    check(fiat["currency"] == "USD" and fiat["amount"] == "5.00", f"fiat {fiat}")
+    check(invoice["price"] == {"amount": "5.00", "currency": "USD"}, f"price {invoice['price']}")
+    estimated_value = dict(invoice["estimated_value"])  # ty: ignore[no-matching-overload]
     account_invoice = read_invoice(context, invoice_id)
     lifetime_seconds = (datetime.fromisoformat(str(account_invoice["expires_at"]))
                         - datetime.fromisoformat(str(account_invoice["created_at"]))).total_seconds()  # fmt: skip
@@ -629,8 +630,8 @@ def scenario_account_form_usdc_paid_with_browser_wallet(context: FlowContext, *,
     )
     expect(payer_page.get_by_test_id("invoice_crypto_symbol")).to_have_text("USDC")
     fiat_line = payer_page.get_by_test_id("invoice_fiat_amount")
-    expect(fiat_line).to_contain_text(format_fiat_like_the_page(str(fiat["usd"]), currency="USD"))
-    expect(fiat_line).to_contain_text(format_fiat_like_the_page(str(fiat["eur"]), currency="EUR"))
+    expect(fiat_line).to_contain_text(format_fiat_like_the_page(str(estimated_value["usd"]), currency="USD"))
+    expect(fiat_line).to_contain_text(format_fiat_like_the_page(str(estimated_value["eur"]), currency="EUR"))
     expect(payer_page.get_by_test_id("invoice_deposit_address")).to_have_text(str(invoice["deposit_address"]))
     expect(payer_page.get_by_test_id("invoice_countdown")).to_have_text(re.compile(r"^1[45]:\d\d$"))
     check(not page_scrolls_sideways(payer_page), "the payer page scrolls sideways at 390 px")
@@ -683,7 +684,7 @@ def scenario_account_form_usdc_paid_with_browser_wallet(context: FlowContext, *,
     )
     run.check_no_page_errors()
     payer_page.context.close()
-    return {"invoice_id": invoice_id, "amount_due": invoice["amount_due"], "fiat": invoice["fiat"],
+    return {"invoice_id": invoice_id, "amount_due": invoice["amount_due"], "price": invoice["price"],
             "lifetime_seconds": lifetime_seconds, "payment_uri_from_qr": decoded_payment_uri,
             "wallet_methods": sorted(set(wallet.requested_methods)), "payment_tx": wallet.sent_transaction_hashes,
             "destination_usdc_base_units": destination_balance, "account_events": account_event_types,
@@ -707,8 +708,7 @@ def scenario_eur_invoice_underpaid_then_wallet_top_up(context: FlowContext, *, b
     confirm_coin_and_network(payer_page, asset_symbol=NATIVE_SYMBOL)
     expect(payer_page.get_by_test_id("invoice_note")).to_have_text(note)
     invoice = read_public_invoice(context, invoice_id)
-    fiat = dict(invoice["fiat"])  # ty: ignore[no-matching-overload]
-    check(fiat["currency"] == "EUR" and fiat["amount"] == "3.00", f"fiat {fiat}")
+    check(invoice["price"] == {"amount": "3.00", "currency": "EUR"}, f"price {invoice['price']}")
     check(dict(invoice["asset"])["symbol"] == NATIVE_SYMBOL, f"asset {invoice['asset']}")  # ty: ignore[no-matching-overload]
     expect(payer_page.get_by_test_id("invoice_crypto_amount")).to_have_text(
         format_amount_like_the_page(str(invoice["amount_due"]))
@@ -751,7 +751,7 @@ def scenario_eur_invoice_underpaid_then_wallet_top_up(context: FlowContext, *, b
           f"destination holds {destination_balance} wei, wanted {first_payment_wei + remaining_wei}")  # fmt: skip
     run.check_no_page_errors()
     payer_page.context.close()
-    return {"invoice_id": invoice_id, "amount_due": invoice["amount_due"], "fiat": invoice["fiat"], "payments_wei": [first_payment_wei, remaining_wei],
+    return {"invoice_id": invoice_id, "amount_due": invoice["amount_due"], "price": invoice["price"], "payments_wei": [first_payment_wei, remaining_wei],
             "wallet_payment_tx": wallet.sent_transaction_hashes, "destination_wei": destination_balance,
             "account_events": account_event_types, "screenshots": run.screenshot_paths}  # fmt: skip
 
@@ -831,10 +831,10 @@ def create_link_signed_out_on_front_page(run: BrowserScenarioRun, *, receiver_ad
     expect(visitor_page.locator("#receiver_address_input")).to_have_value(receiver_address)
     run.take_screenshot(visitor_page, "visitor_make_another_keeps_receiver")
     visitor_context.close()
-    check(
-        read_public_invoice(run.context, read_invoice_id_from_url(link_url))["status"] == "awaiting_asset",
-        "the maker's taps committed a coin",
-    )
+    unpicked_invoice = read_public_invoice(run.context, read_invoice_id_from_url(link_url))
+    check(unpicked_invoice["status"] == "awaiting_asset", "the maker's taps committed a coin")
+    check(unpicked_invoice["chain"] is None and unpicked_invoice["asset"] is None,
+          f"before the pick: network {unpicked_invoice['chain']}, coin {unpicked_invoice['asset']}")  # fmt: skip
     return link_url
 
 
@@ -853,7 +853,7 @@ def check_signed_out_operator_destination_invoice_gets_no_float_refund(
         "a signed-out invoice has an account",
     )
     pick_reply = context.http_client.post(
-        f"{API_URL}/public/invoices/{invoice_id}/asset", json={"asset": NATIVE_SYMBOL}
+        f"{API_URL}/public/invoices/{invoice_id}/payment-option", json={"asset_symbol": NATIVE_SYMBOL}
     )
     check(pick_reply.status_code == 200, f"pick {NATIVE_SYMBOL}: {pick_reply.status_code} {pick_reply.text}")
     wait_for_receipt(
@@ -867,7 +867,7 @@ def check_signed_out_operator_destination_invoice_gets_no_float_refund(
     )  # fmt: skip
     check(not invoice["refunds"], f"a signed-out invoice got a float refund: {invoice['refunds']}")
     refund_offer = dict(invoice["refund_offer"])  # ty: ignore[no-matching-overload]
-    check(refund_offer["reason"] == "receiver_settles", f"signed-out refund offer: {refund_offer}")
+    check(refund_offer["unavailable_reason"] == "receiver_settles", f"signed-out refund offer: {refund_offer}")
     return invoice_id
 
 
@@ -893,7 +893,10 @@ def scenario_overpaid_refunded_by_itself(context: FlowContext, *, browser: Brows
     payer_page.goto(link_url)
     expect(main_status_title(payer_page)).to_have_text("Choose how to pay", timeout=30_000)
     check_payer_sees_no_maker_marks(payer_page)
-    offered_assets = list(read_public_invoice(context, invoice_id)["assets"])  # ty: ignore[invalid-argument-type]
+    offered_assets = [
+        option["asset"]["symbol"]
+        for option in read_public_invoice(context, invoice_id)["payment_options"]  # ty: ignore[not-iterable]
+    ]
     check(
         offered_assets == [NATIVE_SYMBOL, "USDC", "USDT"],
         f"the invoice offers {offered_assets}, the form ticked {NATIVE_SYMBOL}, USDC, USDT",
@@ -1107,7 +1110,7 @@ def request_last_slot_twice_at_once(payment_link_id: str) -> list[httpx.Response
         with httpx.Client(timeout=60) as payer_client:
             start_barrier.wait()
             return payer_client.post(
-                f"{API_URL}/public/payment-links/{payment_link_id}/invoices", json={"asset": "USDC"}
+                f"{API_URL}/public/payment-links/{payment_link_id}/invoices", json={"asset_symbol": "USDC"}
             )
 
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -1183,7 +1186,7 @@ def scenario_quantity_link_two_payers_then_sold_out(context: FlowContext, *, bro
     for payer_invoice in (usdc_invoice, pol_invoice):
         check(payer_invoice["payment_link_id"] == payment_link_id, f"invoice link {payer_invoice['payment_link_id']}")
         check(payer_invoice["status"] == "paid", f"payer invoice status {payer_invoice['status']}")
-        check(dict(payer_invoice["fiat"])["amount"] == "2.00", f"payer invoice fiat {payer_invoice['fiat']}")  # ty: ignore[no-matching-overload]
+        check(dict(payer_invoice["price"])["amount"] == "2.00", f"payer invoice price {payer_invoice['price']}")  # ty: ignore[no-matching-overload]
     destination_usdc = read_usdc_balance(context.http_client, destination)
     destination_pol = read_native_balance(context.http_client, destination) - destination_pol_before
     check(destination_usdc == to_base_units(str(usdc_invoice["amount_due"]), decimals=6),
@@ -1200,13 +1203,17 @@ def scenario_quantity_link_two_payers_then_sold_out(context: FlowContext, *, bro
         run.take_screenshot(late_payer_page, f"payer_link_sold_out_{color_scheme}")
         late_payer_page.context.close()
     sold_out_reply = context.http_client.post(
-        f"{API_URL}/public/payment-links/{payment_link_id}/invoices", json={"asset": "USDC"}
+        f"{API_URL}/public/payment-links/{payment_link_id}/invoices", json={"asset_symbol": "USDC"}
     )
     check(sold_out_reply.status_code == 409 and sold_out_reply.json()["code"] == "sold_out",
           f"a fourth slot answered {sold_out_reply.status_code} {sold_out_reply.text}")  # fmt: skip
     payment_link = read_payment_link(context, payment_link_id=payment_link_id)
     check(payment_link["status"] == "sold_out" and payment_link["paid_count"] == 2, f"sold link {payment_link}")
-    check(len(list(payment_link["invoices"])) == 2, f"link invoices {payment_link['invoices']}")  # ty: ignore[invalid-argument-type]
+    link_invoices = read_list_pages(
+        context, f"/payment-links/{payment_link_id}/invoices", headers=context.account_headers, limit=1, page_count=3
+    )
+    check({link_invoice["id"] for link_invoice in link_invoices} == {usdc_invoice_id, pol_invoice_id},
+          f"link invoices {link_invoices}")  # fmt: skip
 
     # The account's Links tab, at phone width.
     for color_scheme in ("light", "dark"):
@@ -1226,7 +1233,7 @@ def scenario_quantity_link_two_payers_then_sold_out(context: FlowContext, *, bro
     race_link_reply = context.http_client.post(
         f"{API_URL}/payment-links",
         headers=context.account_headers,
-        json={"amount": "1", "currency": "USD", "chain": FORK_CHAIN_KEY, "assets": ["USDC"], "quantity": 1,
+        json={"price": {"amount": "1", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]}, "quantity": 1,
               "destination_address": destination, "note": "Browser e2e: the last one"},
     )  # fmt: skip
     race_link_reply.raise_for_status()
@@ -1263,7 +1270,7 @@ def scenario_quantity_link_two_payers_then_sold_out(context: FlowContext, *, bro
     expect(race_payer_page.get_by_test_id("payment_link_status")).to_have_text("Link closed", timeout=30_000)
     race_payer_page.context.close()
     closed_reply = context.http_client.post(
-        f"{API_URL}/public/payment-links/{race_link_id}/invoices", json={"asset": "USDC"}
+        f"{API_URL}/public/payment-links/{race_link_id}/invoices", json={"asset_symbol": "USDC"}
     )
     check(closed_reply.status_code == 409 and closed_reply.json()["code"] == "payment_link_closed",
           f"a closed link answered {closed_reply.status_code} {closed_reply.text}")  # fmt: skip
@@ -1287,7 +1294,7 @@ def wait_for_final_stray_payments(context: FlowContext, invoice_id: str, *, desc
     return wait_for_invoice(
         context, invoice_id, description=description,
         condition=lambda current: bool(current["stray_payments"]) and all(
-            stray["final"] for stray in current["stray_payments"]  # ty: ignore[not-iterable]
+            stray["is_final"] for stray in current["stray_payments"]  # ty: ignore[not-iterable]
         ),
     )  # fmt: skip
 
@@ -1306,7 +1313,7 @@ def scenario_wrong_coin_shown_and_sent_back(context: FlowContext, *, browser: Br
     destination = context.operator_destination_address
     destination_balance_before = read_native_balance(context.http_client, destination)
     note = f"Browser e2e: 25 USDC, paid in {NATIVE_SYMBOL}"
-    invoice = create_invoice(context, amount="25", currency="USD", assets=["USDC"], destination_address=destination,
+    invoice = create_invoice(context, amount="25", currency="USD", asset_symbols=["USDC"], destination_address=destination,
                              note=note)  # fmt: skip
     invoice_id = str(invoice["id"])
     wallet = InjectedBrowserWallet(http_client=context.http_client, account=payer_account)
@@ -1347,14 +1354,14 @@ def scenario_wrong_coin_shown_and_sent_back(context: FlowContext, *, browser: Br
     check(
         stray_payment["asset_symbol"] == NATIVE_SYMBOL
         and stray_payment["amount"] == stray_amount_text
-        and stray_payment["sender"] == payer_account.address
-        and stray_payment["tx_hash"] == stray_transaction_hash
+        and stray_payment["from_address"] == payer_account.address
+        and stray_payment["transaction_hash"] == stray_transaction_hash
         and stray_payment["refund_handling"] == "automatic",
         f"stray payment {stray_payment}",
     )
     check(invoice["status"] == "awaiting_payment" and invoice["amount_received"] == "0",
           f"the wrong coin counted: status {invoice['status']}, received {invoice['amount_received']}")  # fmt: skip
-    check(not invoice["payments"] and not invoice["late_payment"], f"payments {invoice['payments']}")
+    check(not invoice["payments"] and not invoice["has_late_payment"], f"payments {invoice['payments']}")
 
     # Back by itself once final: nobody presses anything.
     invoice = wait_for_invoice(
@@ -1367,7 +1374,7 @@ def scenario_wrong_coin_shown_and_sent_back(context: FlowContext, *, browser: Br
     payer_net_wei = read_native_balance(context.http_client, payer_account.address) - payer_balance_before_send
     check(payer_net_wei == -gas_paid_wei,
           f"the payer is down {-payer_net_wei} wei, only its own gas {gas_paid_wei} expected")  # fmt: skip
-    check(stray_refund["recipient"] == payer_account.address and stray_refund["amount"] == stray_amount_text,
+    check(stray_refund["to_address"] == payer_account.address and stray_refund["amount"] == stray_amount_text,
           f"stray refund {stray_refund}")  # fmt: skip
     check(invoice["status"] == "awaiting_payment" and invoice["amount_received"] == "0",
           f"the refund changed the invoice: {invoice['status']}, {invoice['amount_received']}")  # fmt: skip
@@ -1411,9 +1418,9 @@ def scenario_wrong_coin_shown_and_sent_back(context: FlowContext, *, browser: Br
     )  # fmt: skip
     pol_sweeps = [sweep for sweep in invoice["sweeps"] if sweep["asset_symbol"] == NATIVE_SYMBOL]  # ty: ignore[not-iterable]
     check(pol_sweeps[0]["amount"] == stray_amount_text, f"{NATIVE_SYMBOL} sweeps {pol_sweeps}")
-    check(dict(invoice["stray_payments"][0])["swept"] is True, f"stray payments {invoice['stray_payments']}")  # ty: ignore[not-subscriptable, no-matching-overload]
-    check(invoice["status"] == "expired" and not invoice["late_payment"],
-          f"after the sweep: {invoice['status']}, late_payment {invoice['late_payment']}")  # fmt: skip
+    check(dict(invoice["stray_payments"][0])["is_swept"] is True, f"stray payments {invoice['stray_payments']}")  # ty: ignore[not-subscriptable, no-matching-overload]
+    check(invoice["status"] == "expired" and not invoice["has_late_payment"],
+          f"after the sweep: {invoice['status']}, has_late_payment {invoice['has_late_payment']}")  # fmt: skip
     destination_gain = read_native_balance(context.http_client, destination) - destination_balance_before
     check(
         destination_gain == stray_wei,
@@ -1431,7 +1438,7 @@ def scenario_wrong_coin_shown_and_sent_back(context: FlowContext, *, browser: Br
     # INC-001 as it happened: POL into a deposit the watcher no longer reads is swept as late money, unseen as stray;
     # the operator records it from its transaction hash and it goes back by itself, once.
     late_payer = PAYER_ACCOUNTS[8]
-    closed_invoice = create_invoice(context, amount="25", currency="USD", assets=["USDC"],
+    closed_invoice = create_invoice(context, amount="25", currency="USD", asset_symbols=["USDC"],
                                     destination_address=destination, note="Browser e2e: INC-001 replay")  # fmt: skip
     closed_invoice_id = str(closed_invoice["id"])
     run_sql(context, f"UPDATE invoices SET expires_at = now() - interval '1 second' WHERE id = '{closed_invoice_id}'")
@@ -1445,7 +1452,7 @@ def scenario_wrong_coin_shown_and_sent_back(context: FlowContext, *, browser: Br
     late_gas_wei = int(late_receipt["gasUsed"], 16) * int(late_receipt["effectiveGasPrice"], 16)
     closed_invoice = wait_for_invoice(
         context, closed_invoice_id, description=f"late {NATIVE_SYMBOL} swept",
-        condition=lambda current: current["late_payment"] is True and any(
+        condition=lambda current: current["has_late_payment"] is True and any(
             sweep["status"] == "final" and sweep["asset_symbol"] == NATIVE_SYMBOL
             for sweep in current["sweeps"]  # ty: ignore[not-iterable]
         ),
@@ -1453,7 +1460,11 @@ def scenario_wrong_coin_shown_and_sent_back(context: FlowContext, *, browser: Br
     check(not closed_invoice["stray_payments"] and not closed_invoice["refunds"],
           f"before the CLI: {closed_invoice['stray_payments']} {closed_invoice['refunds']}")  # fmt: skip
     not_into_deposit_exit_code, not_into_deposit_output = run_operator_cli(
-        context, "record-stray-payment-from-transaction", str(pol_sweeps[0]["tx_hash"]), "--chain", FORK_CHAIN_KEY
+        context,
+        "record-stray-payment-from-transaction",
+        str(pol_sweeps[0]["transaction_hash"]),
+        "--chain",
+        FORK_CHAIN_KEY,
     )
     check(
         not_into_deposit_exit_code == 1 and "refused" in not_into_deposit_output,
@@ -1484,7 +1495,7 @@ def scenario_wrong_coin_shown_and_sent_back(context: FlowContext, *, browser: Br
     # Someone else's address: the float refunds nothing; the seller settles with the payer.
     other_payer = PAYER_ACCOUNTS[7]
     other_note = "Browser e2e: USDC only, to someone else"
-    other_invoice = create_invoice(context, amount="25", currency="USD", assets=["USDC"],
+    other_invoice = create_invoice(context, amount="25", currency="USD", asset_symbols=["USDC"],
                                    destination_address=create_local_account().address, note=other_note)  # fmt: skip
     other_invoice_id = str(other_invoice["id"])
     wait_for_receipt(
@@ -1501,7 +1512,7 @@ def scenario_wrong_coin_shown_and_sent_back(context: FlowContext, *, browser: Br
     refused_reply = context.http_client.post(
         f"{API_URL}/invoices/{other_invoice_id}/refunds",
         headers=context.account_headers,
-        json={"sender": other_payer.address, "amount": stray_amount_text},
+        json={"to_address": other_payer.address, "amount": stray_amount_text},
     )
     check(refused_reply.status_code == 409 and refused_reply.json()["code"] == "refund_not_allowed",
           f"a refund on someone else's invoice answered {refused_reply.status_code} {refused_reply.text}")  # fmt: skip
@@ -1578,7 +1589,7 @@ def scenario_i_paid_checks_the_chain(context: FlowContext, *, browser: Browser) 
     messages: dict[str, str] = {}
 
     # A right-coin send, then "I've paid": the reread finds it before the watcher does.
-    pol_invoice = create_invoice(context, amount="2", currency="USD", assets=[NATIVE_SYMBOL],
+    pol_invoice = create_invoice(context, amount="2", currency="USD", asset_symbols=[NATIVE_SYMBOL],
                                  destination_address=create_local_account().address, note=f"Browser e2e: I paid, {NATIVE_SYMBOL}")  # fmt: skip
     pol_invoice_id = str(pol_invoice["id"])
     wallet = InjectedBrowserWallet(http_client=context.http_client, account=payer_account)
@@ -1614,7 +1625,7 @@ def scenario_i_paid_checks_the_chain(context: FlowContext, *, browser: Browser) 
     payer_page.context.close()
 
     # A USDC-only invoice to the operator's address: wrong-coin money there goes back by itself.
-    usdc_invoice = create_invoice(context, amount="25", currency="USD", assets=["USDC"],
+    usdc_invoice = create_invoice(context, amount="25", currency="USD", asset_symbols=["USDC"],
                                   destination_address=context.operator_destination_address,
                                   note="Browser e2e: I paid, USDC only")  # fmt: skip
     usdc_invoice_id = str(usdc_invoice["id"])
@@ -1670,8 +1681,8 @@ def scenario_i_paid_checks_the_chain(context: FlowContext, *, browser: Browser) 
         stray_payments = list(recorded["stray_payments"])  # ty: ignore[invalid-argument-type]
         check(len(stray_payments) == 1, f"stray payments after the hash: {stray_payments}")
         stray_payment = dict(stray_payments[0])  # ty: ignore[no-matching-overload]
-        check(stray_payment["tx_hash"] == wrong_coin_hash and stray_payment["sender"] == payer_account.address
-              and stray_payment["asset_symbol"] == NATIVE_SYMBOL and stray_payment["final"] is True
+        check(stray_payment["transaction_hash"] == wrong_coin_hash and stray_payment["from_address"] == payer_account.address
+              and stray_payment["asset_symbol"] == NATIVE_SYMBOL and stray_payment["is_final"] is True
               and stray_payment["refund_handling"] == "automatic", f"stray payment {stray_payment}")  # fmt: skip
         check(recorded["status"] == "awaiting_payment" and recorded["amount_received"] == "0",
               f"the hash check credited the invoice: {recorded['status']} {recorded['amount_received']}")  # fmt: skip
@@ -1694,7 +1705,7 @@ def scenario_i_paid_checks_the_chain(context: FlowContext, *, browser: Browser) 
     )  # fmt: skip
     pol_refunds = [refund for refund in refunded_invoice["refunds"] if refund["asset_symbol"] == NATIVE_SYMBOL]  # ty: ignore[not-iterable]
     check(len(pol_refunds) == 1 and pol_refunds[0]["amount"] == "30"
-          and pol_refunds[0]["recipient"] == payer_account.address, f"{NATIVE_SYMBOL} refunds {pol_refunds}")  # fmt: skip
+          and pol_refunds[0]["to_address"] == payer_account.address, f"{NATIVE_SYMBOL} refunds {pol_refunds}")  # fmt: skip
     refunded_wei = read_native_balance(context.http_client, payer_account.address) - payer_balance_before_refund
     check(refunded_wei == stray_wei, f"the payer got {refunded_wei} wei back, sent {stray_wei}")
     expect(payer_page.get_by_test_id("invoice_stray_payment_line")).to_have_text(
@@ -1792,7 +1803,7 @@ def scenario_send_lock_survives_a_reload(context: FlowContext, *, browser: Brows
     # The manual path has no hash to lock on: after a copy and a trip away, "I've paid" is pointed at.
     payer_account = PAYER_ACCOUNTS[10]
     pol_invoice = create_invoice_within_write_budget(
-        context, amount="2", currency="USD", assets=[NATIVE_SYMBOL], destination_address=create_local_account().address,
+        context, amount="2", currency="USD", asset_symbols=[NATIVE_SYMBOL], destination_address=create_local_account().address,
         note="Browser e2e: send lock",
     )  # fmt: skip
     pol_invoice_id = str(pol_invoice["id"])
@@ -1851,7 +1862,7 @@ def scenario_send_lock_survives_a_reload(context: FlowContext, *, browser: Brows
     # A wallet send that reverted on chain: a reload clears the lock and says no money moved.
     failing_payer = PAYER_ACCOUNTS[11]  # POL for gas, no USDC
     usdc_invoice = create_invoice_within_write_budget(
-        context, amount="1", currency="USD", assets=["USDC"], destination_address=create_local_account().address,
+        context, amount="1", currency="USD", asset_symbols=["USDC"], destination_address=create_local_account().address,
         note="Browser e2e: send lock, reverted",
     )  # fmt: skip
     usdc_invoice_id = str(usdc_invoice["id"])
@@ -1879,7 +1890,7 @@ def scenario_send_lock_survives_a_reload(context: FlowContext, *, browser: Brows
 
     # A wallet send that went to another address: a reload clears the lock with one plain line.
     other_invoice = create_invoice_within_write_budget(
-        context, amount="1", currency="USD", assets=[NATIVE_SYMBOL], destination_address=create_local_account().address,
+        context, amount="1", currency="USD", asset_symbols=[NATIVE_SYMBOL], destination_address=create_local_account().address,
         note="Browser e2e: send lock, elsewhere",
     )  # fmt: skip
     other_invoice_id = str(other_invoice["id"])
@@ -1951,9 +1962,17 @@ def read_account_session(context: FlowContext) -> dict[str, object]:
     return reply.json()
 
 
+def read_saved_terms(session: dict[str, object]) -> dict[str, tuple[int | None, str | None]]:
+    """Every enabled network's saved (invoice lifetime in seconds, shortfall in percent); None where nothing is."""
+    return {
+        chain_key: (chain_settings["invoice_lifetime_seconds"], chain_settings["underpayment_tolerance_percent"])
+        for chain_key, chain_settings in dict(session["chain_settings"]).items()  # ty: ignore[no-matching-overload]
+    }
+
+
 def save_account_settings_through_api(context: FlowContext, **fields: object) -> dict[str, object]:
-    reply = context.http_client.patch(f"{API_URL}/accounts/current", json=fields, headers=context.account_headers)
-    check(reply.status_code == 200, f"PATCH /accounts/current {fields} answered {reply.status_code} {reply.text}")
+    reply = context.http_client.patch(f"{API_URL}/account", json=fields, headers=context.account_headers)
+    check(reply.status_code == 200, f"PATCH /account {fields} answered {reply.status_code} {reply.text}")
     return reply.json()
 
 
@@ -1964,9 +1983,9 @@ def read_invoice_window_seconds(invoice: dict[str, object]) -> float:
 
 def check_invoice_takes_chain_defaults(invoice: dict[str, object], *, what: str) -> None:
     window_seconds = read_invoice_window_seconds(invoice)
-    check(invoice["accuracy_percent"] == CHAIN_ACCURACY_PERCENT
+    check(invoice["underpayment_tolerance_percent"] == CHAIN_ACCURACY_PERCENT
           and abs(window_seconds - CHAIN_LIFETIME_MINUTES * 60) < 5,
-          f"{what}: {invoice['accuracy_percent']}% and {window_seconds} s, wanted the network's "
+          f"{what}: {invoice['underpayment_tolerance_percent']}% and {window_seconds} s, wanted the network's "
           f"{CHAIN_ACCURACY_PERCENT}% and {CHAIN_LIFETIME_MINUTES} min")  # fmt: skip
 
 
@@ -2004,14 +2023,15 @@ def save_chain_defaults_in_coins_sheet(run: BrowserScenarioRun, page: Page) -> N
     expect(page.locator("#settings_save_accepted_coins_button")).to_be_disabled()
     lifetime_input.fill(str(CHAIN_LIFETIME_MINUTES))
     # Typed with a decimal comma, as a comma locale writes it: read as 2.5, never as an empty field's default.
-    page.locator(f"#settings_accuracy_percent_input_{FORK_CHAIN_KEY}").fill(CHAIN_ACCURACY_PERCENT.replace(".", ","))
+    page.locator(f"#settings_underpayment_tolerance_percent_input_{FORK_CHAIN_KEY}").fill(
+        CHAIN_ACCURACY_PERCENT.replace(".", ",")
+    )
     check_open_sheets_fit_the_screen(page, what="the filled Coins sheet")
     run.take_screenshot(page, "coins_sheet_filled")
     page.click("#settings_save_accepted_coins_button")
     expect(page.get_by_role("dialog")).to_have_count(0)
     session = read_account_session(run.context)
-    check(session["invoice_lifetime_seconds_by_chain"] == {FORK_CHAIN_KEY: CHAIN_LIFETIME_MINUTES * 60}
-          and session["accuracy_percent_by_chain"] == {FORK_CHAIN_KEY: CHAIN_ACCURACY_PERCENT},
+    check(read_saved_terms(session) == {FORK_CHAIN_KEY: (CHAIN_LIFETIME_MINUTES * 60, CHAIN_ACCURACY_PERCENT)},
           f"the session after Save: {session}")  # fmt: skip
     page.reload()
     page.click("#settings_accepted_coins_row")
@@ -2048,16 +2068,17 @@ def check_link_payer_invoice_takes_chain_defaults(context: FlowContext) -> str:
     """A quantity link made without terms reads null and gives its payer's invoice the network's; returns its id."""
     link_reply = context.http_client.post(
         f"{API_URL}/payment-links", headers=context.account_headers,
-        json={"amount": "2", "currency": "USD", "chain": FORK_CHAIN_KEY, "assets": ["USDC"], "quantity": 1,
+        json={"price": {"amount": "2", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]}, "quantity": 1,
               "note": "Browser e2e: chain default link"},
     )  # fmt: skip
     check(link_reply.status_code == 201, f"link: {link_reply.status_code} {link_reply.text}")
     payment_link = link_reply.json()
-    check(payment_link["lifetime_seconds"] is None and payment_link["accuracy_percent"] is None,
+    check(payment_link["lifetime_seconds"] is None and payment_link["underpayment_tolerance_percent"] is None,
           f"a link made without terms reads {payment_link['lifetime_seconds']}, "
-          f"{payment_link['accuracy_percent']}")  # fmt: skip
+          f"{payment_link['underpayment_tolerance_percent']}")  # fmt: skip
     slot_reply = context.http_client.post(
-        f"{API_URL}/public/payment-links/{payment_link['id']}/invoices", json={"asset": "USDC", "chain": FORK_CHAIN_KEY}
+        f"{API_URL}/public/payment-links/{payment_link['id']}/invoices",
+        json={"asset_symbol": "USDC", "chain_id": FORK_CHAIN_KEY},
     )
     check(slot_reply.status_code == 201, f"slot: {slot_reply.status_code} {slot_reply.text}")
     link_invoice = read_invoice(context, str(slot_reply.json()["id"]))
@@ -2072,13 +2093,13 @@ def check_link_payer_invoice_takes_chain_defaults(context: FlowContext) -> str:
 def check_chain_default_refusals(context: FlowContext) -> None:
     """An unknown network and a shortfall out of bounds are refused."""
     unknown_reply = context.http_client.patch(
-        f"{API_URL}/accounts/current", json={"invoice_lifetime_seconds_by_chain": {"no_such_chain": 600}},
+        f"{API_URL}/account", json={"chain_settings": {"no_such_chain": {"invoice_lifetime_seconds": 600}}},
         headers=context.account_headers,
     )  # fmt: skip
     check(unknown_reply.status_code == 400 and unknown_reply.json()["code"] == "chain_not_enabled",
           f"an unknown network answered {unknown_reply.status_code} {unknown_reply.text}")  # fmt: skip
     bounds_reply = context.http_client.patch(
-        f"{API_URL}/accounts/current", json={"accuracy_percent_by_chain": {FORK_CHAIN_KEY: "5.01"}},
+        f"{API_URL}/account", json={"chain_settings": {FORK_CHAIN_KEY: {"underpayment_tolerance_percent": "5.01"}}},
         headers=context.account_headers,
     )  # fmt: skip
     check(bounds_reply.status_code in {400, 422}, f"5.01% answered {bounds_reply.status_code} {bounds_reply.text}")
@@ -2100,12 +2121,19 @@ def scenario_settings_per_chain_defaults_and_sheet_widths(
         save_chain_defaults_in_coins_sheet(run, page)
         form_invoice = read_invoice(context, create_invoice_on_narrow_front_page(page))
         check_invoice_takes_chain_defaults(form_invoice, what="/'s invoice with Options left empty")
-        defaulted_invoice = create_invoice_within_write_budget(context, amount="2", currency="USD", assets=["USDC"])
+        defaulted_invoice = create_invoice_within_write_budget(
+            context, amount="2", currency="USD", asset_symbols=["USDC"]
+        )
         check_invoice_takes_chain_defaults(defaulted_invoice, what="an API invoice without terms")
         explicit_invoice = create_invoice_within_write_budget(
-            context, amount="2", currency="USD", assets=["USDC"], lifetime_seconds=600, accuracy_percent="0.5"
+            context,
+            amount="2",
+            currency="USD",
+            asset_symbols=["USDC"],
+            lifetime_seconds=600,
+            underpayment_tolerance_percent="0.5",
         )
-        check(explicit_invoice["accuracy_percent"] == "0.5"
+        check(explicit_invoice["underpayment_tolerance_percent"] == "0.5"
               and abs(read_invoice_window_seconds(explicit_invoice) - 600) < 5,
               f"an API invoice with its own terms: {explicit_invoice}")  # fmt: skip
         link_invoice_id = check_link_payer_invoice_takes_chain_defaults(context)
@@ -2118,10 +2146,9 @@ def scenario_settings_per_chain_defaults_and_sheet_widths(
         # Every later scenario expects the server's 30 minutes and 1%.
         cleared = save_account_settings_through_api(
             context,
-            invoice_lifetime_seconds_by_chain={FORK_CHAIN_KEY: None},
-            accuracy_percent_by_chain={FORK_CHAIN_KEY: None},
+            chain_settings={FORK_CHAIN_KEY: {"invoice_lifetime_seconds": None, "underpayment_tolerance_percent": None}},
         )
-        check(cleared["invoice_lifetime_seconds_by_chain"] == {} and cleared["accuracy_percent_by_chain"] == {},
+        check(read_saved_terms(cleared) == {FORK_CHAIN_KEY: (None, None)},
               f"the defaults did not clear: {cleared}")  # fmt: skip
         page.context.close()
 

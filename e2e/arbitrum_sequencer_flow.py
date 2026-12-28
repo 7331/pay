@@ -31,7 +31,7 @@ UPTIME_FEED_ADDRESS = "0xFdB631F5EE196F0ed6FAa767959853A9F217697D"
 
 
 def scenario_sequencer_refusal_blocks_a_healthy_fallback(context: FlowContext) -> dict[str, object]:
-    invoice = create_invoice(context, amount="1", currency="USD", assets=["ETH", "USDC"])
+    invoice = create_invoice(context, amount="1", currency="USD", asset_symbols=["ETH", "USDC"])
     # The second endpoint really reports up on mainnet. Before the fix its answer could override the fork's down.
     set_environment_setting(
         context,
@@ -77,8 +77,8 @@ def scenario_sequencer_refusal_blocks_a_healthy_fallback(context: FlowContext) -
                 log_path=context.scratch_folder / "commands.log",
             )
             reply = context.http_client.post(
-                f"{API_URL}/public/invoices/{invoice['id']}/asset",
-                json={"chain": FORK_CHAIN_KEY, "asset": "ETH"},
+                f"{API_URL}/public/invoices/{invoice['id']}/payment-option",
+                json={"chain_id": FORK_CHAIN_KEY, "asset_symbol": "ETH"},
                 headers=context.account_headers,
             )
             expected_status = 200 if label == "healthy" else 503

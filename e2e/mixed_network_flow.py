@@ -9,10 +9,11 @@ own stack (e2e/fork_stack.py). The stack, the signed-up account (a virtual passk
 the operator's sweeps are the real system; payers are fresh local keys and the money is fork money. Pages run at 390 px.
 Both networks read live prices over public endpoints, so the quotes are real and move.
 
-1. Estimates (API): an account invoice offers coins on both networks. Its legacy fields (`chain`, `assets`, the stored
-   `chain_key`) are the first offered chain's, whichever that is; every option is priced by its own network's Chainlink
-   feed (read here independently over the same public endpoints), the same stablecoin asks
-   the same on both, and the quote after a pick uses the picked network's price.
+1. Estimates (API): an account invoice offers coins on both networks. It names no network (`chain` is null) until the
+   pick; its options start with the first network asked for, whichever that is (the stored `chain_key` is that one's
+   too), and a pick names the picked one. Every option is priced by its own network's Chainlink feed (read here
+   independently over the same public endpoints), the same stablecoin asks the same on both, and the quote after a pick
+   uses the picked network's price.
 2. Quantity-1 link, two payers on different networks at once: exactly one 201 and one 409 `sold_out`; the slot stays held
    (the page says "All taken for now", a later request is refused too); once the holder's invoice expires unpaid the slot
    is free again (the account's view says so, the page offers both networks again) and a payer takes it by tapping.
@@ -111,12 +112,12 @@ def list_offered_pairs(invoice_or_link: dict[str, object]) -> list[tuple[str, st
     """(chain key, coin symbol) of every payment option, in the order the API gave them."""
     options = invoice_or_link["payment_options"]
     check(isinstance(options, list), f"payment_options is {options!r}")
-    return [(dict(option["chain"])["key"], dict(option["asset"])["symbol"]) for option in options]  # ty: ignore[no-matching-overload, not-subscriptable]
+    return [(dict(option["chain"])["id"], dict(option["asset"])["symbol"]) for option in options]  # ty: ignore[no-matching-overload, not-subscriptable]
 
 
 def read_option_amount(invoice_or_link: dict[str, object], *, chain: ForkChain, asset_symbol: str) -> Decimal:
     for option in invoice_or_link["payment_options"]:  # ty: ignore[not-iterable]
-        if dict(option["chain"])["key"] == chain.chain_key and dict(option["asset"])["symbol"] == asset_symbol:  # ty: ignore[no-matching-overload, not-subscriptable]
+        if dict(option["chain"])["id"] == chain.chain_key and dict(option["asset"])["symbol"] == asset_symbol:  # ty: ignore[no-matching-overload, not-subscriptable]
             check(option["amount"] is not None, f"{asset_symbol} on {chain.chain_key} has no amount")  # ty: ignore[not-subscriptable]
             return Decimal(str(option["amount"]))  # ty: ignore[not-subscriptable]
     raise AssertionError(f"no option {asset_symbol} on {chain.chain_key}")
@@ -126,26 +127,28 @@ def create_public_invoice_on_both_networks(
     context: FlowContext,
     *,
     destination: str,
-    assets_by_chain: dict[str, list[str]],
-    amount_usd: str = "5",
+    accepted_assets: dict[str, list[str]],
+    price_amount: str = "5",
     note: str = "",
 ) -> dict[str, object]:
     """What `/` posts signed out: a USD amount on both networks with the maker's exact coins on each."""
     reply = context.http_client.post(
         f"{API_URL}/public/invoices",
-        json={"amount_usd": amount_usd, "destination_address": destination, "note": note,
-              "chains": [POLYGON_CHAIN.chain_key, ARBITRUM_CHAIN.chain_key], "assets_by_chain": assets_by_chain},
+        json={"price": {"amount": price_amount, "currency": "USD"}, "destination_address": destination, "note": note,
+              "accepted_assets": accepted_assets},
     )  # fmt: skip
     check(reply.status_code == 201, f"public invoice: {reply.status_code} {reply.text}")
     return reply.json()
 
 
 def check_nothing_to_pay_to_before_the_pick(context: FlowContext, invoice: dict[str, object]) -> None:
-    """No address, no payment URI and no QR until the payer's one tap names the coin and the network."""
+    """No network, address, payment URI or QR until the payer's one tap names the coin and the network."""
     invoice_id = str(invoice["id"])
     check(invoice["status"] == "awaiting_asset", f"new invoice status {invoice['status']}")
     check(invoice["deposit_address"] is None and invoice["payment_uri"] is None, "an address shows before the pick")
     check(invoice["asset"] is None, f"an asset shows before the pick: {invoice['asset']}")
+    check(invoice["chain"] is None, f"a network shows before the pick: {invoice['chain']}")
+    check(bool(invoice["payment_options"]), "no payment option is offered before the pick")
     row = read_invoice_row(context, invoice_id)
     check(row["deposit_address"] == "", f"the database holds a deposit {row['deposit_address']} before the pick")
     qr_reply = context.http_client.get(f"{API_URL}/public/invoices/{invoice_id}/qr.svg")
@@ -165,7 +168,8 @@ def read_invoice_row(context: FlowContext, invoice_id: str) -> dict[str, str]:
 
 def pick_pair(context: FlowContext, invoice_id: str, *, chain: ForkChain, asset_symbol: str = "USDC") -> httpx.Response:
     return context.http_client.post(
-        f"{API_URL}/public/invoices/{invoice_id}/asset", json={"asset": asset_symbol, "chain": chain.chain_key}
+        f"{API_URL}/public/invoices/{invoice_id}/payment-option",
+        json={"asset_symbol": asset_symbol, "chain_id": chain.chain_key},
     )
 
 
@@ -248,13 +252,13 @@ def check_paid_and_swept_on(
         context, invoice_id, description="final sweep", condition=last_sweep_final, signed_out=True
     )
     check(invoice["status"] == "paid", f"{invoice_id} status {invoice['status']}")
-    check(dict(invoice["chain"])["key"] == chain.chain_key, f"{invoice_id} chain {invoice['chain']}")  # ty: ignore[no-matching-overload]
+    check(dict(invoice["chain"])["id"] == chain.chain_key, f"{invoice_id} chain {invoice['chain']}")  # ty: ignore[no-matching-overload]
     amount_base_units = to_base_units(str(invoice["amount_due"]), decimals=6)
     destination_balance = read_usdc_balance(context.http_client, destination, chain=chain)
     check(destination_balance == amount_base_units, f"destination holds {destination_balance} on {chain.name}")
     other_balance = read_usdc_balance(context.http_client, destination, chain=other_chain)
     check(other_balance == 0, f"destination holds {other_balance} on {other_chain.name}")
-    sweep_hash = str(invoice["sweeps"][-1]["tx_hash"])  # ty: ignore[not-subscriptable]
+    sweep_hash = str(invoice["sweeps"][-1]["transaction_hash"])  # ty: ignore[not-subscriptable]
     check_transaction_succeeded_only_on(context, payment_hash, chain=chain, other_chain=other_chain)
     check_transaction_succeeded_only_on(context, sweep_hash, chain=chain, other_chain=other_chain)
     context.write_log(
@@ -334,9 +338,9 @@ def check_no_page_errors_except_conflicts(run: BrowserScenarioRun) -> None:
 def scenario_estimates_follow_the_stored_first_chain_and_each_networks_own_feed(
     context: FlowContext,
 ) -> dict[str, object]:  # fmt: skip
-    """1. Legacy fields and per-network prices (API)."""
+    """1. The offered networks before and after the pick, and per-network prices (API)."""
     destination = Account.create().address
-    assets_by_chain = {POLYGON_CHAIN.chain_key: ["POL", "USDC"], ARBITRUM_CHAIN.chain_key: ["ETH", "USDC"]}
+    symbols_by_chain = {POLYGON_CHAIN.chain_key: ["POL", "USDC"], ARBITRUM_CHAIN.chain_key: ["ETH", "USDC"]}
     pol_price = read_live_feed_price_usd(POLYGON_CHAIN, POLYGON_CHAIN.native_usd_feed_address)
     eth_price = read_live_feed_price_usd(ARBITRUM_CHAIN, ARBITRUM_CHAIN.native_usd_feed_address)
     check(abs(pol_price - eth_price) > 1, f"POL {pol_price} and ETH {eth_price} cannot tell their feeds apart")
@@ -345,17 +349,19 @@ def scenario_estimates_follow_the_stored_first_chain_and_each_networks_own_feed(
         (ARBITRUM_CHAIN, POLYGON_CHAIN, "ETH", eth_price),
         (POLYGON_CHAIN, ARBITRUM_CHAIN, "POL", pol_price),
     ):
+        accepted_assets = {chain.chain_key: symbols_by_chain[chain.chain_key] for chain in (first_chain, second_chain)}
         reply = context.http_client.post(
             f"{API_URL}/invoices", headers=context.account_headers,
-            json={"amount": "7", "currency": "USD", "chains": [first_chain.chain_key, second_chain.chain_key],
-                  "assets_by_chain": assets_by_chain, "destination_address": destination},
+            json={"price": {"amount": "7", "currency": "USD"}, "accepted_assets": accepted_assets,
+                  "destination_address": destination},
         )  # fmt: skip
         check(reply.status_code == 201, f"account invoice: {reply.status_code} {reply.text}")
         invoice = reply.json()
         invoice_id = str(invoice["id"])
-        # The stored first chain is what an old client sees: the chain and its coins.
-        check(dict(invoice["chain"])["key"] == first_chain.chain_key, f"legacy chain {invoice['chain']}")
-        check(invoice["assets"] == assets_by_chain[first_chain.chain_key], f"legacy assets {invoice['assets']}")
+        # No network before the pick, though one is stored: the options carry them, the first one asked for first.
+        check_nothing_to_pay_to_before_the_pick(context, invoice)
+        offered_pairs = [(chain_key, symbol) for chain_key, symbols in accepted_assets.items() for symbol in symbols]
+        check(list_offered_pairs(invoice) == offered_pairs, f"offered {list_offered_pairs(invoice)}")
         check(read_invoice_row(context, invoice_id)["chain_key"] == first_chain.chain_key, "stored chain key")
         # Each network's own feed: the native coin by the independent reading, the stablecoin exactly at its peg.
         for chain, symbol, price in ((POLYGON_CHAIN, "POL", pol_price), (ARBITRUM_CHAIN, "ETH", eth_price)):
@@ -370,7 +376,8 @@ def scenario_estimates_follow_the_stored_first_chain_and_each_networks_own_feed(
         picked = pick_pair(context, invoice_id, chain=first_chain, asset_symbol=native_symbol)
         check(picked.status_code == 200, f"pick {native_symbol}: {picked.status_code} {picked.text}")
         picked_view = picked.json()
-        check(dict(picked_view["chain"])["key"] == first_chain.chain_key, f"picked chain {picked_view['chain']}")
+        check(dict(picked_view["chain"])["id"] == first_chain.chain_key, f"picked chain {picked_view['chain']}")
+        check(picked_view["payment_options"] == [], f"still offers {picked_view['payment_options']} after the pick")
         check_close(Decimal(str(dict(picked_view["quote"])["asset_price_usd"])), native_price,
                     description=f"{native_symbol} quote price")  # fmt: skip
         check_close(Decimal(str(picked_view["amount_due"])), Decimal(7) / native_price,
@@ -390,8 +397,9 @@ def scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expir
     destination = Account.create().address
     link_reply = context.http_client.post(
         f"{API_URL}/payment-links", headers=context.account_headers,
-        json={"amount": "5", "currency": "USD", "chains": [POLYGON_CHAIN.chain_key, ARBITRUM_CHAIN.chain_key],
-              "assets": ["USDC"], "quantity": 1, "destination_address": destination, "lifetime_seconds": 300,
+        json={"price": {"amount": "5", "currency": "USD"},
+              "accepted_assets": {POLYGON_CHAIN.chain_key: ["USDC"], ARBITRUM_CHAIN.chain_key: ["USDC"]},
+              "quantity": 1, "destination_address": destination, "lifetime_seconds": 300,
               "note": "Mixed e2e: the last one"},
     )  # fmt: skip
     check(link_reply.status_code == 201, f"payment link: {link_reply.status_code} {link_reply.text}")
@@ -402,8 +410,8 @@ def scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expir
 
     slot_url = f"{API_URL}/public/payment-links/{link_id}/invoices"
     replies = post_at_once([
-        (slot_url, {"asset": "USDC", "chain": POLYGON_CHAIN.chain_key}),
-        (slot_url, {"asset": "USDC", "chain": ARBITRUM_CHAIN.chain_key}),
+        (slot_url, {"asset_symbol": "USDC", "chain_id": POLYGON_CHAIN.chain_key}),
+        (slot_url, {"asset_symbol": "USDC", "chain_id": ARBITRUM_CHAIN.chain_key}),
     ])  # fmt: skip
     statuses = [reply.status_code for reply in replies]
     context.write_log("link_race", statuses=statuses, codes=[reply.json().get("code") for reply in replies])
@@ -414,7 +422,7 @@ def scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expir
     holder_invoice_id = str(winning_reply.json()["id"])
     winning_chain = POLYGON_CHAIN if statuses[0] == 201 else ARBITRUM_CHAIN
     check(
-        dict(winning_reply.json()["chain"])["key"] == winning_chain.chain_key,
+        dict(winning_reply.json()["chain"])["id"] == winning_chain.chain_key,
         f"holder chain {winning_reply.json()['chain']}",
     )
     check(read_invoice_row(context, holder_invoice_id)["chain_key"] == winning_chain.chain_key, "holder stored chain")
@@ -432,7 +440,7 @@ def scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expir
           f"held link {held_link['status']} {held_link['slots_held']} {held_link['slots_left']}")  # fmt: skip
     check(held_link["paid_count"] == 0, f"paid_count {held_link['paid_count']}")
     for chain in (POLYGON_CHAIN, ARBITRUM_CHAIN):
-        refused = context.http_client.post(slot_url, json={"asset": "USDC", "chain": chain.chain_key})
+        refused = context.http_client.post(slot_url, json={"asset_symbol": "USDC", "chain_id": chain.chain_key})
         check(
             refused.status_code == 409 and refused.json()["code"] == "sold_out", f"{chain.name}: {refused.status_code}"
         )
@@ -448,7 +456,7 @@ def scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expir
     expired_invoice = wait_for_invoice(
         context, holder_invoice_id, description="expired", condition=lambda current: current["status"] == "expired"
     )
-    check(not expired_invoice["late_payment"] and not expired_invoice["payments"], "the holder's invoice saw money")
+    check(not expired_invoice["has_late_payment"] and not expired_invoice["payments"], "the holder's invoice saw money")
     freed_link = read_link()
     check(freed_link["status"] == "open" and freed_link["slots_held"] == 0 and freed_link["slots_left"] == 1,
           f"freed link {freed_link['status']} {freed_link['slots_held']} {freed_link['slots_left']}")  # fmt: skip
@@ -467,7 +475,7 @@ def scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expir
     check_phone_page_fits(payer_page, description="the taken slot's send screen")
     taken_invoice_id = read_invoice_id_from_url(payer_page.url)
     taken_invoice = read_invoice(context, taken_invoice_id)
-    check(dict(taken_invoice["chain"])["key"] == ARBITRUM_CHAIN.chain_key, f"taken chain {taken_invoice['chain']}")
+    check(dict(taken_invoice["chain"])["id"] == ARBITRUM_CHAIN.chain_key, f"taken chain {taken_invoice['chain']}")
     check(taken_invoice["payment_link_id"] == link_id, f"taken invoice link {taken_invoice['payment_link_id']}")
     check(read_link()["slots_held"] == 1, "the freed slot was not taken")
     run.take_screenshot(payer_page, "link_freed_slot_taken_send_screen")
@@ -500,7 +508,7 @@ def pay_invoice_through_the_payer_page(
     deposit_address = commit_pick_and_read_deposit(payer_page)
     invoice = read_public_invoice(context, invoice_id)
     check(deposit_address == invoice["deposit_address"], f"page {deposit_address}, API {invoice['deposit_address']}")
-    check(dict(invoice["chain"])["key"] == chain.chain_key, f"picked chain {invoice['chain']}")
+    check(dict(invoice["chain"])["id"] == chain.chain_key, f"picked chain {invoice['chain']}")
     check(read_invoice_row(context, invoice_id)["chain_key"] == chain.chain_key, "stored chain after the pick")
     check_phone_page_fits(payer_page, description="the send screen")
     run.take_screenshot(payer_page, f"{chain.name}_send_screen")
@@ -560,7 +568,7 @@ def scenario_visitor_invoice_paid_in_polygon_usdc_and_swept(
     destination = Account.create().address
     invoice = create_public_invoice_on_both_networks(
         context, destination=destination, note="Mixed e2e: Polygon pick",
-        assets_by_chain={POLYGON_CHAIN.chain_key: ["USDC", "POL"], ARBITRUM_CHAIN.chain_key: ["USDC", "ETH"]},
+        accepted_assets={POLYGON_CHAIN.chain_key: ["USDC", "POL"], ARBITRUM_CHAIN.chain_key: ["USDC", "ETH"]},
     )  # fmt: skip
     return pay_invoice_through_the_payer_page(
         run, chain=POLYGON_CHAIN, other_chain=ARBITRUM_CHAIN, payer=MIXED_PAYER_ACCOUNTS[1], link_url=str(invoice["url"]),
@@ -574,14 +582,14 @@ def scenario_pair_is_one_way_and_a_racing_second_pick_is_refused(
     """5. Two picks at once (API), then a stale second tab (browser)."""
     run = BrowserScenarioRun(context=context, browser=browser, scenario_name="pair_one_way")
     destination = Account.create().address
-    assets_by_chain = {POLYGON_CHAIN.chain_key: ["USDC"], ARBITRUM_CHAIN.chain_key: ["USDC"]}
-    invoice = create_public_invoice_on_both_networks(context, destination=destination, assets_by_chain=assets_by_chain)
+    accepted_assets = {POLYGON_CHAIN.chain_key: ["USDC"], ARBITRUM_CHAIN.chain_key: ["USDC"]}
+    invoice = create_public_invoice_on_both_networks(context, destination=destination, accepted_assets=accepted_assets)
     check_nothing_to_pay_to_before_the_pick(context, invoice)
     invoice_id = str(invoice["id"])
-    asset_url = f"{API_URL}/public/invoices/{invoice_id}/asset"
+    payment_option_url = f"{API_URL}/public/invoices/{invoice_id}/payment-option"
     replies = post_at_once([
-        (asset_url, {"asset": "USDC", "chain": POLYGON_CHAIN.chain_key}),
-        (asset_url, {"asset": "USDC", "chain": ARBITRUM_CHAIN.chain_key}),
+        (payment_option_url, {"asset_symbol": "USDC", "chain_id": POLYGON_CHAIN.chain_key}),
+        (payment_option_url, {"asset_symbol": "USDC", "chain_id": ARBITRUM_CHAIN.chain_key}),
     ])  # fmt: skip
     statuses = [reply.status_code for reply in replies]
     context.write_log("pick_race", statuses=statuses, codes=[reply.json().get("code") for reply in replies])
@@ -591,7 +599,7 @@ def scenario_pair_is_one_way_and_a_racing_second_pick_is_refused(
     winning_chain = POLYGON_CHAIN if statuses[0] == 200 else ARBITRUM_CHAIN
     losing_chain = ARBITRUM_CHAIN if winning_chain is POLYGON_CHAIN else POLYGON_CHAIN
     won = read_public_invoice(context, invoice_id)
-    check(dict(won["chain"])["key"] == winning_chain.chain_key, f"the invoice moved to {won['chain']}")
+    check(dict(won["chain"])["id"] == winning_chain.chain_key, f"the invoice moved to {won['chain']}")
     deposit_address = won["deposit_address"]
     check(deposit_address is not None and won["status"] == "awaiting_payment", f"after the race {won['status']}")
     for chain in (losing_chain, winning_chain):
@@ -604,7 +612,7 @@ def scenario_pair_is_one_way_and_a_racing_second_pick_is_refused(
     # A tab that loaded the picker before the other one picked: its tap is refused and a reload shows one network only.
     forget_rate_limit_budgets(context)
     tab_invoice = create_public_invoice_on_both_networks(
-        context, destination=destination, assets_by_chain=assets_by_chain
+        context, destination=destination, accepted_assets=accepted_assets
     )
     tab_invoice_id = str(tab_invoice["id"])
     first_page, stale_page = open_phone_page(run), open_phone_page(run)
@@ -626,7 +634,7 @@ def scenario_pair_is_one_way_and_a_racing_second_pick_is_refused(
     check(stale_page.get_by_test_id("invoice_deposit_address").count() == 0, "the refused tab shows an address")
     run.take_screenshot(stale_page, "stale_tab_refused")
     check(
-        dict(read_public_invoice(context, tab_invoice_id)["chain"])["key"] == ARBITRUM_CHAIN.chain_key,
+        dict(read_public_invoice(context, tab_invoice_id)["chain"])["id"] == ARBITRUM_CHAIN.chain_key,
         "tab race winner",
     )
     stale_page.unroute_all(behavior="ignoreErrors")
@@ -707,7 +715,10 @@ def scenario_maker_ticks_coins_per_network_and_they_are_saved_exactly(
                       (ARBITRUM_CHAIN.chain_key, "ETH"), (ARBITRUM_CHAIN.chain_key, "USDT")]  # fmt: skip
     check(sorted(list_offered_pairs(invoice)) == sorted(expected_pairs), f"offered {list_offered_pairs(invoice)}")
     session = context.http_client.get(f"{API_URL}/sessions/current", headers=context.account_headers).json()
-    check(session["accepted_assets_by_chain"] == wanted, f"saved coins {session['accepted_assets_by_chain']}")
+    saved_assets = {
+        chain_key: chain_settings["accepted_assets"] for chain_key, chain_settings in session["chain_settings"].items()
+    }
+    check(saved_assets == wanted, f"saved coins {saved_assets}")
     # A new visit to `/` starts from what was saved.
     account_page.goto(f"{PUBLIC_BASE_URL}/")
     expect(account_page.locator("#accepted_coins_summary")).to_have_text("USDC, USDC.e, ETH, USDT", timeout=30_000)
@@ -726,7 +737,7 @@ def scenario_maker_ticks_coins_per_network_and_they_are_saved_exactly(
     run.take_screenshot(payer_page, "maker_ticks_payer_rows")
     payer_page.context.close()
     run.check_no_page_errors()
-    return {"invoice_id": invoice_id, "saved_assets_by_chain": session["accepted_assets_by_chain"],
+    return {"invoice_id": invoice_id, "saved_assets_by_chain": saved_assets,
             "offered_pairs": list_offered_pairs(invoice), "screenshots": run.screenshot_paths}  # fmt: skip
 
 
@@ -768,9 +779,9 @@ def scenario_coin_priced_usdc_maker_leaves_two_networks_then_switches_to_arbitru
     link_url = read_link_from_share_overlay(run, account_page, who="maker")
     invoice_id = read_invoice_id_from_url(link_url)
     invoice = read_invoice(context, invoice_id)
-    check(dict(invoice["chain"])["key"] == ARBITRUM_CHAIN.chain_key, f"coin-priced invoice chain {invoice['chain']}")
-    check(invoice["assets"] == ["USDC"], f"coin-priced invoice assets {invoice['assets']}")
-    check(dict(invoice["fiat"])["currency"] is None, f"coin-priced invoice fiat {invoice['fiat']}")
+    check(dict(invoice["chain"])["id"] == ARBITRUM_CHAIN.chain_key, f"coin-priced invoice chain {invoice['chain']}")
+    check(dict(invoice["asset"])["symbol"] == "USDC", f"coin-priced invoice asset {invoice['asset']}")  # ty: ignore[no-matching-overload]
+    check(invoice["price"] == {"amount": "5", "currency": "USDC"}, f"coin-priced invoice price {invoice['price']}")
     # A coin-priced invoice may ask its amount only once the payer's tap starts the quote.
     check(
         invoice["amount_due"] is None or Decimal(str(invoice["amount_due"])) == 5,
@@ -794,26 +805,28 @@ def scenario_each_network_takes_its_own_window_and_shortfall(context: FlowContex
     it was made moves nothing; a one-network invoice takes its network's at once. Cleared at the end."""
     polygon_key, arbitrum_key = POLYGON_CHAIN.chain_key, ARBITRUM_CHAIN.chain_key
 
-    def save_defaults(lifetime_by_chain: dict[str, int | None], accuracy_by_chain: dict[str, str | None]) -> None:
+    def save_defaults(terms_by_chain: dict[str, tuple[int | None, str | None]]) -> None:
+        chain_settings = {
+            chain_key: {"invoice_lifetime_seconds": lifetime_seconds, "underpayment_tolerance_percent": tolerance}
+            for chain_key, (lifetime_seconds, tolerance) in terms_by_chain.items()
+        }
         reply = context.http_client.patch(
-            f"{API_URL}/accounts/current", headers=context.account_headers,
-            json={"invoice_lifetime_seconds_by_chain": lifetime_by_chain, "accuracy_percent_by_chain": accuracy_by_chain},
-        )  # fmt: skip
-        check(reply.status_code == 200, f"PATCH /accounts/current: {reply.status_code} {reply.text}")
+            f"{API_URL}/account", headers=context.account_headers, json={"chain_settings": chain_settings}
+        )
+        check(reply.status_code == 200, f"PATCH /account: {reply.status_code} {reply.text}")
 
     def create_account_invoice(**fields: object) -> dict[str, object]:
         reply = context.http_client.post(
             f"{API_URL}/invoices", headers=context.account_headers,
-            json={"amount": "3", "currency": "USD", "destination_address": Account.create().address, **fields},
+            json={"price": {"amount": "3", "currency": "USD"}, "destination_address": Account.create().address,
+                  **fields},
         )  # fmt: skip
         check(reply.status_code == 201, f"account invoice: {reply.status_code} {reply.text}")
         return reply.json()
 
-    save_defaults({polygon_key: 3600, arbitrum_key: 1200}, {polygon_key: "0.5", arbitrum_key: "2"})
+    save_defaults({polygon_key: (3600, "0.5"), arbitrum_key: (1200, "2")})
     try:
-        both = create_account_invoice(
-            chains=[arbitrum_key, polygon_key], assets_by_chain={arbitrum_key: ["USDC"], polygon_key: ["USDC"]}
-        )
+        both = create_account_invoice(accepted_assets={arbitrum_key: ["USDC"], polygon_key: ["USDC"]})
         created_at = datetime.fromisoformat(str(both["created_at"]))
         check(abs(read_window_seconds(both, since=created_at) - 3600) < 5,
               f"the two-network invoice waits {read_window_seconds(both, since=created_at)} s for the pick")  # fmt: skip
@@ -827,22 +840,22 @@ def scenario_each_network_takes_its_own_window_and_shortfall(context: FlowContex
         check(stored_lifetime_text == "1200" and Decimal(stored_accuracy_text) == Decimal(2),
               f"the stored Arbitrum terms: {snapshot}")  # fmt: skip
         # Changed after the invoice was made: the invoice keeps what it was made with.
-        save_defaults({arbitrum_key: 900}, {arbitrum_key: "1"})
+        save_defaults({arbitrum_key: (900, "1")})
         picked_at = datetime.now(UTC)
         picked = pick_pair(context, str(both["id"]), chain=ARBITRUM_CHAIN)
         check(picked.status_code == 200, f"pick: {picked.status_code} {picked.text}")
         picked_account_view = read_invoice(context, str(both["id"]))
-        check(Decimal(str(picked_account_view["accuracy_percent"])) == Decimal(2),
-              f"picked shortfall {picked_account_view['accuracy_percent']}")  # fmt: skip
+        check(Decimal(str(picked_account_view["underpayment_tolerance_percent"])) == Decimal(2),
+              f"picked shortfall {picked_account_view['underpayment_tolerance_percent']}")  # fmt: skip
         check(abs(read_window_seconds(picked_account_view, since=picked_at) - 1200) < 10,
               f"the picked window is {read_window_seconds(picked_account_view, since=picked_at)} s, wanted 1200")  # fmt: skip
-        one = create_account_invoice(chains=[polygon_key], assets_by_chain={polygon_key: ["USDC"]})
-        check(Decimal(str(one["accuracy_percent"])) == Decimal("0.5")
+        one = create_account_invoice(accepted_assets={polygon_key: ["USDC"]})
+        check(Decimal(str(one["underpayment_tolerance_percent"])) == Decimal("0.5")
               and abs(read_window_seconds(one, since=datetime.fromisoformat(str(one["created_at"]))) - 3600) < 5,
-              f"the one-network invoice: {one['accuracy_percent']}%, {one['expires_at']}")  # fmt: skip
+              f"the one-network invoice: {one['underpayment_tolerance_percent']}%, {one['expires_at']}")  # fmt: skip
         return {"two_network_invoice_id": both["id"], "one_network_invoice_id": one["id"], "snapshot": snapshot}
     finally:
-        save_defaults({polygon_key: None, arbitrum_key: None}, {polygon_key: None, arbitrum_key: None})
+        save_defaults({polygon_key: (None, None), arbitrum_key: (None, None)})
 
 
 API_SCENARIOS: list[Callable[[FlowContext], dict[str, object]]] = [

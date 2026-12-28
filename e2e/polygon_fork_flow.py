@@ -28,7 +28,7 @@ those with refunds: those pay the operator's own address, the only receiver the 
 11. Underpaid: no refund inside the payment window; after it a signed request pays it back (replay and wrong signer
     refused).
 12. One address pays in three inputs until past the amount; the rest goes back by itself once final.
-13. Underpaid, swept by a third party, then accept-partial: no sweep of an empty deposit; it closes as paid.
+13. Underpaid, swept by a third party, then accept-partial-payment: no sweep of an empty deposit; it closes as paid.
 14. A payment mined while its quote is live but final only after it lapsed: credited at the quote, paid.
 15. A USDC payment seen at ``latest``, re-mined by a reorg behind another transfer at a new log index: one final
     row at its canonical block and log index, credited once.
@@ -40,7 +40,7 @@ those with refunds: those pay the operator's own address, the only receiver the 
 18-20. An operation's outcome and its invoice effect commit together: the watcher, made to fail between the two
     (`PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE`, read on `local_fork` only), leaves a refund `mined` (going `final`), a
     refund `broadcast` (going `needs_owner`) and a sweep `pending` (failing) with no event; restarted without it, each
-    resolves and `invoice.refunded`, `refund.needs_owner`, `invoice.sweep_failed` (with `sweep_blocked`) land once.
+    resolves and `invoice.refunded`, `refund.needs_owner`, `invoice.sweep_failed` (with `is_sweep_blocked`) land once.
 21. A deposit whose invoice row is lost before the sweep (Postgres gone, the host alive): the stored salt is the
     HMAC of the id under the stack's `PAY_INVOICE_SALT_SEED`, the API's `invoice_create` line names the deposit and
     destination (never the salt or seed), `recover-deposit --from-log -` fed that line (with an unreachable database)
@@ -61,14 +61,14 @@ those with refunds: those pay the operator's own address, the only receiver the 
     mentions parsed (2026-10-13). On /settings it then adds a passkey and deletes the enrolled one, each after a
     passkey check of the account, and both land as account events; the session-only `DELETE` of a passkey is gone.
 24. A frozen token (USDC blacklists the destination) reverts a USDC deposit's sweep, POL included: the invoice is
-    ``sweep_blocked``; ``sweep-invoice --skip-token USDC`` moves the POL and leaves the USDC (the native coin cannot be
+    ``is_sweep_blocked``; ``sweep-invoice --skip-token USDC`` moves the POL and leaves the USDC (the native coin cannot be
     skipped, an unknown symbol is refused), the next sweep listing USDC blocks it again, and once unblacklisted a plain
     ``sweep-invoice`` moves the USDC (2026-10-13).
-25. An expired order refreshed (``refresh_expired``, 2026-10-21): a new invoice with a new deposit, paid; money sent
+25. An expired order replaced (``replace_expired``, 2026-10-21): a new invoice with a new deposit, paid; money sent
     to the old deposit afterwards is late money on the old invoice, swept, and the new one does not move; an order
     whose expired invoice got late money is refused.
-26. API token merchant routes and a per-invoice callback (2026-10-21): cancel, accept-partial, quantity links and
-    the invoice events by token; ``callback_url`` refused without an account webhook, then ``invoice.paid`` delivered
+26. API token merchant routes and a per-invoice callback (2026-10-21): cancel, accept-partial-payment, quantity links
+    and the invoice events by token; ``callback_url`` refused without an account webhook, then ``invoice.paid`` delivered
     there signed with the webhook secret; ``return_url`` and ``success_url`` in the answers.
 27-31. Operator keys and the treasury Safe (2026-10-13, ``operator_key_scenarios.py``): sweeps paid in one block go
     to different sweepers; a treasury Safe made by ``treasury create-safe`` and set up by ``treasury execute-setup``
@@ -87,6 +87,9 @@ those with refunds: those pay the operator's own address, the only receiver the 
     in SQL bills each period exactly once (a rewound schedule included), ``schedule.invoice_created`` reaches the
     webhook, a scheduled invoice is paid, pause skips a period, resume bills from the next, cancel ends it; a
     one-invoice schedule completes; the schedule routes' example responses for the docs.
+33. The shapes a client is most likely to get wrong: before the payer's pick an invoice names no network, no coin and
+    no deposit, only its ``payment_options``; a quantity link answers no invoices, its own list route pages them by
+    ``next_cursor``; a request field the API does not take is refused by its name, never ignored.
 
 Payers are fresh local keys, the refund key is anvil's dev account #0 and the three sweeper keys are fresh local keys;
 nothing is sent to a real network. The log
@@ -162,6 +165,7 @@ from fork_stack import (
     read_account_event_types,
     read_environment_setting,
     read_invoice,
+    read_list_pages,
     read_native_balance,
     read_public_invoice,
     read_usdc_balance,
@@ -179,7 +183,7 @@ from fork_stack import (
 )
 import httpx
 from invoice_schedule_scenarios import INVOICE_SCHEDULE_SCENARIOS
-from merchant_operations_scenarios import MERCHANT_OPERATIONS_SCENARIOS
+from merchant_operations_scenarios import MERCHANT_OPERATIONS_SCENARIOS, send_respecting_rate_limit
 from operator_key_scenarios import OPERATOR_KEY_SCENARIOS
 from playwright.sync_api import Browser, CDPSession, Page, Route, expect, sync_playwright
 from standardwebhooks import Webhook
@@ -198,7 +202,7 @@ def scenario_usdc_paid_exactly(context: FlowContext) -> dict[str, object]:
     destination = Account.create().address
     payer = HARNESS_ACCOUNTS[0].address
     invoice = create_invoice(
-        context, amount="10", currency="USD", assets=["USDC"], destination_address=destination, note="e2e usdc"
+        context, amount="10", currency="USD", asset_symbols=["USDC"], destination_address=destination, note="e2e usdc"
     )
     invoice_id = str(invoice["id"])
     amount_base_units = to_base_units(str(invoice["amount_due"]), decimals=6)
@@ -215,7 +219,7 @@ def scenario_usdc_paid_exactly(context: FlowContext) -> dict[str, object]:
         f"destination holds {destination_balance}, expected {amount_base_units}",
     )
     account_event_types = wait_for_account_events(context, invoice_id, expected_types={"invoice.paid", "invoice.swept"})
-    return {"invoice_id": invoice_id, "amount_due": invoice["amount_due"], "fiat": invoice["fiat"],
+    return {"invoice_id": invoice_id, "amount_due": invoice["amount_due"], "price": invoice["price"],
             "destination_usdc_base_units": destination_balance, "account_events": account_event_types}  # fmt: skip
 
 
@@ -223,7 +227,12 @@ def scenario_eur_underpaid_then_topped_up(context: FlowContext) -> dict[str, obj
     destination = Account.create().address
     payer = HARNESS_ACCOUNTS[1].address
     invoice = create_invoice(
-        context, amount="2", currency="EUR", assets=[NATIVE_SYMBOL], destination_address=destination, note="e2e eur"
+        context,
+        amount="2",
+        currency="EUR",
+        asset_symbols=[NATIVE_SYMBOL],
+        destination_address=destination,
+        note="e2e eur",
     )
     invoice_id = str(invoice["id"])
     amount_due_wei = to_base_units(str(invoice["amount_due"]), decimals=18)
@@ -251,7 +260,7 @@ def scenario_eur_underpaid_then_topped_up(context: FlowContext) -> dict[str, obj
     account_event_types = wait_for_account_events(
         context, invoice_id, expected_types={"invoice.underpaid", "invoice.paid", "invoice.swept"}
     )
-    return {"invoice_id": invoice_id, "amount_due": invoice["amount_due"], "fiat": invoice["fiat"],
+    return {"invoice_id": invoice_id, "amount_due": invoice["amount_due"], "price": invoice["price"],
             "payments_wei": [first_payment_wei, remaining_wei], "destination_wei": destination_balance,
             "account_events": account_event_types}  # fmt: skip
 
@@ -266,7 +275,7 @@ def scenario_overpaid_then_refunded(context: FlowContext) -> dict[str, object]:
         context,
         amount="2",
         currency=NATIVE_SYMBOL,
-        assets=[NATIVE_SYMBOL],
+        asset_symbols=[NATIVE_SYMBOL],
         destination_address=destination,
         note="e2e overpaid",
     )
@@ -288,10 +297,13 @@ def scenario_overpaid_then_refunded(context: FlowContext) -> dict[str, object]:
     check(refunded_wei == expected_refund_wei, f"payer got {refunded_wei} wei back, expected {expected_refund_wei}")
     check(destination_balance == paid_wei, f"destination got {destination_balance} wei, expected {paid_wei}")
     check(len(invoice["refunds"]) == 1, f"refunds {invoice['refunds']}")
-    check(invoice["refund_offer"]["reason"] == "already_refunded", f"refund offer {invoice['refund_offer']}")
-    second_offer_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offer")
     check(
-        second_offer_reply.status_code >= 400, f"a refund-offer after the refund got {second_offer_reply.status_code}"
+        invoice["refund_offer"]["unavailable_reason"] == "already_refunded", f"refund offer {invoice['refund_offer']}"
+    )
+    second_offer_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offers")
+    check(
+        second_offer_reply.status_code >= 400,
+        f"a refund-offers call after the refund got {second_offer_reply.status_code}",
     )
     account_event_types = wait_for_account_events(
         context, invoice_id, expected_types={"invoice.overpaid", "invoice.swept", "invoice.refunded"}
@@ -304,7 +316,7 @@ def scenario_expired_then_paid_late(context: FlowContext) -> dict[str, object]:
     destination = Account.create().address
     payer = HARNESS_ACCOUNTS[3].address
     invoice = create_invoice(
-        context, amount="1", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=destination,
+        context, amount="1", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=destination,
         note="e2e late", lifetime_seconds=300,
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -320,14 +332,14 @@ def scenario_expired_then_paid_late(context: FlowContext) -> dict[str, object]:
     )
     invoice = wait_for_invoice(
         context, invoice_id, description="late payment swept",
-        condition=lambda current: bool(current["late_payment"]) and last_sweep_final(current),
+        condition=lambda current: bool(current["has_late_payment"]) and last_sweep_final(current),
     )  # fmt: skip
     destination_balance = read_native_balance(context.http_client, destination)
     check(destination_balance == paid_wei, f"destination holds {destination_balance} wei, expected {paid_wei}")
     account_event_types = wait_for_account_events(
         context, invoice_id, expected_types={"invoice.expired", "invoice.late_payment", "invoice.swept"}
     )
-    return {"invoice_id": invoice_id, "status": invoice["status"], "late_payment": invoice["late_payment"],
+    return {"invoice_id": invoice_id, "status": invoice["status"], "has_late_payment": invoice["has_late_payment"],
             "destination_wei": destination_balance, "account_events": account_event_types}  # fmt: skip
 
 
@@ -339,7 +351,7 @@ def scenario_third_party_sweep(context: FlowContext) -> dict[str, object]:
         context,
         amount="1",
         currency=NATIVE_SYMBOL,
-        assets=[NATIVE_SYMBOL],
+        asset_symbols=[NATIVE_SYMBOL],
         destination_address=destination,
         note="e2e third party",
     )
@@ -374,7 +386,7 @@ def scenario_third_party_sweep(context: FlowContext) -> dict[str, object]:
     check(destination_balance == paid_wei, f"destination holds {destination_balance} wei, expected {paid_wei}")
     check(invoice["amount_received"] == "1", f"amount_received {invoice['amount_received']}, expected 1")
     # The sweep hid the rise at `latest`; the payment is still attributed once final (2026-10-09).
-    payment_hashes = [payment["tx_hash"] for payment in invoice["payments"]]
+    payment_hashes = [payment["transaction_hash"] for payment in invoice["payments"]]
     check(payment_hashes == [payment_hash], f"payments {invoice['payments']}, expected {payment_hash}")
     account_event_types = wait_for_account_events(context, invoice_id, expected_types={"invoice.paid"})
     return {"invoice_id": invoice_id, "status": invoice["status"], "sweeps": invoice["sweeps"],
@@ -384,12 +396,12 @@ def scenario_third_party_sweep(context: FlowContext) -> dict[str, object]:
 def request_signed_refund(context: FlowContext, invoice_id: str, *, payer: LocalAccount) -> httpx.Response:
     """Ask for an offer, sign the payer's with ``personal_sign`` and send the request. Another caller asking for an
     offer meanwhile gets the same nonce back: it cannot void the one the payer is signing."""
-    offer_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offer")
-    check(offer_reply.status_code == 200, f"refund-offer: {offer_reply.status_code} {offer_reply.text}")
-    offer = next(item for item in offer_reply.json()["offers"] if item["sender"] == payer.address)
-    second_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offer")
-    second_offer = next(item for item in second_reply.json()["offers"] if item["sender"] == payer.address)
-    check(second_offer["nonce"] == offer["nonce"], "a second refund-offer call replaced the payer's nonce")
+    offer_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offers")
+    check(offer_reply.status_code == 200, f"refund-offers: {offer_reply.status_code} {offer_reply.text}")
+    offer = next(item for item in offer_reply.json()["items"] if item["to_address"] == payer.address)
+    second_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offers")
+    second_offer = next(item for item in second_reply.json()["items"] if item["to_address"] == payer.address)
+    check(second_offer["nonce"] == offer["nonce"], "a second refund-offers call replaced the payer's nonce")
     signature = Account.sign_message(encode_defunct(text=offer["message"]), private_key=payer.key).signature
     return context.http_client.post(
         f"{API_URL}/public/invoices/{invoice_id}/refund-requests",
@@ -400,7 +412,7 @@ def request_signed_refund(context: FlowContext, invoice_id: str, *, payer: Local
 def scenario_payment_reorged_out_before_finality(context: FlowContext) -> dict[str, object]:
     payer = HARNESS_ACCOUNTS[6].address
     invoice = create_invoice(
-        context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=Account.create().address,
+        context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=Account.create().address,
         note="e2e reorged payment",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -445,7 +457,7 @@ def scenario_payment_reorged_out_before_finality(context: FlowContext) -> dict[s
     payments = invoice["payments"]
     check(invoice["status"] == "paid", f"status {invoice['status']}, expected paid")
     check(
-        isinstance(payments, list) and [payment["tx_hash"] for payment in payments] == [payment_hash],
+        isinstance(payments, list) and [payment["transaction_hash"] for payment in payments] == [payment_hash],
         f"payments {payments}, expected only {payment_hash}",
     )
     account_event_types = wait_for_account_events(
@@ -467,7 +479,7 @@ def abandon_automatic_refund_attempt(
     # A float too small for the refund holds it as waiting_for_float until the race is set up.
     call_anvil(context.http_client, "anvil_setBalance", operator.address, hex(2 * NATIVE_UNIT_WEI))
     invoice = create_invoice(
-        context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=context.operator_destination_address,
+        context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=context.operator_destination_address,
         note=note,
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -540,7 +552,7 @@ def scenario_refund_attempt_abandoned(context: FlowContext) -> dict[str, object]
         timeout_seconds=420,
     )
     check(
-        not invoice["refund_offer"]["available"],
+        not invoice["refund_offer"]["is_available"],
         f"needs_owner must keep the amount reserved: {invoice['refund_offer']}",
     )
     attempt_count = int(run_sql(context, f"SELECT count(*) FROM outgoing_attempts WHERE operation_id = {operation_id}"))
@@ -573,7 +585,7 @@ def scenario_refund_attempt_abandoned(context: FlowContext) -> dict[str, object]
     time.sleep(6)  # a few ticks: no automatic second refund to a sender that had one
     invoice = read_invoice(context, invoice_id)
     check(len(invoice["refunds"]) == 1, f"an automatic second refund followed mark-unpaid: {invoice['refunds']}")
-    check(invoice["refund_offer"]["available"], f"the freed amount is not offered again: {invoice['refund_offer']}")
+    check(invoice["refund_offer"]["is_available"], f"the freed amount is not offered again: {invoice['refund_offer']}")
     payer_balance_before = read_native_balance(context.http_client, payer.address)
     second_request = request_signed_refund(context, invoice_id, payer=payer)
     check(
@@ -582,7 +594,9 @@ def scenario_refund_attempt_abandoned(context: FlowContext) -> dict[str, object]
     invoice = wait_for_invoice(context, invoice_id, description="final refund", condition=last_refund_final)
     refunded_wei = read_native_balance(context.http_client, payer.address) - payer_balance_before
     check(refunded_wei == 38 * NATIVE_UNIT_WEI, f"payer got {refunded_wei} wei back, expected 38 {NATIVE_SYMBOL}")
-    check(invoice["refund_offer"]["reason"] == "already_refunded", f"refund offer {invoice['refund_offer']}")
+    check(
+        invoice["refund_offer"]["unavailable_reason"] == "already_refunded", f"refund offer {invoice['refund_offer']}"
+    )
     wait_for_account_events(context, invoice_id, expected_types={"invoice.refunded"})
     return {"invoice_id": invoice_id, "abandoned_attempt": attempt_hash, "nonce_taken_by": taking_hash,
             "attempts_on_abandoned_operation": attempt_count, "refunded_wei": refunded_wei,
@@ -599,7 +613,7 @@ def scenario_refund_beyond_the_float_waits_while_sweeps_go_on(context: FlowConte
     call_anvil(context.http_client, "anvil_setBalance", operator, hex(2 * NATIVE_UNIT_WEI))
     try:
         overpaid = create_invoice(
-            context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL],
+            context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL],
             destination_address=context.operator_destination_address, note="e2e refund beyond the float",
         )  # fmt: skip
         overpaid_id = str(overpaid["id"])
@@ -614,7 +628,7 @@ def scenario_refund_beyond_the_float_waits_while_sweeps_go_on(context: FlowConte
             and [refund["status"] for refund in current["refunds"]] == ["waiting_for_float"],
         )  # fmt: skip
         later = create_invoice(
-            context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=Account.create().address,
+            context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=Account.create().address,
             note="e2e sweep after a refund beyond the float",
         )  # fmt: skip
         wait_for_receipt(
@@ -642,7 +656,7 @@ def scenario_refund_to_an_eip7702_account(context: FlowContext) -> dict[str, obj
     call_anvil(context.http_client, "anvil_setCode", delegate, "0x00")  # STOP: accepts any call with value
     call_anvil(context.http_client, "anvil_setCode", payer.address, "0xef0100" + delegate.removeprefix("0x").lower())
     invoice = create_invoice(
-        context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=context.operator_destination_address,
+        context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=context.operator_destination_address,
         note="e2e refund to an EIP-7702 account",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -663,7 +677,7 @@ def scenario_refund_to_an_eip7702_account(context: FlowContext) -> dict[str, obj
 
 
 def scenario_operator_out_of_gas_sweep_waits(context: FlowContext) -> dict[str, object]:
-    """The operator cannot pay a sweep's gas: the sweep waits (no failure, no ``sweep_blocked``) and goes out once the
+    """The operator cannot pay a sweep's gas: the sweep waits (no failure, no ``is_sweep_blocked``) and goes out once the
     operator has gas again."""
     payer = HARNESS_ACCOUNTS[10]
     # Every key a sweep may go to: the sweepers, and the refund key they fall back to.
@@ -675,7 +689,7 @@ def scenario_operator_out_of_gas_sweep_waits(context: FlowContext) -> dict[str, 
         call_anvil(context.http_client, "anvil_setBalance", address, hex(10**12))
     try:
         invoice = create_invoice(
-            context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=Account.create().address,
+            context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=Account.create().address,
             note="e2e operator out of gas",
         )  # fmt: skip
         invoice_id = str(invoice["id"])
@@ -689,12 +703,13 @@ def scenario_operator_out_of_gas_sweep_waits(context: FlowContext) -> dict[str, 
         )
         time.sleep(20)  # ten ticks without gas
         invoice = read_invoice(context, invoice_id)
-        check(not invoice["sweep_blocked"], "a sweep without gas blocked the invoice")
+        check(not invoice["is_sweep_blocked"], "a sweep without gas blocked the invoice")
         # A node's estimate skips the gas balance check, so the attempt is signed and stored ("broadcast"); the
         # send is refused and retried each pass. Nothing is mined and nothing fails.
         check(
             all(
-                sweep["status"] in {"pending", "broadcast"} and sweep["tx_hash"] is None for sweep in invoice["sweeps"]
+                sweep["status"] in {"pending", "broadcast"} and sweep["transaction_hash"] is None
+                for sweep in invoice["sweeps"]
             ),
             f"sweeps without gas: {invoice['sweeps']}",
         )
@@ -712,7 +727,7 @@ def scenario_underpaid_refund_only_after_the_payment_window(context: FlowContext
     destination = context.operator_destination_address
     destination_balance_before = read_native_balance(context.http_client, destination)
     invoice = create_invoice(
-        context, amount="40", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=destination,
+        context, amount="40", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=destination,
         note="e2e underpaid refund after the window",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -724,16 +739,21 @@ def scenario_underpaid_refund_only_after_the_payment_window(context: FlowContext
     invoice = wait_for_invoice(
         context, invoice_id, description="underpaid", condition=lambda current: current["status"] == "underpaid"
     )
-    check(invoice["refund_offer"]["reason"] == "payment_window_open", f"refund offer {invoice['refund_offer']}")
-    early_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offer")
-    check(early_reply.status_code >= 400, f"a refund-offer inside the payment window got {early_reply.status_code}")
+    check(
+        invoice["refund_offer"]["unavailable_reason"] == "payment_window_open",
+        f"refund offer {invoice['refund_offer']}",
+    )
+    early_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offers")
+    check(
+        early_reply.status_code >= 400, f"a refund-offers call inside the payment window got {early_reply.status_code}"
+    )
     # The fork cannot wait out a real window; the window ends in the database instead.
     run_sql(context, f"UPDATE invoices SET expires_at = now() - interval '1 second' WHERE id = '{invoice_id}'")
-    offer_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offer")
+    offer_reply = context.http_client.post(f"{API_URL}/public/invoices/{invoice_id}/refund-offers")
     check(
-        offer_reply.status_code == 200, f"refund-offer after the window: {offer_reply.status_code} {offer_reply.text}"
+        offer_reply.status_code == 200, f"refund-offers after the window: {offer_reply.status_code} {offer_reply.text}"
     )
-    offer = next(item for item in offer_reply.json()["offers"] if item["sender"] == payer.address)
+    offer = next(item for item in offer_reply.json()["items"] if item["to_address"] == payer.address)
     wrong_signature = Account.sign_message(
         encode_defunct(text=offer["message"]), private_key=Account.create().key
     ).signature
@@ -776,7 +796,7 @@ def scenario_three_inputs_then_the_rest_refunded(context: FlowContext) -> dict[s
     destination = context.operator_destination_address
     destination_balance_before = read_native_balance(context.http_client, destination)
     invoice = create_invoice(
-        context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=destination,
+        context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=destination,
         note="e2e three inputs then the rest refunded",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -813,12 +833,12 @@ def scenario_three_inputs_then_the_rest_refunded(context: FlowContext) -> dict[s
 
 
 def scenario_accept_partial_after_a_third_party_sweep(context: FlowContext) -> dict[str, object]:
-    """Underpaid, then a third party sweeps the deposit (anyone may run the factory's sweep): accept-partial must not
-    pay for a sweep of an empty deposit, and the invoice closes as paid (2026-10-09, seen live)."""
+    """Underpaid, then a third party sweeps the deposit (anyone may run the factory's sweep): accept-partial-payment must
+    not pay for a sweep of an empty deposit, and the invoice closes as paid (2026-10-09, seen live)."""
     payer = HARNESS_ACCOUNTS[13]
     destination = Account.create().address
     invoice = create_invoice(
-        context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=destination,
+        context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=destination,
         note="e2e accept-partial after a third-party sweep",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -841,8 +861,10 @@ def scenario_accept_partial_after_a_third_party_sweep(context: FlowContext) -> d
                          gas=400_000),
     )  # fmt: skip
     time.sleep(6)  # a few ticks: the watcher reads the emptied deposit
-    reply = context.http_client.post(f"{API_URL}/invoices/{invoice_id}/accept-partial", headers=context.account_headers)
-    check(reply.status_code == 200, f"accept-partial: {reply.status_code} {reply.text}")
+    reply = context.http_client.post(
+        f"{API_URL}/invoices/{invoice_id}/accept-partial-payment", headers=context.account_headers
+    )
+    check(reply.status_code == 200, f"accept-partial-payment: {reply.status_code} {reply.text}")
     time.sleep(6)
     operations = int(run_sql(context, f"SELECT count(*) FROM outgoing_operations WHERE invoice_id = '{invoice_id}'"))
     check(operations == 0, f"{operations} operations for an empty deposit")
@@ -864,7 +886,7 @@ def scenario_paid_inside_the_quote_final_after_it(context: FlowContext) -> dict[
     otherwise the payment's block could be older than the quote."""
     payer = HARNESS_ACCOUNTS[14].address
     invoice = create_invoice(
-        context, amount="2", currency="USD", assets=[NATIVE_SYMBOL], destination_address=Account.create().address,
+        context, amount="2", currency="USD", asset_symbols=[NATIVE_SYMBOL], destination_address=Account.create().address,
         note="e2e paid inside the quote",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -932,7 +954,7 @@ def scenario_token_payment_reorged_to_another_log_index(context: FlowContext) ->
     payer = HARNESS_ACCOUNTS[15].address
     other_sender = HARNESS_ACCOUNTS[16].address
     invoice = create_invoice(
-        context, amount="5", currency="USDC", assets=["USDC"], destination_address=Account.create().address,
+        context, amount="5", currency="USDC", asset_symbols=["USDC"], destination_address=Account.create().address,
         note="e2e token payment reorged to another log index",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -1021,11 +1043,11 @@ def scenario_refunds_wait_for_a_price_then_go_once(context: FlowContext) -> dict
     stray_payer = HARNESS_ACCOUNTS[17].address
     overpay_payer = HARNESS_ACCOUNTS[18].address
     stray_invoice = create_invoice(
-        context, amount="1", currency="USD", assets=["USDC"], destination_address=context.operator_destination_address,
+        context, amount="1", currency="USD", asset_symbols=["USDC"], destination_address=context.operator_destination_address,
         note="e2e stray refund waits for a price",
     )  # fmt: skip
     overpay_invoice = create_invoice(
-        context, amount="1", currency="USD", assets=[NATIVE_SYMBOL], destination_address=context.operator_destination_address,
+        context, amount="1", currency="USD", asset_symbols=[NATIVE_SYMBOL], destination_address=context.operator_destination_address,
         note="e2e overpay refund waits for a price",
     )  # fmt: skip
     stray_invoice_id, overpay_invoice_id = str(stray_invoice["id"]), str(overpay_invoice["id"])
@@ -1054,7 +1076,7 @@ def scenario_refunds_wait_for_a_price_then_go_once(context: FlowContext) -> dict
         wait_for_invoice(
             context, stray_invoice_id, description="final stray payment",
             condition=lambda current: bool(current["stray_payments"])
-            and all(stray["final"] for stray in current["stray_payments"]),  # ty: ignore[not-iterable]
+            and all(stray["is_final"] for stray in current["stray_payments"]),  # ty: ignore[not-iterable]
         )  # fmt: skip
         wait_for_invoice(context, overpay_invoice_id, description="overpaid and swept", condition=last_sweep_final)
         deadline = time.monotonic() + 30
@@ -1073,8 +1095,11 @@ def scenario_refunds_wait_for_a_price_then_go_once(context: FlowContext) -> dict
             )
         stray_handling = stray_invoice["stray_payments"][0]["refund_handling"]  # ty: ignore[not-subscriptable]
         check(stray_handling == "automatic", f"stray refund_handling {stray_handling} without a price")
-        offer_reason = overpay_invoice["refund_offer"]["reason"]  # ty: ignore[not-subscriptable]
-        check(offer_reason == "refund_in_progress", f"overpay refund_offer.reason {offer_reason} without a price")
+        offer_reason = overpay_invoice["refund_offer"]["unavailable_reason"]  # ty: ignore[not-subscriptable]
+        check(
+            offer_reason == "refund_in_progress",
+            f"overpay refund_offer.unavailable_reason {offer_reason} without a price",
+        )
         warned_invoice_ids = {
             record["invoice_id"]
             for record in read_watcher_log_records(context, operation="invoice_auto_refund_deferred")
@@ -1134,7 +1159,7 @@ def scenario_stray_payment_past_the_block_scan_then_attributed(context: FlowCont
     proves its transaction the row is attributed and the per-sender refund goes out once (2026-10-12)."""
     payer = HARNESS_ACCOUNTS[19].address
     invoice = create_invoice(
-        context, amount="1", currency="USD", assets=["USDC"], destination_address=context.operator_destination_address,
+        context, amount="1", currency="USD", asset_symbols=["USDC"], destination_address=context.operator_destination_address,
         note="e2e stray payment past the block scan",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -1152,12 +1177,12 @@ def scenario_stray_payment_past_the_block_scan_then_attributed(context: FlowCont
     invoice = wait_for_invoice(
         context, invoice_id, description="a final stray row",
         condition=lambda current: bool(current["stray_payments"])
-        and all(stray["final"] for stray in current["stray_payments"]),  # ty: ignore[not-iterable]
+        and all(stray["is_final"] for stray in current["stray_payments"]),  # ty: ignore[not-iterable]
     )  # fmt: skip
     stray_rows = list(invoice["stray_payments"])  # ty: ignore[invalid-argument-type]
     check(
         len(stray_rows) == 1
-        and stray_rows[0]["sender"] is None
+        and stray_rows[0]["from_address"] is None
         and stray_rows[0]["refund_handling"] == "owner_settles",
         f"stray rows {stray_rows}, expected one with no sender for the owner",
     )
@@ -1174,7 +1199,7 @@ def scenario_stray_payment_past_the_block_scan_then_attributed(context: FlowCont
     time.sleep(5)  # a few more ticks: no second refund
     stray_rows = list(read_invoice(context, invoice_id)["stray_payments"])  # ty: ignore[invalid-argument-type]
     check(
-        len(stray_rows) == 1 and stray_rows[0]["sender"] == payer and stray_rows[0]["tx_hash"] == transaction_hash
+        len(stray_rows) == 1 and stray_rows[0]["from_address"] == payer and stray_rows[0]["transaction_hash"] == transaction_hash
         and stray_rows[0]["refund_handling"] == "automatic",
         f"stray rows {stray_rows}, expected only the attributed one",
     )  # fmt: skip
@@ -1232,7 +1257,7 @@ def scenario_reconcile_alerts_and_watcher_health(context: FlowContext) -> dict[s
     check(exit_code == 0, f"reconcile on a clean stack exited {exit_code}: {clean_output[-1500:]}")
     destination = Account.create().address
     invoice = create_invoice(
-        context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=destination,
+        context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=destination,
         note="e2e reconcile: a sweep that reverts",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -1245,7 +1270,7 @@ def scenario_reconcile_alerts_and_watcher_health(context: FlowContext) -> dict[s
         )  # fmt: skip
         invoice = wait_for_invoice(
             context, invoice_id, description="paid with its sweep blocked",
-            condition=lambda current: current["status"] == "paid" and bool(current["sweep_blocked"]),
+            condition=lambda current: current["status"] == "paid" and bool(current["is_sweep_blocked"]),
         )  # fmt: skip
         wait_for_account_events(context, invoice_id, expected_types={"invoice.paid", "invoice.sweep_failed"})
         exit_code, flagged_output = run_operator_cli(context, "reconcile", "--chain", FORK_CHAIN_KEY)
@@ -1269,8 +1294,8 @@ def scenario_reconcile_alerts_and_watcher_health(context: FlowContext) -> dict[s
     check(exit_code == 0, f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
     # The failed sweep stays listed (the API lists it after the final one), so look for any final sweep.
     invoice = wait_for_invoice(
-        context, invoice_id, description="final sweep by hand, sweep_blocked cleared",
-        condition=lambda current: not current["sweep_blocked"]
+        context, invoice_id, description="final sweep by hand, is_sweep_blocked cleared",
+        condition=lambda current: not current["is_sweep_blocked"]
         and any(sweep["status"] == "final" for sweep in current["sweeps"]),  # ty: ignore[not-iterable]
     )  # fmt: skip
     exit_code, cleaned_output = run_operator_cli(context, "reconcile", "--chain", FORK_CHAIN_KEY)
@@ -1326,14 +1351,14 @@ def count_sweeps(invoice: dict[str, object], *, status: str, asset_symbol: str |
 
 def scenario_frozen_token_skipped_by_hand(context: FlowContext) -> dict[str, object]:
     """A frozen token holds up a whole deposit (2026-10-13): USDC blacklists the destination, so the sweep of a USDC
-    invoice that also got 1 POL reverts and the invoice is ``sweep_blocked``. ``sweep-invoice --skip-token POL`` and
+    invoice that also got 1 POL reverts and the invoice is ``is_sweep_blocked``. ``sweep-invoice --skip-token POL`` and
     ``--skip-token NOPE`` are refused; ``--skip-token USDC`` moves the POL and leaves the USDC, and the next sweep
     that lists USDC fails again, so the invoice is blocked again. Unblacklisted, a plain ``sweep-invoice`` moves the
     USDC and clears it."""
     destination = Account.create().address
     payer = FROZEN_TOKEN_SCENARIO_PAYER.address
     invoice = create_invoice(
-        context, amount="2", currency="USD", assets=["USDC"], destination_address=destination,
+        context, amount="2", currency="USD", asset_symbols=["USDC"], destination_address=destination,
         note="e2e frozen token skipped by hand",
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -1356,7 +1381,7 @@ def scenario_frozen_token_skipped_by_hand(context: FlowContext) -> dict[str, obj
             wait_for_receipt(context.http_client, payment_hash)
         wait_for_invoice(
             context, invoice_id, description="paid with its sweep blocked by the frozen destination",
-            condition=lambda current: current["status"] == "paid" and bool(current["sweep_blocked"]),
+            condition=lambda current: current["status"] == "paid" and bool(current["is_sweep_blocked"]),
         )  # fmt: skip
         native_exit_code, native_output = run_operator_cli(
             context, "sweep-invoice", invoice_id, "--skip-token", NATIVE_SYMBOL
@@ -1382,7 +1407,7 @@ def scenario_frozen_token_skipped_by_hand(context: FlowContext) -> dict[str, obj
         # The API lists final sweeps per asset first, then those under way, then the failed ones.
         reblocked_invoice = wait_for_invoice(
             context, invoice_id, description="blocked again by the next sweep that lists USDC",
-            condition=lambda current: bool(current["sweep_blocked"])
+            condition=lambda current: bool(current["is_sweep_blocked"])
             and count_sweeps(current, status="final", asset_symbol=NATIVE_SYMBOL) == 1
             and count_sweeps(current, status="failed") == 2,
         )  # fmt: skip
@@ -1391,8 +1416,8 @@ def scenario_frozen_token_skipped_by_hand(context: FlowContext) -> dict[str, obj
     exit_code, sweep_output = run_operator_cli(context, "sweep-invoice", invoice_id)
     check(exit_code == 0, f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
     invoice = wait_for_invoice(
-        context, invoice_id, description="the USDC swept by hand, sweep_blocked cleared",
-        condition=lambda current: not current["sweep_blocked"]
+        context, invoice_id, description="the USDC swept by hand, is_sweep_blocked cleared",
+        condition=lambda current: not current["is_sweep_blocked"]
         and count_sweeps(current, status="final", asset_symbol="USDC") == 1,
     )  # fmt: skip
     destination_usdc_base_units = read_usdc_balance(context.http_client, destination)
@@ -1401,20 +1426,20 @@ def scenario_frozen_token_skipped_by_hand(context: FlowContext) -> dict[str, obj
         f"destination holds {destination_usdc_base_units} USDC base units, expected {amount_base_units}",
     )
     # The USDC the skipped sweeps left was the invoice's own payment, never a late one (2026-10-13).
-    check(not invoice["late_payment"], f"{invoice_id}: the skipped USDC was flagged as a late payment")
+    check(not invoice["has_late_payment"], f"{invoice_id}: the skipped USDC was flagged as a late payment")
     return {"invoice_id": invoice_id, "sweeps_while_frozen": reblocked_invoice["sweeps"], "sweeps": invoice["sweeps"],
             "destination_usdc_base_units": destination_usdc_base_units}  # fmt: skip
 
 
 def scenario_skipped_token_on_a_lapsed_underpaid_invoice_is_not_late(context: FlowContext) -> dict[str, object]:
     """The 2026-10-13 false late payment: a USDC invoice underpaid (and sent 1 POL besides) lapses, so it closes and
-    its closing sweep reverts on the frozen destination (``sweep_blocked``). ``sweep-invoice --skip-token usdc``
+    its closing sweep reverts on the frozen destination (``is_sweep_blocked``). ``sweep-invoice --skip-token usdc``
     moves the POL; the credited USDC stays in the closed deposit, and the rescan asks for its sweep again (blocked
     again) without calling it a late payment."""
     destination = Account.create().address
     payer = LAPSED_FROZEN_TOKEN_SCENARIO_PAYER.address
     invoice = create_invoice(
-        context, amount="2", currency="USD", assets=["USDC"], destination_address=destination,
+        context, amount="2", currency="USD", asset_symbols=["USDC"], destination_address=destination,
         note="e2e frozen token on a lapsed underpaid invoice", lifetime_seconds=300,
     )  # fmt: skip
     invoice_id = str(invoice["id"])
@@ -1445,7 +1470,7 @@ def scenario_skipped_token_on_a_lapsed_underpaid_invoice_is_not_late(context: Fl
         )
         wait_for_invoice(
             context, invoice_id, description="lapsed, its closing sweep blocked by the frozen destination",
-            condition=lambda current: bool(current["sweep_blocked"]) and count_sweeps(current, status="failed") >= 1,
+            condition=lambda current: bool(current["is_sweep_blocked"]) and count_sweeps(current, status="failed") >= 1,
         )  # fmt: skip
         exit_code, skip_output = run_operator_cli(context, "sweep-invoice", invoice_id, "--skip-token", "usdc")
         check(exit_code == 0, f"sweep-invoice --skip-token usdc exited {exit_code}: {skip_output[-500:]}")
@@ -1459,7 +1484,7 @@ def scenario_skipped_token_on_a_lapsed_underpaid_invoice_is_not_late(context: Fl
         # The rescan finds the USDC on the closed invoice and asks for its sweep, which the frozen token fails again.
         rescanned_invoice = wait_for_invoice(
             context, invoice_id, description="the rescan's sweep of the left USDC, blocked again",
-            condition=lambda current: bool(current["sweep_blocked"])
+            condition=lambda current: bool(current["is_sweep_blocked"])
             and count_sweeps(current, status="failed") > failed_before_rescan,
         )  # fmt: skip
         check(
@@ -1467,7 +1492,7 @@ def scenario_skipped_token_on_a_lapsed_underpaid_invoice_is_not_late(context: Fl
             f"{invoice_id}: the skipped USDC left the deposit",
         )
         check(
-            not rescanned_invoice["late_payment"],
+            not rescanned_invoice["has_late_payment"],
             f"{invoice_id}: the credited USDC the skipped sweeps left was flagged as a late payment",
         )
     finally:
@@ -1476,10 +1501,10 @@ def scenario_skipped_token_on_a_lapsed_underpaid_invoice_is_not_late(context: Fl
     check(exit_code == 0, f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
     invoice = wait_for_invoice(
         context, invoice_id, description="the USDC swept by hand, still not late",
-        condition=lambda current: not current["sweep_blocked"]
+        condition=lambda current: not current["is_sweep_blocked"]
         and count_sweeps(current, status="final", asset_symbol="USDC") == 1,
     )  # fmt: skip
-    check(not invoice["late_payment"], f"{invoice_id}: flagged late once the USDC was swept")
+    check(not invoice["has_late_payment"], f"{invoice_id}: flagged late once the USDC was swept")
     return {"invoice_id": invoice_id, "status": invoice["status"], "sweeps": invoice["sweeps"]}
 
 
@@ -1549,7 +1574,7 @@ def scenario_refund_final_applied_once_after_a_failed_resolve(context: FlowConte
     restart_watcher_with_resolve_failures(context, "refund:final")
     try:
         invoice = create_invoice(
-            context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL],
+            context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL],
             destination_address=context.operator_destination_address, note="e2e refund final after a failed resolve",
         )  # fmt: skip
         invoice_id = str(invoice["id"])
@@ -1643,7 +1668,7 @@ def scenario_sweep_failure_applied_once_after_a_failed_resolve(context: FlowCont
     restart_watcher_with_resolve_failures(context, "sweep:failed")
     try:
         invoice = create_invoice(
-            context, amount="2", currency=NATIVE_SYMBOL, assets=[NATIVE_SYMBOL], destination_address=reverting_destination,
+            context, amount="2", currency=NATIVE_SYMBOL, asset_symbols=[NATIVE_SYMBOL], destination_address=reverting_destination,
             allow_contract_destination=True, note="e2e sweep failure after a failed resolve",
         )  # fmt: skip
         invoice_id = str(invoice["id"])
@@ -1715,7 +1740,7 @@ def scenario_deposit_recovered_after_its_invoice_row_is_lost(context: FlowContex
     run_watcher_compose_command(context, "stop")
     try:
         invoice = create_invoice(
-            context, amount="5", currency="USD", assets=["USDC"], destination_address=destination,
+            context, amount="5", currency="USD", asset_symbols=["USDC"], destination_address=destination,
             note="e2e deposit recovered without its row",
         )  # fmt: skip
         invoice_id = str(invoice["id"])
@@ -1834,7 +1859,7 @@ def check_api_token_invoice_routes(
     context: FlowContext, *, bearer_headers: dict[str, str], invoice_fields: dict[str, object]
 ) -> dict[str, object]:
     """Bearer create, a repeat with the same order_id, ``?order_id=``, a cookie-only route, an unknown token, and
-    creates with only ``amount`` and ``currency`` (USD, then a POL amount)."""
+    creates with only a ``price`` (USD, then a POL amount)."""
     first_reply = context.http_client.post(f"{API_URL}/invoices", json=invoice_fields, headers=bearer_headers)
     check(first_reply.status_code == 201, f"bearer create: {first_reply.status_code} {first_reply.text}")
     invoice = first_reply.json()
@@ -1845,9 +1870,9 @@ def check_api_token_invoice_routes(
     found_reply = context.http_client.get(
         f"{API_URL}/invoices", params={"order_id": invoice_fields["order_id"]}, headers=bearer_headers
     )
-    found_invoice_ids = [item["id"] for item in found_reply.json()["invoices"]]
+    found_invoice_ids = [item["id"] for item in found_reply.json()["items"]]
     check(found_invoice_ids == [invoice_id], f"?order_id= found {found_invoice_ids}")
-    cookie_only_reply = context.http_client.get(f"{API_URL}/account-api-tokens", headers=bearer_headers)
+    cookie_only_reply = context.http_client.get(f"{API_URL}/account/api-tokens", headers=bearer_headers)
     check(cookie_only_reply.status_code == 401, f"bearer on a cookie-only route: {cookie_only_reply.status_code}")
     unknown_token_reply = context.http_client.get(
         f"{API_URL}/invoices/{invoice_id}", headers={"Authorization": f"Bearer pay_tok_{'A' * 43}"}
@@ -1856,21 +1881,23 @@ def check_api_token_invoice_routes(
           and unknown_token_reply.headers.get("www-authenticate", "").startswith("Bearer"),
           f"unknown token: {unknown_token_reply.status_code}")  # fmt: skip
     minimal_reply = context.http_client.post(
-        f"{API_URL}/invoices", json={"amount": "5.00", "currency": "USD"}, headers=bearer_headers
+        f"{API_URL}/invoices", json={"price": {"amount": "5.00", "currency": "USD"}}, headers=bearer_headers
     )
     check(minimal_reply.status_code == 201,
-          f"amount and currency only: {minimal_reply.status_code} {minimal_reply.text}")  # fmt: skip
-    minimal_options = [(option["chain"]["key"], option["asset"]["symbol"])
+          f"price only: {minimal_reply.status_code} {minimal_reply.text}")  # fmt: skip
+    minimal_options = [(option["chain"]["id"], option["asset"]["symbol"])
                        for option in minimal_reply.json()["payment_options"]]  # fmt: skip
     check(bool(minimal_options) and all(chain_key == FORK_CHAIN_KEY for chain_key, _ in minimal_options),
-          f"amount and currency only offered {minimal_options}, expected the account's coins on {FORK_CHAIN_KEY}")  # fmt: skip
+          f"price only offered {minimal_options}, expected the account's coins on {FORK_CHAIN_KEY}")  # fmt: skip
     coin_amount_reply = context.http_client.post(
-        f"{API_URL}/invoices", json={"amount": "1", "currency": "POL"}, headers=bearer_headers
+        f"{API_URL}/invoices", json={"price": {"amount": "1", "currency": "POL"}}, headers=bearer_headers
     )
     check(coin_amount_reply.status_code == 201,
           f"POL amount only: {coin_amount_reply.status_code} {coin_amount_reply.text}")  # fmt: skip
     coin_amount_invoice = coin_amount_reply.json()
-    coin_amount_pair = (coin_amount_invoice["chain"]["key"], (coin_amount_invoice["asset"] or {}).get("symbol"))
+    check(coin_amount_invoice["price"] == {"amount": "1", "currency": "POL"},
+          f"POL amount only: price {coin_amount_invoice['price']}")  # fmt: skip
+    coin_amount_pair = (coin_amount_invoice["chain"]["id"], (coin_amount_invoice["asset"] or {}).get("symbol"))
     check(coin_amount_pair == (FORK_CHAIN_KEY, "POL") and coin_amount_invoice["status"] == "awaiting_payment",
           f"POL amount only: {coin_amount_pair} {coin_amount_invoice['status']}, expected POL picked on {FORK_CHAIN_KEY}")  # fmt: skip
     return invoice
@@ -1908,7 +1935,9 @@ def check_signed_webhook_deliveries(
     for record in records:
         webhook_verifier.verify(str(record["body"]), dict(record["headers"]))  # type: ignore[call-overload]
     check(all(record["path"] == "/hooks/pay?source=e2e" for record in records), "a delivery lost the URL's path")
-    paid_data = json.loads(str(paid_records[-1]["body"]))["data"]
+    paid_event_data = json.loads(str(paid_records[-1]["body"]))["data"]
+    check(set(paid_event_data) == {"invoice"}, f"invoice.paid data holds {sorted(paid_event_data)}")
+    paid_data = paid_event_data["invoice"]
     check(paid_data["id"] == invoice_id and paid_data["order_id"] == invoice_fields["order_id"]
           and paid_data["metadata"] == invoice_fields["metadata"] and paid_data["status"] == "paid",
           f"invoice.paid data: {paid_data.get('id')} {paid_data.get('order_id')} {paid_data.get('status')}")  # fmt: skip
@@ -1946,17 +1975,17 @@ def check_public_event_ids(
     ``Last-Event-ID`` that is not an ``evt_`` id, starts over on an unknown one and resumes after one it sent."""
     events_reply = context.http_client.get(f"{API_URL}/events", headers=bearer_headers)
     check(events_reply.status_code == 200, f"GET /events by token: {events_reply.status_code}")
-    event_ids = [str(event["id"]) for event in events_reply.json()["events"]]
+    event_ids = [str(event["id"]) for event in events_reply.json()["items"]]
     check(all(PUBLIC_EVENT_ID_PATTERN.fullmatch(event_id) for event_id in event_ids), f"event ids {event_ids[:5]}")
     check(invoice_paid_webhook_id in event_ids, f"webhook-id {invoice_paid_webhook_id} is not an event id")
     first_page_reply = context.http_client.get(f"{API_URL}/events", params={"limit": 1}, headers=bearer_headers)
     next_cursor = str(first_page_reply.json()["next_cursor"])
-    first_page_event_id = first_page_reply.json()["events"][0]["id"]
+    first_page_event_id = first_page_reply.json()["items"][0]["id"]
     check(next_cursor == first_page_event_id and PUBLIC_EVENT_ID_PATTERN.fullmatch(next_cursor) is not None,
           f"next_cursor {next_cursor}, page event {first_page_event_id}")  # fmt: skip
     older_page_reply = context.http_client.get(f"{API_URL}/events", params={"limit": 1, "cursor": next_cursor},
                                                headers=bearer_headers)  # fmt: skip
-    older_event_ids = [event["id"] for event in older_page_reply.json().get("events", [])]
+    older_event_ids = [event["id"] for event in older_page_reply.json().get("items", [])]
     check(older_page_reply.status_code == 200 and len(older_event_ids) == 1 and older_event_ids[0] != next_cursor
           and older_event_ids[0] in event_ids, f"page after {next_cursor}: {older_page_reply.text[:200]}")  # fmt: skip
     unknown_cursor_reply = context.http_client.get(f"{API_URL}/events", params={"cursor": "evt_" + "1" * 22},
@@ -1999,7 +2028,7 @@ def scenario_api_token_invoice_paid_with_signed_webhook(context: FlowContext) ->
                 expect(page.get_by_test_id("settings_webhook_delivery_row").first).to_be_visible()
                 bearer_headers = {"Authorization": f"Bearer {api_token}"}
                 invoice_fields: dict[str, object] = {
-                    "chain": FORK_CHAIN_KEY, "amount": "5", "currency": "USD", "assets": ["USDC"],
+                    "price": {"amount": "5", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]},
                     "note": "e2e api token", "order_id": f"shop-order-{secrets.token_hex(4)}",
                     "metadata": {"customer_id": 42},
                 }  # fmt: skip
@@ -2092,7 +2121,7 @@ def add_and_delete_operator_passkey_in_settings(
         cdp_session.send("WebAuthn.clearCredentials", {"authenticatorId": authenticator_id})
         route.continue_()
 
-    page.route("**/api/v1/account-passkeys/registration-options", drop_approving_passkey_before_registration, times=1)
+    page.route("**/api/v1/account/passkeys/registration-options", drop_approving_passkey_before_registration, times=1)
     page.click("#settings_passkeys_row")
     passkey_rows = page.get_by_test_id("settings_passkey_row")
     expect(passkey_rows).to_have_count(2, timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
@@ -2103,37 +2132,37 @@ def add_and_delete_operator_passkey_in_settings(
     enrolled_passkey_row.get_by_test_id("settings_delete_passkey_button").click()
     page.get_by_test_id("settings_confirm_delete_passkey_button").click()
     expect(page.locator("#gate_sign_in_button")).to_be_visible(timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
-    passkeys_reply = context.http_client.get(f"{API_URL}/account-passkeys", headers=context.account_headers)
-    check(passkeys_reply.status_code == 200, f"GET /account-passkeys: {passkeys_reply.status_code}")
-    remaining_passkeys = passkeys_reply.json()["passkeys"]
+    passkeys_reply = context.http_client.get(f"{API_URL}/account/passkeys", headers=context.account_headers)
+    check(passkeys_reply.status_code == 200, f"GET /account/passkeys: {passkeys_reply.status_code}")
+    remaining_passkeys = passkeys_reply.json()["items"]
     check(len(remaining_passkeys) == 2, f"{len(remaining_passkeys)} passkeys left, expected 2")
     events_reply = context.http_client.get(f"{API_URL}/events", headers=context.account_headers)
     check(events_reply.status_code == 200, f"GET /events: {events_reply.status_code}")
-    account_event_types = [event["type"] for event in events_reply.json()["events"]]
+    account_event_types = [event["type"] for event in events_reply.json()["items"]]
     for expected_type in ("account.passkey_enrolled_by_link", "account.passkey_added", "account.passkey_deleted"):
         check(expected_type in account_event_types, f"no {expected_type} event: {account_event_types[:10]}")
     # The session alone no longer deletes a passkey: the old route is gone.
     delete_reply = context.http_client.delete(
-        f"{API_URL}/account-passkeys/{remaining_passkeys[0]['id']}", headers=context.account_headers
+        f"{API_URL}/account/passkeys/{remaining_passkeys[0]['id']}", headers=context.account_headers
     )
-    check(delete_reply.status_code == 405, f"DELETE /account-passkeys/{{id}} answered {delete_reply.status_code}")
+    check(delete_reply.status_code == 405, f"DELETE /account/passkeys/{{id}} answered {delete_reply.status_code}")
 
 
 def check_passkey_changes_refused_on_session_alone(context: FlowContext, *, approval_credential: object) -> None:
     """The stack's session cookie, with an addition's approval it did not sign and that was already used: no new
     passkey's options (spent), no deletion (made for another purpose), and none without an approval."""
-    replayed_reply = context.http_client.post(f"{API_URL}/account-passkeys/registration-options",
+    replayed_reply = context.http_client.post(f"{API_URL}/account/passkeys/registration-options",
                                               json={"credential": approval_credential}, headers=context.account_headers)  # fmt: skip
     check(replayed_reply.status_code == 400 and replayed_reply.json().get("code") == "passkey_challenge_expired",
           f"replayed approval for new passkey options: {replayed_reply.status_code} {replayed_reply.text[:200]}")  # fmt: skip
-    passkeys_reply = context.http_client.get(f"{API_URL}/account-passkeys", headers=context.account_headers)
-    session_passkey_id = next(passkey["id"] for passkey in passkeys_reply.json()["passkeys"]
-                              if passkey["used_by_current_session"])  # fmt: skip
-    deletion_reply = context.http_client.post(f"{API_URL}/account-passkeys/{session_passkey_id}/deletion",
+    passkeys_reply = context.http_client.get(f"{API_URL}/account/passkeys", headers=context.account_headers)
+    session_passkey_id = next(passkey["id"] for passkey in passkeys_reply.json()["items"]
+                              if passkey["is_current_session"])  # fmt: skip
+    deletion_reply = context.http_client.post(f"{API_URL}/account/passkeys/{session_passkey_id}/deletion",
                                               json={"credential": approval_credential}, headers=context.account_headers)  # fmt: skip
     check(deletion_reply.status_code == 400,
           f"addition approval sent to delete a passkey: {deletion_reply.status_code} {deletion_reply.text[:200]}")  # fmt: skip
-    unapproved_reply = context.http_client.post(f"{API_URL}/account-passkeys/registration-options", json={},
+    unapproved_reply = context.http_client.post(f"{API_URL}/account/passkeys/registration-options", json={},
                                                 headers=context.account_headers)  # fmt: skip
     # A request body that fails validation is 400 `validation_error` here (app/shared/exception_handlers.py), not 422.
     check(unapproved_reply.status_code == 400 and unapproved_reply.json().get("code") == "validation_error",
@@ -2209,7 +2238,8 @@ def scenario_discord_messages_for_invoice_events(context: FlowContext) -> dict[s
                     for record in read_discord_records(records, discord_webhook_id=DISCORD_ACTIVE_WEBHOOK_ID)))  # fmt: skip
                 note = "e2e @everyone *discord* <@123>"
                 reply = context.http_client.post(f"{API_URL}/invoices", headers=account_headers, json={
-                    "chain": FORK_CHAIN_KEY, "amount": "5", "currency": "USD", "assets": ["USDC"], "note": note})  # fmt: skip
+                    "price": {"amount": "5", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]},
+                    "note": note})  # fmt: skip
                 check(reply.status_code == 201, f"create invoice: {reply.status_code} {reply.text}")
                 invoice = reply.json()
                 invoice_id = str(invoice["id"])
@@ -2256,7 +2286,7 @@ def scenario_discord_messages_for_invoice_events(context: FlowContext) -> dict[s
                 )
                 expect(page.locator("#settings_send_test_discord_message_button")).to_have_count(0)
                 test_reply = context.http_client.post(
-                    f"{API_URL}/account-discord-webhook/test-messages", headers=account_headers
+                    f"{API_URL}/account/discord-webhook/test-messages", headers=account_headers
                 )
                 check(test_reply.status_code == 409, f"test message to a deleted webhook: {test_reply.status_code}")
                 deleted_records = read_discord_records(read_webhook_receiver_records(),
@@ -2273,47 +2303,55 @@ def scenario_discord_messages_for_invoice_events(context: FlowContext) -> dict[s
         stop_webhook_receiver()
 
 
-def create_account_invoice_reply(context: FlowContext, **fields: object) -> httpx.Response:
+def create_account_invoice_reply(
+    context: FlowContext, *, amount: str, currency: str, asset_symbols: list[str], **fields: object
+) -> httpx.Response:
     """``POST /invoices`` by the stack's account session, answered as it comes (``create_invoice`` raises on a refusal)."""
     return context.http_client.post(
-        f"{API_URL}/invoices", json={"chain": FORK_CHAIN_KEY, **fields}, headers=context.account_headers
+        f"{API_URL}/invoices",
+        json={
+            "price": {"amount": amount, "currency": currency},
+            "accepted_assets": {FORK_CHAIN_KEY: asset_symbols},
+            **fields,
+        },
+        headers=context.account_headers,
     )
 
 
 def scenario_refreshed_order_paid_and_late_money_on_the_old_deposit(context: FlowContext) -> dict[str, object]:
-    """``refresh_expired`` (2026-10-21): a live invoice comes back unchanged; once it expired, a new invoice with a new
+    """``replace_expired`` (2026-10-21): a live invoice comes back unchanged; once it expired, a new invoice with a new
     deposit replaces it for the order (``?order_id=`` finds the new one, the two point at each other) and is paid;
     POL sent afterwards to the old deposit is late money on the old invoice, swept to the destination, and the new
     invoice's amounts do not move. An order whose expired invoice got late money is refused 409
-    ``invoice_not_refreshable``."""
+    ``invoice_not_replaceable``."""
     destination = Account.create().address
     payer = REFRESH_SCENARIO_PAYER.address
     order_id = f"e2e-refresh-{secrets.token_hex(4)}"
     invoice_fields: dict[str, object] = {
-        "amount": "1", "currency": NATIVE_SYMBOL, "assets": [NATIVE_SYMBOL], "destination_address": destination,
+        "amount": "1", "currency": NATIVE_SYMBOL, "asset_symbols": [NATIVE_SYMBOL], "destination_address": destination,
         "note": "e2e refresh", "lifetime_seconds": 300, "order_id": order_id,
     }  # fmt: skip
     old_invoice = create_invoice(context, **invoice_fields)
     old_invoice_id = str(old_invoice["id"])
-    live_refresh = create_invoice(context, **invoice_fields, refresh_expired=True)
+    live_refresh = create_invoice(context, **invoice_fields, replace_expired=True)
     check(live_refresh["id"] == old_invoice_id, f"refresh of a live invoice made {live_refresh['id']}")
     expire_invoice_now(context, invoice_id=old_invoice_id)
-    new_invoice = create_invoice(context, **invoice_fields, refresh_expired=True)
+    new_invoice = create_invoice(context, **invoice_fields, replace_expired=True)
     new_invoice_id = str(new_invoice["id"])
     check(new_invoice_id != old_invoice_id and new_invoice["status"] == "awaiting_payment",
           f"refresh answered {new_invoice_id} {new_invoice['status']}")  # fmt: skip
-    check(new_invoice["refreshed_from_invoice_id"] == old_invoice_id and new_invoice["order_id"] == order_id,
-          f"new invoice links {new_invoice['refreshed_from_invoice_id']} {new_invoice['order_id']}")  # fmt: skip
+    check(new_invoice["replaces_invoice_id"] == old_invoice_id and new_invoice["order_id"] == order_id,
+          f"new invoice links {new_invoice['replaces_invoice_id']} {new_invoice['order_id']}")  # fmt: skip
     check(new_invoice["deposit_address"] != old_invoice["deposit_address"], "the refresh kept the old deposit")
     old_invoice = read_invoice(context, old_invoice_id)
-    check(old_invoice["refreshed_into_invoice_id"] == new_invoice_id and old_invoice["status"] == "expired",
-          f"old invoice: {old_invoice['refreshed_into_invoice_id']} {old_invoice['status']}")  # fmt: skip
+    check(old_invoice["replaced_by_invoice_id"] == new_invoice_id and old_invoice["status"] == "expired",
+          f"old invoice: {old_invoice['replaced_by_invoice_id']} {old_invoice['status']}")  # fmt: skip
     found_reply = context.http_client.get(
         f"{API_URL}/invoices", params={"order_id": order_id}, headers=context.account_headers
     )
-    found_invoice_ids = [item["id"] for item in found_reply.json()["invoices"]]
+    found_invoice_ids = [item["id"] for item in found_reply.json()["items"]]
     check(found_invoice_ids == [new_invoice_id], f"?order_id= found {found_invoice_ids}")
-    repeated_refresh = create_invoice(context, **invoice_fields, refresh_expired=True)
+    repeated_refresh = create_invoice(context, **invoice_fields, replace_expired=True)
     check(repeated_refresh["id"] == new_invoice_id, f"a second refresh made {repeated_refresh['id']}")
     wait_for_receipt(context.http_client, send_transaction(
         context.http_client, sender=payer, to=str(new_invoice["deposit_address"]), value_wei=NATIVE_UNIT_WEI))  # fmt: skip
@@ -2322,20 +2360,20 @@ def scenario_refreshed_order_paid_and_late_money_on_the_old_deposit(context: Flo
     wait_for_receipt(context.http_client, send_transaction(
         context.http_client, sender=payer, to=str(old_invoice["deposit_address"]), value_wei=NATIVE_UNIT_WEI))  # fmt: skip
     old_invoice = wait_for_invoice(context, old_invoice_id, description="late money on the old deposit swept",
-                                   condition=lambda current: bool(current["late_payment"]) and last_sweep_final(current))  # fmt: skip
+                                   condition=lambda current: bool(current["has_late_payment"]) and last_sweep_final(current))  # fmt: skip
     check(old_invoice["status"] == "expired" and to_base_units(str(old_invoice["amount_received"]), decimals=18) == 0,
           f"old invoice after late money: {old_invoice['status']} {old_invoice['amount_received']}")  # fmt: skip
     new_invoice_after = read_invoice(context, new_invoice_id)
     check(new_invoice_after["amount_received"] == new_invoice["amount_received"] == new_invoice["amount_due"]
-          and new_invoice_after["status"] == "paid" and not new_invoice_after["late_payment"],
+          and new_invoice_after["status"] == "paid" and not new_invoice_after["has_late_payment"],
           f"new invoice after the old one's late money: {new_invoice_after['amount_received']} "
-          f"{new_invoice_after['status']} late={new_invoice_after['late_payment']}")  # fmt: skip
+          f"{new_invoice_after['status']} late={new_invoice_after['has_late_payment']}")  # fmt: skip
     destination_balance = read_native_balance(context.http_client, destination)
     check(destination_balance == 2 * NATIVE_UNIT_WEI, f"destination holds {destination_balance} wei, expected 2 POL")
     old_event_types = wait_for_account_events(
         context, old_invoice_id, expected_types={"invoice.expired", "invoice.late_payment", "invoice.swept"}
     )
-    paid_order_refresh = create_invoice(context, **invoice_fields, refresh_expired=True)
+    paid_order_refresh = create_invoice(context, **invoice_fields, replace_expired=True)
     check(paid_order_refresh["id"] == new_invoice_id, f"refresh of a paid order made {paid_order_refresh['id']}")
     late_order_fields = {**invoice_fields, "order_id": f"{order_id}-late"}
     late_invoice = create_invoice(context, **late_order_fields)
@@ -2344,9 +2382,9 @@ def scenario_refreshed_order_paid_and_late_money_on_the_old_deposit(context: Flo
     wait_for_receipt(context.http_client, send_transaction(
         context.http_client, sender=payer, to=str(late_invoice["deposit_address"]), value_wei=NATIVE_UNIT_WEI))  # fmt: skip
     wait_for_invoice(context, late_invoice_id, description="late money flagged",
-                     condition=lambda current: bool(current["late_payment"]))  # fmt: skip
-    refused_reply = create_account_invoice_reply(context, **late_order_fields, refresh_expired=True)
-    check(refused_reply.status_code == 409 and refused_reply.json()["code"] == "invoice_not_refreshable",
+                     condition=lambda current: bool(current["has_late_payment"]))  # fmt: skip
+    refused_reply = create_account_invoice_reply(context, **late_order_fields, replace_expired=True)
+    check(refused_reply.status_code == 409 and refused_reply.json()["code"] == "invoice_not_replaceable",
           f"refresh after late money: {refused_reply.status_code} {refused_reply.text[:200]}")  # fmt: skip
     return {"old_invoice_id": old_invoice_id, "new_invoice_id": new_invoice_id, "destination_wei": destination_balance,
             "old_invoice_events": old_event_types, "refused_refresh": refused_reply.json()["code"]}  # fmt: skip
@@ -2354,9 +2392,11 @@ def scenario_refreshed_order_paid_and_late_money_on_the_old_deposit(context: Flo
 
 def check_token_invoice_actions(context: FlowContext, *, bearer_headers: dict[str, str]) -> dict[str, object]:
     """By the token: cancel an unpaid invoice, and accept a short USDC payment as paid."""
-    base_fields: dict[str, object] = {"chain": FORK_CHAIN_KEY, "currency": "USD", "assets": ["USDC"]}
+    base_fields: dict[str, object] = {
+        "price": {"amount": "5", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]},
+    }  # fmt: skip
     cancelled_reply = context.http_client.post(
-        f"{API_URL}/invoices", json={**base_fields, "amount": "5", "note": "e2e token cancel"}, headers=bearer_headers
+        f"{API_URL}/invoices", json={**base_fields, "note": "e2e token cancel"}, headers=bearer_headers
     )
     check(cancelled_reply.status_code == 201, f"token create: {cancelled_reply.status_code} {cancelled_reply.text}")
     cancelled_invoice_id = str(cancelled_reply.json()["id"])
@@ -2364,7 +2404,7 @@ def check_token_invoice_actions(context: FlowContext, *, bearer_headers: dict[st
     check(cancel_reply.status_code == 200 and cancel_reply.json()["status"] == "cancelled",
           f"token cancel: {cancel_reply.status_code} {cancel_reply.text[:200]}")  # fmt: skip
     partial_reply = context.http_client.post(
-        f"{API_URL}/invoices", json={**base_fields, "amount": "5", "note": "e2e token partial"}, headers=bearer_headers
+        f"{API_URL}/invoices", json={**base_fields, "note": "e2e token partial"}, headers=bearer_headers
     )
     partial_invoice = partial_reply.json()
     partial_invoice_id = str(partial_invoice["id"])
@@ -2376,18 +2416,18 @@ def check_token_invoice_actions(context: FlowContext, *, bearer_headers: dict[st
     wait_for_token_invoice(context, invoice_id=partial_invoice_id, bearer_headers=bearer_headers,
                            condition=lambda current: current["status"] == "underpaid")  # fmt: skip
     accept_reply = context.http_client.post(
-        f"{API_URL}/invoices/{partial_invoice_id}/accept-partial", headers=bearer_headers
+        f"{API_URL}/invoices/{partial_invoice_id}/accept-partial-payment", headers=bearer_headers
     )
     accepted_invoice = accept_reply.json()
-    check(accept_reply.status_code == 200 and accepted_invoice["status"] == "paid" and accepted_invoice["partial"],
-          f"token accept-partial: {accept_reply.status_code} {accept_reply.text[:200]}")  # fmt: skip
+    check(accept_reply.status_code == 200 and accepted_invoice["status"] == "paid" and accepted_invoice["is_partial_payment_accepted"],
+          f"token accept-partial-payment: {accept_reply.status_code} {accept_reply.text[:200]}")  # fmt: skip
     refund_reply = context.http_client.post(
         f"{API_URL}/invoices/{partial_invoice_id}/refunds",
-        json={"sender": payer, "amount": "1"},
+        json={"to_address": payer, "amount": "1"},
         headers=bearer_headers,
     )
     check(refund_reply.status_code == 401, f"token on the float refund route: {refund_reply.status_code}")
-    webhook_change_reply = context.http_client.post(f"{API_URL}/account-webhook/change-options", json={},
+    webhook_change_reply = context.http_client.post(f"{API_URL}/account/webhook/change-options", json={},
                                                     headers=bearer_headers)  # fmt: skip
     check(webhook_change_reply.status_code == 401, f"token on the webhook change: {webhook_change_reply.status_code}")
     return {"cancelled_invoice_id": cancelled_invoice_id, "accepted_partial_invoice_id": partial_invoice_id}
@@ -2416,12 +2456,12 @@ def wait_for_token_invoice(
 def check_token_payment_link_routes(context: FlowContext, *, bearer_headers: dict[str, str]) -> str:
     """By the token: create a quantity link, list it, read it and close it."""
     create_reply = context.http_client.post(f"{API_URL}/payment-links", headers=bearer_headers, json={
-        "chain": FORK_CHAIN_KEY, "amount": "5", "currency": "USD", "assets": ["USDC"], "quantity": 2,
+        "price": {"amount": "5", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]}, "quantity": 2,
         "note": "e2e token link"})  # fmt: skip
     check(create_reply.status_code == 201, f"token link create: {create_reply.status_code} {create_reply.text}")
     payment_link_id = str(create_reply.json()["id"])
     list_reply = context.http_client.get(f"{API_URL}/payment-links", headers=bearer_headers)
-    listed_ids = [payment_link["id"] for payment_link in list_reply.json()["payment_links"]]
+    listed_ids = [payment_link["id"] for payment_link in list_reply.json()["items"]]
     check(payment_link_id in listed_ids, f"token link list: {list_reply.status_code} {listed_ids}")
     read_reply = context.http_client.get(f"{API_URL}/payment-links/{payment_link_id}", headers=bearer_headers)
     check(read_reply.status_code == 200 and read_reply.json()["slots_left"] == 2,
@@ -2434,7 +2474,7 @@ def check_token_payment_link_routes(context: FlowContext, *, bearer_headers: dic
 
 # The webhook's event rule, as backend/app/payments/account_events/webhook_event_scope.py writes it (this script talks
 # to the API from outside and cannot import it): keep the prefixes the same as there.
-WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE: tuple[str, ...] = ("static_address.",)
+WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE: tuple[str, ...] = ("deposit_address.",)
 
 
 def is_event_the_webhook_sends(event: dict[str, object]) -> bool:
@@ -2448,9 +2488,9 @@ def check_invoice_callback_delivered(
     copy took it) signed with the account webhook's secret, under the same webhook-id as the account webhook's copy."""
 
     def select_this_invoice_paid_records(records: list[dict[str, object]]) -> list[dict[str, object]]:
-        """The accept-partial invoice's own ``invoice.paid`` goes to the webhook too: only this invoice's count."""
+        """The partly paid invoice's own ``invoice.paid`` goes to the webhook too: only this invoice's count."""
         return [record for record in select_webhook_records(records, event_type="invoice.paid")
-                if json.loads(str(record["body"]))["data"]["id"] == invoice_id]  # fmt: skip
+                if json.loads(str(record["body"]))["data"]["invoice"]["id"] == invoice_id]  # fmt: skip
 
     def paid_delivered_to_both(records: list[dict[str, object]]) -> bool:
         paid_records = select_this_invoice_paid_records(records)
@@ -2466,7 +2506,7 @@ def check_invoice_callback_delivered(
     for record in records:
         webhook_verifier.verify(str(record["body"]), dict(record["headers"]))  # type: ignore[call-overload]
     callback_records = [record for record in records if record["path"] == callback_path]
-    check(all(json.loads(str(record["body"]))["data"]["id"] == invoice_id for record in callback_records),
+    check(all(json.loads(str(record["body"]))["data"]["invoice"]["id"] == invoice_id for record in callback_records),
           "a callback for another invoice")  # fmt: skip
     paid_webhook_ids = {str(record["headers"]["webhook-id"])  # type: ignore[index]
                         for record in select_this_invoice_paid_records(records)}  # fmt: skip
@@ -2498,7 +2538,7 @@ def scenario_api_token_merchant_routes_and_invoice_callback(context: FlowContext
                 bearer_headers = {"Authorization": f"Bearer {api_token}"}
                 callback_path = f"/hooks/callback?order=e2e-{secrets.token_hex(4)}"
                 invoice_fields: dict[str, object] = {
-                    "chain": FORK_CHAIN_KEY, "amount": "5", "currency": "USD", "assets": ["USDC"],
+                    "price": {"amount": "5", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]},
                     "note": "e2e callback", "return_url": "https://shop.example/cart",
                     "success_url": "https://shop.example/thanks",
                     "callback_url": f"http://{WEBHOOK_RECEIVER_CONTAINER}:8080{callback_path}",
@@ -2543,7 +2583,7 @@ def scenario_api_token_merchant_routes_and_invoice_callback(context: FlowContext
                 events_reply = context.http_client.get(f"{API_URL}/events", params={"limit": 200},
                                                        headers=bearer_headers)  # fmt: skip
                 check(events_reply.status_code == 200, f"token events: {events_reply.status_code}")
-                events = events_reply.json()["events"]
+                events = events_reply.json()["items"]
                 event_pairs = {(event["invoice_id"], event["type"]) for event in events}
                 check(all(is_event_the_webhook_sends(event) for event in events),
                       f"a token read an event the webhook does not send: {sorted(event_pairs)}")  # fmt: skip
@@ -2556,6 +2596,130 @@ def scenario_api_token_merchant_routes_and_invoice_callback(context: FlowContext
                 browser.close()
     finally:
         stop_webhook_receiver()
+
+
+def check_unpicked_invoice_names_no_network(context: FlowContext) -> str:
+    """Two coins offered: no network, coin, deposit or amount until the pick, only the options in the maker's order;
+    after it the invoice names what was picked and offers nothing more. Returns the invoice id."""
+    invoice = create_invoice(
+        context, amount="5", currency="USD", asset_symbols=["USDC", NATIVE_SYMBOL],
+        destination_address=Account.create().address, note="e2e shapes",
+    )  # fmt: skip
+    invoice_id = str(invoice["id"])
+    for view, unpicked in (("account", invoice), ("payer", read_public_invoice(context, invoice_id))):
+        check(unpicked["status"] == "awaiting_asset", f"{view} view before the pick: {unpicked['status']}")
+        for field in ("chain", "asset", "deposit_address", "amount_due", "payment_uri"):
+            check(unpicked[field] is None, f"{view} view before the pick: {field} is {unpicked[field]}")
+        offered_pairs = [(option["chain"]["id"], option["asset"]["symbol"]) for option in unpicked["payment_options"]]  # ty: ignore[not-iterable]
+        check(offered_pairs == [(FORK_CHAIN_KEY, "USDC"), (FORK_CHAIN_KEY, NATIVE_SYMBOL)],
+              f"{view} view offers {offered_pairs}")  # fmt: skip
+        check(unpicked["price"] == {"amount": "5.00", "currency": "USD"} and unpicked["estimated_value"]["usd"] == "5.00",  # ty: ignore[not-subscriptable]
+              f"{view} view: price {unpicked['price']}, worth {unpicked['estimated_value']}")  # fmt: skip
+    pick_reply = send_respecting_rate_limit(
+        context, method="POST", url=f"{API_URL}/public/invoices/{invoice_id}/payment-option",
+        json={"asset_symbol": "USDC"},
+    )  # fmt: skip
+    check(pick_reply.status_code == 200, f"pick USDC: {pick_reply.status_code} {pick_reply.text[:200]}")
+    picked = pick_reply.json()
+    check(picked["status"] == "awaiting_payment" and picked["chain"]["id"] == FORK_CHAIN_KEY
+          and picked["chain"]["evm_chain_id"] == FORK_CHAIN_ID and picked["asset"]["symbol"] == "USDC"
+          and picked["deposit_address"] is not None and picked["payment_options"] == [],
+          f"after the pick: {picked['status']} {picked['chain']} {picked['payment_options']}")  # fmt: skip
+    return invoice_id
+
+
+def check_payment_link_invoices_are_paged(context: FlowContext) -> dict[str, object]:
+    """The link says what it asks, offers and has left, and holds no invoices; its list route gives them newest first,
+    one per page, the last page without a cursor. The links' own list pages the same way."""
+    payment_link_ids = []
+    for note in ("e2e shapes, first link", "e2e shapes, second link"):
+        link_reply = send_respecting_rate_limit(
+            context, method="POST", url=f"{API_URL}/payment-links", headers=context.account_headers,
+            json={"price": {"amount": "1", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]},
+                  "quantity": 3, "note": note},
+        )  # fmt: skip
+        check(link_reply.status_code == 201, f"link create: {link_reply.status_code} {link_reply.text[:200]}")
+        payment_link_ids.append(str(link_reply.json()["id"]))
+    payment_link_id = payment_link_ids[-1]
+    slot_invoice_ids = []
+    for _ in range(3):
+        slot_reply = send_respecting_rate_limit(
+            context, method="POST", url=f"{API_URL}/public/payment-links/{payment_link_id}/invoices",
+            json={"chain_id": FORK_CHAIN_KEY, "asset_symbol": "USDC"},
+        )  # fmt: skip
+        check(slot_reply.status_code == 201, f"slot: {slot_reply.status_code} {slot_reply.text[:200]}")
+        slot_invoice_ids.append(str(slot_reply.json()["id"]))
+    link_reply = context.http_client.get(f"{API_URL}/payment-links/{payment_link_id}", headers=context.account_headers)
+    check(link_reply.status_code == 200, f"link read: {link_reply.status_code} {link_reply.text[:200]}")
+    payment_link = link_reply.json()
+    offered_pairs = [(option["chain"]["id"], option["asset"]["symbol"]) for option in payment_link["payment_options"]]
+    check(payment_link["slots_left"] == 0 and payment_link["price"] == {"amount": "1.00", "currency": "USD"}
+          and offered_pairs == [(FORK_CHAIN_KEY, "USDC")], f"link read: {payment_link}")  # fmt: skip
+    check("invoices" not in payment_link, "the link's own answer holds its invoices")
+    listed_invoices = read_list_pages(
+        context, f"/payment-links/{payment_link_id}/invoices", headers=context.account_headers, limit=1, page_count=4
+    )
+    check([invoice["id"] for invoice in listed_invoices] == slot_invoice_ids[::-1],
+          f"the link's invoices {[invoice['id'] for invoice in listed_invoices]}, made {slot_invoice_ids}")  # fmt: skip
+    check(
+        all(invoice["payment_link_id"] == payment_link_id for invoice in listed_invoices), "an invoice of another link"
+    )
+    newest_links = read_list_pages(context, "/payment-links", headers=context.account_headers, limit=1, page_count=2)
+    check([payment_link["id"] for payment_link in newest_links] == payment_link_ids[::-1],
+          f"the newest links {[payment_link['id'] for payment_link in newest_links]}, made {payment_link_ids}")  # fmt: skip
+    for closed_link_id in payment_link_ids:
+        close_reply = send_respecting_rate_limit(
+            context, method="POST", url=f"{API_URL}/payment-links/{closed_link_id}/close",
+            headers=context.account_headers,
+        )  # fmt: skip
+        check(close_reply.status_code == 200, f"link close: {close_reply.status_code} {close_reply.text[:200]}")
+    return {"payment_link_id": payment_link_id, "link_invoice_ids": slot_invoice_ids}
+
+
+def check_unknown_request_fields_refused(context: FlowContext, *, invoice_id: str) -> list[str]:
+    """Each body would be taken without its one field the API does not know: 400 naming that field, nothing made or
+    changed by a request that says something the API would not have done."""
+    price: dict[str, object] = {"amount": "1", "currency": "USD"}
+    creation_fields: dict[str, object] = {"price": price, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]}}
+    refused_requests: list[tuple[str, str, dict[str, object], str]] = [
+        ("POST", "/invoices", {**creation_fields, "amount": "1"}, "amount"),
+        ("POST", "/invoices", {**creation_fields, "currency": "USD"}, "currency"),
+        ("POST", "/invoices", {**creation_fields, "chain": FORK_CHAIN_KEY}, "chain"),
+        ("POST", "/invoices", {**creation_fields, "assets": ["USDC"]}, "assets"),
+        ("POST", "/invoices", {**creation_fields, "accuracy_percent": "1"}, "accuracy_percent"),
+        ("POST", "/invoices", {**creation_fields, "refresh_expired": True}, "refresh_expired"),
+        ("POST", "/invoices", {**creation_fields, "price": {**price, "amount_usd": "1"}}, "price.amount_usd"),
+        ("POST", "/public/invoices", {**creation_fields, "amount_usd": "1"}, "amount_usd"),
+        ("POST", "/payment-links", {**creation_fields, "quantity": 1, "chains": [FORK_CHAIN_KEY]}, "chains"),
+        ("POST", "/schedules", {**creation_fields, "interval": "daily", "assets_by_chain": {}}, "assets_by_chain"),
+        ("POST", "/deposit-addresses", {"customer_reference": "e2e-shapes", "chain": FORK_CHAIN_KEY}, "chain"),
+        ("POST", f"/public/invoices/{invoice_id}/payment-option", {"asset_symbol": "USDC", "asset": "USDC"}, "asset"),
+        ("POST", f"/invoices/{invoice_id}/refunds",
+         {"to_address": DEV_ADDRESSES[0], "amount": "1", "sender": DEV_ADDRESSES[0]}, "sender"),
+        ("PATCH", "/account", {"accuracy_percent_by_chain": {FORK_CHAIN_KEY: "1"}}, "accuracy_percent_by_chain"),
+        ("PATCH", "/account", {"chain_settings": {FORK_CHAIN_KEY: {"accuracy_percent": "1"}}},
+         f"chain_settings.{FORK_CHAIN_KEY}.accuracy_percent"),
+    ]  # fmt: skip
+    refusals = []
+    for method, path, request_body, refused_field in refused_requests:
+        reply = send_respecting_rate_limit(
+            context, method=method, url=f"{API_URL}{path}", json=request_body, headers=context.account_headers
+        )
+        refusal = reply.json()
+        check(reply.status_code == 400 and refusal["code"] == "validation_error"
+              and refusal["message"] == f"{refused_field}: invalid value",
+              f"{method} {path} with {refused_field}: {reply.status_code} {reply.text[:200]}")  # fmt: skip
+        refusals.append(f"{path} {refused_field}")
+    return refusals
+
+
+def scenario_request_and_list_shapes(context: FlowContext) -> dict[str, object]:
+    """What a client gets wrong most easily: an unpicked invoice's empty network and coin, paged lists, and a request
+    field the API does not know."""
+    invoice_id = check_unpicked_invoice_names_no_network(context)
+    link_summary = check_payment_link_invoices_are_paged(context)
+    refused_fields = check_unknown_request_fields_refused(context, invoice_id=invoice_id)
+    return {"invoice_id": invoice_id, **link_summary, "refused_fields": refused_fields}
 
 
 SCENARIOS: list[Callable[[FlowContext], dict[str, object]]] = [
@@ -2587,6 +2751,7 @@ SCENARIOS: list[Callable[[FlowContext], dict[str, object]]] = [
     scenario_skipped_token_on_a_lapsed_underpaid_invoice_is_not_late,
     scenario_refreshed_order_paid_and_late_money_on_the_old_deposit,
     scenario_api_token_merchant_routes_and_invoice_callback,
+    scenario_request_and_list_shapes,
     *OPERATOR_KEY_SCENARIOS,
     *MERCHANT_OPERATIONS_SCENARIOS,
     *STATIC_DEPOSIT_ADDRESS_SCENARIOS,
