@@ -6,6 +6,7 @@ import { useCallback } from "react"
 import { useLocation, useNavigate } from "react-router"
 
 import type { PublicInvoice } from "@/lib/api_types"
+import { listOfferedSymbols } from "@/lib/payment_options"
 
 export interface CreatedInvoiceShare {
   linkUrl: string
@@ -31,7 +32,20 @@ export function buildInvoicePagePath(invoiceId: string): string {
 
 export function readCreatedInvoiceShare(historyState: unknown): CreatedInvoiceShare | null {
   if (historyState === null || typeof historyState !== "object" || !("createdInvoiceShare" in historyState)) return null
-  return (historyState as CreatedInvoiceHistoryState).createdInvoiceShare
+  return isCreatedInvoiceShare(historyState.createdInvoiceShare) ? historyState.createdInvoiceShare : null
+}
+
+// The browser keeps an entry's state across a site update, so one written in another shape reads as no share: the
+// maker then sees the plain page.
+function isCreatedInvoiceShare(storedShare: unknown): storedShare is CreatedInvoiceShare {
+  if (storedShare === null || typeof storedShare !== "object") return false
+  const share: Partial<Record<keyof CreatedInvoiceShare, unknown>> = storedShare
+  return (
+    [share.linkUrl, share.amountText, share.noteText, share.receiverAddress, share.madeOnPath].every((text) => typeof text === "string") &&
+    Array.isArray(share.acceptedSymbols) &&
+    share.acceptedSymbols.every((symbol) => typeof symbol === "string") &&
+    typeof share.shareOverlayWasClosed === "boolean"
+  )
 }
 
 export function buildCreatedInvoiceHistoryState(createdInvoiceShare: CreatedInvoiceShare): CreatedInvoiceHistoryState {
@@ -50,7 +64,7 @@ export function buildMakeAnotherInvoiceHistoryState(receiverAddress: string): Ma
 
 export function readReceiverAddressForNextInvoice(historyState: unknown): string | null {
   if (historyState === null || typeof historyState !== "object" || !("receiverAddressForNextInvoice" in historyState)) return null
-  const { receiverAddressForNextInvoice } = historyState as MakeAnotherInvoiceHistoryState
+  const { receiverAddressForNextInvoice } = historyState
   return typeof receiverAddressForNextInvoice === "string" && receiverAddressForNextInvoice ? receiverAddressForNextInvoice : null
 }
 
@@ -69,7 +83,7 @@ export function useNavigateToCreatedInvoice() {
         amountText,
         noteText,
         receiverAddress,
-        acceptedSymbols: createdInvoice.assets,
+        acceptedSymbols: listOfferedSymbols(createdInvoice),
         madeOnPath,
         shareOverlayWasClosed: false,
       }

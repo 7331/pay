@@ -5,7 +5,7 @@
 import { motion, useReducedMotion } from "motion/react"
 import type { ReactNode } from "react"
 
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 // How far round the arc settles while waiting for `finalized` (seconds on Polygon, PLAN.md section 1).
 const waitingArcFraction = 0.72

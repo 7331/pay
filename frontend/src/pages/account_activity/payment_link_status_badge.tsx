@@ -1,6 +1,6 @@
 import { Badge } from "@/components/ui/badge"
 import type { PaymentLinkStatus } from "@/lib/api_types"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const statusLabels: Record<PaymentLinkStatus, string> = {
   open: "Selling",

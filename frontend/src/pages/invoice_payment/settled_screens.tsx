@@ -44,7 +44,7 @@ import {
   sumReceivedAndPendingAmount,
 } from "@/pages/invoice_payment/invoice_view_rules"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 function RefundMessageLine({ pageActions }: { pageActions: InvoicePageActions }) {
   if (!pageActions.refundMessage) return null
@@ -131,10 +131,10 @@ export function InvoicePaidScreen({ invoice, pageActions }: { invoice: PublicInv
     <PageColumn
       topBar={<InvoiceTopBar />}
       footer={
-        shopUrlAfterPayment || invoice.refund_offer.available ? (
+        shopUrlAfterPayment || invoice.refund_offer.is_available ? (
           <>
             <RefundMessageLine pageActions={pageActions} />
-            {invoice.refund_offer.available ? pageActions.renderRefundRequestButton(shopUrlAfterPayment ? "secondary" : "default") : null}
+            {invoice.refund_offer.is_available ? pageActions.renderRefundRequestButton(shopUrlAfterPayment ? "secondary" : "default") : null}
             {shopUrlAfterPayment ? (
               <Button id="return_to_shop_link" asChild className={cn(primaryActionButtonClassName, "w-full")}>
                 <a href={shopUrlAfterPayment} rel="noopener">
@@ -156,13 +156,13 @@ export function InvoicePaidScreen({ invoice, pageActions }: { invoice: PublicInv
             amountTestId="invoice_received_amount"
             testId="invoice_paid_amount_line"
           />
-          {invoice.partial ? <p className="mt-3 text-[15px]">{payerStrings.sellerAcceptedWhatArrived}</p> : null}
+          {invoice.is_partial_payment_accepted ? <p className="mt-3 text-[15px]">{payerStrings.sellerAcceptedWhatArrived}</p> : null}
           {extraOutcome ? <OutcomeSentenceLine sentence={extraOutcome} testId="invoice_refund_note" /> : null}
         </div>
-        {latestPayment?.tx_hash ? (
+        {latestPayment?.transaction_hash && invoice.chain ? (
           <a
             data-testid="invoice_transaction_link"
-            href={buildExplorerTransactionUrl(invoice.chain.explorer_url, latestPayment.tx_hash)}
+            href={buildExplorerTransactionUrl(invoice.chain.explorer_url, latestPayment.transaction_hash)}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex min-h-11 items-center gap-1 px-2 text-[15px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
@@ -205,10 +205,10 @@ export function InvoiceClosedScreen({ invoice, pageActions }: { invoice: PublicI
     <PageColumn
       topBar={<InvoiceTopBar />}
       footer={
-        pageActions.refundMessage || invoice.refund_offer.available ? (
+        pageActions.refundMessage || invoice.refund_offer.is_available ? (
           <>
             <RefundMessageLine pageActions={pageActions} />
-            {invoice.refund_offer.available ? pageActions.renderRefundRequestButton("default") : null}
+            {invoice.refund_offer.is_available ? pageActions.renderRefundRequestButton("default") : null}
           </>
         ) : undefined
       }
@@ -236,8 +236,8 @@ export function InvoiceClosedScreen({ invoice, pageActions }: { invoice: PublicI
 // What happens to an underpaid amount whose price ran out, from the API's refund offer (PLAN.md sections 4 and 6).
 function describePriceLapsedNextStep(invoice: PublicInvoice): string {
   const payerStrings = readPayerStrings()
-  if (invoice.refund_offer.available) return payerStrings.priceLapsedNextStepRefreshOrGetBack
-  if (invoice.refund_offer.reason === "receiver_settles") return payerStrings.priceLapsedNextStepRefreshOrAskSeller
+  if (invoice.refund_offer.is_available) return payerStrings.priceLapsedNextStepRefreshOrGetBack
+  if (invoice.refund_offer.unavailable_reason === "receiver_settles") return payerStrings.priceLapsedNextStepRefreshOrAskSeller
   return payerStrings.priceLapsedNextStepRefresh
 }
 
@@ -281,7 +281,7 @@ export function InvoicePriceLapsedScreen({
           <Button id="refresh_price_button" className={cn(primaryActionButtonClassName, "w-full")} disabled={isRefreshing} onClick={() => void refreshQuote()}>
             {isRefreshing ? <Spinner /> : <RefreshCw />} {payerStrings.refreshPrice}
           </Button>
-          {invoice.refund_offer.available ? pageActions.renderRefundRequestButton("secondary") : null}
+          {invoice.refund_offer.is_available ? pageActions.renderRefundRequestButton("secondary") : null}
         </>
       }
     >

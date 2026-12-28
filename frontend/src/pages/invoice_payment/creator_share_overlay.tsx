@@ -17,7 +17,7 @@ import type { CreatedInvoiceShare } from "@/hooks/use_created_invoice_share"
 import { useMediaQuery } from "@/hooks/use_media_query"
 import { shortenHexString } from "@/lib/amount_formatting"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const shareOverlayTitle = "Your link is ready"
 // Coins named on the receiver line before the rest become "+N".

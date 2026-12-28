@@ -12,43 +12,37 @@ export type InvoiceChain = ApiSchemas["InvoiceChain"]
 export type ListedChain = ApiSchemas["ListedChainResponse"]
 export type ChainListResponse = ApiSchemas["ChainListResponse"]
 
-// The networks and coins a new invoice, quantity link or schedule offers (PLAN.md section 15): an EVM one sends
-// `chains` and the exact ticks per network in `assets_by_chain` (which wins), plus `assets`, the union, for older
-// readers; a Monero one sends its one `chain`. The three create requests share these fields.
-export type InvoiceNetworkRequestFields = Pick<ApiSchemas["CreateInvoiceRequest"], "chain" | "chains" | "assets" | "assets_by_chain">
-
 export type PaymentCheckOutcome = ApiSchemas["PaymentCheckOutcome"]
 export type PaymentCheckResponse = ApiSchemas["PaymentCheckResponse"]
 export type PaymentOption = ApiSchemas["PaymentOption"]
 export type PublicInvoice = ApiSchemas["InvoicePublicResponse"]
 export type AccountInvoice = ApiSchemas["InvoiceAccountResponse"]
-export type AccountInvoicePage = ApiSchemas["InvoicePageResponse"]
 
 export type PaymentLinkStatus = ApiSchemas["PaymentLinkStatus"]
 export type PublicPaymentLink = ApiSchemas["PaymentLinkPublicResponse"]
 export type AccountPaymentLink = ApiSchemas["PaymentLinkAccountResponse"]
-export type AccountPaymentLinkDetail = ApiSchemas["PaymentLinkDetailResponse"]
-export type AccountPaymentLinkList = ApiSchemas["PaymentLinkListResponse"]
 
-export type InvoiceScheduleStatus = ApiSchemas["InvoiceScheduleStatus"]
-export type InvoiceScheduleInterval = ApiSchemas["InvoiceScheduleInterval"]
-export type AccountInvoiceSchedule = ApiSchemas["InvoiceScheduleResponse"]
-export type AccountInvoiceScheduleList = ApiSchemas["InvoiceScheduleListResponse"]
-export type AccountInvoiceScheduleInvoiceList = ApiSchemas["InvoiceScheduleInvoiceListResponse"]
+export type ScheduleStatus = ApiSchemas["ScheduleStatus"]
+export type ScheduleInterval = ApiSchemas["ScheduleInterval"]
+export type AccountSchedule = ApiSchemas["ScheduleResponse"]
 
-export type RefundOfferItem = ApiSchemas["RefundOfferItemResponse"]
+export type RefundOfferList = ApiSchemas["RefundOfferListResponse"]
 export type AccountSession = ApiSchemas["AccountSessionResponse"]
+export type AccountChainSettings = ApiSchemas["AccountChainSettingsResponse"]
+export type UpdateAccountRequest = ApiSchemas["UpdateAccountRequest"]
 export type AccountPasskey = ApiSchemas["AccountPasskeyResponse"]
+export type AccountPasskeyList = ApiSchemas["AccountPasskeyListResponse"]
 export type AccountApiToken = ApiSchemas["AccountApiTokenResponse"]
+export type AccountApiTokenList = ApiSchemas["AccountApiTokenListResponse"]
 export type CreatedAccountApiToken = ApiSchemas["CreatedAccountApiTokenResponse"]
 export type AccountWebhookDelivery = ApiSchemas["AccountWebhookDeliveryResponse"]
+export type WebhookTestEventType = ApiSchemas["WebhookTestEventType"]
 export type AccountWebhook = ApiSchemas["AccountWebhookResponse"]
 export type ChangedAccountWebhook = ApiSchemas["ChangedAccountWebhookResponse"]
 export type AccountDiscordWebhook = ApiSchemas["AccountDiscordWebhookResponse"]
 
-export type StaticDepositPayment = ApiSchemas["StaticDepositAddressPayment"]
-export type StaticDepositAddress = ApiSchemas["StaticDepositAddressResponse"]
-export type StaticDepositAddressList = ApiSchemas["StaticDepositAddressListResponse"]
+export type DepositAddressPayment = ApiSchemas["DepositAddressPayment"]
+export type DepositAddress = ApiSchemas["DepositAddressResponse"]
 
 export type MoneroChainSummary = ApiSchemas["MoneroChainSummary"]
 export type AccountMoneroWallet = ApiSchemas["MoneroWallet"]
@@ -67,17 +61,17 @@ type AccountEventWithData<EventType extends AccountEventType, InvoiceId extends 
 type InvoiceAccountEvent = AccountEventWithData<
   Extract<AccountEventType, `invoice.${string}` | `refund.${string}` | "schedule.invoice_created">,
   string,
-  AccountInvoice
+  { invoice: AccountInvoice }
 >
 
-// A static deposit address's payment (`payment_received`, `stray_payment`) or sweep (`swept`, `sweep_failed`).
-export type StaticDepositAddressAccountEvent = AccountEventWithData<
-  Extract<AccountEventType, `static_address.${string}`>,
+// A deposit address's payment (`payment_received`, `stray_payment`) or sweep (`swept`, `sweep_failed`).
+export type DepositAddressAccountEvent = AccountEventWithData<
+  Extract<AccountEventType, `deposit_address.${string}`>,
   null,
   {
-    static_deposit_address: StaticDepositAddress
-    payment?: StaticDepositPayment
-    sweep?: { tx_hash: string | null; status: string }
+    deposit_address: DepositAddress
+    payment?: DepositAddressPayment
+    sweep?: { transaction_hash: string | null; status: string }
   }
 >
 
@@ -88,7 +82,7 @@ type PayoutAddressChangedAccountEvent = AccountEventWithData<
 >
 
 // The account set (or changed) its Monero wallet behind a passkey check; ids only.
-type MoneroWalletSetAccountEvent = AccountEventWithData<"account.monero_wallet_set", null, { chain_key: string }>
+type MoneroWalletSetAccountEvent = AccountEventWithData<"account.monero_wallet_set", null, { chain_id: string }>
 
 // A passkey added through an operator-minted enrollment link, added or deleted in /settings; no data.
 type PasskeyAccountEvent = AccountEventWithData<
@@ -98,7 +92,7 @@ type PasskeyAccountEvent = AccountEventWithData<
 >
 
 // Something the operator must look at, only on the operator's own account; a reminder carries when the problem first
-// opened (both missing on alerts before 2026-10-18); chain_key is null on the host's backup alerts.
+// opened (both missing on alerts before 2026-10-18); chain_id is null on the host's backup alerts.
 export type OperatorAlertAccountEvent = AccountEventWithData<
   "operator.alert",
   null,
@@ -106,7 +100,7 @@ export type OperatorAlertAccountEvent = AccountEventWithData<
     kind: string
     message: string
     problem_key: string
-    chain_key: string | null
+    chain_id: string | null
     invoice_id: string | null
     first_seen_at?: string
     is_reminder?: boolean
@@ -115,11 +109,8 @@ export type OperatorAlertAccountEvent = AccountEventWithData<
 
 export type AccountEvent =
   | InvoiceAccountEvent
-  | StaticDepositAddressAccountEvent
+  | DepositAddressAccountEvent
   | PayoutAddressChangedAccountEvent
   | MoneroWalletSetAccountEvent
   | PasskeyAccountEvent
   | OperatorAlertAccountEvent
-
-// `GET /api/v1/events`: the account's events newest first; `next_cursor` reads the older page (PLAN.md section 8.1).
-export type AccountEventPage = Omit<ApiSchemas["AccountEventPageResponse"], "events"> & { events: AccountEvent[] }

@@ -8,7 +8,7 @@ import { Link, useLocation } from "react-router"
 
 import { accountTabPaths } from "@/hooks/use_account_tab_bar_is_shown"
 import { settleSpring } from "@/lib/motion_presets"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const accountTabs: { path: (typeof accountTabPaths)[number]; id: string; label: string; icon: typeof Plus }[] = [
   { path: "/", id: "account_tab_new", label: "New", icon: Plus },

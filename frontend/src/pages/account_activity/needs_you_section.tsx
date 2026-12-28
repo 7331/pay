@@ -29,7 +29,7 @@ export function NeedsYouSection({
   invoices: AccountInvoice[]
   onResolveInvoice(invoiceId: string): void
   moneroWalletsNeedingLookahead: AccountMoneroWallet[]
-  onConfirmMoneroLookahead(chainKey: string): Promise<void>
+  onConfirmMoneroLookahead(chainId: string): Promise<void>
 }) {
   const currentTimeMilliseconds = useCurrentTimeEverySecond()
   const invoicesNeedingAccount = invoices.flatMap((invoice) => {
@@ -53,7 +53,7 @@ export function NeedsYouSection({
           </h2>
           <ItemGroup id="needs_you_list" className="gap-0 rounded-2xl border border-warning/40 bg-warning/10">
             {moneroWalletsNeedingLookahead.map((moneroWallet) => (
-              <MoneroLookaheadNeedsYouRow key={moneroWallet.chain_key} moneroWallet={moneroWallet} onConfirmMoneroLookahead={onConfirmMoneroLookahead} />
+              <MoneroLookaheadNeedsYouRow key={moneroWallet.chain_id} moneroWallet={moneroWallet} onConfirmMoneroLookahead={onConfirmMoneroLookahead} />
             ))}
             {invoicesNeedingAccount.map(({ invoice, needText }) => (
               <Item key={invoice.id} size="sm" className="min-h-16 rounded-none border-b-warning/30 last:border-b-transparent" data-testid="needs_you_row" data-invoice-id={invoice.id}>
@@ -93,7 +93,7 @@ function MoneroLookaheadNeedsYouRow({
   onConfirmMoneroLookahead,
 }: {
   moneroWallet: AccountMoneroWallet
-  onConfirmMoneroLookahead(chainKey: string): Promise<void>
+  onConfirmMoneroLookahead(chainId: string): Promise<void>
 }) {
   const [isConfirming, setIsConfirming] = useState(false)
   const lookaheadIsWidened = moneroWallet.confirmed_lookahead_minor_count >= widenedMoneroLookaheadMinorCount
@@ -101,7 +101,7 @@ function MoneroLookaheadNeedsYouRow({
   async function confirmLookahead() {
     setIsConfirming(true)
     try {
-      await onConfirmMoneroLookahead(moneroWallet.chain_key)
+      await onConfirmMoneroLookahead(moneroWallet.chain_id)
       toast.success("Saved. New XMR links go on.")
     } catch (confirmFailure) {
       toast.error(describeError(confirmFailure))
@@ -111,7 +111,7 @@ function MoneroLookaheadNeedsYouRow({
   }
 
   return (
-    <Item size="sm" className="min-h-16 rounded-none border-b-warning/30 last:border-b-transparent" data-testid="needs_you_monero_lookahead_row" data-chain-key={moneroWallet.chain_key}>
+    <Item size="sm" className="min-h-16 rounded-none border-b-warning/30 last:border-b-transparent" data-testid="needs_you_monero_lookahead_row" data-chain-id={moneroWallet.chain_id}>
       <ItemMedia variant="icon" className="text-warning">
         <CircleAlert />
       </ItemMedia>
@@ -126,7 +126,7 @@ function MoneroLookaheadNeedsYouRow({
             <ItemDescription className="line-clamp-none text-foreground">
               {moneroWallet.unreceived_minor_gap} XMR links since the last paid one. Run this in your wallet so it keeps seeing payments:
             </ItemDescription>
-            <MoneroLookaheadCommand id={`needs_you_monero_lookahead_command_${moneroWallet.chain_key}`} />
+            <MoneroLookaheadCommand id={`needs_you_monero_lookahead_command_${moneroWallet.chain_id}`} />
           </>
         )}
       </ItemContent>

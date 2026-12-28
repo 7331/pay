@@ -3,7 +3,7 @@
 import { motion, useReducedMotion } from "motion/react"
 
 import { DrawnCheckPath } from "@/components/drawn_check_path"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 export function SuccessCheckMark({ sizeClassName = "size-20", tone = "success" }: { sizeClassName?: string; tone?: "success" | "muted" }) {
   const prefersReducedMotion = useReducedMotion()

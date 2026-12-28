@@ -4,7 +4,7 @@
 // input inside has none: nothing but `width: 100%` and `min-width: 0` for WebKit to size.
 import type { ComponentProps } from "react"
 
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 export function TemporalInput({ className, type, ...inputProps }: ComponentProps<"input"> & { type: "date" | "datetime-local" }) {
   return (

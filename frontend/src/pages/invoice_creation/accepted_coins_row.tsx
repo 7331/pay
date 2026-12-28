@@ -16,31 +16,31 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
 import type { ListedChain } from "@/lib/api_types"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const logosShownInRow = 4
 const lastNetworkMessageMilliseconds = 2400
 
 // The keys after a tap on one network, or null when the tap would leave none. Monero never mixes with EVM networks.
-function readNetworkKeysAfterTap(
+function readNetworkIdsAfterTap(
   makerNetworks: ListedChain[],
   selectedNetworks: ListedChain[],
   tappedNetwork: ListedChain,
   isPressed: boolean,
 ): string[] | null {
-  if (tappedNetwork.kind === "monero") return isPressed ? [tappedNetwork.key] : null
-  const selectedEvmKeys = selectedNetworks.filter((network) => network.kind === "evm").map((network) => network.key)
-  const nextKeys = new Set(isPressed ? [...selectedEvmKeys, tappedNetwork.key] : selectedEvmKeys.filter((key) => key !== tappedNetwork.key))
-  const nextOrderedKeys = makerNetworks.filter((network) => nextKeys.has(network.key)).map((network) => network.key)
-  return nextOrderedKeys.length > 0 ? nextOrderedKeys : null
+  if (tappedNetwork.kind === "monero") return isPressed ? [tappedNetwork.id] : null
+  const selectedEvmIds = selectedNetworks.filter((network) => network.kind === "evm").map((network) => network.id)
+  const nextIds = new Set(isPressed ? [...selectedEvmIds, tappedNetwork.id] : selectedEvmIds.filter((networkId) => networkId !== tappedNetwork.id))
+  const nextOrderedIds = makerNetworks.filter((network) => nextIds.has(network.id)).map((network) => network.id)
+  return nextOrderedIds.length > 0 ? nextOrderedIds : null
 }
 
 export function AcceptedCoinsRow({
   makerNetworks,
   selectedNetworks,
   acceptingNetworks,
-  onSelectedNetworkKeysChange,
-  acceptedSymbolsByNetworkKey,
+  onSelectedNetworkIdsChange,
+  acceptedSymbolsByNetworkId,
   onNetworkAcceptedSymbolsChange,
   lockedToSymbol,
 }: {
@@ -49,10 +49,10 @@ export function AcceptedCoinsRow({
   // The networks the maker ticked, and the ones the link goes to: a coin-priced link only to those listing that coin.
   selectedNetworks: ListedChain[]
   acceptingNetworks: ListedChain[]
-  onSelectedNetworkKeysChange(nextNetworkKeys: string[]): void
+  onSelectedNetworkIdsChange(nextNetworkIds: string[]): void
   // The coins ticked on each ticked network, by network key.
-  acceptedSymbolsByNetworkKey: Record<string, string[]>
-  onNetworkAcceptedSymbolsChange(networkKey: string, nextSymbols: string[]): void
+  acceptedSymbolsByNetworkId: Record<string, string[]>
+  onNetworkAcceptedSymbolsChange(networkId: string, nextSymbols: string[]): void
   lockedToSymbol: string | null
 }) {
   const [coinSheetIsOpen, setCoinSheetIsOpen] = useState(false)
@@ -61,23 +61,23 @@ export function AcceptedCoinsRow({
   useEffect(() => () => window.clearTimeout(lastNetworkMessageTimer.current), [])
   if (!makerNetworks) return <Skeleton className="h-12 w-full rounded-xl" />
   const choosesNetworks = makerNetworks.length > 1
-  const acceptedSymbols = [...new Set(acceptingNetworks.flatMap((network) => acceptedSymbolsByNetworkKey[network.key] ?? []))]
+  const acceptedSymbols = [...new Set(acceptingNetworks.flatMap((network) => acceptedSymbolsByNetworkId[network.id] ?? []))]
   const shownLogoSymbols = acceptedSymbols.slice(0, logosShownInRow)
   // Equal ticks everywhere read "on Polygon, Arbitrum"; differing ones say which coins sit on which network.
   const everyNetworkAcceptsTheSame = acceptingNetworks.every(
-    (network) => (acceptedSymbolsByNetworkKey[network.key] ?? []).join() === (acceptedSymbolsByNetworkKey[acceptingNetworks[0].key] ?? []).join(),
+    (network) => (acceptedSymbolsByNetworkId[network.id] ?? []).join() === (acceptedSymbolsByNetworkId[acceptingNetworks[0].id] ?? []).join(),
   )
   const networksSummary = everyNetworkAcceptsTheSame
     ? `on ${acceptingNetworks.map((network) => network.name).join(", ")}`
-    : acceptingNetworks.map((network) => `${network.name}: ${(acceptedSymbolsByNetworkKey[network.key] ?? []).join(", ")}`).join(" · ")
+    : acceptingNetworks.map((network) => `${network.name}: ${(acceptedSymbolsByNetworkId[network.id] ?? []).join(", ")}`).join(" · ")
 
   function changeNetwork(tappedNetwork: ListedChain, isPressed: boolean) {
-    const nextNetworkKeys = lockedToSymbol
-      ? (isPressed ? [tappedNetwork.key] : null)
-      : readNetworkKeysAfterTap(makerNetworks ?? [], selectedNetworks, tappedNetwork, isPressed)
-    if (nextNetworkKeys) {
+    const nextNetworkIds = lockedToSymbol
+      ? (isPressed ? [tappedNetwork.id] : null)
+      : readNetworkIdsAfterTap(makerNetworks ?? [], selectedNetworks, tappedNetwork, isPressed)
+    if (nextNetworkIds) {
       setShowsLastNetworkMessage(false)
-      onSelectedNetworkKeysChange(nextNetworkKeys)
+      onSelectedNetworkIdsChange(nextNetworkIds)
       return
     }
     window.clearTimeout(lastNetworkMessageTimer.current)
@@ -120,10 +120,10 @@ export function AcceptedCoinsRow({
             <div className="flex flex-wrap gap-2" role="group" aria-label="Networks the payer may use">
               {makerNetworks.map((network) => (
                 <Toggle
-                  key={network.key}
-                  data-testid={`accepted_network_toggle_${network.key}`}
+                  key={network.id}
+                  data-testid={`accepted_network_toggle_${network.id}`}
                   variant="outline"
-                  pressed={selectedNetworks.some((selectedNetwork) => selectedNetwork.key === network.key)}
+                  pressed={selectedNetworks.some((selectedNetwork) => selectedNetwork.id === network.id)}
                   onPressedChange={(isPressed) => changeNetwork(network, isPressed)}
                   aria-label={`Accept payments on ${network.name}`}
                   className="h-11 rounded-full px-4 text-[15px] font-medium data-[state=off]:text-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-transparent"
@@ -139,14 +139,14 @@ export function AcceptedCoinsRow({
         ) : null}
         <div className="flex flex-col gap-5">
           {acceptingNetworks.map((network) => (
-            <div key={network.key} className="flex flex-col gap-2">
+            <div key={network.id} className="flex flex-col gap-2">
               {acceptingNetworks.length > 1 ? <p className="px-1 text-sm font-medium text-muted-foreground">{network.name}</p> : null}
               <AcceptedCoinPicker
                 chainAssets={network.assets}
-                networkKey={acceptingNetworks.length > 1 ? network.key : undefined}
+                networkId={acceptingNetworks.length > 1 ? network.id : undefined}
                 networkName={acceptingNetworks.length > 1 ? network.name : undefined}
-                acceptedSymbols={acceptedSymbolsByNetworkKey[network.key] ?? []}
-                onAcceptedSymbolsChange={(nextSymbols) => onNetworkAcceptedSymbolsChange(network.key, nextSymbols)}
+                acceptedSymbols={acceptedSymbolsByNetworkId[network.id] ?? []}
+                onAcceptedSymbolsChange={(nextSymbols) => onNetworkAcceptedSymbolsChange(network.id, nextSymbols)}
                 lockedToSymbol={lockedToSymbol}
               />
             </div>

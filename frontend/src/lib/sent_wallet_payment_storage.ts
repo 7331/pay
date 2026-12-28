@@ -21,8 +21,9 @@ export function readSentWalletPayment(invoiceId: string): SentWalletPayment | nu
   try {
     const storedText = window.sessionStorage.getItem(buildSentWalletPaymentKey(invoiceId))
     if (!storedText) return null
-    const stored = JSON.parse(storedText) as Partial<SentWalletPayment>
+    const stored: Partial<Record<keyof SentWalletPayment, unknown>> | null = JSON.parse(storedText)
     if (
+      stored === null ||
       typeof stored.transactionHash !== "string" ||
       typeof stored.sentAtMilliseconds !== "number" ||
       typeof stored.invoiceProgressKeyWhenSent !== "string"

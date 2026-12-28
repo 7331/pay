@@ -1,8 +1,8 @@
 // Asking for money back from the page (PLAN.md section 6): the wallet that sent it connects, the server gives each
-// sender a message to sign (`POST refund-offer`), the wallet signs it with personal_sign, and `POST refund-requests`
+// sender a message to sign (`POST refund-offers`), the wallet signs it with personal_sign, and `POST refund-requests`
 // takes the signature. Only the paying address can sign for its money; nothing moves by the signature itself.
 import { fetchApiJson } from "@/lib/api_client"
-import type { PublicInvoice, RefundOfferItem } from "@/lib/api_types"
+import type { PublicInvoice, RefundOfferList } from "@/lib/api_types"
 import { requestWalletAccount, signTextWithWallet } from "@/lib/browser_wallet"
 import { readPayerStrings } from "@/lib/payer_language"
 import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
@@ -18,15 +18,14 @@ export async function requestRefundWithBrowserWallet(
   const payerStrings = readPayerStrings()
   onProgress(payerStrings.connectWalletThatSent)
   const connectedAccount = await requestWalletAccount()
-  const refundOfferResponse = await fetchApiJson<{ offers: RefundOfferItem[] }>(publicInvoiceApiPath(invoiceId, "/refund-offer"), {
+  const { items: offers } = await fetchApiJson<RefundOfferList>(publicInvoiceApiPath(invoiceId, "/refund-offers"), {
     method: "POST",
   })
-  const offers = refundOfferResponse.offers ?? []
-  const matchingOffer = offers.find((offer) => offer.sender.toLowerCase() === connectedAccount.toLowerCase())
+  const matchingOffer = offers.find((offer) => offer.to_address.toLowerCase() === connectedAccount.toLowerCase())
   if (!matchingOffer) {
     return {
       updatedInvoice: null,
-      refusalText: payerStrings.walletDidNotPayInvoice(connectedAccount, offers.map((offer) => offer.sender).join(", ")),
+      refusalText: payerStrings.walletDidNotPayInvoice(connectedAccount, offers.map((offer) => offer.to_address).join(", ")),
     }
   }
   onProgress(payerStrings.signRefundRequest)

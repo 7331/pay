@@ -1,6 +1,6 @@
 // A link on one line: the head shrinks into an ellipsis, the tail (the end of the invoice id) stays whole, so a link
 // never breaks mid-id. The text content is still the whole link, for screen readers, a copy by selection and the e2e.
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 // The tail kept whole after the ellipsis: enough of the invoice id to tell two links apart.
 const linkTailLength = 8

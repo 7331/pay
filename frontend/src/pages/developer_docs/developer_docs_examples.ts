@@ -3,16 +3,17 @@ import { deploymentIsSandbox } from "@/lib/deployment_mode"
 const productionApiOrigin = "https://pay.7331.org"
 export const sandboxApiOrigin = "https://pay-sandbox.7331.org"
 // On the sandbox every example calls the sandbox, so a copied request never reaches production with a sandbox token,
-// and names the sandbox's testnets, which are the only chain keys it accepts.
+// and names the sandbox's testnets, which are the only network ids it accepts.
 const apiOrigin = deploymentIsSandbox ? sandboxApiOrigin : productionApiOrigin
-export const polygonChainKey = deploymentIsSandbox ? "polygon_amoy" : "polygon"
-export const arbitrumChainKey = deploymentIsSandbox ? "arbitrum_sepolia" : "arbitrum"
+export const polygonChainId = deploymentIsSandbox ? "polygon_amoy" : "polygon"
+export const arbitrumChainId = deploymentIsSandbox ? "arbitrum_sepolia" : "arbitrum"
 const apiPathPrefix = "/api/v1"
 export const apiBaseUrl = `${apiOrigin}${apiPathPrefix}`
 // ruff format's default line length: every Python example is laid out as ruff format lays it out.
 const pythonLineLength = 88
 
-export const codeLanguages = ["requests", "aiohttp", "httpx", "curl"] as const
+// `sdk` is the Python SDK, on the requests that show it; the others call the API directly.
+export const codeLanguages = ["sdk", "requests", "aiohttp", "httpx", "curl"] as const
 export type CodeLanguage = (typeof codeLanguages)[number]
 
 type ApiRequestSpecification = {
@@ -28,19 +29,20 @@ type ApiRequestSpecification = {
   aiohttpFunctionName: string
 }
 
-export type ApiRequestExample = Record<CodeLanguage, string>
+export type ApiRequestExample = Record<Exclude<CodeLanguage, "sdk">, string> & { sdk?: string }
 
-// Amounts stay strings; a count (`quantity`) is a number, a switch (`refresh_expired`) a boolean and a coin list
-// (`assets`) a list of strings.
-type RequestBodyValue = string | number | boolean | string[]
+// Amounts stay strings; a count (`quantity`) is a number, a switch (`replace_expired`) a boolean, a coin list
+// (`asset_symbols`) a list of strings, and `price` and `accepted_assets` are objects of their own.
+type RequestBodyValue = string | number | boolean | string[] | { [name: string]: RequestBodyValue }
 
-// A flat object of strings, numbers, booleans and string lists: JSON writes `true`, Python `True`; a list is spaced
-// as ruff format writes it.
+// JSON writes `true`, Python `True`; lists and objects are spaced as ruff format writes them.
 function formatObjectLiteral(entries: Record<string, RequestBodyValue>, language: "json" | "python"): string {
-  const formatValue = (value: RequestBodyValue) =>
-    Array.isArray(value)
-      ? `[${value.map((item) => JSON.stringify(item)).join(", ")}]`
-      : typeof value === "boolean" && language === "python" ? (value ? "True" : "False") : JSON.stringify(value)
+  const formatValue = (value: RequestBodyValue): string => {
+    if (Array.isArray(value)) return `[${value.map((item) => JSON.stringify(item)).join(", ")}]`
+    if (typeof value === "object") return formatObjectLiteral(value, language)
+    if (typeof value === "boolean" && language === "python") return value ? "True" : "False"
+    return JSON.stringify(value)
+  }
   return `{${Object.entries(entries).map(([key, value]) => `${JSON.stringify(key)}: ${formatValue(value)}`).join(", ")}}`
 }
 
@@ -66,8 +68,8 @@ const pythonPlaceholderValues = {
   PAY_API_TOKEN: "pay_tok_...",
   PAY_INVOICE_ID: "inv_...",
   PAY_PAYMENT_LINK_ID: "lnk_...",
-  PAY_STATIC_DEPOSIT_ADDRESS_ID: "sda_...",
-  PAY_INVOICE_SCHEDULE_ID: "sch_...",
+  PAY_DEPOSIT_ADDRESS_ID: "sda_...",
+  PAY_SCHEDULE_ID: "sch_...",
 } as const
 type PlaceholderName = keyof typeof pythonPlaceholderValues
 
@@ -236,15 +238,44 @@ export const discoverChainsExample = buildApiRequestExample({
   method: "GET", path: "/chains", authenticated: false, resultName: "chains", aiohttpFunctionName: "list_chains",
 })
 
-export const createInvoiceExample = buildApiRequestExample({
-  method: "POST", path: "/invoices", body: { amount: "5", currency: "USD" }, authenticated: true,
-  resultName: "invoice", aiohttpFunctionName: "create_invoice",
-})
+const fiveDollars = { amount: "5", currency: "USD" }
 
-export const readInvoiceExample = buildApiRequestExample({
-  method: "GET", path: "/invoices/{invoice_id}", pathVariables: { invoice_id: "PAY_INVOICE_ID" }, authenticated: true,
-  resultName: "invoice", aiohttpFunctionName: "read_invoice",
-})
+// The Python SDK's lines; every other request on the page is shown without it.
+function buildSdkExample(constantLines: string[], callLines: string[]): string {
+  const clientArguments = deploymentIsSandbox ? "PAY_API_TOKEN, base_url=SANDBOX_BASE_URL" : "PAY_API_TOKEN"
+  return [
+    `from pay_7331 import ${deploymentIsSandbox ? "SANDBOX_BASE_URL, PayClient" : "PayClient"}`,
+    "",
+    `PAY_API_TOKEN = "${pythonPlaceholderValues.PAY_API_TOKEN}"`,
+    ...constantLines,
+    "",
+    `with PayClient(${clientArguments}) as pay:`,
+    ...callLines.map((line) => `    ${line}`),
+  ].join("\n")
+}
+
+export const createInvoiceExample: ApiRequestExample = {
+  ...buildApiRequestExample({
+    method: "POST", path: "/invoices", body: { price: fiveDollars }, authenticated: true,
+    resultName: "invoice", aiohttpFunctionName: "create_invoice",
+  }),
+  sdk: buildSdkExample([], [
+    'invoice = pay.invoices.create(price={"amount": "5", "currency": "USD"})',
+    "print(invoice.url)",
+  ]),
+}
+
+export const readInvoiceExample: ApiRequestExample = {
+  ...buildApiRequestExample({
+    method: "GET", path: "/invoices/{invoice_id}", pathVariables: { invoice_id: "PAY_INVOICE_ID" }, authenticated: true,
+    resultName: "invoice", aiohttpFunctionName: "read_invoice",
+  }),
+  sdk: buildSdkExample([`PAY_INVOICE_ID = "${pythonPlaceholderValues.PAY_INVOICE_ID}"`], [
+    "invoice = pay.invoices.get(PAY_INVOICE_ID)",
+    "if invoice.is_paid:",
+    "    ...  # fulfil the order",
+  ]),
+}
 
 export const findOrderExample = buildApiRequestExample({
   method: "GET", path: "/invoices", query: { order_id: "order-1042" }, authenticated: true,
@@ -256,16 +287,16 @@ export const listCustomerInvoicesExample = buildApiRequestExample({
   resultName: "invoice_page", aiohttpFunctionName: "list_customer_invoices",
 })
 
-export const refreshExpiredOrderExample = buildApiRequestExample({
+export const replaceExpiredOrderExample = buildApiRequestExample({
   method: "POST", path: "/invoices",
-  body: { amount: "5", currency: "USD", order_id: "order-1042", refresh_expired: true }, authenticated: true,
-  resultName: "invoice", aiohttpFunctionName: "refresh_expired_order",
+  body: { price: fiveDollars, order_id: "order-1042", replace_expired: true }, authenticated: true,
+  resultName: "invoice", aiohttpFunctionName: "replace_expired_order",
 })
 
 export const shopLinksAndCallbackExample = buildApiRequestExample({
   method: "POST", path: "/invoices",
   body: {
-    amount: "5", currency: "USD", order_id: "order-1043", return_url: "https://shop.example/cart",
+    price: fiveDollars, order_id: "order-1043", return_url: "https://shop.example/cart",
     success_url: "https://shop.example/thanks", callback_url: "https://shop.example/pay-events",
   },
   authenticated: true, resultName: "invoice", aiohttpFunctionName: "create_invoice",
@@ -283,7 +314,7 @@ export const listInvoiceEventsExample = buildApiRequestExample({
 
 export const createPaymentLinkExample = buildApiRequestExample({
   method: "POST", path: "/payment-links",
-  body: { amount: "5", currency: "USD", chain: polygonChainKey, assets: ["USDC", "POL"], quantity: 10 }, authenticated: true,
+  body: { price: fiveDollars, accepted_assets: { [polygonChainId]: ["USDC", "POL"] }, quantity: 10 }, authenticated: true,
   resultName: "payment_link", aiohttpFunctionName: "create_payment_link",
 })
 
@@ -292,67 +323,81 @@ export const closePaymentLinkExample = buildApiRequestExample({
   authenticated: true, resultName: "payment_link", aiohttpFunctionName: "close_payment_link",
 })
 
-export const createInvoiceScheduleExample = buildApiRequestExample({
-  method: "POST", path: "/invoice-schedules",
+export const createScheduleExample = buildApiRequestExample({
+  method: "POST", path: "/schedules",
   body: {
-    amount: "5", currency: "USD", chain: polygonChainKey, assets: ["USDC"], interval: "monthly",
+    price: fiveDollars, accepted_assets: { [polygonChainId]: ["USDC"] }, interval: "monthly",
     order_id_prefix: "customer-77-premium", ends_after_invoice_count: 12,
   },
-  authenticated: true, resultName: "invoice_schedule", aiohttpFunctionName: "create_invoice_schedule",
+  authenticated: true, resultName: "schedule", aiohttpFunctionName: "create_schedule",
 })
 
-export const readInvoiceScheduleExample = buildApiRequestExample({
-  method: "GET", path: "/invoice-schedules/{invoice_schedule_id}", pathVariables: { invoice_schedule_id: "PAY_INVOICE_SCHEDULE_ID" },
-  authenticated: true, resultName: "invoice_schedule", aiohttpFunctionName: "read_invoice_schedule",
+export const readScheduleExample = buildApiRequestExample({
+  method: "GET", path: "/schedules/{schedule_id}", pathVariables: { schedule_id: "PAY_SCHEDULE_ID" },
+  authenticated: true, resultName: "schedule", aiohttpFunctionName: "read_schedule",
 })
 
-export const listInvoiceScheduleInvoicesExample = buildApiRequestExample({
-  method: "GET", path: "/invoice-schedules/{invoice_schedule_id}/invoices",
-  pathVariables: { invoice_schedule_id: "PAY_INVOICE_SCHEDULE_ID" },
-  authenticated: true, resultName: "invoice_list", aiohttpFunctionName: "list_invoice_schedule_invoices",
+export const listScheduleInvoicesExample = buildApiRequestExample({
+  method: "GET", path: "/schedules/{schedule_id}/invoices",
+  pathVariables: { schedule_id: "PAY_SCHEDULE_ID" },
+  authenticated: true, resultName: "invoice_page", aiohttpFunctionName: "list_schedule_invoices",
 })
 
-export const pauseInvoiceScheduleExample = buildApiRequestExample({
-  method: "POST", path: "/invoice-schedules/{invoice_schedule_id}/pause", pathVariables: { invoice_schedule_id: "PAY_INVOICE_SCHEDULE_ID" },
-  authenticated: true, resultName: "invoice_schedule", aiohttpFunctionName: "pause_invoice_schedule",
+export const pauseScheduleExample = buildApiRequestExample({
+  method: "POST", path: "/schedules/{schedule_id}/pause", pathVariables: { schedule_id: "PAY_SCHEDULE_ID" },
+  authenticated: true, resultName: "schedule", aiohttpFunctionName: "pause_schedule",
 })
 
-export const resumeInvoiceScheduleExample = buildApiRequestExample({
-  method: "POST", path: "/invoice-schedules/{invoice_schedule_id}/resume", pathVariables: { invoice_schedule_id: "PAY_INVOICE_SCHEDULE_ID" },
-  authenticated: true, resultName: "invoice_schedule", aiohttpFunctionName: "resume_invoice_schedule",
+export const resumeScheduleExample = buildApiRequestExample({
+  method: "POST", path: "/schedules/{schedule_id}/resume", pathVariables: { schedule_id: "PAY_SCHEDULE_ID" },
+  authenticated: true, resultName: "schedule", aiohttpFunctionName: "resume_schedule",
 })
 
-export const cancelInvoiceScheduleExample = buildApiRequestExample({
-  method: "POST", path: "/invoice-schedules/{invoice_schedule_id}/cancel", pathVariables: { invoice_schedule_id: "PAY_INVOICE_SCHEDULE_ID" },
-  authenticated: true, resultName: "invoice_schedule", aiohttpFunctionName: "cancel_invoice_schedule",
+export const cancelScheduleExample = buildApiRequestExample({
+  method: "POST", path: "/schedules/{schedule_id}/cancel", pathVariables: { schedule_id: "PAY_SCHEDULE_ID" },
+  authenticated: true, resultName: "schedule", aiohttpFunctionName: "cancel_schedule",
 })
 
-export const offeredNetworksExample = `"assets_by_chain": {
-  "${polygonChainKey}": ["USDC", "POL"],
-  "${arbitrumChainKey}": ["USDC"]
+export const acceptedAssetsExample = `"accepted_assets": {
+  "${polygonChainId}": ["USDC", "POL"],
+  "${arbitrumChainId}": ["USDC"]
 }`
 
-export const choosePaymentPairExample = buildApiRequestExample({
-  method: "POST", path: "/public/invoices/{invoice_id}/asset", pathVariables: { invoice_id: "PAY_INVOICE_ID" },
-  body: { chain: polygonChainKey, asset: "USDC" }, authenticated: false, resultName: "invoice",
-  aiohttpFunctionName: "choose_payment_pair",
+export const choosePaymentOptionExample = buildApiRequestExample({
+  method: "POST", path: "/public/invoices/{invoice_id}/payment-option", pathVariables: { invoice_id: "PAY_INVOICE_ID" },
+  body: { chain_id: polygonChainId, asset_symbol: "USDC" }, authenticated: false, resultName: "invoice",
+  aiohttpFunctionName: "choose_payment_option",
 })
 
-export const createStaticDepositAddressExample = buildApiRequestExample({
-  method: "POST", path: "/static-deposit-addresses", body: { customer_reference: "customer-77", chain: polygonChainKey, assets: ["USDC"] },
-  authenticated: true, resultName: "static_deposit_address", aiohttpFunctionName: "create_static_deposit_address",
+export const createDepositAddressExample = buildApiRequestExample({
+  method: "POST", path: "/deposit-addresses", body: { customer_reference: "customer-77", chain_id: polygonChainId, asset_symbols: ["USDC"] },
+  authenticated: true, resultName: "deposit_address", aiohttpFunctionName: "create_deposit_address",
 })
 
-export const readStaticDepositAddressExample = buildApiRequestExample({
-  method: "GET", path: "/static-deposit-addresses/{static_deposit_address_id}",
-  pathVariables: { static_deposit_address_id: "PAY_STATIC_DEPOSIT_ADDRESS_ID" }, authenticated: true,
-  resultName: "static_deposit_address", aiohttpFunctionName: "read_static_deposit_address",
+export const readDepositAddressExample = buildApiRequestExample({
+  method: "GET", path: "/deposit-addresses/{deposit_address_id}",
+  pathVariables: { deposit_address_id: "PAY_DEPOSIT_ADDRESS_ID" }, authenticated: true,
+  resultName: "deposit_address", aiohttpFunctionName: "read_deposit_address",
 })
 
-export const listStaticDepositAddressesExample = buildApiRequestExample({
-  method: "GET", path: "/static-deposit-addresses", query: { customer_reference_prefix: "customer-" }, authenticated: true,
-  resultName: "static_deposit_address_page", aiohttpFunctionName: "list_static_deposit_addresses",
+export const listDepositAddressesExample = buildApiRequestExample({
+  method: "GET", path: "/deposit-addresses", query: { customer_reference_prefix: "customer-" }, authenticated: true,
+  resultName: "deposit_address_page", aiohttpFunctionName: "list_deposit_addresses",
 })
+
+export const installSdkExample = `pip install "pay-7331 @ git+https://github.com/7331/pay-7331.git#subdirectory=sdk/python"`
+
+export const verifyWebhookWithSdkExample = `from pay_7331 import WebhookVerifier
+
+PAY_WEBHOOK_SECRET = "whsec_..."
+webhook_verifier = WebhookVerifier(PAY_WEBHOOK_SECRET)
+
+
+def handle_pay_webhook(raw_body: bytes, headers: dict[str, str]):
+    # Raises WebhookVerificationError for a delivery that is not from pay.
+    event = webhook_verifier.verify(raw_body, headers=headers, accept_tests=True)
+    if not event.is_test and event.invoice is not None and event.invoice.is_paid:
+        ...  # fulfil event.invoice.order_id`
 
 export const verifyWebhookExample = `import base64
 import hashlib

@@ -28,13 +28,13 @@ export function useAccountMoneroWallets(liveReloadCount: number) {
   }, [loadMoneroWallets, liveReloadCount, moneroChainIsEnabled])
 
   // Throws the API's refusal for the caller to show.
-  const confirmWidenedLookahead = useCallback(async (chainKey: string) => {
-    const updatedWalletSettings = await confirmMoneroLookahead(chainKey)
+  const confirmWidenedLookahead = useCallback(async (chainId: string) => {
+    const updatedWalletSettings = await confirmMoneroLookahead(chainId)
     const updatedWallet = updatedWalletSettings.wallet
     if (updatedWallet) {
-      setMoneroWallets((currentWallets) => currentWallets.map((moneroWallet) => (moneroWallet.chain_key === chainKey ? updatedWallet : moneroWallet)))
+      setMoneroWallets((currentWallets) => currentWallets.map((moneroWallet) => (moneroWallet.chain_id === chainId ? updatedWallet : moneroWallet)))
     }
   }, [])
 
-  return { moneroWalletsNeedingLookahead: moneroWallets.filter((moneroWallet) => moneroWallet.lookahead_warning), confirmWidenedLookahead }
+  return { moneroWalletsNeedingLookahead: moneroWallets.filter((moneroWallet) => moneroWallet.has_lookahead_warning), confirmWidenedLookahead }
 }

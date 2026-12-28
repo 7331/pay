@@ -9,7 +9,7 @@ import { SlidingSelectionPill } from "@/components/sliding_selection_pill"
 import { FieldError } from "@/components/ui/field"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useCountingNumberText } from "@/hooks/use_counting_number_text"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 import type { AmountUnit } from "@/pages/invoice_creation/amount_unit"
 
 // Up to 9 whole digits (under a billion), so "1234567.89" fits.
