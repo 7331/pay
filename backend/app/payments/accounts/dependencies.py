@@ -15,7 +15,7 @@ from fastapi import Depends, Request, Security
 from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import SecretStr
 
-from app.lifespan.dependencies import DatabaseSession
+from app.lifespan.dependencies import DatabaseSession, ResourcesDependency
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
 from app.payments.accounts.api_token_service import AccountApiTokenService
 from app.payments.accounts.bearer_api_token_reader import BearerApiTokenReader
@@ -41,22 +41,34 @@ api_token_bearer_scheme = HTTPBearer(
 )
 
 
-def get_account_service(session: DatabaseSession) -> AccountService:
-    return AccountService(session)
+def get_account_service(session: DatabaseSession, *, resources: ResourcesDependency) -> AccountService:
+    return AccountService(
+        session,
+        public_base_url=resources.invoice_wiring.public_base_url,
+        chains_service=resources.chains_service,
+    )
 
 
 AccountServiceDependency = Annotated[AccountService, Depends(get_account_service)]
 
 
-def get_account_preferences_service(session: DatabaseSession) -> AccountPreferencesService:
-    return AccountPreferencesService(session)
+def get_account_preferences_service(
+    session: DatabaseSession, *, resources: ResourcesDependency
+) -> AccountPreferencesService:
+    return AccountPreferencesService(session, chains_service=resources.chains_service)
 
 
 AccountPreferencesServiceDependency = Annotated[AccountPreferencesService, Depends(get_account_preferences_service)]
 
 
-def get_passkey_enrollment_link_service(session: DatabaseSession) -> PasskeyEnrollmentLinkService:
-    return PasskeyEnrollmentLinkService(session)
+def get_passkey_enrollment_link_service(
+    session: DatabaseSession, *, resources: ResourcesDependency
+) -> PasskeyEnrollmentLinkService:
+    return PasskeyEnrollmentLinkService(
+        session,
+        public_base_url=resources.invoice_wiring.public_base_url,
+        chains_service=resources.chains_service,
+    )
 
 
 PasskeyEnrollmentLinkServiceDependency = Annotated[
@@ -64,8 +76,12 @@ PasskeyEnrollmentLinkServiceDependency = Annotated[
 ]
 
 
-def get_account_passkey_service(session: DatabaseSession) -> AccountPasskeyService:
-    return AccountPasskeyService(session)
+def get_account_passkey_service(session: DatabaseSession, *, resources: ResourcesDependency) -> AccountPasskeyService:
+    return AccountPasskeyService(
+        session,
+        public_base_url=resources.invoice_wiring.public_base_url,
+        chains_service=resources.chains_service,
+    )
 
 
 AccountPasskeyServiceDependency = Annotated[AccountPasskeyService, Depends(get_account_passkey_service)]
@@ -112,8 +128,14 @@ async def find_optional_account_access(
 OptionalAccountAccessDependency = Annotated[AccountAccess | None, Depends(find_optional_account_access)]
 
 
-def get_account_api_token_service(session: DatabaseSession) -> AccountApiTokenService:
-    return AccountApiTokenService(session)
+def get_account_api_token_service(
+    session: DatabaseSession, *, resources: ResourcesDependency
+) -> AccountApiTokenService:
+    return AccountApiTokenService(
+        session,
+        public_base_url=resources.invoice_wiring.public_base_url,
+        chains_service=resources.chains_service,
+    )
 
 
 AccountApiTokenServiceDependency = Annotated[AccountApiTokenService, Depends(get_account_api_token_service)]

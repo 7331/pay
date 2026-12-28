@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.errors import ChainKindNotSupportedError
 from app.payments.chains.models import EvmChainConfiguration
-from app.payments.invoice_schedules.configuration import read_invoice_schedule_settings
 from app.payments.invoice_schedules.enums import InvoiceScheduleStatus
 from app.payments.invoice_schedules.errors import (
     InvoiceScheduleNotFoundError,
@@ -69,7 +68,6 @@ class InvoiceScheduleService:
         self.repository = InvoiceScheduleRepository(session=session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
-        self.invoice_schedule_settings = read_invoice_schedule_settings()
         self.period_calendar = InvoiceSchedulePeriodCalendar()
         self.schedule_facts_service = InvoiceScheduleFactsService()
         self.schedule_presenter = InvoiceSchedulePresenter()
@@ -87,7 +85,11 @@ class InvoiceScheduleService:
     # The account
 
     async def create_invoice_schedule(
-        self, schedule_request: CreateInvoiceScheduleRequest, *, account_access: AccountAccess | AccountApiTokenAccess
+        self,
+        schedule_request: CreateInvoiceScheduleRequest,
+        *,
+        account_access: AccountAccess | AccountApiTokenAccess,
+        maximum_schedules: int,
     ) -> tuple[InvoiceScheduleResponse, dict[str, list[str]]]:
         """Checked as its first invoice would be, short of the price (each invoice is quoted when its period comes):
         the chains and coins, the amount, the destination on every offered chain (a chain whose RPC is down is
@@ -127,7 +129,6 @@ class InvoiceScheduleService:
                 schedule_request.callback_url, account_id=account_id
             )
         await self.repository.lock_account_invoice_schedule_creation(account_id)
-        maximum_schedules = self.invoice_schedule_settings.maximum_invoice_schedules_per_account
         if await self.repository.count_live_account_invoice_schedules(account_id) >= maximum_schedules:
             raise TooManyInvoiceSchedulesError(
                 f"this account already has {maximum_schedules} active or paused invoice schedules; cancel one first"

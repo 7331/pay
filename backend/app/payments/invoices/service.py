@@ -90,8 +90,10 @@ class InvoiceService:
             session, redis=redis, chains_service=wiring.chains_service, chainlink_clients=wiring.chainlink_clients
         )
         self.settlement_service = SettlementService(session, operator_key_addresses=wiring.operator_key_addresses)
-        self.account_event_service = AccountEventService(session)
-        self.account_preferences_service = AccountPreferencesService(session)
+        self.account_event_service = AccountEventService(
+            session, public_base_url=wiring.public_base_url, chains_service=wiring.chains_service
+        )
+        self.account_preferences_service = AccountPreferencesService(session, chains_service=wiring.chains_service)
         self.monero_wallet_service = MoneroWalletService(
             session,
             chains_service=wiring.chains_service,

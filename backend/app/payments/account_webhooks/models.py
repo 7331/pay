@@ -22,6 +22,16 @@ from app.shared.logging import LogEvent
 from app.shared.models import ApiRequest, ApiResponse
 
 
+class LocalForkWebhookSwitches(BaseModel):
+    """The fork e2e's test-only settings; off on every other deployment (configuration.py)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    allow_private_hosts: bool
+    # Where Discord messages go instead of Discord; empty: to Discord.
+    e2e_discord_api_base_url: str
+
+
 class AttemptOutcome(BaseModel):
     """What one claimed delivery came to in a pass."""
 

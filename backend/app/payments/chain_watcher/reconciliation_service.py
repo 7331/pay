@@ -94,7 +94,9 @@ class ReconciliationService:
         self.cursor_repository = ChainCursorRepository(session=session)
         self.invoice_reconciliation_service = InvoiceReconciliationService(session)
         self.settlement_service = SettlementService(session, operator_key_addresses=wiring.operator_key_addresses)
-        self.account_event_service = AccountEventService(session)
+        self.account_event_service = AccountEventService(
+            session, public_base_url=wiring.public_base_url, chains_service=wiring.chains_service
+        )
         self.wal_archiving_check_service = WalArchivingCheckService(session)
         self.static_deposit_reconciliation_service = StaticDepositReconciliationService(
             settlement_service=self.settlement_service,

@@ -19,7 +19,6 @@ from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.support_contact_parser import SupportContactParser
 from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.configuration import read_enabled_chains
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets.active_wallet_chains_service import ActiveMoneroWalletChainsService
@@ -30,9 +29,9 @@ logger = EventLogger(__name__)
 
 
 class AccountPreferencesService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, chains_service: ChainsService) -> None:
         self.repository = AccountRepository(session=session)
-        self.chains_service = ChainsService(chains=read_enabled_chains())
+        self.chains_service = chains_service
         self.support_contact_parser = SupportContactParser()
 
     async def resolve_accepted_asset_symbols_by_chain(

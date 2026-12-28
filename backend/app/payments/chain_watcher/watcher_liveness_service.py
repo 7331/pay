@@ -23,6 +23,7 @@ from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationFinding, WatcherLivenessUnreadable
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chains.models import ChainConfiguration
+from app.payments.chains.service import ChainsService
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -43,11 +44,16 @@ class WatcherLivenessService:
         redis: Redis,
         session_factory: SessionFactory,
         operator_alert_account_id: int | None,
+        public_base_url: str,
+        chains_service: ChainsService,
     ) -> None:
         self.watched_chains = watched_chains
         self.heartbeat_service = WatcherHeartbeatService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
-            session_factory=session_factory, operator_alert_account_id=operator_alert_account_id
+            session_factory=session_factory,
+            operator_alert_account_id=operator_alert_account_id,
+            public_base_url=public_base_url,
+            chains_service=chains_service,
         )
         self.started_monotonic = time.monotonic()
 

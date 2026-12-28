@@ -20,6 +20,7 @@ from app.payments.chain_watcher.operator_alert_recorder import (
     IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
+from app.payments.chains.service import ChainsService
 from app.payments.sign_up_screening.ip_api_key_rejection_service import IpApiKeyRejectionService
 from app.shared.logging import EventLogger
 
@@ -34,11 +35,21 @@ type SessionFactory = Callable[[], AsyncSession]
 
 
 class IpApiKeyAlertService:
-    def __init__(self, *, redis: Redis, session_factory: SessionFactory, operator_alert_account_id: int | None) -> None:
+    def __init__(
+        self,
+        *,
+        redis: Redis,
+        session_factory: SessionFactory,
+        operator_alert_account_id: int | None,
+        public_base_url: str,
+        chains_service: ChainsService,
+    ) -> None:
         self.ip_api_key_rejection_service = IpApiKeyRejectionService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
             operator_alert_account_id=operator_alert_account_id,
+            public_base_url=public_base_url,
+            chains_service=chains_service,
             problem_cleared_after=IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
         )
 

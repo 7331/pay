@@ -14,15 +14,15 @@ import sys
 
 from redis.exceptions import RedisError
 
-from app.config import read_application_settings
-from app.infrastructure.monero_sidecar_api.configuration import read_monero_sidecar_settings
+from app.config import ApplicationSettings
+from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.infrastructure.redis.client import RedisClient
 from app.payments.chain_watcher.heartbeat_service import (
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
 from app.payments.chain_watcher.monero_service import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
-from app.payments.chains.configuration import read_enabled_chains
+from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
 from app.shared.logging_configurator import LoggingConfigurator
 
@@ -31,11 +31,11 @@ def list_maximum_heartbeat_age_seconds_by_chain_key() -> dict[str, float]:
     """Per chain the watcher runs a loop for, the oldest its last completed tick may be; a Monero chain with no sidecar
     configured is reported idle and left out."""
     maximum_age_seconds_by_chain_key: dict[str, float] = {}
-    for chain in read_enabled_chains():
+    for chain in EnabledChainsReader().read_enabled_chains():
         if isinstance(chain, EvmChainConfiguration) and chain.factory_address is not None:
             maximum_age_seconds_by_chain_key[chain.key] = WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS
         if isinstance(chain, MoneroChainConfiguration):
-            if not read_monero_sidecar_settings().monero_sidecar_url:
+            if not MoneroSidecarSettings().monero_sidecar_url:
                 sys.stdout.write(f"{chain.key}: idle, no sidecar configured (PAY_MONERO_SIDECAR_URL empty)\n")
                 continue
             maximum_age_seconds_by_chain_key[chain.key] = (
@@ -46,7 +46,7 @@ def list_maximum_heartbeat_age_seconds_by_chain_key() -> dict[str, float]:
 
 async def check_watcher_heartbeats() -> bool:
     maximum_age_seconds_by_chain_key = list_maximum_heartbeat_age_seconds_by_chain_key()
-    redis_client = RedisClient(read_application_settings().redis_url, client_name="pay-watcher-healthcheck")
+    redis_client = RedisClient(ApplicationSettings().redis_url, client_name="pay-watcher-healthcheck")
     try:
         heartbeat_service = WatcherHeartbeatService(redis_client.client)
         every_chain_ticking = True

@@ -23,10 +23,10 @@ from eth_utils import to_checksum_address
 import typer
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.lifespan.composition import open_cli_invoice_resources
+from app.lifespan.cli_resources_opener import CliResourcesOpener
 from app.lifespan.resources import CliInvoiceResources
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.configuration import read_enabled_chains
+from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.abandoned_nonce_service import AbandonedNonceService
 from app.payments.settlements.configuration import SettlementConfigurationReader
@@ -46,7 +46,7 @@ ABANDONED_NONCE_FILL_WAIT_SECONDS = 180
 
 
 def check_enabled_chain(chain_key: str) -> None:
-    enabled_chains = {enabled_chain.key: enabled_chain for enabled_chain in read_enabled_chains()}
+    enabled_chains = {enabled_chain.key: enabled_chain for enabled_chain in EnabledChainsReader().read_enabled_chains()}
     if chain_key not in enabled_chains:
         raise typer.BadParameter(f"{chain_key} is not an enabled chain (PAY_ENABLED_CHAINS)", param_hint="--chain")
     if not isinstance(enabled_chains[chain_key], EvmChainConfiguration):
@@ -110,7 +110,7 @@ def format_operator_key_report(report: OperatorKeyReport) -> list[str]:
 
 
 async def list_operator_keys(chain_key: str) -> bool:
-    async with open_cli_invoice_resources() as resources:
+    async with CliResourcesOpener().open_cli_invoice_resources() as resources:
         chain = resources.invoice_wiring.chains_service.get_evm_chain(chain_key)
         report = await build_operator_key_report(resources, chain=chain)
     for line in format_operator_key_report(report):
@@ -152,7 +152,7 @@ async def refuse_frozen_key_with_abandoned_nonces(
 
 
 async def retire_operator_key(chain_key: str, *, operator_address: str) -> None:
-    async with open_cli_invoice_resources() as resources:
+    async with CliResourcesOpener().open_cli_invoice_resources() as resources:
         chain = resources.invoice_wiring.chains_service.get_evm_chain(chain_key)
         await refuse_frozen_key_with_abandoned_nonces(resources, chain=chain, operator_address=operator_address)
         async with resources.database.session_factory() as session, session.begin():
@@ -180,7 +180,7 @@ def retire_key_command(
 
 
 async def unfreeze_operator_key(chain_key: str, *, operator_address: str, reason: str) -> None:
-    async with open_cli_invoice_resources() as resources:
+    async with CliResourcesOpener().open_cli_invoice_resources() as resources:
         chain = resources.invoice_wiring.chains_service.get_evm_chain(chain_key)
         await refuse_frozen_key_with_abandoned_nonces(resources, chain=chain, operator_address=operator_address)
 
@@ -230,7 +230,7 @@ async def fill_abandoned_operator_nonces(chain_key: str, *, operator_address: st
             "itself by hand",
             param_hint="--address",
         )
-    async with open_cli_invoice_resources() as resources:
+    async with CliResourcesOpener().open_cli_invoice_resources() as resources:
         chain = resources.invoice_wiring.chains_service.get_evm_chain(chain_key)
         abandoned_nonce_service = abandoned_nonce_service_of(resources, chain=chain)
         fills = await abandoned_nonce_service.fill_abandoned_nonces(account)

@@ -34,6 +34,7 @@ from app.payments.accounts.models import (
 )
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.accounts.service import AccountService
+from app.payments.chains.service import ChainsService
 from app.shared.cursors import UrlSafeBase64CursorDecoder
 from app.shared.errors import InvalidInputError
 
@@ -47,11 +48,15 @@ INVALID_CURSOR_MESSAGE = "cursor: not a cursor this API returned"
 
 
 class AccountEventService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
         self.repository = AccountEventRepository(session=session)
-        self.account_service = AccountService(session)
-        self.account_passkey_service = AccountPasskeyService(session)
-        self.passkey_enrollment_link_service = PasskeyEnrollmentLinkService(session)
+        self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
+        self.account_passkey_service = AccountPasskeyService(
+            session, public_base_url=public_base_url, chains_service=chains_service
+        )
+        self.passkey_enrollment_link_service = PasskeyEnrollmentLinkService(
+            session, public_base_url=public_base_url, chains_service=chains_service
+        )
         self.account_event_presenter = AccountEventPresenter()
 
     async def record_account_event(

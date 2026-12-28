@@ -1,7 +1,7 @@
 """The clients one process holds, as frozen, typed models.
 
-``app.lifespan.composition`` opens them on one AsyncExitStack, so they close in reverse order even when startup fails
-halfway.
+``api_resources_opener.py``, ``watcher_resources_opener.py`` and ``cli_resources_opener.py`` open them on one
+AsyncExitStack, so they close in reverse order even when startup fails halfway.
 """
 
 from typing import TypedDict
@@ -44,6 +44,16 @@ class ApiResources(StoreResources):
     account_webhook_delivery_service: AccountWebhookDeliveryService
     # The account event streams' shared poller and their subscriptions, this process's open streams only.
     account_event_stream_service: AccountEventStreamService
+    # The account operator alerts go to: the first of ``PAY_OPERATOR_ACCOUNT_IDS``.
+    operator_alert_account_id: int | None
+    # Test-only, False outside the fork e2e stack (account_webhooks/configuration.py).
+    webhook_allow_private_hosts: bool
+    maximum_invoice_schedules_per_account: int
+    maximum_static_deposit_addresses_per_account: int
+    # On the testnet sandbox every page is the marked one (payments/pages/sandbox_page_reader.py), None when the
+    # frontend was not built at startup.
+    sandbox: bool
+    sandbox_page_html: bytes | None
 
 
 class ApiLifespanState(TypedDict):
@@ -59,6 +69,17 @@ class WatcherResources(StoreResources):
     monero_chain_watchers: list[MoneroChainWatcherService]
     # Makes each invoice schedule's due invoice (PLAN.md section 18, 2026-10-21).
     scheduled_invoice_runner: ScheduledInvoiceRunner
+
+
+class CliDatabaseResources(BaseModel):
+    """``record-operator-alert`` and ``mint-passkey-enrollment-link``: Postgres and what the account services are built
+    with."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    database: Database
+    public_base_url: str
+    chains_service: ChainsService
 
 
 class CliInvoiceResources(StoreResources):

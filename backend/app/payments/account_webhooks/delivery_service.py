@@ -60,12 +60,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import httpx
+from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 from standardwebhooks.webhooks import Webhook
 
 from app.payments.account_events.service import AccountEventService
-from app.payments.account_webhooks.configuration import read_e2e_discord_api_base_url
 from app.payments.account_webhooks.delivery_retry_schedule import RETRY_SCHEDULE_SPAN, DeliveryRetrySchedule
 from app.payments.account_webhooks.discord_delivery import AccountDiscordMessageSender
 from app.payments.account_webhooks.discord_service import AccountDiscordWebhookService
@@ -90,7 +90,7 @@ from app.payments.account_webhooks.secret_encryption import AccountWebhookSecret
 from app.payments.account_webhooks.service import INVOICE_CALLBACK_MESSAGE_ID_PREFIX, AccountWebhookService
 from app.payments.account_webhooks.store import DiscordSendPauseStore
 from app.payments.account_webhooks.tables import AccountDiscordWebhook, AccountWebhookDelivery
-from app.payments.invoices.configuration import read_invoice_settings
+from app.payments.chains.service import ChainsService
 from app.shared.logging import EventLogger
 from app.shared.sealed_bytes import SealedBytesUnreadableError
 
@@ -137,22 +137,31 @@ class AccountWebhookDeliveryService:
         webhook_http_client: httpx.AsyncClient,
         discord_http_client: httpx.AsyncClient,
         redis: Redis,
-        encryption_key: bytes,
+        invoice_salt_seed: SecretStr,
         allow_private_hosts: bool,
+        e2e_discord_api_base_url: str,
+        public_base_url: str,
+        chains_service: ChainsService,
+        operator_alert_account_id: int | None,
     ) -> None:
         self.session_factory = session_factory
+        self.invoice_salt_seed = invoice_salt_seed
+        self.allow_private_hosts = allow_private_hosts
+        self.public_base_url = public_base_url
+        self.chains_service = chains_service
+        self.operator_alert_account_id = operator_alert_account_id
         self.discord_send_pause_store = DiscordSendPauseStore(client=redis)
-        # No kept-alive connections for webhooks (lifespan/composition.py): a pooled connection is reused by IP alone.
+        # No kept-alive connections for webhooks (lifespan/api_resources_opener.py): a pooled connection is reused by IP
+        # alone.
         self.webhook_http_client = webhook_http_client
-        self.encryption_key = encryption_key
         self.receiver_address_resolver = ReceiverAddressResolver(allow_private_hosts=allow_private_hosts)
         self.delivery_retry_schedule = DeliveryRetrySchedule()
         self.webhook_secret_cipher = AccountWebhookSecretCipher()
+        self.encryption_key = self.webhook_secret_cipher.derive_webhook_secret_encryption_key(invoice_salt_seed)
         self.discord_token_encryption_key = self.webhook_secret_cipher.derive_discord_webhook_token_encryption_key(
-            read_invoice_settings().invoice_salt_seed
+            invoice_salt_seed
         )
         # The fork e2e's stand-in (local_fork only, configuration.py), a container on the stack's network; else Discord.
-        e2e_discord_api_base_url = read_e2e_discord_api_base_url()
         self.account_discord_message_sender = AccountDiscordMessageSender(
             http_client=discord_http_client,
             api_base_url=e2e_discord_api_base_url or DISCORD_API_BASE_URL,
@@ -160,16 +169,36 @@ class AccountWebhookDeliveryService:
             discord_send_pause_store=self.discord_send_pause_store,
         )
 
+    def build_account_webhook_service(self, session: AsyncSession) -> AccountWebhookService:
+        return AccountWebhookService(
+            session,
+            public_base_url=self.public_base_url,
+            chains_service=self.chains_service,
+            invoice_salt_seed=self.invoice_salt_seed,
+            allow_private_hosts=self.allow_private_hosts,
+        )
+
+    def build_account_discord_webhook_service(self, session: AsyncSession) -> AccountDiscordWebhookService:
+        return AccountDiscordWebhookService(
+            session,
+            public_base_url=self.public_base_url,
+            chains_service=self.chains_service,
+            invoice_salt_seed=self.invoice_salt_seed,
+            operator_alert_account_id=self.operator_alert_account_id,
+        )
+
     async def deliver_account_webhooks(self) -> bool:
         """One webhook pass. False when it took a full batch, so the loop runs the next at once."""
         async with self.session_factory() as session, session.begin():
-            account_event_service = AccountEventService(session)
+            account_event_service = AccountEventService(
+                session, public_base_url=self.public_base_url, chains_service=self.chains_service
+            )
             claimed_event_count, account_events = await account_event_service.claim_account_events_for_webhooks(
                 limit=EVENTS_PER_CLAIM
             )
             if account_events:
-                await AccountWebhookService(session).queue_claimed_account_events(account_events)
-                await AccountDiscordWebhookService(session).queue_claimed_account_events(account_events)
+                await self.build_account_webhook_service(session).queue_claimed_account_events(account_events)
+                await self.build_account_discord_webhook_service(session).queue_claimed_account_events(account_events)
         async with self.session_factory() as session, session.begin():
             repository = AccountWebhookRepository(session=session)
             webhook_deliveries = await repository.claim_due_webhook_deliveries(
@@ -235,7 +264,7 @@ class AccountWebhookDeliveryService:
         }
         for account_id, gone_url in sorted(gone_urls_by_account_id.items()):
             async with self.session_factory() as session, session.begin():
-                await AccountWebhookService(session).disable_after_receiver_gone(
+                await self.build_account_webhook_service(session).disable_after_receiver_gone(
                     account_id, url=gone_url, disabled_at=now
                 )
 
@@ -262,7 +291,7 @@ class AccountWebhookDeliveryService:
         now = datetime.now(UTC)
         async with self.session_factory() as session, session.begin():
             repository = AccountWebhookRepository(session=session)
-            discord_webhook_service = AccountDiscordWebhookService(session)
+            discord_webhook_service = self.build_account_discord_webhook_service(session)
             # Webhook rows first, in account_id order, then the messages (the order every writer takes).
             current_discord_webhooks_by_account_id = {
                 discord_webhook.account_id: discord_webhook

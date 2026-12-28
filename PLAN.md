@@ -1780,7 +1780,7 @@ Developers could only test with real 1 USD invoices. The sandbox is a second ins
 free test coins.
 
 - One codebase, one setting: `PAY_SANDBOX=true` makes the API mark every page's `index.html` with
-  `<meta name="pay-deployment" content="sandbox">` (app/payments/pages/router.py), and the app then shows the `sandboxBanner`
+  `<meta name="pay-deployment" content="sandbox">` (app/payments/pages/sandbox_page_reader.py), and the app then shows the `sandboxBanner`
   label (testnet money only) at the top of every page (frontend `SandboxBanner`, in `PageColumn` and on `/docs`), with no
   extra request and no inline script (the CSP allows none). On the sandbox the docs' examples call the sandbox origin;
   `/docs` has a Sandbox section (base URL, faucets, what is separate).

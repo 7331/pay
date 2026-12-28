@@ -33,6 +33,7 @@ from app.payments.accounts.models import AccountAccess, AccountPasskeySummary
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.service import AccountService
 from app.payments.accounts.tables import AccountPasskey
+from app.payments.chains.service import ChainsService
 from app.shared.errors import AppError
 from app.shared.logging import EventLogger
 
@@ -40,9 +41,9 @@ logger = EventLogger(__name__)
 
 
 class AccountPasskeyService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
         self.repository = AccountRepository(session=session)
-        self.account_service = AccountService(session)
+        self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
 
     def hash_passkey_deletion(self, account_passkey_id: int) -> str:
         """What a ``delete_passkey`` challenge approves: SHA-256 hex of ``account_passkey|<id>``."""

@@ -23,7 +23,7 @@ from pydantic import SecretStr
 import typer
 
 from app.cli_operator_keys import check_enabled_chain, format_operator_key_report
-from app.lifespan.composition import open_cli_invoice_resources
+from app.lifespan.cli_resources_opener import CliResourcesOpener
 from app.lifespan.resources import CliInvoiceResources
 from app.payments.settlements.configuration import OPERATOR_KEY_VARIABLE_PREFIXES
 from app.payments.settlements.safe_batch_file_builder import SafeBatchFileBuilder
@@ -57,7 +57,7 @@ def owner_address_of(address: str) -> str:
 
 
 async def create_treasury_safe(chain_key: str, *, owner_address: str) -> None:
-    async with open_cli_invoice_resources() as resources:
+    async with CliResourcesOpener().open_cli_invoice_resources() as resources:
         creation = await treasury_service_of(resources, chain_key=chain_key).create_safe(owner_address=owner_address)
     explanation = {
         "deployed": "already deployed",
@@ -83,7 +83,7 @@ def create_safe_command(
 
 
 async def print_setup_transactions(chain_key: str) -> None:
-    async with open_cli_invoice_resources() as resources:
+    async with CliResourcesOpener().open_cli_invoice_resources() as resources:
         treasury_service = treasury_service_of(resources, chain_key=chain_key)
         calls = await treasury_service.build_setup_calls()
         safe_address, _ = treasury_service.configured_safe_and_module()
@@ -111,7 +111,7 @@ def setup_transactions_command(
 
 
 async def execute_treasury_setup(chain_key: str, *, owner_private_key: SecretStr) -> bool:
-    async with open_cli_invoice_resources() as resources:
+    async with CliResourcesOpener().open_cli_invoice_resources() as resources:
         execution = await treasury_service_of(resources, chain_key=chain_key).execute_setup(
             owner_private_key=owner_private_key
         )
@@ -151,7 +151,7 @@ def execute_setup_command(
 
 
 async def print_treasury_status(chain_key: str) -> bool:
-    async with open_cli_invoice_resources() as resources:
+    async with CliResourcesOpener().open_cli_invoice_resources() as resources:
         status = await treasury_service_of(resources, chain_key=chain_key).read_status()
     owners_text = "unreadable" if status.owners is None else ", ".join(status.owners) or "none (no Safe there)"
     typer.echo(f"treasury Safe {status.safe_address}: owners {owners_text}, threshold {status.threshold}")

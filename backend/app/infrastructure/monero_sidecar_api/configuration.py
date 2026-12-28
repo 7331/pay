@@ -1,7 +1,5 @@
 """Where the sidecar answers (env ``PAY_MONERO_SIDECAR_URL``)."""
 
-from functools import lru_cache
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,8 +10,3 @@ class MoneroSidecarSettings(BaseSettings):
     # Monero wallet changes, XMR invoices and XMR links refuse with 503 `monero_sidecar_unavailable`, the watcher runs
     # no Monero loop (one log line at start), its healthcheck skips Monero chains and `reconcile` warns.
     monero_sidecar_url: str = ""
-
-
-@lru_cache
-def read_monero_sidecar_settings() -> MoneroSidecarSettings:
-    return MoneroSidecarSettings()

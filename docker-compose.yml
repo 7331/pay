@@ -75,7 +75,7 @@ services:
 
   api:
     <<: *application
-    # Worker processes, each with its own lifespan loops and a 5 + 5 Postgres pool (app/lifespan/composition.py); what
+    # Worker processes, each with its own lifespan loops and a 5 + 5 Postgres pool (app/lifespan/api_resources_opener.py); what
     # they share is in Postgres or Redis. Uvicorn waits for open connections before the lifespan shutdown,
     # and an SSE stream (/activity) never closes by itself, so without a limit every stop ran into Compose's 10 s
     # stop_grace_period and a SIGKILL with no shutdown at all: after 5 s uvicorn cancels the rest and shuts down
@@ -93,7 +93,7 @@ services:
       - --timeout-graceful-shutdown
       - "5"
     ports: ["127.0.0.1:${PAY_API_PORT:-18080}:8000"]
-    # The internet-facing API holds no operator key (app/lifespan/composition.py refuses one).
+    # The internet-facing API holds no operator key (app/lifespan/api_resources_opener.py refuses one).
     environment: *environment-without-operator-keys
     depends_on:
       migrate: { condition: service_completed_successfully }

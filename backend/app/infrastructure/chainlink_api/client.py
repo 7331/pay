@@ -2,7 +2,7 @@
 Multicall3 ``aggregate3`` at ``latest``.
 
 The price endpoints may be another chain's (Amoy reads Polygon mainnet feeds over its own ``EvmRpcClient``, PLAN.md
-section 1); Polygon's reads share the watcher's client (``lifespan/composition.py``). A read fails over inside itself,
+section 1); Polygon's reads share the watcher's client (``lifespan/invoice_wiring_opener.py``). A read fails over inside itself,
 since it is a request's, not a watcher tick's: it walks the endpoints from the client's current one in a local order
 and moves that shared cursor only to an endpoint that answered fresh, so concurrent reads never push each other past
 a good endpoint (2026-10-14).

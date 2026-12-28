@@ -36,6 +36,7 @@ from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.secret_token_hasher import SecretTokenHasher
 from app.payments.accounts.service import AccountService
 from app.payments.accounts.tables import AccountPasskeyEnrollmentLink
+from app.payments.chains.service import ChainsService
 from app.shared.errors import AppError
 from app.shared.logging import EventLogger
 
@@ -47,9 +48,9 @@ PASSKEY_ENROLLMENT_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 class PasskeyEnrollmentLinkService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
         self.repository = AccountRepository(session=session)
-        self.account_service = AccountService(session)
+        self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
         self.secret_token_hasher = SecretTokenHasher()
 
     async def mint_passkey_enrollment_link(self, username: str, *, lifetime: timedelta) -> MintedPasskeyEnrollmentLink:

@@ -55,7 +55,6 @@ from webauthn.helpers.structs import (
 from webauthn.registration.verify_registration_response import VerifiedRegistration
 
 from app.payments.accounts import models
-from app.payments.accounts.configuration import RELYING_PARTY_NAME, read_relying_party
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.errors import (
     AccountSessionExpiredError,
@@ -76,9 +75,11 @@ from app.payments.accounts.models import (
 )
 from app.payments.accounts.payout_address_checker import PayoutAddressChecker
 from app.payments.accounts.preferences_service import AccountPreferencesService
+from app.payments.accounts.relying_party_builder import RELYING_PARTY_NAME, RelyingPartyBuilder
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.secret_token_hasher import SecretTokenHasher
 from app.payments.accounts.tables import Account, AccountPasskey, PasskeyChallenge
+from app.payments.chains.service import ChainsService
 from app.shared.errors import AppError, InvalidInputError, UnauthorizedError
 from app.shared.logging import EventLogger
 
@@ -101,10 +102,10 @@ SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 class AccountService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
         self.repository = AccountRepository(session=session)
-        self.relying_party = read_relying_party()
-        self.account_preferences_service = AccountPreferencesService(session)
+        self.relying_party = RelyingPartyBuilder().build_relying_party(public_base_url)
+        self.account_preferences_service = AccountPreferencesService(session, chains_service=chains_service)
         self.payout_address_checker = PayoutAddressChecker(session)
         self.secret_token_hasher = SecretTokenHasher()
 

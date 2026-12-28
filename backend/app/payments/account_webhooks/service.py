@@ -27,13 +27,12 @@
 
 from datetime import UTC, datetime
 
-from pydantic import JsonValue
+from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.account_events.models import ClaimedAccountEvent
 from app.payments.account_events.webhook_event_scope import WebhookEventScope
 from app.payments.account_webhooks import models
-from app.payments.account_webhooks.configuration import read_webhook_allow_private_hosts
 from app.payments.account_webhooks.delivery_presenter import AccountWebhookDeliveryPresenter
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason, AccountWebhookReceiverKind
 from app.payments.account_webhooks.errors import (
@@ -56,7 +55,6 @@ from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.configuration import read_invoice_settings
 from app.shared.errors import AppError, InvalidInputError
 from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
@@ -72,14 +70,20 @@ LISTED_DELIVERY_COUNT = 20
 
 
 class AccountWebhookService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        public_base_url: str,
+        chains_service: ChainsService,
+        invoice_salt_seed: SecretStr,
+        allow_private_hosts: bool,
+    ) -> None:
         self.repository = AccountWebhookRepository(session=session)
-        self.account_service = AccountService(session)
+        self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
         self.webhook_secret_cipher = AccountWebhookSecretCipher()
-        self.encryption_key = self.webhook_secret_cipher.derive_webhook_secret_encryption_key(
-            read_invoice_settings().invoice_salt_seed
-        )
-        self.receiver_address_resolver = ReceiverAddressResolver(allow_private_hosts=read_webhook_allow_private_hosts())
+        self.encryption_key = self.webhook_secret_cipher.derive_webhook_secret_encryption_key(invoice_salt_seed)
+        self.receiver_address_resolver = ReceiverAddressResolver(allow_private_hosts=allow_private_hosts)
         self.delivery_presenter = AccountWebhookDeliveryPresenter()
         self.webhook_body_writer = WebhookBodyWriter()
 

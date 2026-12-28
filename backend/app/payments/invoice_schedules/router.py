@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Response
 
+from app.lifespan.dependencies import ResourcesDependency
 from app.payments.accounts.dependencies import AccountOrApiTokenAccessDependency, AccountPreferencesServiceDependency
 from app.payments.accounts.errors import OriginMismatchError
 from app.payments.accounts.models import AccountAccess
@@ -61,11 +62,14 @@ async def create_invoice_schedule(
     account_access: AccountOrApiTokenAccessDependency,
     invoice_schedule_service: InvoiceScheduleServiceDependency,
     account_preferences_service: AccountPreferencesServiceDependency,
+    resources: ResourcesDependency,
 ) -> InvoiceScheduleResponse:
     """The account's schedule, by session or API token. Made in the browser at a fiat amount, each offered chain's
     coins become the account's starting coins there, as a fiat invoice's do; a server's schedules change no setting."""
     invoice_schedule, offered_asset_symbols_by_chain = await invoice_schedule_service.create_invoice_schedule(
-        schedule_request, account_access=account_access
+        schedule_request,
+        account_access=account_access,
+        maximum_schedules=resources.maximum_invoice_schedules_per_account,
     )
     match account_access:
         case AccountAccess() if invoice_schedule.currency in FIAT_CURRENCIES:

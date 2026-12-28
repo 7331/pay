@@ -5,7 +5,6 @@
 ``PAY_INVOICE_SALT_SEED``)."""
 
 from decimal import Decimal
-from functools import lru_cache
 
 from eth_utils import is_address, to_checksum_address
 from pydantic import Field, SecretStr
@@ -80,8 +79,3 @@ class InvoiceConfigurationReader:
             seed_bytes = b""
         if len(seed_bytes) != INVOICE_SALT_SEED_BYTES:
             raise ValueError("PAY_INVOICE_SALT_SEED must be 64 hex digits (openssl rand -hex 32)")
-
-
-@lru_cache
-def read_invoice_settings() -> InvoiceSettings:
-    return InvoiceConfigurationReader().read_invoice_settings()

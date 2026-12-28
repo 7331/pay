@@ -1,7 +1,5 @@
 """Sign-up screening flags and the IP hash salt (env ``PAY_SCREENING_*``, ``PAY_IP_HASH_SALT``; PLAN.md section 9)."""
 
-from functools import lru_cache
-
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -20,8 +18,3 @@ class ScreeningSettings(BaseSettings):
     # Salts the sha256 of a client IP (rate limits, the open-invoice cap, the screening cache); the IP itself is never
     # stored or logged.
     ip_hash_salt: SecretStr
-
-
-@lru_cache
-def read_screening_settings() -> ScreeningSettings:
-    return ScreeningSettings()

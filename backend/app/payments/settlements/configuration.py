@@ -73,7 +73,7 @@ class SettlementConfigurationReader:
 
     def find_set_operator_key_variable_names(self) -> list[str]:
         """The names (never the values) of every operator key variable set to something: the API refuses to start with
-        any (lifespan/composition.py)."""
+        any (lifespan/api_resources_opener.py)."""
         environment_variables = EnvSettingsSource(OperatorKeyVariable).env_vars
         return sorted(
             name
