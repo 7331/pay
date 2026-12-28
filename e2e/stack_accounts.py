@@ -15,12 +15,11 @@ DEV_ADDRESSES = [Account.from_key(private_key).address for private_key in DEV_PR
 
 
 class StackAccounts:
-    """Payers and third parties are fresh keys signed for locally: on a Polygon fork the dev accounts are locked
-    ("No Signer available") and carry EIP-7702 delegations sweeper bots set on mainnet. Each made before the stack
-    starts gets the native coin of every fork when it does (ForkStack.warm_fork_state).
-
-    The keys follow from ``seed`` in the order they are made, a fresh one when it is empty. Parallel stacks share the
-    run's seed: each new address costs the forked endpoint a few reads, and the same ones are read once for all."""
+    """Payers and third parties are fresh keys signed for locally: on a Polygon fork the dev accounts are locked ("No
+    Signer available") and carry EIP-7702 delegations sweeper bots set on mainnet. Each made before the stack starts
+    gets the native coin of every fork when it does (ForkStack.warm_fork_state). The keys follow from ``seed`` in the
+    order they are made, so parallel stacks sharing the run's seed ask the forked endpoint for the same addresses only
+    once."""
 
     def __init__(self, seed: str) -> None:
         self.seed = seed or secrets.token_hex(32)

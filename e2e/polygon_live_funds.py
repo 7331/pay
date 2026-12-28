@@ -89,7 +89,8 @@ class PolygonLiveFunds:
         """Tokens, then POL, from both derived payers back to the operator; each endpoint's answer is logged. Balances
         are read at the newest block this run's own receipts reached: right after a payment, a lagging endpoint's
         `latest` still showed the paid tokens (the return reverted) and the POL before the payment's gas (every endpoint
-        refused the return), 2026-10-15. An endpoint without that block errors, so `call_rpc` asks the next."""
+        answered the return with an error), 2026-10-15. An endpoint without that block errors, so `call_rpc` asks the
+        next."""
         operator_address = self.accounts.operator.address
         balance_block_tag = self.read_newest_block_tag()
         for account in [self.accounts.second_payer, self.accounts.payer]:
@@ -107,8 +108,7 @@ class PolygonLiveFunds:
             # 0.01 POL kept back: a lagging read can still show the balance before the token returns' gas. The key is
             # derived, so the next run returns it.
             balance = await self.chain.read_native_balance(account.address, block_tag=self.read_newest_block_tag())
-            leftover_wei = balance - NATIVE_TRANSFER_GAS * maximum_fee - self.chain.to_wei("0.01")
-            if leftover_wei <= 0:
+            if (leftover_wei := balance - NATIVE_TRANSFER_GAS * maximum_fee - self.chain.to_wei("0.01")) <= 0:
                 continue
             raw_transaction, leftover_hash = self.chain.sign_transaction(
                 account, nonce=await self.chain.read_next_nonce(account.address), to=operator_address,

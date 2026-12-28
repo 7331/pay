@@ -38,8 +38,8 @@ class QuantityLinkPageScenarios:
         return {"scenario_quantity_link_two_payers_then_sold_out": self.scenario_quantity_link_two_payers_then_sold_out}
 
     async def scenario_quantity_link_two_payers_then_sold_out(self) -> dict[str, object]:
-        """5. The account makes a quantity-2 link on /; payer A picks USDC and pays from the wallet, payer B picks POL
-        and pays; a third payer sees "Sold out" and the API refuses 400 `sold_out`; /activity's Links tab says "Sold 2
+        """The account makes a quantity-2 link on /; payer A picks USDC and pays from the wallet, payer B picks POL
+        and pays; a third payer sees "Sold out" and the API answers 400 `sold_out`; /activity's Links tab says "Sold 2
         of 2" with both payers. Race: on a quantity-1 link two slot requests at once get exactly one invoice and one
         400; the page says "All taken for now"; the account closes that link from /activity and the page says "Link
         closed"."""
@@ -241,7 +241,7 @@ class QuantityLinkPageScenarios:
         )
         self.checks.require(
             next(reply for reply in race_replies if reply.status_code == 400).json()["detail"] == "sold_out",
-            message="the losing slot request was not refused as sold_out",
+            message="the losing slot request did not answer sold_out",
         )
         race_invoice_count = await self.database.run_sql(
             f"SELECT count(*) FROM invoices WHERE payment_link_id = '{race_link_id}'"  # noqa: S608

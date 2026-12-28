@@ -43,14 +43,11 @@ class WrongCoinPageScenarios:
         return {"scenario_wrong_coin_shown_and_sent_back": self.scenario_wrong_coin_shown_and_sent_back}
 
     async def scenario_wrong_coin_shown_and_sent_back(self) -> dict[str, object]:
-        """6. INC-001: a 25 USD invoice in USDC only, to the operator's address; the payer sends 50.25 POL instead.
-        Within seconds the payer page says so in a calm Alert, the invoice stays awaiting payment with nothing received;
-        once final the POL goes back to the payer by itself, in full (the float pays the gas), and the account sees
-        "Wrong coin received" on /activity with no button to press. Once the invoice expires the rescan sweeps the POL
-        to the receiver, not flagged late, and the sweep shows with its coin. Then INC-001 as it happened: POL into a
-        closed deposit is swept as late money, and the operator's `record-stray-payment-from-transaction` records it so
-        it goes back by itself, once only. Last, an invoice to someone else's address: nothing goes back, the API
-        refuses a refund, and both pages say the seller settles it."""
+        """INC-001: POL sent to a USDC-only invoice paying the operator shows on the payer page within seconds, credits
+        nothing, and goes back to the payer by itself in full; after the expiry it is swept to the receiver, not flagged
+        late. As it happened: POL into a closed deposit is swept as late money, and
+        `record-stray-payment-from-transaction` records it so it goes back, once only. On an invoice to someone else's
+        address nothing goes back, the API answers a refund with an error, and both pages say the seller settles it."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="wrong_coin")
         steps = PayerPageSteps(run)
         payer_account = self.wrong_coin_payer
@@ -303,7 +300,7 @@ class WrongCoinPageScenarios:
         self, run: BrowserScenarioRun
     ) -> tuple[str, dict[str, object]]:
         """Someone else's address: the float refunds nothing; the seller settles with the payer. Returns the invoice's
-        id and the API's refusal of a refund."""
+        id and the API's error for a refund."""
         steps = PayerPageSteps(run)
         other_payer = self.other_sellers_payer
         other_note = "Browser e2e: USDC only, to someone else"

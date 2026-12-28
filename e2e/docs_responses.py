@@ -36,7 +36,9 @@ class DocsResponses:
         capture_path = self.stack.scratch_folder / f"developer_docs_responses_{capture_name}.json"
         capture_path.write_text(self.format_responses(anonymized))
         committed_responses = (
-            self.documents.parse_object(DOCS_RESPONSES_PATH.read_text()) if DOCS_RESPONSES_PATH.exists() else {}
+            self.documents.object_reader.validate_json(DOCS_RESPONSES_PATH.read_text())
+            if DOCS_RESPONSES_PATH.exists()
+            else {}
         )
         if self.stack.settings.write_docs_responses == "1":
             DOCS_RESPONSES_PATH.write_text(self.format_responses({**committed_responses, **anonymized}))

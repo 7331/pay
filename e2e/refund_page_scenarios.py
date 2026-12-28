@@ -196,6 +196,9 @@ class RefundPageScenarios:
         return invoice_id
 
     async def scenario_underpaid_refund_requested_on_page_after_the_window(self) -> dict[str, object]:
+        """Underpaid: while the payment window is open the page says what arrived and what is left and offers no refund.
+        After it /activity lists the invoice under "Needs you" with a "Resolve" that asks first, and the payer asks for
+        the money back from the page with a wallet signature; it lands and the page says so."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="underpaid_refund")
         steps = PayerPageSteps(run)
         payer_account = self.underpaying_payer

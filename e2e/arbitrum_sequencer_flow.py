@@ -1,7 +1,7 @@
-"""Manual Arbitrum fork e2e: a down or recovering sequencer refuses a quote despite a healthy fallback RPC.
+"""Manual Arbitrum fork e2e: with the sequencer down or recovering there is no quote, despite a healthy fallback RPC.
 
-Run with PAY_E2E_FORK_CHAIN=arbitrum. Changes only the fork's uptime-feed code, restores it afterwards, and
-uses the real API, Multicall3, Redis and Postgres. No transaction goes to mainnet.
+Run with PAY_E2E_FORK_CHAIN=arbitrum. It changes only the fork's uptime-feed code and restores it afterwards; no
+transaction goes to mainnet.
 """
 
 import argparse
@@ -37,6 +37,7 @@ class ArbitrumSequencerScenarios:
         }
 
     async def scenario_sequencer_error_blocks_a_healthy_fallback(self) -> dict[str, object]:
+        """No quote while the uptime feed says down, just recovered or never set; a quote again once it is healthy."""
         chain = self.stack.chain
         invoice = await self.stack.api.create_invoice(amount="1", currency="USD", asset_symbols=["ETH", "USDC"])
         # The second endpoint really reports up on mainnet. Before the fix its answer could override the fork's down.
@@ -47,7 +48,7 @@ class ArbitrumSequencerScenarios:
         await self.stack.compose.run("up", "-d", "--no-deps", "--force-recreate", "api")
         await self.wait_for_restarted_api()
         original_code = await chain.call("eth_getCode", UPTIME_FEED_ADDRESS, "latest")
-        refusals = []
+        labels_without_price = []
         try:
             for label, answer, started_at in (
                 ("down", 1, self.read_unix_time() - 7200),
@@ -69,12 +70,12 @@ class ArbitrumSequencerScenarios:
                 )
                 if label != "healthy":
                     self.checks.require(
-                        reply.json().get("detail") == "price_unavailable", message=f"{label}: wrong refusal"
+                        reply.json().get("detail") == "price_unavailable", message=f"{label}: wrong error code"
                     )
-                    refusals.append(label)
+                    labels_without_price.append(label)
         finally:
             await chain.call("anvil_setCode", UPTIME_FEED_ADDRESS, original_code)
-        return {"invoice_id": invoice["id"], "refused": refusals, "healthy_quote_accepted": True}
+        return {"invoice_id": invoice["id"], "price_unavailable": labels_without_price, "healthy_quote_accepted": True}
 
     async def wait_for_restarted_api(self) -> None:
         deadline = time.monotonic() + 30

@@ -10,12 +10,12 @@ alone, ``PayClient`` and ``AsyncPayClient`` both:
 - creates a 5 USD USDC invoice with ``order_id``, ``metadata``, ``return_url``, ``success_url`` and ``callback_url``,
   reads it, finds it by ``order_id`` (sync and async), and gets the same invoice back from a repeated create;
 - pays it on the fork and waits (async) until it is paid and swept; ``WebhookVerifier`` accepts the real
-  ``invoice.paid`` delivery at the webhook and at the callback, and refuses a tampered body and a wrong secret;
+  ``invoice.paid`` delivery at the webhook and at the callback, and raises on a tampered body and a wrong secret;
 - exports the CSV with both clients (the same bytes, the invoice's rows present);
 - creates, lists, reads and closes a payment link; creates a deposit address twice (one address), reads it and lists it
   by prefix; creates, pauses, resumes and cancels a schedule that starts tomorrow;
 - lists the token's events (sync page, async iteration) with the invoice's ``invoice.paid`` parsed as an ``Invoice``;
-- verifies a "Send test event" delivery (``is_test``, and refused unless tests are accepted), and gets
+- verifies a "Send test event" delivery (``is_test``, an error unless tests are accepted), and gets
   a 404 for an unknown invoice (both clients) and a 401 for a bad token.
 
 The log and results go to the scratch folder; the stack is removed at the end unless ``--keep-stack``.
@@ -54,6 +54,7 @@ class PythonSDKScenarios:
         return {"scenario_python_sdk": self.scenario_python_sdk}
 
     async def scenario_python_sdk(self) -> dict[str, object]:
+        """The module docstring's steps, with both clients, on a fresh account."""
         payout_address = Account.create().address
         webhook_receiver = self.stack.webhook_receiver
         await webhook_receiver.start(receiver_environment={})

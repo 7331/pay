@@ -1,4 +1,4 @@
-"""End-to-end run on live Polygon mainnet against the production stack. Run by hand:
+"""End-to-end run on live Polygon mainnet against the production stack, with real money, by hand:
 
     e2e/run_live_flow.sh [scenario ...]        # all scenarios when none is named
     e2e/run_live_flow.sh return_leftovers      # only send the payers' leftovers back
@@ -8,32 +8,9 @@
                                                # pay an existing invoice <amount> USDC (or USDT, POL) from a payer the
                                                # float funds; run it twice for an underpay then a top-up
 
-The wrapper runs this file in a one-off container of the production `watcher` service, beside copies of the modules it
-imports (every polygon_live_*.py and live_*.py, flow_checks.py, json_documents.py: one named otherwise must be added to
-the wrapper), so it holds production's settings (operator key, database URL) and networks (the database, the API as
-http://api:8000, the public RPCs), and can call the operator CLI (`python -m app.cli`) itself. The account session comes
-in as PAY_LIVE_ACCOUNT_SESSION_TOKEN and its username as PAY_LIVE_ACCOUNT_USERNAME: the wrapper first signs up a
-throwaway account (payout address `PAY_DEFAULT_DESTINATION_ADDRESS`) on `/` in headless Chromium with a virtual passkey
-(e2e/account_passkey_session.py), and the run deletes that account, and so its passkey and sessions, at the end.
-`pay_invoice` uses no account: it reads and picks the invoice's coin through the public routes, as the payer page does,
-so the wrapper signs nobody up.
-
-Real money: payers derived from the operator key are funded from the operator float for the run and their
-leftovers go back to the operator at the end (a crashed run's, at the next run). The operator key's own sends take
-their nonces from the gateway's allocator (`operator_nonces`), as the watcher does, so its leak check never sees a
-nonce it did not hand out (2026-10-13): the run refuses to start when the chain's `latest` count is past the row, reads
-fees and gas, then takes each nonce in its own committed `UPDATE ... RETURNING` before signing, fills that nonce at
-once with a 0-value transfer to itself when anything fails before an endpoint accepted the send, and first (before
-its in-flight check, since the watcher's operations would wait behind it) fills any nonce a crashed run took but never
-sent. With no sweeper keys the refund key signs every sweep, and one unused nonce would stall them all.
-Invoices name the operator as their destination, so swept money returns to the float and a run costs gas only, except
-the refund scenarios: refunds are only for an operator account's own invoices paying `PAY_DEFAULT_DESTINATION_ADDRESS`,
-so theirs are made with that account's API token (PAY_LIVE_OPERATOR_API_TOKEN, which the wrapper reads from the file
-PAY_LIVE_OPERATOR_API_TOKEN_FILE names; never printed; unset, those scenarios are skipped and say why) and pay that
-address, and the invoice amount moves from the float to the owner's payout wallet. Nothing is written to disk. A
-scenario that needs more POL float than the operator holds is skipped and says so; a token float too small for the
-chosen token scenarios (the refund key's top-up target, chains.toml) refuses the run up front, naming them.
-Results print as JSON lines, then one summary.
+Invoices name the operator as their destination, so swept money returns to the float and a run costs gas only; the
+refund scenarios pay `PAY_DEFAULT_DESTINATION_ADDRESS`, so their amounts move to the owner's payout wallet. A scenario
+that needs more POL than the operator holds, or an operator account's token that is not set, is skipped and says so.
 """
 
 import asyncio
@@ -169,8 +146,7 @@ class PolygonLiveFlow:
     async def delete_live_account(self) -> None:
         """Delete the account the wrapper signed up (its passkey and sessions cascade; its invoices keep no account).
         ``pay_invoice`` has none: the wrapper runs it without signing an account up."""
-        username = self.live.settings.account_username
-        if username is None:
+        if (username := self.live.settings.account_username) is None:
             return
         deleted = await self.live.database.fetch_rows(
             "DELETE FROM accounts WHERE username = %s RETURNING id", parameters=(username,)
@@ -212,12 +188,11 @@ class PolygonLiveFlow:
     async def run_named_scenarios(self, scenario_names: list[str]) -> int:
         """A scenario named twice runs, and is funded, twice."""
         known_scenarios = {scenario.name: scenario for scenario in self.list_scenarios()}
-        unknown_names = [name for name in scenario_names if name not in known_scenarios]
-        if unknown_names:
+        if unknown_names := [name for name in scenario_names if name not in known_scenarios]:
             self.log.print_error(f"unknown scenarios {unknown_names}; known: {list(known_scenarios)}")
             return 2
         scenarios = [known_scenarios[name] for name in scenario_names or known_scenarios]
-        # Left out before the float checks and the payer's funding, so they neither refuse the run nor cost it.
+        # Left out before the float checks and the payer's funding, so they neither stop the run nor cost it.
         skipped_results: dict[str, dict[str, object]] = {}
         if not self.has_operator_account():
             skipped_results = {
@@ -228,9 +203,8 @@ class PolygonLiveFlow:
             scenarios = [scenario for scenario in scenarios if not scenario.needs_operator_account]
             for name, skipped_result in skipped_results.items():
                 self.log.write(name, phase="end", **skipped_result)
-        refusal = await self.find_start_problem(scenarios)
-        if refusal is not None:
-            self.log.print_error(refusal)
+        if (start_problem := await self.find_start_problem(scenarios)) is not None:
+            self.log.print_error(start_problem)
             return 2
         operator_address = self.live.accounts.operator.address
         operator_balance_before = await self.live.chain.read_native_balance(operator_address)
@@ -252,14 +226,11 @@ class PolygonLiveFlow:
         """Why the run must not start, or None."""
         # First, so a crashed run's taken-but-unsent nonce is filled even while the watcher's operations wait behind it
         # (they would never leave "in flight" otherwise); a nonce an operation holds is skipped.
-        nonce_problem = await self.live.operator.prepare_nonces()
-        if nonce_problem is not None:
+        if (nonce_problem := await self.live.operator.prepare_nonces()) is not None:
             return f"{nonce_problem}; not starting"
-        in_flight = await self.live.operator.count_operations_in_flight()
-        if in_flight:
+        if in_flight := await self.live.operator.count_operations_in_flight():
             return f"{in_flight} operations in flight; not starting"
-        token_shortfalls = await self.live.funds.find_token_shortfalls(scenarios)
-        if token_shortfalls:
+        if token_shortfalls := await self.live.funds.find_token_shortfalls(scenarios):
             return (f"the token float is short: {'; '.join(token_shortfalls)}. Leave those scenarios out, or fund the "
                     "operator by hand; not starting")  # fmt: skip
         return None

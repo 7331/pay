@@ -1,14 +1,8 @@
 """Real Arbitrum One pay-through, invoked by hand through run_arbitrum_live_flow.sh.
 
-Pays native ETH, USDT0 through a quantity link, and a USDC overpayment whose excess is refunded. Float refunds are only
-for an operator account's own invoices, so the overpaid one is made with that account's API token
-(PAY_LIVE_OPERATOR_API_TOKEN, read by the wrapper from the file PAY_LIVE_OPERATOR_API_TOKEN_FILE names; never printed);
-with none set the overpayment is skipped and the run says so. Every payer key is derived from the operator key so
-another run recovers leftovers after a crash. Operator sends allocate their nonce in Postgres before signing, exactly as
-the watcher does. No key, cookie or request body is logged.
-
-The wrapper mounts this file beside copies of the modules it imports: every arbitrum_live_*.py and live_*.py,
-flow_checks.py and json_documents.py. One named otherwise must be added to the wrapper.
+Pays native ETH, USDT0 through a quantity link, and a USDC overpayment whose excess is refunded; without the operator
+account's API token (PAY_LIVE_OPERATOR_API_TOKEN) the overpayment is skipped and the run says so. No key, cookie, token
+or request body is logged.
 """
 
 import argparse
@@ -43,6 +37,7 @@ class ArbitrumLiveFlow:
         self.log = LiveFlowLog(shows_time=False)
         operator_account: LocalAccount = Account.from_key(settings.operator_private_key.get_secret_value())
         self.operator_address = operator_account.address
+        # Derived from the operator's key, so another run recovers the leftovers after a crash.
         self.payer: LocalAccount = Account.from_key(
             keccak(bytes(operator_account.key) + b"pay-7331 arbitrum live e2e payer")
         )
@@ -121,7 +116,7 @@ class ArbitrumLiveFlow:
         return invoice
 
     async def pay_link_invoice(self) -> dict:
-        """USDT0 through a quantity link for one payer, which then refuses a second."""
+        """USDT0 through a quantity link for one payer, which then takes no second one."""
         link = await self.gateway.request(
             "POST",
             path="/payment-links",
@@ -145,12 +140,12 @@ class ArbitrumLiveFlow:
         transaction_hash = await self.send_payer_token(
             "USDT", recipient=invoice["deposit_address"], base_units=base_units
         )
-        refusal = await self.http_client.post(
+        second_payer_reply = await self.http_client.post(
             API_URL + link_invoices_path,
             headers=self.gateway.account_headers,
             json={"chain_id": "polygon", "asset_symbol": "USDT"},
         )
-        self.checks.require(refusal.status_code == 400, message="quantity link allowed a second payer")
+        self.checks.require(second_payer_reply.status_code == 400, message="quantity link allowed a second payer")
         self.log.write("quantity_payment_sent", invoice=invoice["id"], transaction=transaction_hash, sold_out=True)
         return invoice
 
@@ -180,21 +175,18 @@ class ArbitrumLiveFlow:
 
     async def return_payer_leftovers(self) -> None:
         for symbol in TOKEN_ADDRESSES:
-            token_balance = await self.chain.read_token_balance(self.payer.address, symbol=symbol)
-            if token_balance:
+            if token_balance := await self.chain.read_token_balance(self.payer.address, symbol=symbol):
                 transaction_hash = await self.send_payer_token(
                     symbol, recipient=self.operator_address, base_units=token_balance
                 )
                 self.log.write(
                     "payer_token_returned", symbol=symbol, base_units=token_balance, transaction=transaction_hash
                 )
-        balance = await self.chain.read_native_balance(self.payer.address)
-        if balance:
+        if balance := await self.chain.read_native_balance(self.payer.address):
             transaction = await self.chain.prepare_transaction(
                 self.payer, destination=self.operator_address, amount_wei=0
             )
-            remaining = balance - transaction["gas"] * transaction["maxFeePerGas"]
-            if remaining > 0:
+            if (remaining := balance - transaction["gas"] * transaction["maxFeePerGas"]) > 0:
                 transaction["value"] = remaining
                 transaction["nonce"] = await self.chain.read_pending_nonce(self.payer.address)
                 transaction_hash = await self.chain.broadcast_until_mined(self.payer, transaction=transaction)

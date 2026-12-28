@@ -40,9 +40,8 @@ class PolygonLiveInvoicePayment:
         if not re.fullmatch(r"\d+(\.\d+)?", amount_text):
             self.log.print_error(f"{amount_text}: the amount is a plain decimal, e.g. 0.50")
             return 2
-        refusal = await self.live.operator.prepare_nonces()
-        if refusal is not None:
-            self.log.print_error(f"{refusal}; not starting")
+        if (nonce_problem := await self.live.operator.prepare_nonces()) is not None:
+            self.log.print_error(f"{nonce_problem}; not starting")
             return 2
         symbol = (symbol_argument or ["USDC"])[0].upper()
         try:
@@ -86,8 +85,8 @@ class PolygonLiveInvoicePayment:
 
     async def choose_coin(self, invoice: dict, *, symbol: str) -> dict:
         """The invoice with ``symbol`` on this chain as its coin: picked through ``POST
-        /public/invoices/{id}/payment-option`` as the payer page does while the invoice waits for a pick; refused when it
-        already asks another coin."""
+        /public/invoices/{id}/payment-option`` as the payer page does while the invoice waits for a pick; an error when
+        it already asks another coin."""
         if invoice["status"] == "awaiting_asset":
             offered_pairs = {
                 (option["chain"]["id"], option["asset"]["symbol"]) for option in invoice["payment_options"]
@@ -111,7 +110,7 @@ class PolygonLiveInvoicePayment:
         return invoice
 
     def to_base_units_exactly(self, amount_text: str, *, decimals: int) -> int:
-        """Refuses an amount the coin cannot hold exactly, so nothing is rounded silently."""
+        """Raises on an amount the coin cannot hold exactly, so nothing is rounded silently."""
         base_units = Decimal(amount_text).scaleb(decimals)
         self.checks.require(
             base_units > 0 and base_units == base_units.to_integral_value(),

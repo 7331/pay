@@ -31,6 +31,7 @@ class InvoicePaymentScenarios:
         self.partial_payer = stack.accounts.create()
 
     async def scenario_usdc_paid_exactly(self) -> dict[str, object]:
+        """A 10 USD USDC invoice paid exactly."""
         destination = Account.create().address
         payer = self.usdc_payer.address
         invoice = await self.api.create_invoice(
@@ -61,6 +62,7 @@ class InvoicePaymentScenarios:
                 "destination_usdc_base_units": destination_balance, "account_events": account_event_types}  # fmt: skip
 
     async def scenario_eur_underpaid_then_topped_up(self) -> dict[str, object]:
+        """A native-coin invoice priced in EUR, underpaid, then topped up."""
         destination = Account.create().address
         payer = self.eur_payer.address
         invoice = await self.api.create_invoice(
@@ -162,6 +164,7 @@ class InvoicePaymentScenarios:
                 "refunds": invoice["refunds"], "account_events": account_event_types}  # fmt: skip
 
     async def scenario_expired_then_paid_late(self) -> dict[str, object]:
+        """An invoice left to expire, paid late, swept by the rescan."""
         destination = Account.create().address
         payer = self.late_payer.address
         invoice = await self.api.create_invoice(
@@ -200,6 +203,7 @@ class InvoicePaymentScenarios:
                 "destination_wei": destination_balance, "account_events": account_event_types}  # fmt: skip
 
     async def scenario_third_party_sweep(self) -> dict[str, object]:
+        """A third party sweeps a deposit before the watcher does."""
         destination = Account.create().address
         payer = self.third_party_sweep_payer.address
         third_party = self.third_party.address

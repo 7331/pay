@@ -1,13 +1,6 @@
-"""A JSON-RPC cache between the anvils of parallel e2e stacks and the public endpoint they fork, run in a container
-(e2e/fork_state_cache_container.py), so that many stacks cost the endpoint what one does.
-
-Every stack forks the same block (``PAY_E2E_POLYGON_FORK_BLOCK_NUMBER``), so what an anvil asks its fork endpoint has one
-answer for the whole run: each method with its parameters is asked once and kept, and an anvil that asks while another
-one waits for the same answer waits with it. A null and an error are passed on and not kept, but
-for a method the endpoint does not have. ``GET /`` answers the counts.
-
-One file on purpose, and only packages the backend image has: its text is passed to the container's ``python -c``.
-"""
+"""A JSON-RPC cache between the anvils of parallel e2e stacks and the public endpoint they fork: every stack forks the
+same block, so each question is asked upstream once, and many stacks cost the endpoint what one does. One file on
+purpose, and only packages the backend image has: fork_state_cache_container.py passes its text to ``python -c``."""
 
 import asyncio
 from collections import defaultdict
@@ -76,9 +69,9 @@ class ForkStateCache:
         self.asked_count += 1
         question = to_json([request["method"], request.get("params", [])])
         async with self.question_locks[question]:
-            outcome = self.answers.get(question)
-            if outcome is None:
+            if (outcome := self.answers.get(question)) is None:
                 outcome = await self.ask_upstream(question)
+                # A null and other errors are passed on and not kept: the next question may get an answer.
                 if outcome.get("result") is not None or outcome.get("error") == self.method_not_found_error:
                     self.answers[question] = outcome
         return {"jsonrpc": "2.0", "id": request.get("id"), **outcome}

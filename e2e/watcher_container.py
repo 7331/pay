@@ -30,7 +30,9 @@ class WatcherContainer:
     async def read_log_records(self, *, message: str) -> list[dict[str, object]]:
         """The watcher's JSON log records with that ``message``."""
         output = await self.compose.run("logs", "--no-color", "--no-log-prefix", "watcher")
-        records = [self.documents.parse_object(line) for line in output.splitlines() if line.startswith("{")]
+        records = [
+            self.documents.object_reader.validate_json(line) for line in output.splitlines() if line.startswith("{")
+        ]
         return [record for record in records if record.get("message") == message]
 
     async def read_health(self, container_id: str) -> str:

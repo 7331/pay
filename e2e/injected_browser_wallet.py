@@ -56,7 +56,7 @@ class InjectedBrowserWallet:
         await browser_context.add_init_script(INJECTED_WALLET_SCRIPT)
 
     async def handle_page_request(self, request_json: str) -> str:
-        request = self.documents.parse_object(request_json)
+        request = self.documents.object_reader.validate_json(request_json)
         method = str(request["method"])
         self.requested_methods.append(method)
         try:
@@ -67,7 +67,7 @@ class InjectedBrowserWallet:
         return self.documents.format_line(answer)
 
     async def answer_request(self, method: str, *, request: dict[str, object]) -> dict[str, object]:
-        """``{"result": ...}``, or ``{"error": {code, message}}`` for what a wallet refuses."""
+        """``{"result": ...}``, or ``{"error": {code, message}}`` for what a wallet does not do."""
         network = self.chain.network
         match method:
             case "eth_requestAccounts" | "eth_accounts":
@@ -76,8 +76,7 @@ class InjectedBrowserWallet:
                 return {"result": hex(network.chain_id)}
             case "wallet_switchEthereumChain":
                 requested_chain = self.documents.read_object(request, "params", 0)
-                requested_chain_id = int(str(requested_chain["chainId"]), 16)
-                if requested_chain_id != network.chain_id:
+                if (requested_chain_id := int(str(requested_chain["chainId"]), 16)) != network.chain_id:
                     return self.build_error(f"unknown chain {requested_chain_id}", code=4902)
                 return {"result": None}
             case "eth_sendTransaction":

@@ -1,18 +1,9 @@
-"""Account sign-up for the e2e scripts: account routes take only the passkey session
-cookie, so a run signs up the way a person does. It opens `/` in Chromium with a CDP virtual authenticator
-(https://chromedevtools.github.io/devtools-protocol/tot/WebAuthn/), opens the sign-up form under "New here?" in
-the account sheet, fills it (username and payout address), makes the passkey, waits for the top bar to show the
-username and hands back the session cookie's token. The token is never printed.
+"""Account sign-up for the e2e scripts, as a person does it: Chromium with a virtual authenticator
+(https://chromedevtools.github.io/devtools-protocol/tot/WebAuthn/) signs up on `/` and hands back the session cookie's
+token, which is never printed. run_live_flow.sh runs it as a command:
 
-Used by e2e/fork_stack.py, and by e2e/run_live_flow.sh as a command:
-
-    uv run --project backend python e2e/account_passkey_session.py --public-base-url https://pay.7331.org \\
+    uv run --project backend python e2e/account_passkey_session.py --public-base-url https://pay.7331.org \
         --username live_e2e_1234 --payout-address 0x... --session-token-file <mode-600 file> --through-local-caddy
-
-Sign-up screens out data-centre addresses, and this host is one, so a live run's Chromium reaches
-production through the host's own Caddy (``--through-local-caddy``): the public host name resolves to 127.0.0.1, the
-API sees a private peer and skips the lookup by design, and the Cloudflare origin certificate Caddy serves there is
-not publicly trusted, so certificate errors are ignored for this one throwaway browser.
 """
 
 import argparse
@@ -67,6 +58,8 @@ class AccountPasskeySession:
     ) -> str:
         """Signs up in a throwaway headless Chromium; returns the session cookie's token."""
         host_name = urlsplit(self.public_base_url).hostname
+        # Sign-up screens out data-centre addresses, and a live run's host is one. Through the host's own Caddy the API
+        # sees a private peer and skips the lookup by design; the certificate served there is not publicly trusted.
         launch_arguments = [f"--host-resolver-rules=MAP {host_name} 127.0.0.1"] if through_local_caddy else []
         async with async_playwright() as playwright:
             browser = await playwright.chromium.launch(headless=True, args=launch_arguments)
@@ -90,7 +83,7 @@ class AccountPasskeySession:
 
     async def sign_in_browser_context(self, browser_context: BrowserContext, *, session_token: str) -> None:
         """Every page the context opens from now on is signed in as the account."""
-        # Chromium refuses a `__Host-` cookie set by url on http://localhost; host-only by domain and path works.
+        # Chromium takes no `__Host-` cookie set by url on http://localhost; host-only by domain and path works.
         await browser_context.add_cookies([{
             "name": ACCOUNT_SESSION_COOKIE_NAME, "value": session_token,
             "domain": str(urlsplit(self.public_base_url).hostname), "path": "/", "secure": True, "httpOnly": True,

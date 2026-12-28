@@ -2,17 +2,10 @@
 
     uv run --project backend --with-editable sdk/python python e2e/run_all_flows.py [--groups 8] [--scratch-folder DIR]
 
-The scenarios of ``polygon_fork_flow.py`` are dealt out over ``--groups`` stacks, the longest first, beside one stack for
-``browser_flow.py`` and one for ``python_sdk_flow.py``. Most of a run is waiting (for a maintenance look, an alert, a
-health check), so side by side it lasts about as long as its longest scenario. ``mixed_network_flow.py`` comes last and
-alone: it reads live prices, so it cannot run in the quiet network of the others (``quiet_network.py``).
-
-The Polygon anvils fork one block through one cache (``fork_state_cache.py``), so all of them cost the public endpoint what
-one does. The mixed flow's Arbitrum fork and live prices go to the public endpoints as before.
-
-Each flow's log, results and output are in its folder in the scratch folder. The exit code is 0 when every scenario ran
-and passed; ``--scenario`` of the flow itself repeats a single one. Ctrl-C ends the flows, and each removes its stack.
-"""
+``polygon_fork_flow.py``'s scenarios are dealt out over ``--groups`` stacks, the longest first, beside the browser and
+SDK flows; ``mixed_network_flow.py`` comes last and alone, since it reads live prices and cannot run in the others'
+quiet network. Each flow's log and results are in its folder in the scratch folder, and the exit code is 0 when all
+passed."""
 
 import argparse
 import asyncio

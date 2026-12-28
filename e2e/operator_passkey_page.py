@@ -34,21 +34,18 @@ class OperatorPasskeyPage:
             "mint-passkey-enrollment-link", session_reply.json()["username"]
         )
         self.checks.require(exit_code == 0, message=f"mint-passkey-enrollment-link exited {exit_code}")
-        link_match = re.search(r"/enroll-passkey#([A-Za-z0-9_-]{43})", output)
-        if link_match is None:
+        if (link_match := re.search(r"/enroll-passkey#([A-Za-z0-9_-]{43})", output)) is None:
             raise AssertionError("mint-passkey-enrollment-link printed no link")
         await self.page.goto(f"{self.public_base_url}/enroll-passkey#{link_match.group(1)}")
         await self.page.click("#enroll_passkey_button")
         await self.page.wait_for_url(f"{self.public_base_url}/settings", timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
 
     async def add_and_delete_passkey(self) -> None:
-        """Adds a passkey and deletes the one the page signed in with, each after a passkey check of the account. The
-        page's one authenticator approves the addition with the enrolled passkey, then hands it over (the new passkey's
-        options exclude the account's passkeys, so it would refuse to make another): as a second device would, it holds
-        only the new passkey, which then approves deleting the enrolled one. That signs the page out. In between, the
-        stack's session (the cookie alone, on another passkey of the account) replays the addition's approval: spent, it
-        adds nothing, and it deletes nothing either (a check made for another purpose); with no approval at all the
-        registration options are refused outright."""
+        """Adds a passkey and deletes the enrolled one, each after a passkey check of the account; the deletion signs
+        the page out. The page's one authenticator approves the addition with the enrolled passkey, then holds only the
+        new one, as a second device would: the new passkey's options exclude the account's passkeys, so it would not
+        make another beside one. In between, the stack's session replays the spent approval, which adds and deletes
+        nothing, and asks for registration options with no approval at all, which is an error."""
         approval_credentials: list[object] = []
 
         async def drop_approving_passkey_before_registration(route: Route) -> None:
