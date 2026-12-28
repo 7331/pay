@@ -523,6 +523,7 @@ class ForkStack:
             self.addresses.api_url,
             chain_key=self.chains.primary.chain_key,
             http_client=self.http_client,
+            forget_rate_limit_budgets=self.compose.forget_rate_limit_budgets,
             log=self.log,
         )
         self.database = GatewayDatabase(self.compose, api=self.api, checks=self.checks)

@@ -1,7 +1,7 @@
 """The gateway's API, as the stack's own account and as a payer without one."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import time
 
 from flow_checks import FlowChecks
@@ -9,18 +9,25 @@ from flow_command import FlowLog
 import httpx
 
 SCENARIO_TIMEOUT_SECONDS = 180
-# Public writes are 10 a minute per network (GCRA): the sample events and the coin pick wait out a 429's Retry-After.
-MAXIMUM_RATE_LIMIT_WAIT_SECONDS = 70
 
 
 class GatewayAPI:
     """Invoices and lists of the e2e stack's API. ``account_headers`` sign requests in as the stack's account
     (AccountPasskeySession.build_request_headers) once it has signed up."""
 
-    def __init__(self, url: str, *, chain_key: str, http_client: httpx.AsyncClient, log: FlowLog) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        chain_key: str,
+        http_client: httpx.AsyncClient,
+        forget_rate_limit_budgets: Callable[[], Awaitable[None]],
+        log: FlowLog,
+    ) -> None:
         self.url = url
         self.chain_key = chain_key
         self.http_client = http_client
+        self.forget_rate_limit_budgets = forget_rate_limit_budgets
         self.log = log
         self.checks = FlowChecks()
         self.account_headers: dict[str, str] = {}
@@ -128,17 +135,13 @@ class GatewayAPI:
     async def send_respecting_rate_limit(
         self, url: str, *, method: str, headers: dict[str, str] | None = None, json: object = None
     ) -> httpx.Response:
-        """The answer to a request, sent again after a 429's Retry-After."""
-        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
-        while True:
-            if (reply := await self.http_client.request(method, url, headers=headers, json=json)).status_code != 429:
-                return reply
-            retry_after_seconds = float(reply.headers.get("retry-after", "5"))
-            self.checks.require(
-                time.monotonic() + retry_after_seconds < deadline, message=f"{method} {url}: still 429 at the deadline"
-            )
-            self.log.write("rate_limited", url=url, retry_after_seconds=retry_after_seconds)
-            await asyncio.sleep(min(retry_after_seconds, MAXIMUM_RATE_LIMIT_WAIT_SECONDS))
+        """The answer to a request. Public writes are 10 a minute per network: a 429 is sent again on a full budget."""
+        if (reply := await self.http_client.request(method, url, headers=headers, json=json)).status_code != 429:
+            return reply
+        self.checks.require("retry-after" in reply.headers, message=f"{method} {url}: a 429 without Retry-After")
+        self.log.write("rate_limited", url=url, retry_after_seconds=reply.headers["retry-after"])
+        await self.forget_rate_limit_budgets()
+        return await self.http_client.request(method, url, headers=headers, json=json)
 
     async def post_at_once(self, requests: list[tuple[str, dict[str, object]]]) -> list[httpx.Response]:
         """Each request (its URL and JSON body) on its own connection, released together by a barrier; the replies in

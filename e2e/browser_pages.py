@@ -1,7 +1,6 @@
 """The gateway's pages in a browser, for every flow that opens them: what they show, the wallet a payer has in them, the
 form on `/`, and one scenario's contexts, screenshots and page errors."""
 
-import asyncio
 from datetime import datetime
 from pathlib import Path
 import re
@@ -650,17 +649,9 @@ class ScenarioInvoices:
     async def create_within_write_budget(
         self, *, amount: str, currency: str, asset_symbols: list[str], **fields: object
     ) -> dict[str, object]:
-        """``create_invoice``, waiting out the API's 10 writes a minute per IP (GCRA: one more every 6 s), which the
-        scenario before and this one's own page checks spend."""
-        for _ in range(15):
-            try:
-                return await self.api.create_invoice(
-                    amount=amount, currency=currency, asset_symbols=asset_symbols, **fields
-                )
-            except AssertionError as error:
-                if "rate_limited" not in str(error):
-                    raise
-                await asyncio.sleep(6)
+        """``create_invoice`` on a full budget: the API takes 10 writes a minute per IP, which the scenario before and
+        this one's own page checks spend."""
+        await self.api.forget_rate_limit_budgets()
         return await self.api.create_invoice(amount=amount, currency=currency, asset_symbols=asset_symbols, **fields)
 
     def measure_lifetime_seconds(self, invoice: dict[str, object]) -> float:

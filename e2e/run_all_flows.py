@@ -63,6 +63,13 @@ BROWSER_GROUP_COUNT = 3
 # A network of its own takes Linux's `unshare`. Elsewhere Docker runs in a virtual machine, whose networks the browsers
 # on the host do not see change.
 HAS_QUIET_NETWORKS = sys.platform == "linux"
+# Beside the forked endpoint: the others of chains.toml's `polygon` that kept the state of 3,000 blocks back without a
+# key (2026-12-28). One alone rate limited a run's first minute.
+POLYGON_STATE_RPC_URLS = (
+    "https://tenderly.rpc.polygon.community",
+    "https://poly.api.pocket.network",
+    "https://rpc-mainnet.matic.quiknode.pro",
+)
 READY_TIMEOUT_SECONDS = 30
 # Beside the lanes' own (``ParallelFlowLane``).
 NETWORK_SUBNET = "10.207.0.0/26"
@@ -158,12 +165,12 @@ class ParallelFlowLane:
 class ForkStateCacheContainer:
     """Starts and stops the cache. ``url`` is for containers on ``network_name``; the host cannot reach it."""
 
-    def __init__(self, name: str, *, image: str, upstream_url: str, runner: CommandRunner) -> None:
+    def __init__(self, name: str, *, image: str, upstream_urls: list[str], runner: CommandRunner) -> None:
         self.container_name = name
         self.network_name = f"{name}-network"
         self.url = f"http://{name}:8545"
         self.image = image
-        self.upstream_url = upstream_url
+        self.upstream_urls = upstream_urls
         self.runner = runner
 
     async def start(self) -> None:
@@ -171,7 +178,7 @@ class ForkStateCacheContainer:
         await self.runner.run(["docker", "network", "create", "--subnet", NETWORK_SUBNET, self.network_name])
         await self.runner.run([
             "docker", "run", "-d", "--rm", "--name", self.container_name, "--network", self.network_name,
-            "--env", f"FORK_STATE_CACHE_UPSTREAM_URL={self.upstream_url}",
+            "--env", f"FORK_STATE_CACHE_UPSTREAM_URLS={','.join(self.upstream_urls)}",
             "--entrypoint", "python", self.image, "-c", (Path(__file__).parent / "fork_state_cache.py").read_text(),
         ])  # fmt: skip
         async with asyncio.timeout(READY_TIMEOUT_SECONDS):
@@ -215,7 +222,10 @@ class AllFlowsRun:
             name for kind in BROWSER_SCENARIO_CLASSES for name in vars(kind) if name.startswith("scenario_")
         ]
         cache = ForkStateCacheContainer(
-            CACHE_NAME, image=IMAGE, upstream_url=stack.chains.polygon.fork_url, runner=self.runner
+            CACHE_NAME,
+            image=IMAGE,
+            upstream_urls=[stack.chains.polygon.fork_url, *POLYGON_STATE_RPC_URLS],
+            runner=self.runner,
         )
         try:
             await cache.start()
