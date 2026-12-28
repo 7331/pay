@@ -18,6 +18,8 @@ RETRY_JITTER_FRACTION = 0.1
 RETRY_SCHEDULE_SPAN = sum(RETRY_DELAYS, timedelta())
 # The longest a receiver's Retry-After holds one delivery: a far date is honoured for an hour, then asked again.
 MAXIMUM_RETRY_AFTER = timedelta(hours=1)
+# Longer numbers are not parsed (int() refuses thousands of digits): they are past the maximum anyway.
+RETRY_AFTER_MAXIMUM_DIGITS = 18
 
 
 class DeliveryRetrySchedule:
@@ -37,12 +39,14 @@ class DeliveryRetrySchedule:
         if not retry_after_text:
             return None
         retry_after_text = retry_after_text.strip()
-        if retry_after_text.isdecimal():
+        if retry_after_text.isdecimal() and len(retry_after_text) > RETRY_AFTER_MAXIMUM_DIGITS:
+            wait = MAXIMUM_RETRY_AFTER
+        elif retry_after_text.isdecimal():
             wait = timedelta(seconds=min(int(retry_after_text), MAXIMUM_RETRY_AFTER.total_seconds()))
         else:
             try:
                 retry_after_moment = parsedate_to_datetime(retry_after_text)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return None
             if retry_after_moment.tzinfo is None:
                 retry_after_moment = retry_after_moment.replace(tzinfo=UTC)

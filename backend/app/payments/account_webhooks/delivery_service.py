@@ -77,6 +77,7 @@ from app.payments.account_webhooks.enums import (
 )
 from app.payments.account_webhooks.models import (
     AccountDiscordSendResult,
+    AccountWebhookAttemptCrashed,
     AccountWebhookDeliveryAttempted,
     AccountWebhookDeliveryNotAttempted,
     AttemptOutcome,
@@ -391,6 +392,16 @@ class AccountWebhookDeliveryService:
                 delivered=False,
                 response_status=None,
                 failure_reason=AccountWebhookFailureReason.TIMEOUT,
+                receiver_host="",
+            )
+        # Broad on purpose: the URL and the answer are the receiver's, and one that crashes its attempt must fail that
+        # delivery alone, not cancel the pass and hold up every other account's deliveries.
+        except Exception:
+            logger.exception(AccountWebhookAttemptCrashed(account_id=delivery.account_id, delivery_id=delivery.id))
+            return AttemptOutcome(
+                delivered=False,
+                response_status=None,
+                failure_reason=AccountWebhookFailureReason.CONNECTION_FAILED,
                 receiver_host="",
             )
 

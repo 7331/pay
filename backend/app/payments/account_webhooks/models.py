@@ -248,6 +248,14 @@ class AccountWebhookDeliveryQueued(LogEvent):
     cause: str
 
 
+class AccountWebhookAttemptCrashed(LogEvent):
+    level = logging.ERROR
+    message = "A webhook attempt raised unexpectedly; that delivery is recorded as failed and retried"
+    operation = "account_webhook_delivery"
+    account_id: int
+    delivery_id: int
+
+
 class AccountWebhookDeliveryAttempted(LogEvent):
     message = "A webhook delivery attempt finished"
     operation = "account_webhook_delivery"

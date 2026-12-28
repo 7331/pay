@@ -86,7 +86,11 @@ class ReceiverAddressResolver:
         """Resolves the URL's host now and checks every address; when it may not be sent to, the reason a delivery
         records."""
         parts = self.split_webhook_url(webhook_url)
-        hostname = parts.hostname or ""
+        try:
+            # The ASCII (IDNA) form, which the resolver would make itself and the ``Host`` header needs.
+            hostname = (parts.hostname or "").encode("idna").decode("ascii")
+        except UnicodeError:  # an empty or over-long label: no such host can exist
+            return AccountWebhookFailureReason.UNRESOLVABLE_HOST
         port = parts.port or DEFAULT_PORTS[parts.scheme]
         try:
             async with asyncio.timeout(RESOLVE_TIMEOUT_SECONDS):
