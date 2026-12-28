@@ -11,9 +11,9 @@
   anvil's block clock trails the wall clock, so on the fork no quote is live at the block's time and the credit took
   the feed price of the moment, which nothing stores.
 - "Send test event" for ``webhook.test``, every invoice event type and every customer address event type
-  (``static_address.*``, PLAN.md section 17): each arrives signed under the account's secret (Standard Webhooks),
-  ``webhook-id`` ``test_...``, the body's ``"test": true``, the sample invoice or customer address in that type's
-  state; the real ``invoice.paid`` carries no ``test`` key; an unknown type is 400; the sample ids read 404.
+  (``deposit_address.*``, PLAN.md section 17): each arrives signed under the account's secret (Standard Webhooks),
+  ``webhook-id`` ``test_...``, the body's ``"is_test": true``, the sample invoice or customer address in that type's
+  state; the real ``invoice.paid`` carries no ``is_test`` key; an unknown type is 400; the sample ids read 404.
 - A customer address made for ``customer-77`` and paid 5 USDC, for the docs' customer address examples
   (static_deposit_address_scenarios.py makes the requests).
 - The developer docs' example responses (frontend/src/pages/developer_docs/developer_docs_responses.json) are
@@ -67,6 +67,7 @@ from fork_stack import (
     create_local_account,
     expire_invoice_now,
     fund_with_usdc,
+    read_list_pages,
     send_transaction,
     to_base_units,
     wait_for_receipt,
@@ -80,16 +81,17 @@ MERCHANT_OPERATIONS_PAYER = create_local_account()
 DOCS_RESPONSES_PATH = REPOSITORY_ROOT / "frontend/src/pages/developer_docs/developer_docs_responses.json"
 WRITE_DOCS_RESPONSES = os.environ.get("PAY_E2E_WRITE_DOCS_RESPONSES") == "1"
 INVOICE_EXPORT_COLUMNS = [
-    "row_kind", "occurred_at", "invoice_id", "invoice_created_at", "order_id", "invoice_status", "partial",
-    "late_payment", "note", "fiat_currency", "fiat_amount", "chain", "asset", "amount_due", "amount_received",
-    "destination_address", "deposit_address", "paid_at", "payment_link_id", "row_status", "row_asset", "row_amount",
-    "asset_price_usd", "transaction_hash", "block_number", "from_address", "to_address",
+    "row_kind", "occurred_at", "invoice_id", "invoice_created_at", "order_id", "invoice_status",
+    "is_partial_payment_accepted", "has_late_payment", "note", "price_currency", "price_amount", "chain_id",
+    "asset_symbol", "amount_due", "amount_received", "destination_address", "deposit_address", "paid_at",
+    "payment_link_id", "row_status", "row_asset_symbol", "row_amount", "asset_price_usd", "transaction_hash", "block_number",
+    "from_address", "to_address",
 ]  # fmt: skip
 SAMPLE_EVENT_TYPES = [
     "webhook.test", "invoice.payment_detected", "invoice.underpaid", "invoice.paid", "invoice.overpaid",
     "invoice.expired", "invoice.cancelled", "invoice.swept", "invoice.sweep_failed", "invoice.late_payment",
-    "invoice.stray_payment", "schedule.invoice_created", "static_address.payment_received",
-    "static_address.stray_payment", "static_address.swept", "static_address.sweep_failed",
+    "invoice.stray_payment", "schedule.invoice_created", "deposit_address.payment_received",
+    "deposit_address.stray_payment", "deposit_address.swept", "deposit_address.sweep_failed",
 ]  # fmt: skip
 # The status each sample invoice is in after its event (backend/app/payments/account_webhooks/sample_webhook_events.py).
 SAMPLE_STATUS_BY_EVENT_TYPE = {
@@ -125,8 +127,8 @@ def check_rates(context: FlowContext) -> dict[str, object]:
     check(reply.status_code == 200, f"GET /rates: {reply.status_code} {reply.text[:200]}")
     check(reply.headers.get("cache-control") == "public, max-age=10",
           f"GET /rates cache-control: {reply.headers.get('cache-control')}")  # fmt: skip
-    rates = reply.json()["rates"]
-    fork_rates = {rate["asset"]: rate for rate in rates if rate["chain"] == FORK_CHAIN_KEY}
+    rates = reply.json()["items"]
+    fork_rates = {rate["asset_symbol"]: rate for rate in rates if rate["chain_id"] == FORK_CHAIN_KEY}
     fork_asset_symbols = [asset["symbol"] for asset in CHAINS_TOML[FORK_CHAIN_KEY]["assets"]]
     check(sorted(fork_rates) == sorted(fork_asset_symbols), f"GET /rates listed {sorted(fork_rates)}")
     check(fork_rates["USDC"]["usd"] == "1", f"USDC at {fork_rates['USDC']['usd']} USD, expected exactly 1 (the peg)")
@@ -181,16 +183,18 @@ def check_invoice_export(
     check(sorted(rows_by_kind) == ["invoice", "payment", "sweep"], f"row kinds {sorted(rows_by_kind)}")
     invoice_row = rows_by_kind["invoice"][0]
     check(invoice_row["invoice_status"] == "paid" and invoice_row["amount_due"] == invoice["amount_due"]
-          and invoice_row["amount_received"] == invoice["amount_received"] and invoice_row["fiat_amount"] == "5.00"
+          and invoice_row["amount_received"] == invoice["amount_received"] and invoice_row["price_amount"] == "5.00"
+          and invoice_row["price_currency"] == "USD" and invoice_row["chain_id"] == FORK_CHAIN_KEY
+          and invoice_row["asset_symbol"] == "USDC"
           and invoice_row["order_id"] == invoice["order_id"] and invoice_row["note"] == invoice["note"]
           and invoice_row["paid_at"].endswith("Z") and invoice_row["occurred_at"] == invoice_row["invoice_created_at"],
           f"invoice row {invoice_row}")  # fmt: skip
     payment_row = rows_by_kind["payment"][0]
     payment = invoice["payments"][0]  # type: ignore[index]
-    check(payment_row["row_status"] == "final" and payment_row["row_asset"] == "USDC"
+    check(payment_row["row_status"] == "final" and payment_row["row_asset_symbol"] == "USDC"
           and payment_row["row_amount"] == invoice["amount_due"] and payment_row["from_address"] == payer_address
           and payment_row["to_address"] == invoice["deposit_address"]
-          and payment_row["transaction_hash"] == payment["tx_hash"]
+          and payment_row["transaction_hash"] == payment["transaction_hash"]
           and payment_row["block_number"] == str(payment["block_number"]) and payment_row["asset_price_usd"] in {"1", ""}
           and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", payment_row["occurred_at"]) is not None,
           f"payment row {payment_row}")  # fmt: skip
@@ -199,8 +203,12 @@ def check_invoice_export(
           and sweep_row["to_address"] == invoice["destination_address"]
           and sweep_row["from_address"] == invoice["deposit_address"],
           f"sweep row {sweep_row}")  # fmt: skip
-    formula_notes = [row["note"] for row in rows if row["row_kind"] == "invoice" and row["invoice_id"] != invoice["id"]]
+    other_invoice_rows = [row for row in rows if row["row_kind"] == "invoice" and row["invoice_id"] != invoice["id"]]
+    formula_notes = [row["note"] for row in other_invoice_rows]
     check(formula_notes == [NEUTRALIZED_FORMULA_NOTE], f"formula note exported as {formula_notes}")
+    # Its payer has picked no coin yet: the price is known, the network and the coin are blank.
+    check(other_invoice_rows[0]["price_amount"] == "1.00" and other_invoice_rows[0]["chain_id"] == ""
+          and other_invoice_rows[0]["asset_symbol"] == "", f"unpicked invoice row {other_invoice_rows[0]}")  # fmt: skip
     future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     empty_reply = context.http_client.get(
         f"{API_URL}/invoices/export.csv", params={"created_from": future}, headers=bearer_headers
@@ -215,17 +223,23 @@ def send_sample_webhook_events(context: FlowContext, *, session_headers: dict[st
     first_delivery: dict[str, object] = {}
     for event_type in SAMPLE_EVENT_TYPES:
         reply = send_respecting_rate_limit(
-            context, method="POST", url=f"{API_URL}/account-webhook/test-events",
+            context, method="POST", url=f"{API_URL}/account/webhook/test-events",
             json={"event_type": event_type}, headers=session_headers,
         )  # fmt: skip
         check(reply.status_code == 202, f"test event {event_type}: {reply.status_code} {reply.text[:200]}")
         first_delivery = first_delivery or reply.json()
     unknown_reply = send_respecting_rate_limit(
-        context, method="POST", url=f"{API_URL}/account-webhook/test-events",
+        context, method="POST", url=f"{API_URL}/account/webhook/test-events",
         json={"event_type": "invoice.unknown"}, headers=session_headers,
     )  # fmt: skip
     check(unknown_reply.status_code == 400, f"unknown test event type: {unknown_reply.status_code}")
     return first_delivery
+
+
+def read_webhook_record_invoice_id(record: dict[str, object]) -> str | None:
+    """The id of the invoice in the delivery's ``data``; None for an event about something else."""
+    invoice = json.loads(str(record["body"]))["data"].get("invoice")
+    return str(invoice["id"]) if invoice is not None else None
 
 
 def check_sample_webhook_deliveries(
@@ -236,8 +250,8 @@ def check_sample_webhook_deliveries(
     records = wait_for_webhook_records(
         context, description="every sample event and the real invoice.paid",
         condition=lambda records: sum(1 for record in records
-                                      if json.loads(str(record["body"])).get("test")) >= len(SAMPLE_EVENT_TYPES)
-        and any(json.loads(str(record["body"]))["data"].get("id") == real_invoice_id for record in records),
+                                      if json.loads(str(record["body"])).get("is_test")) >= len(SAMPLE_EVENT_TYPES)
+        and any(read_webhook_record_invoice_id(record) == real_invoice_id for record in records),
     )  # fmt: skip
     webhook_verifier = Webhook(webhook_secret)
     sample_bodies: dict[str, dict[str, object]] = {}
@@ -245,45 +259,49 @@ def check_sample_webhook_deliveries(
         webhook_verifier.verify(str(record["body"]), dict(record["headers"]))  # type: ignore[call-overload]
         body = json.loads(str(record["body"]))
         webhook_id = str(record["headers"]["webhook-id"])  # type: ignore[index]
-        if body["data"].get("id") == real_invoice_id:
-            check("test" not in body and not webhook_id.startswith("test_"),
+        if read_webhook_record_invoice_id(record) == real_invoice_id:
+            check(set(body["data"]) == {"invoice"}, f"the real {body['type']} holds {sorted(body['data'])}")
+            check("is_test" not in body and not webhook_id.startswith("test_"),
                   f"the real {body['type']} is marked as a test")  # fmt: skip
             continue
-        check(body.get("test") is True and webhook_id.startswith("test_"),
-              f"sample {body['type']}: test {body.get('test')}, webhook-id {webhook_id}")  # fmt: skip
+        check(body.get("is_test") is True and webhook_id.startswith("test_"),
+              f"sample {body['type']}: is_test {body.get('is_test')}, webhook-id {webhook_id}")  # fmt: skip
         sample_bodies[read_webhook_record_type(record)] = body
     check(sorted(sample_bodies) == sorted(SAMPLE_EVENT_TYPES), f"samples received: {sorted(sample_bodies)}")
     check(sample_bodies["webhook.test"]["data"] == {"message": "A test event from pay-7331."},
           f"webhook.test data {sample_bodies['webhook.test']['data']}")  # fmt: skip
     for event_type, expected_status in SAMPLE_STATUS_BY_EVENT_TYPE.items():
-        sample_invoice = sample_bodies[event_type]["data"]
+        check(set(sample_bodies[event_type]["data"]) == {"invoice"},  # type: ignore[call-overload]
+              f"sample {event_type} holds {sorted(sample_bodies[event_type]['data'])}")  # type: ignore[call-overload]  # fmt: skip
+        sample_invoice = sample_bodies[event_type]["data"]["invoice"]  # type: ignore[index]
         check(sample_invoice["status"] == expected_status and sample_invoice["metadata"]["test"] is True  # type: ignore[index]
               and str(sample_invoice["id"]).startswith("inv_Test"),
               f"sample {event_type}: {sample_invoice['status']} {sample_invoice['id']}")  # fmt: skip
     # As a real paid invoice: its payment URI asks for nothing more. A late payment lists no payment row of its own,
     # only the sweep the rescan asked for.
-    paid_sample: dict[str, object] = sample_bodies["invoice.paid"]["data"]  # type: ignore[assignment]
+    paid_sample: dict[str, object] = sample_bodies["invoice.paid"]["data"]["invoice"]  # type: ignore[index]
     check(str(paid_sample["payment_uri"]).endswith("&uint256=0") and paid_sample["amount_remaining"] == "0",
           f"paid sample payment_uri {paid_sample['payment_uri']}")  # fmt: skip
-    late_sample: dict[str, object] = sample_bodies["invoice.late_payment"]["data"]  # type: ignore[assignment]
-    check(late_sample["late_payment"] is True and late_sample["payments"] == []
-          and late_sample["sweeps"] == [{"tx_hash": None, "asset_symbol": None, "amount": None, "status": "pending"}],
+    late_sample: dict[str, object] = sample_bodies["invoice.late_payment"]["data"]["invoice"]  # type: ignore[index]
+    check(late_sample["has_late_payment"] is True and late_sample["payments"] == []
+          and late_sample["sweeps"] == [{"transaction_hash": None, "asset_symbol": None, "amount": None,
+                                         "status": "pending"}],
           f"late payment sample {late_sample['payments']} {late_sample['sweeps']}")  # fmt: skip
     sample_invoice_id = str(paid_sample["id"])
     sample_read = context.http_client.get(f"{API_URL}/invoices/{sample_invoice_id}", headers=bearer_headers)
     check(sample_read.status_code == 404, f"the sample invoice read {sample_read.status_code}, expected 404")
     # A customer address sample: the address and the payment or sweep, as the real event's data.
-    payment_sample: dict[str, object] = sample_bodies["static_address.payment_received"]["data"]  # type: ignore[assignment]
-    stray_sample: dict[str, object] = sample_bodies["static_address.stray_payment"]["data"]  # type: ignore[assignment]
-    failed_sample: dict[str, object] = sample_bodies["static_address.sweep_failed"]["data"]  # type: ignore[assignment]
-    sample_address: dict[str, object] = payment_sample["static_deposit_address"]  # type: ignore[assignment]
-    check(str(sample_address["id"]).startswith("sda_Test") and payment_sample["payment"]["credited"] is True  # type: ignore[index]
+    payment_sample: dict[str, object] = sample_bodies["deposit_address.payment_received"]["data"]  # type: ignore[assignment]
+    stray_sample: dict[str, object] = sample_bodies["deposit_address.stray_payment"]["data"]  # type: ignore[assignment]
+    failed_sample: dict[str, object] = sample_bodies["deposit_address.sweep_failed"]["data"]  # type: ignore[assignment]
+    sample_address: dict[str, object] = payment_sample["deposit_address"]  # type: ignore[assignment]
+    check(str(sample_address["id"]).startswith("sda_Test") and payment_sample["payment"]["is_credited"] is True  # type: ignore[index]
           and stray_sample["payment"]["uncredited_reason"] == "wrong_coin"  # type: ignore[index]
           and failed_sample["sweep"]["status"] == "failed"  # type: ignore[index]
-          and failed_sample["static_deposit_address"]["sweep_blocked"] is True,  # type: ignore[index]
+          and failed_sample["deposit_address"]["is_sweep_blocked"] is True,  # type: ignore[index]
           f"customer address samples: {payment_sample} {stray_sample} {failed_sample}")  # fmt: skip
     sample_address_read = context.http_client.get(
-        f"{API_URL}/static-deposit-addresses/{sample_address['id']}", headers=bearer_headers
+        f"{API_URL}/deposit-addresses/{sample_address['id']}", headers=bearer_headers
     )
     check(sample_address_read.status_code == 404,
           f"the sample customer address read {sample_address_read.status_code}, expected 404")  # fmt: skip
@@ -360,16 +378,17 @@ class DocsResponseAnonymizer:
         match value:
             case dict():
                 anonymized = {key: self.anonymize(item) for key, item in value.items()}
-                if anonymized.get("key") == FORK_CHAIN_KEY and "chain_id" in anonymized:
-                    anonymized.update(key="polygon", name=CHAINS_TOML["polygon"]["name"],
+                if anonymized.get("id") == FORK_CHAIN_KEY and "evm_chain_id" in anonymized:
+                    anonymized.update(id="polygon", name=CHAINS_TOML["polygon"]["name"],
                                       expected_finality_seconds=CHAINS_TOML["polygon"]["expected_finality_seconds"])  # fmt: skip
-                if anonymized.get("chain") == FORK_CHAIN_KEY:
-                    anonymized["chain"] = "polygon"
+                if anonymized.get("chain_id") == FORK_CHAIN_KEY:
+                    anonymized["chain_id"] = "polygon"
                 # An invoice schedule's offered chains (PLAN.md section 18).
-                if isinstance(anonymized.get("chains"), list):
-                    anonymized["chains"] = [
-                        "polygon" if chain_key == FORK_CHAIN_KEY else chain_key for chain_key in anonymized["chains"]
-                    ]
+                if isinstance(anonymized.get("accepted_assets"), dict):
+                    anonymized["accepted_assets"] = {
+                        "polygon" if chain_id == FORK_CHAIN_KEY else chain_id: asset_symbols
+                        for chain_id, asset_symbols in anonymized["accepted_assets"].items()
+                    }
                 return anonymized
             case list():
                 return [self.anonymize(item) for item in value]
@@ -441,15 +460,17 @@ def capture_docs_requests(
 ) -> dict[str, object]:
     """The documented requests the scenario has not made yet, as the docs' examples send them."""
     minimal_reply = context.http_client.post(
-        f"{API_URL}/invoices", json={"amount": "5", "currency": "USD"}, headers=bearer_headers
+        f"{API_URL}/invoices", json={"price": {"amount": "5", "currency": "USD"}}, headers=bearer_headers
     )
     check(minimal_reply.status_code == 201, f"docs create: {minimal_reply.status_code} {minimal_reply.text[:200]}")
     minimal_invoice = minimal_reply.json()
     check(minimal_invoice["status"] == "awaiting_asset" or minimal_invoice["asset"] is not None,
           f"docs create status {minimal_invoice['status']}")  # fmt: skip
+    check((minimal_invoice["chain"] is None) == (minimal_invoice["asset"] is None),
+          f"docs create names {minimal_invoice['chain']} with coin {minimal_invoice['asset']}")  # fmt: skip
     chosen_reply = send_respecting_rate_limit(
-        context, method="POST", url=f"{API_URL}/public/invoices/{minimal_invoice['id']}/asset",
-        json={"chain": FORK_CHAIN_KEY, "asset": "USDC"},
+        context, method="POST", url=f"{API_URL}/public/invoices/{minimal_invoice['id']}/payment-option",
+        json={"chain_id": FORK_CHAIN_KEY, "asset_symbol": "USDC"},
     )  # fmt: skip
     check(chosen_reply.status_code == 200, f"docs choose pair: {chosen_reply.status_code} {chosen_reply.text[:200]}")
     order_reply = context.http_client.get(
@@ -458,8 +479,8 @@ def capture_docs_requests(
     prefix_reply = context.http_client.get(
         f"{API_URL}/invoices", params={"order_id_prefix": "customer-77:", "status": "paid"}, headers=bearer_headers
     )
-    check([item["id"] for item in prefix_reply.json()["invoices"]] == [paid_invoice["id"]],
-          f"order_id_prefix found {[item['id'] for item in prefix_reply.json()['invoices']]}")  # fmt: skip
+    check([item["id"] for item in prefix_reply.json()["items"]] == [paid_invoice["id"]],
+          f"order_id_prefix found {[item['id'] for item in prefix_reply.json()['items']]}")  # fmt: skip
     return {
         "create_invoice": minimal_invoice,
         "choose_payment_pair": chosen_reply.json(),
@@ -474,12 +495,12 @@ DOCUMENTED_EVENT_COUNT = 2
 
 
 def capture_merchant_route_docs_requests(
-    context: FlowContext, *, bearer_headers: dict[str, str], refresh_order_id: str, shop_order_id: str
+    context: FlowContext, *, bearer_headers: dict[str, str], expired_order_id: str, shop_order_id: str
 ) -> dict[str, object]:
-    """The token's merchant routes (2026-10-21) as the docs' examples send them: cancel, refresh an expired order,
+    """The token's merchant routes (2026-10-21) as the docs' examples send them: cancel, replace an expired order,
     shop links with a per-invoice callback, the event list and a quantity link made and closed."""
     cancel_reply = context.http_client.post(
-        f"{API_URL}/invoices", json={"amount": "5", "currency": "USD"}, headers=bearer_headers
+        f"{API_URL}/invoices", json={"price": {"amount": "5", "currency": "USD"}}, headers=bearer_headers
     )
     check(cancel_reply.status_code == 201, f"docs cancel create: {cancel_reply.status_code} {cancel_reply.text[:200]}")
     cancelled_reply = context.http_client.post(
@@ -488,22 +509,23 @@ def capture_merchant_route_docs_requests(
     check(cancelled_reply.status_code == 200 and cancelled_reply.json()["status"] == "cancelled",
           f"docs cancel: {cancelled_reply.status_code} {cancelled_reply.text[:200]}")  # fmt: skip
     expired_reply = context.http_client.post(
-        f"{API_URL}/invoices", json={"amount": "5", "currency": "USD", "order_id": refresh_order_id},
+        f"{API_URL}/invoices", json={"price": {"amount": "5", "currency": "USD"}, "order_id": expired_order_id},
         headers=bearer_headers,
     )  # fmt: skip
-    check(expired_reply.status_code == 201, f"docs refresh create: {expired_reply.status_code}")
+    check(expired_reply.status_code == 201, f"docs expired order create: {expired_reply.status_code}")
     expire_invoice_now(context, invoice_id=str(expired_reply.json()["id"]), signed_out=True)
-    refreshed_reply = context.http_client.post(
+    replacing_reply = context.http_client.post(
         f"{API_URL}/invoices",
-        json={"amount": "5", "currency": "USD", "order_id": refresh_order_id, "refresh_expired": True},
+        json={"price": {"amount": "5", "currency": "USD"}, "order_id": expired_order_id, "replace_expired": True},
         headers=bearer_headers,
     )
-    check(refreshed_reply.status_code == 201
-          and refreshed_reply.json()["refreshed_from_invoice_id"] == expired_reply.json()["id"],
-          f"docs refresh: {refreshed_reply.status_code} {refreshed_reply.text[:200]}")  # fmt: skip
+    check(replacing_reply.status_code == 201
+          and replacing_reply.json()["replaces_invoice_id"] == expired_reply.json()["id"],
+          f"docs replace: {replacing_reply.status_code} {replacing_reply.text[:200]}")  # fmt: skip
     shop_reply = context.http_client.post(
         f"{API_URL}/invoices",
-        json={"amount": "5", "currency": "USD", "order_id": shop_order_id, "return_url": "https://shop.example/cart",
+        json={"price": {"amount": "5", "currency": "USD"}, "order_id": shop_order_id,
+              "return_url": "https://shop.example/cart",
               "success_url": "https://shop.example/thanks", "callback_url": "https://shop.example/pay-events"},
         headers=bearer_headers,
     )  # fmt: skip
@@ -512,9 +534,17 @@ def capture_merchant_route_docs_requests(
     events_reply = context.http_client.get(f"{API_URL}/events", params={"limit": "50"}, headers=bearer_headers)
     check(events_reply.status_code == 200, f"docs events: {events_reply.status_code} {events_reply.text[:200]}")
     event_page = events_reply.json()
+    for path, first_items in (
+        ("/events", event_page["items"]),
+        ("/invoices", context.http_client.get(f"{API_URL}/invoices", headers=bearer_headers).json()["items"]),
+    ):
+        paged_items = read_list_pages(context, path, headers=bearer_headers, limit=2, page_count=2)
+        check([item["id"] for item in paged_items] == [item["id"] for item in first_items[:4]] and len(paged_items) == 4,
+              f"{path} two at a time: {[item['id'] for item in paged_items]}")  # fmt: skip
     link_reply = context.http_client.post(
         f"{API_URL}/payment-links",
-        json={"amount": "5", "currency": "USD", "chain": FORK_CHAIN_KEY, "assets": ["USDC", "POL"], "quantity": 10},
+        json={"price": {"amount": "5", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC", "POL"]},
+              "quantity": 10},
         headers=bearer_headers,
     )  # fmt: skip
     check(link_reply.status_code == 201, f"docs link create: {link_reply.status_code} {link_reply.text[:200]}")
@@ -524,9 +554,9 @@ def capture_merchant_route_docs_requests(
     check(closed_link_reply.status_code == 200, f"docs link close: {closed_link_reply.status_code}")
     return {
         "cancel_invoice": cancelled_reply.json(),
-        "refresh_expired_order": refreshed_reply.json(),
+        "replace_expired_order": replacing_reply.json(),
         "shop_links_and_callback": shop_reply.json(),
-        "list_invoice_events": {**event_page, "events": event_page["events"][:DOCUMENTED_EVENT_COUNT]},
+        "list_invoice_events": {**event_page, "items": event_page["items"][:DOCUMENTED_EVENT_COUNT]},
         "create_payment_link": link_reply.json(),
         "close_payment_link": closed_link_reply.json(),
     }
@@ -563,7 +593,8 @@ def scenario_merchant_operations(context: FlowContext) -> dict[str, object]:
         order_id = f"customer-77:order-{secrets.token_hex(4)}"
         create_reply = context.http_client.post(
             f"{API_URL}/invoices",
-            json={"chain": FORK_CHAIN_KEY, "amount": "5", "currency": "USD", "assets": ["USDC"], "order_id": order_id,
+            json={"price": {"amount": "5", "currency": "USD"}, "accepted_assets": {FORK_CHAIN_KEY: ["USDC"]},
+                  "order_id": order_id,
                   "note": "Premium plan, 1 month", "metadata": {"customer_id": 77}},
             headers=bearer_headers,
         )  # fmt: skip
@@ -579,8 +610,9 @@ def scenario_merchant_operations(context: FlowContext) -> dict[str, object]:
         paid_invoice = wait_for_token_invoice(context, invoice_id=invoice_id, bearer_headers=bearer_headers)
         # Made after the paid one, so the docs' first CSV lines stay that invoice's; its note is a formula.
         formula_reply = context.http_client.post(
-            f"{API_URL}/invoices", json={"amount": "1", "currency": "USD", "note": FORMULA_NOTE}, headers=bearer_headers
-        )
+            f"{API_URL}/invoices", json={"price": {"amount": "1", "currency": "USD"}, "note": FORMULA_NOTE},
+            headers=bearer_headers,
+        )  # fmt: skip
         check(formula_reply.status_code == 201, f"formula note invoice: {formula_reply.status_code}")
         csv_text = check_invoice_export(
             context, bearer_headers=bearer_headers, session_headers=session_headers, invoice=paid_invoice,
@@ -590,12 +622,12 @@ def scenario_merchant_operations(context: FlowContext) -> dict[str, object]:
         sample_bodies = check_sample_webhook_deliveries(
             context, webhook_secret=webhook_secret, bearer_headers=bearer_headers, real_invoice_id=invoice_id
         )
-        refresh_order_id = f"order-{secrets.token_hex(4)}"
+        expired_order_id = f"order-{secrets.token_hex(4)}"
         shop_order_id = f"order-{secrets.token_hex(4)}"
         captured: dict[str, object] = {
             **capture_docs_requests(context, bearer_headers=bearer_headers, paid_invoice=paid_invoice),
             **capture_merchant_route_docs_requests(
-                context, bearer_headers=bearer_headers, refresh_order_id=refresh_order_id, shop_order_id=shop_order_id
+                context, bearer_headers=bearer_headers, expired_order_id=expired_order_id, shop_order_id=shop_order_id
             ),
             **capture_static_deposit_address_docs_requests(
                 context, bearer_headers=bearer_headers, payer_address=payer_address
@@ -609,7 +641,7 @@ def scenario_merchant_operations(context: FlowContext) -> dict[str, object]:
         docs_responses_path = write_docs_responses(
             context,
             captured=captured,
-            order_ids={order_id: "customer-77:order-1042", refresh_order_id: "order-1042", shop_order_id: "order-1043"},
+            order_ids={order_id: "customer-77:order-1042", expired_order_id: "order-1042", shop_order_id: "order-1043"},
         )
         if len(read_webhook_receiver_records()) < len(SAMPLE_EVENT_TYPES) + 1:
             raise FlowFailedError("the receiver lost deliveries")

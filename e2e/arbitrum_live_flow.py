@@ -235,10 +235,9 @@ def request_gateway(
 def create_chosen_invoice(*, symbol: str, destination: str, note: str, by_operator_account: bool = False) -> dict:
     """A 1 USD invoice on both networks, picked on Arbitrum. ``by_operator_account``: made with the operator account's
     API token (``POST /invoices``) rather than signed out, so the float refunds on it."""
-    offered_coins = {
-        "chains": ["polygon", CHAIN_KEY],
-        "assets": ["USDC", "ETH"] if symbol == "ETH" else [symbol],
-        "assets_by_chain": {"polygon": ["USDC"] if symbol == "ETH" else [symbol], CHAIN_KEY: [symbol]},
+    invoice_fields = {
+        "price": {"amount": "1", "currency": "USD"},
+        "accepted_assets": {"polygon": ["USDC"] if symbol == "ETH" else [symbol], CHAIN_KEY: [symbol]},
         "destination_address": destination,
         "note": note,
     }
@@ -247,24 +246,25 @@ def create_chosen_invoice(*, symbol: str, destination: str, note: str, by_operat
             "POST",
             "/invoices",
             expected_status=201,
-            body={"amount": "1", "currency": "USD", **offered_coins},
+            body=invoice_fields,
             headers=operator_account_headers,
         )
     else:
-        invoice = request_gateway(
-            "POST", "/public/invoices", expected_status=201, body={"amount_usd": "1", **offered_coins}
-        )
+        invoice = request_gateway("POST", "/public/invoices", expected_status=201, body=invoice_fields)
     require_live_condition(
         invoice["status"] == "awaiting_asset" and invoice["deposit_address"] is None,
         "mixed invoice exposed a deposit before the network choice",
     )
+    require_live_condition(invoice["chain"] is None, "mixed invoice names a network before the choice")
     options = invoice["payment_options"]
     require_live_condition(
-        any(option["chain"]["key"] == CHAIN_KEY and option["asset"]["symbol"] == symbol for option in options),
+        any(option["chain"]["id"] == CHAIN_KEY and option["asset"]["symbol"] == symbol for option in options),
         "invoice offers no requested Arbitrum coin",
     )
     return request_gateway(
-        "POST", f"/public/invoices/{invoice['id']}/asset", body={"chain": CHAIN_KEY, "asset": symbol}
+        "POST",
+        f"/public/invoices/{invoice['id']}/payment-option",
+        body={"chain_id": CHAIN_KEY, "asset_symbol": symbol},
     )
 
 
@@ -322,18 +322,18 @@ def wait_for_paid_and_settled_invoices(invoices: list[dict]) -> None:
 def verify_final_invoices(invoices: list[dict]) -> None:
     for invoice in invoices:
         final_view = request_gateway("GET", f"/public/invoices/{invoice['id']}")
-        require_live_condition(final_view["chain"]["key"] == CHAIN_KEY, "payment settled on the wrong network")
+        require_live_condition(final_view["chain"]["id"] == CHAIN_KEY, "payment settled on the wrong network")
         if invoice.get("expect_refund"):
             refunds = [refund for refund in final_view["refunds"] if refund["status"] == "final"]
             require_live_condition(
                 any(
-                    refund["recipient"] == payer_account.address and Decimal(refund["amount"]) >= Decimal("1.49")
+                    refund["to_address"] == payer_account.address and Decimal(refund["amount"]) >= Decimal("1.49")
                     for refund in refunds
                 ),
                 "overpay refund amount or recipient differs",
             )
         record_live_step(
-            "scenario_passed", invoice=invoice["id"], chain=final_view["chain"]["key"], status=final_view["status"]
+            "scenario_passed", invoice=invoice["id"], chain=final_view["chain"]["id"], status=final_view["status"]
         )
 
 
@@ -390,10 +390,8 @@ def run_live_pay_through() -> int:
             "/payment-links",
             expected_status=201,
             body={
-                "amount": "1",
-                "currency": "USD",
-                "chains": ["polygon", CHAIN_KEY],
-                "assets": ["USDT"],
+                "price": {"amount": "1", "currency": "USD"},
+                "accepted_assets": {"polygon": ["USDT"], CHAIN_KEY: ["USDT"]},
                 "quantity": 1,
                 "destination_address": operator_account.address,
                 "note": "live e2e: Arbitrum quantity link",
@@ -403,7 +401,7 @@ def run_live_pay_through() -> int:
             "POST",
             f"/public/payment-links/{link['id']}/invoices",
             expected_status=201,
-            body={"chain": CHAIN_KEY, "asset": "USDT"},
+            body={"chain_id": CHAIN_KEY, "asset_symbol": "USDT"},
         )
         token_amount = int(Decimal(token_invoice["amount_due"]).scaleb(6))
         token_hash = send_payer_transaction(
@@ -416,7 +414,7 @@ def run_live_pay_through() -> int:
         refusal = http_client.post(
             API_URL + f"/public/payment-links/{link['id']}/invoices",
             headers=account_headers,
-            json={"chain": "polygon", "asset": "USDT"},
+            json={"chain_id": "polygon", "asset_symbol": "USDT"},
         )
         require_live_condition(refusal.status_code == 409, "quantity link allowed a second payer")
         record_live_step("quantity_payment_sent", invoice=token_invoice["id"], transaction=token_hash, sold_out=True)

@@ -5,7 +5,7 @@ run by ``polygon_fork_flow.py`` after its own and alone with ``--scenario scenar
   finds it; its stored salt is the domain-separated HMAC of (account, chain, customer reference) under the stack's
   ``PAY_INVOICE_SALT_SEED``.
 - 5 USDC to it is credited once at 5.00 USD with its sender and transaction, swept to the payout address, and
-  ``static_address.payment_received`` arrives signed at the webhook; the token's ``GET /events`` lists it too.
+  ``deposit_address.payment_received`` arrives signed at the webhook; the token's ``GET /events`` lists it too.
 - Moved to the cold scan tier (made and last paid over a day ago, by SQL), a 2 USDC payment is still found by the cold
   pass (every 20 s on the fork, chains.toml) and credited, and the address is back in the hot tier
   (``last_received_at`` recent).
@@ -95,7 +95,7 @@ def wait_for_static_deposit_address(
     deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
     while True:
         reply = context.http_client.get(
-            f"{API_URL}/static-deposit-addresses/{static_deposit_address_id}", headers=bearer_headers
+            f"{API_URL}/deposit-addresses/{static_deposit_address_id}", headers=bearer_headers
         )
         check(reply.status_code == 200, f"static address read: {reply.status_code} {reply.text[:200]}")
         static_deposit_address = reply.json()
@@ -120,7 +120,7 @@ def count_static_deposit_events(context: FlowContext, *, static_deposit_address_
     checked_id = check_static_deposit_address_id(static_deposit_address_id)
     return int(run_sql(context, "SELECT count(*) FROM account_events WHERE invoice_id IS NULL "  # noqa: S608
                                 f"AND event_type = '{event_type}' "
-                                f"AND data->'static_deposit_address'->>'id' = '{checked_id}'"))  # fmt: skip
+                                f"AND data->'deposit_address'->>'id' = '{checked_id}'"))  # fmt: skip
 
 
 def wait_for_static_deposit_events(
@@ -151,27 +151,28 @@ def capture_static_deposit_address_docs_requests(
     """The docs' customer address requests as their examples send them: create, read once a 5 USDC payment is
     credited, list by prefix. The payer holds the USDC."""
     create_reply = context.http_client.post(
-        f"{API_URL}/static-deposit-addresses",
-        json={"customer_reference": DOCUMENTED_CUSTOMER_REFERENCE, "chain": FORK_CHAIN_KEY, "assets": ["USDC"]},
+        f"{API_URL}/deposit-addresses",
+        json={"customer_reference": DOCUMENTED_CUSTOMER_REFERENCE, "chain_id": FORK_CHAIN_KEY,
+                       "asset_symbols": ["USDC"]},
         headers=bearer_headers,
     )  # fmt: skip
     check(create_reply.status_code == 201, f"docs static create: {create_reply.status_code} {create_reply.text[:200]}")
     static_deposit_address = create_reply.json()
-    pay_usdc(context, payer=payer_address, deposit_address=str(static_deposit_address["deposit_address"]),
+    pay_usdc(context, payer=payer_address, deposit_address=str(static_deposit_address["address"]),
              base_units=5 * USDC_BASE_UNITS)  # fmt: skip
     credited = wait_for_static_deposit_address(
         context, static_deposit_address_id=str(static_deposit_address["id"]), bearer_headers=bearer_headers, description="docs credited payment",
         condition=lambda address: address["payment_count"] == 1,
     )  # fmt: skip
     list_reply = context.http_client.get(
-        f"{API_URL}/static-deposit-addresses", params={"customer_reference_prefix": "customer-"},
+        f"{API_URL}/deposit-addresses", params={"customer_reference_prefix": "customer-"},
         headers=bearer_headers,
     )  # fmt: skip
     check(list_reply.status_code == 200, f"docs static list: {list_reply.status_code} {list_reply.text[:200]}")
     return {
-        "create_static_deposit_address": static_deposit_address,
-        "read_static_deposit_address": credited,
-        "list_static_deposit_addresses": list_reply.json(),
+        "create_deposit_address": static_deposit_address,
+        "read_deposit_address": credited,
+        "list_deposit_addresses": list_reply.json(),
     }
 
 
@@ -196,26 +197,24 @@ def create_customer_address_twice(
     context: FlowContext, *, bearer_headers: dict[str, str], customer_reference: str, payout_address: str
 ) -> dict[str, object]:
     """The same address both times, listed by its prefix, its salt the HMAC; returns the address."""
-    creation_fields = {"customer_reference": customer_reference, "chain": FORK_CHAIN_KEY, "assets": ["USDC"]}
-    first_reply = context.http_client.post(
-        f"{API_URL}/static-deposit-addresses", json=creation_fields, headers=bearer_headers
-    )
+    creation_fields = {"customer_reference": customer_reference, "chain_id": FORK_CHAIN_KEY, "asset_symbols": ["USDC"]}
+    first_reply = context.http_client.post(f"{API_URL}/deposit-addresses", json=creation_fields, headers=bearer_headers)
     check(first_reply.status_code == 201, f"static address create: {first_reply.status_code} {first_reply.text}")
     static_deposit_address = first_reply.json()
     static_deposit_address_id = check_static_deposit_address_id(str(static_deposit_address["id"]))
     repeat_reply = context.http_client.post(
-        f"{API_URL}/static-deposit-addresses", json=creation_fields, headers=bearer_headers
+        f"{API_URL}/deposit-addresses", json=creation_fields, headers=bearer_headers
     )
     check(repeat_reply.status_code == 201 and repeat_reply.json()["id"] == static_deposit_address_id
-          and repeat_reply.json()["deposit_address"] == static_deposit_address["deposit_address"],
+          and repeat_reply.json()["address"] == static_deposit_address["address"],
           f"repeated create: {repeat_reply.status_code} {repeat_reply.text[:200]}, expected the same address")  # fmt: skip
     check(static_deposit_address["destination_address"] == payout_address
-          and static_deposit_address["assets"] == ["USDC"] and static_deposit_address["payments"] == [],
+          and static_deposit_address["asset_symbols"] == ["USDC"] and static_deposit_address["payments"] == [],
           f"created: {static_deposit_address}")  # fmt: skip
-    listed = context.http_client.get(f"{API_URL}/static-deposit-addresses",
+    listed = context.http_client.get(f"{API_URL}/deposit-addresses",
                                      params={"customer_reference_prefix": customer_reference[:12]},
                                      headers=bearer_headers).json()  # fmt: skip
-    check([row["id"] for row in listed["static_deposit_addresses"]] == [static_deposit_address_id],
+    check([row["id"] for row in listed["items"]] == [static_deposit_address_id],
           f"prefix list: {listed}")  # fmt: skip
     account_id = int(run_sql(context, "SELECT account_id FROM static_deposit_addresses "  # noqa: S608
                                       f"WHERE id = '{static_deposit_address_id}'"))  # fmt: skip
@@ -236,32 +235,32 @@ def check_payment_webhook_and_token_events(
     static_deposit_address_id: str,
     payment_hash: str,
 ) -> None:
-    """``static_address.payment_received`` signed at the receiver, and in the token's ``GET /events``. Only this
+    """``deposit_address.payment_received`` signed at the receiver, and in the token's ``GET /events``. Only this
     address's records count: an earlier scenario's retried delivery can land on this receiver too."""
 
     def select_this_address_payment_records(records: list[dict[str, object]]) -> list[dict[str, object]]:
-        return [record for record in select_webhook_records(records, event_type="static_address.payment_received")
-                if json.loads(str(record["body"]))["data"]["static_deposit_address"]["id"]
+        return [record for record in select_webhook_records(records, event_type="deposit_address.payment_received")
+                if json.loads(str(record["body"]))["data"]["deposit_address"]["id"]
                 == static_deposit_address_id]  # fmt: skip
 
-    records = wait_for_webhook_records(context, description="static_address.payment_received delivered",
+    records = wait_for_webhook_records(context, description="deposit_address.payment_received delivered",
         condition=lambda records: [record["answered_status"]
                                    for record in select_this_address_payment_records(records)] == [204])  # fmt: skip
     received_record = select_this_address_payment_records(records)[0]
     Webhook(webhook_secret).verify(str(received_record["body"]), dict(received_record["headers"]))  # type: ignore[call-overload]
     webhook_data = json.loads(str(received_record["body"]))["data"]
-    check(webhook_data["static_deposit_address"]["id"] == static_deposit_address_id
-          and webhook_data["payment"]["amount_usd"] == "5.00"
-          and str(webhook_data["payment"]["tx_hash"]).lower() == payment_hash.lower(),
-          f"static_address.payment_received data: {webhook_data}")  # fmt: skip
+    check(webhook_data["deposit_address"]["id"] == static_deposit_address_id
+          and webhook_data["payment"]["value_usd"] == "5.00"
+          and str(webhook_data["payment"]["transaction_hash"]).lower() == payment_hash.lower(),
+          f"deposit_address.payment_received data: {webhook_data}")  # fmt: skip
     events_reply = context.http_client.get(f"{API_URL}/events", params={"limit": 200}, headers=bearer_headers)
     check(events_reply.status_code == 200, f"token events: {events_reply.status_code} {events_reply.text[:200]}")
     static_events = [
-        event for event in events_reply.json()["events"]
-        if event["invoice_id"] is None and str(event["type"]).startswith("static_address.")
+        event for event in events_reply.json()["items"]
+        if event["invoice_id"] is None and str(event["type"]).startswith("deposit_address.")
     ]  # fmt: skip
-    check(any(event["type"] == "static_address.payment_received"
-              and event["data"]["static_deposit_address"]["id"] == static_deposit_address_id  # type: ignore[index]
+    check(any(event["type"] == "deposit_address.payment_received"
+              and event["data"]["deposit_address"]["id"] == static_deposit_address_id  # type: ignore[index]
               for event in static_events),
           f"token events: {[event['type'] for event in static_events]}")  # fmt: skip
 
@@ -294,7 +293,7 @@ def scenario_static_deposit_address(context: FlowContext) -> dict[str, object]:
             context, bearer_headers=bearer_headers, customer_reference=customer_reference, payout_address=payout_address
         )
         static_deposit_address_id = str(static_deposit_address["id"])
-        deposit_address = str(static_deposit_address["deposit_address"])
+        deposit_address = str(static_deposit_address["address"])
         first_payment_base_units = 5 * USDC_BASE_UNITS
         second_payment_base_units = 2 * USDC_BASE_UNITS
         fund_with_usdc(context.http_client, payer, base_units=first_payment_base_units + second_payment_base_units)
@@ -304,15 +303,15 @@ def scenario_static_deposit_address(context: FlowContext) -> dict[str, object]:
             context, static_deposit_address_id=static_deposit_address_id, bearer_headers=bearer_headers, description="credited payment",
             condition=lambda address: address["payment_count"] == 1)  # fmt: skip
         payment = credited["payments"][0]  # type: ignore[index]
-        check(payment["credited"] is True and payment["amount"] == "5" and payment["amount_usd"] == "5.00"
-              and payment["asset_symbol"] == "USDC" and str(payment["tx_hash"]).lower() == first_payment_hash.lower()
-              and payment["sender"] == payer and credited["received_usd"] == "5.00",
-              f"credited payment: {payment}, received_usd {credited['received_usd']}")  # fmt: skip
+        check(payment["is_credited"] is True and payment["amount"] == "5" and payment["value_usd"] == "5.00"
+              and payment["asset_symbol"] == "USDC" and str(payment["transaction_hash"]).lower() == first_payment_hash.lower()
+              and payment["from_address"] == payer and credited["total_received_usd"] == "5.00",
+              f"credited payment: {payment}, total_received_usd {credited['total_received_usd']}")  # fmt: skip
         wait_for_usdc_balance(
             context, address=payout_address, base_units=first_payment_base_units, description="first sweep"
         )
         wait_for_static_deposit_events(
-            context, static_deposit_address_id=static_deposit_address_id, event_type="static_address.swept", count=1
+            context, static_deposit_address_id=static_deposit_address_id, event_type="deposit_address.swept", count=1
         )
         check_payment_webhook_and_token_events(
             context, webhook_secret=webhook_secret, bearer_headers=bearer_headers,
@@ -327,10 +326,10 @@ def scenario_static_deposit_address(context: FlowContext) -> dict[str, object]:
             context, static_deposit_address_id=static_deposit_address_id, bearer_headers=bearer_headers, description="cold tier payment",
             condition=lambda address: address["payment_count"] == 2)  # fmt: skip
         cold_payment = after_cold_payment["payments"][0]  # type: ignore[index]
-        check(cold_payment["credited"] is True and cold_payment["amount_usd"] == "2.00"
-              and str(cold_payment["tx_hash"]).lower() == cold_payment_hash.lower()
-              and after_cold_payment["received_usd"] == "7.00",
-              f"cold tier payment: {cold_payment}, received_usd {after_cold_payment['received_usd']}")  # fmt: skip
+        check(cold_payment["is_credited"] is True and cold_payment["value_usd"] == "2.00"
+              and str(cold_payment["transaction_hash"]).lower() == cold_payment_hash.lower()
+              and after_cold_payment["total_received_usd"] == "7.00",
+              f"cold tier payment: {cold_payment}, total_received_usd {after_cold_payment['total_received_usd']}")  # fmt: skip
         last_received_age = datetime.now(UTC) - read_last_received_at(
             context, static_deposit_address_id=static_deposit_address_id
         )
@@ -339,10 +338,10 @@ def scenario_static_deposit_address(context: FlowContext) -> dict[str, object]:
         wait_for_usdc_balance(context, address=payout_address, base_units=first_payment_base_units + second_payment_base_units,
                               description="sweep of the cold tier payment")  # fmt: skip
         wait_for_static_deposit_events(
-            context, static_deposit_address_id=static_deposit_address_id, event_type="static_address.swept", count=2
+            context, static_deposit_address_id=static_deposit_address_id, event_type="deposit_address.swept", count=2
         )
         payment_received_events = count_static_deposit_events(
-            context, static_deposit_address_id=static_deposit_address_id, event_type="static_address.payment_received"
+            context, static_deposit_address_id=static_deposit_address_id, event_type="deposit_address.payment_received"
         )
         check(payment_received_events == 2, f"{payment_received_events} payment_received events, expected 2")
         records = read_webhook_receiver_records()
