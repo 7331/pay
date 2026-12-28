@@ -14,7 +14,8 @@ class ForkStackSettings(BaseSettings):
     anvil_port: int = 18546
     # The mixed stack's second anvil.
     anvil_arbitrum_port: int = 18547
-    # polygon, arbitrum or mixed (fork_stack.py); ForkChains refuses anything else.
+    # ForkChains raises on anything but these: polygon; arbitrum, the same scenarios with ETH where they say POL (whole
+    # coins, so "2 POL" is "2 ETH"); mixed, both forks at once with live prices, for checks that need two networks.
     fork_chain: str = "polygon"
     # What the Polygon anvil forks: drpc serves Polygon's archive state on its free tier (publicnode is pruned).
     # run_all_flows.py sets these four, so its stacks share one cache of one block.

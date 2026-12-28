@@ -18,7 +18,7 @@ class FlowOptions(BaseModel):
 
 
 class FlowCommand:
-    """``--scratch-folder``, ``--keep-stack`` and, unless the flow has one scenario only, ``--scenario``. A refused
+    """``--scratch-folder``, ``--keep-stack`` and, unless the flow has one scenario only, ``--scenario``. A wrong
     option prints the usage and ends the process with exit code 2."""
 
     def __init__(self, *, flow_name: str, description: str, takes_scenario_names: bool = True) -> None:
@@ -42,7 +42,6 @@ class FlowCommand:
 
     def select_scenarios(self, scenarios: Scenarios, *, scenario_names: list[str]) -> Scenarios:
         """The named scenarios in the flow's own order; all of them when none is named."""
-        unknown_names = set(scenario_names) - set(scenarios)
-        if unknown_names:
+        if unknown_names := set(scenario_names) - set(scenarios):
             self.parser.error(f"no such scenario: {', '.join(sorted(unknown_names))}")
         return {name: scenario for name, scenario in scenarios.items() if not scenario_names or name in scenario_names}

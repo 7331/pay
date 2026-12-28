@@ -1,20 +1,7 @@
-"""A webhook receiver for e2e/polygon_fork_flow.py's API token and webhook scenario and its Discord scenario: a
-standard-library HTTP server run in a container on the e2e stack's network (the host firewall drops container traffic
-to host ports).
-
-Every POST is appended to ``RECEIVED_FILE`` as one JSON line (its path, the three ``webhook-*`` headers, the body as
-sent and the status answered). The first request carrying a ``webhook-id`` whose body's ``type`` is in
-``WEBHOOK_RECEIVER_FAIL_ONCE_TYPES`` (comma-separated) is answered 500, so the sender's retry shows; everything else is
-answered 204. The scenario reads the file with ``docker exec``.
-
-It also stands in for Discord's Execute Webhook (the API's ``PAY_E2E_DISCORD_API_BASE_URL``): a POST to
-``/api/v10/webhooks/{id}/{token}`` is recorded with ``"discord": true``; a webhook id in
-``DISCORD_RECEIVER_DELETED_WEBHOOK_IDS`` is answered a bare 404 (Discord's ``404: Not Found``, code 0: the API must
-stop on any 404, not only on ``Unknown Webhook``), the first message whose content contains
-``DISCORD_RECEIVER_RATE_LIMIT_ONCE_TEXT`` is answered 429 with ``retry_after`` as Discord does, the rest 204.
-
-One file on purpose, and only packages the backend image has: e2e/webhook_receiver_container.py passes its text to the
-container's ``python -c``.
+"""A webhook receiver, and a stand-in for Discord's Execute Webhook, run in a container on the e2e stack's network (the
+host firewall drops container traffic to host ports). Every POST is appended to ``RECEIVED_FILE`` as one JSON line. One
+file on purpose, and only packages the backend image has: webhook_receiver_container.py passes its text to
+``python -c``.
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,9 +19,11 @@ DISCORD_RETRY_AFTER_SECONDS = 1.5
 
 
 class WebhookReceiverSettings(BaseSettings):
-    # Comma-separated.
+    # Comma-separated event types: the first request of each webhook-id is answered 500, so the sender's retry shows.
     webhook_receiver_fail_once_types: str = ""
+    # Comma-separated, answered a bare 404 (code 0): the API must stop on any 404, not only on ``Unknown Webhook``.
     discord_receiver_deleted_webhook_ids: str = ""
+    # The first message containing it is answered 429 with ``retry_after``, as Discord does.
     discord_receiver_rate_limit_once_text: str = ""
 
 

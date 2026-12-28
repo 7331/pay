@@ -26,6 +26,7 @@ class PaymentFinalityScenarios:
         self.top_up_payer = stack.accounts.create()
 
     async def scenario_payment_reorged_out_before_finality(self) -> dict[str, object]:
+        """A payment seen at ``latest`` and reorged out before finality is never credited; a new payment is, once."""
         payer = self.reorged_payer.address
         invoice = await self.api.create_invoice(
             amount="2",

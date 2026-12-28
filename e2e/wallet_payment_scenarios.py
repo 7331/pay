@@ -44,6 +44,9 @@ class WalletPaymentScenarios:
         }
 
     async def scenario_account_form_usdc_paid_with_browser_wallet(self) -> dict[str, object]:
+        """The account's form errors, then a $5 USDC invoice with 15 minutes to pay from Options; the payer sees the
+        note, amounts and a QR that decodes to the API's payment URI, and pays with the wallet button: paid and
+        swept."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="usdc_wallet")
         steps = PayerPageSteps(run)
         payer_account = self.usdc_payer
@@ -167,6 +170,8 @@ class WalletPaymentScenarios:
                 "screenshots": run.screenshot_paths}  # fmt: skip
 
     async def scenario_eur_invoice_underpaid_then_wallet_top_up(self) -> dict[str, object]:
+        """A 3 EUR native-coin invoice paid half by a direct send; the page shows the rest, and the wallet button pays
+        it."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="eur_underpaid")
         steps = PayerPageSteps(run)
         payer_account = self.topping_up_payer

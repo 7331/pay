@@ -104,8 +104,7 @@ class PolygonLivePaymentScenarios:
         """A valid payment whose fee cap sits under the base fee, so it waits in the pools unmined: what a payer's
         wallet leaves behind before a speed-up or a cancel. (nonce, hash, what each RPC answered)."""
         base_fee, _, _ = await self.chain.read_fees()
-        maximum_fee = min(50 * GWEI, max(26 * GWEI, base_fee // 3))
-        if maximum_fee >= base_fee:
+        if (maximum_fee := min(50 * GWEI, max(26 * GWEI, base_fee // 3))) >= base_fee:
             raise SkipTest(f"base fee {base_fee / GWEI:.0f} gwei is too low to hold a transaction back")
         nonce = await self.chain.read_pending_nonce(account.address)
         raw_transaction, transaction_hash = self.chain.sign_transaction(
@@ -220,7 +219,7 @@ class PolygonLivePaymentScenarios:
         return {"inside": inside["id"], "outside": outside["id"], "outside_sweeps": outside["sweeps"]}
 
     async def scenario_cancel_while_a_payment_is_in_flight(self) -> dict[str, object]:
-        """The account cancels while a payment is on its way: either the cancel is refused (the watcher saw it) and the
+        """The account cancels while a payment is on its way: either the cancel is a 400 (the watcher saw it) and the
         invoice is paid, or the cancel wins and the late money is swept and flagged by the rescan. Never lost."""
         invoice = await self.gateway.create_pol_invoice("0.6", note="live e2e: cancel while paying")
         _, maximum_fee, tip = await self.chain.read_fees()
@@ -235,7 +234,7 @@ class PolygonLivePaymentScenarios:
         await self.chain.wait_for_receipt(payment_hash)
         if cancel_reply.status_code == 400:
             invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
-            return {"invoice": invoice["id"], "cancel": "refused", "status": invoice["status"]}
+            return {"invoice": invoice["id"], "cancel": "answered 400", "status": invoice["status"]}
         self.checks.require(
             cancel_reply.status_code == 200, message=f"cancel: {cancel_reply.status_code} {cancel_reply.text}"
         )
@@ -289,8 +288,7 @@ class PolygonLivePaymentScenarios:
         payment_hashes = [payment["transaction_hash"] for payment in invoice["payments"]]
         self.checks.require(payment_hashes == [first_hash, top_up_hash], message=f"payments {invoice['payments']}")
         self.checks.require(invoice["amount_received"] == "0.6", message=f"received {invoice['amount_received']}")
-        top_up_receipt = await self.chain.read_receipt(top_up_hash)
-        if top_up_receipt is None:
+        if (top_up_receipt := await self.chain.read_receipt(top_up_hash)) is None:
             raise AssertionError(f"{top_up_hash}: the endpoint no longer shows the top-up's receipt")
         return {"invoice": invoice["id"], "third_party_sweep": third_party_sweep_hash, "reverted": reverting_hash,
                 "reverted_block": int(reverting_receipt["blockNumber"], 16), "top_up": top_up_hash,

@@ -39,11 +39,10 @@ class OperatorSafetyNetScenarios:
         self.third_party = stack.accounts.create()
 
     async def scenario_reconcile_alerts_and_watcher_health(self) -> dict[str, object]:
-        """The operator's safety net (2026-10-12). On a clean stack `reconcile` exits 0. A sweep that reverts (the
-        destination rejects POL) leaves a paid invoice's money in its deposit with no sweep under way: `reconcile` exits 1
-        naming it, and the watcher records one `operator.alert` (`sweep_failed`) on the operator's account, not repeated on
-        its next check. Swept by hand, `reconcile` is clean again. A watcher whose process is frozen stops its heartbeat and
-        its container turns unhealthy, then healthy once it ticks again. Runs first: later scenarios leave work behind."""
+        """The operator's safety net (2026-10-12): `reconcile` exits 0 on a clean stack, exits 1 naming a paid invoice
+        whose sweep reverted (one `operator.alert`, not repeated on the next check), and is clean again once that is
+        swept by hand. A frozen watcher's container turns unhealthy, then healthy once it ticks again. Runs first: later
+        scenarios leave work behind."""
         exit_code, clean_output = await self.compose.run_operator_cli("reconcile", "--chain", self.network.chain_key)
         self.checks.require(
             exit_code == 0, message=f"reconcile on a clean stack exited {exit_code}: {clean_output[-1500:]}"
@@ -203,6 +202,10 @@ class OperatorSafetyNetScenarios:
         raise AssertionError(f"recover-deposit printed no {field!r} line: {output[-800:]}")
 
     async def scenario_deposit_recovered_after_its_invoice_row_is_lost(self) -> dict[str, object]:
+        """Postgres gone, the host alive (2026-10-12): `recover-deposit --from-log -`, fed the API's `invoice_create`
+        line and an unreachable database, finds the same address and its balances, and its printed sweep call, sent by a
+        third party, moves both coins to the destination. The stored salt is the HMAC of the id under the stack's
+        `PAY_INVOICE_SALT_SEED`, and the log line never holds either."""
         destination = Account.create().address
         payer = self.lost_invoice_payer.address
         third_party = self.third_party.address
@@ -250,7 +253,7 @@ class OperatorSafetyNetScenarios:
             self.checks.require(
                 len(captured_lines) == 1, message=f"{len(captured_lines)} invoice_create lines for {invoice_id}"
             )
-            captured_record = self.documents.parse_object(captured_lines[0])
+            captured_record = self.documents.object_reader.validate_json(captured_lines[0])
             self.checks.require(
                 captured_record.get("deposit_address") == deposit_address
                 and captured_record.get("destination_address") == destination,

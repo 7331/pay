@@ -85,11 +85,10 @@ class TreasurySafe:
     def read_setup_batch(self, command_output: str) -> dict[str, object]:
         """The batch is the indented object starting at its "version" key; the CLI's JSON log lines surround it. Its
         closing brace is the first one at the start of a line: a JSON text holds no line break inside a string."""
-        batch_start = command_output.find('{\n  "version"')
-        if batch_start < 0:
+        if (batch_start := command_output.find('{\n  "version"')) < 0:
             return {}
         batch_lines, closing_brace, _ = command_output[batch_start:].partition("\n}")
-        return self.documents.parse_object(batch_lines + closing_brace)
+        return self.documents.object_reader.validate_json(batch_lines + closing_brace)
 
     async def execute_setup(self) -> tuple[int, str]:
         """``treasury execute-setup`` with the owner's key: the exit code and what it printed."""

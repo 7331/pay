@@ -13,7 +13,7 @@ import httpx
 from json_documents import JSONDocuments
 from network_choice import NetworkChoice
 
-# Without a live price the quote refuses, so a chain's feed is read independently over the endpoints the API uses.
+# Without a live price there is no quote, so a chain's feed is read independently over the endpoints the API uses.
 LATEST_ROUND_DATA_SELECTOR = "0xfeaf968c"
 DECIMALS_SELECTOR = "0x313ce567"
 # Public feeds move between the API's read and this one; a few percent still tells one network's feed from another's.
@@ -44,13 +44,11 @@ class NetworkQuoteScenarios:
         }
 
     async def scenario_estimates_follow_the_stored_first_chain_and_each_networks_own_feed(self) -> dict[str, object]:
-        """1. The offered networks before and after the pick, and per-network prices (API)."""
+        """The offered networks before and after the pick, and per-network prices (API)."""
         destination = Account.create().address
         symbols_by_chain = {self.polygon.chain_key: ["POL", "USDC"], self.arbitrum.chain_key: ["ETH", "USDC"]}
-        pol_price = await self.read_live_feed_price_usd(self.polygon, feed_address=self.polygon.native_usd_feed_address)
-        eth_price = await self.read_live_feed_price_usd(
-            self.arbitrum, feed_address=self.arbitrum.native_usd_feed_address
-        )
+        pol_price = await self.read_live_native_price_usd(self.polygon)
+        eth_price = await self.read_live_native_price_usd(self.arbitrum)
         self.checks.require(
             abs(pol_price - eth_price) > 1, message=f"POL {pol_price} and ETH {eth_price} cannot tell their feeds apart"
         )
@@ -134,11 +132,10 @@ class NetworkQuoteScenarios:
         return results
 
     async def scenario_each_network_takes_its_own_window_and_shortfall(self) -> dict[str, object]:
-        """8. Per-network defaults (API): the account saves 60 minutes and 0.5% on Polygon and 20 minutes and 2% on
-        Arbitrum. An invoice offering both, made without terms, waits for the pick with the longer window, snapshots
-        both, and on the pick takes the picked network's window (restarted from the pick) and shortfall; a settings
-        change after it was made moves nothing; a one-network invoice takes its network's at once. Cleared at the
-        end."""
+        """Per-network defaults (API): the account saves 60 minutes and 0.5% on Polygon and 20 minutes and 2% on
+        Arbitrum. An invoice offering both, made without terms, waits for the pick with the longer window and then takes
+        the picked network's window (restarted from the pick) and shortfall, whatever the settings say by then. A
+        one-network invoice takes its network's at once."""
         polygon_key, arbitrum_key = self.polygon.chain_key, self.arbitrum.chain_key
         await self.save_defaults({polygon_key: (3600, "0.5"), arbitrum_key: (1200, "2")})
         try:
@@ -215,8 +212,9 @@ class NetworkQuoteScenarios:
     def measure_window_seconds(self, invoice: dict[str, object], *, since: datetime) -> float:
         return (datetime.fromisoformat(str(invoice["expires_at"])) - since).total_seconds()
 
-    async def read_live_feed_price_usd(self, chain: ForkChain, *, feed_address: str) -> Decimal:
-        """A Chainlink feed's answer read straight from the public endpoints the API reads, never through the fork."""
+    async def read_live_native_price_usd(self, chain: ForkChain) -> Decimal:
+        """The chain's native coin feed, read straight from the public endpoints the API reads, never through the
+        fork."""
         failures: list[str] = []
         for rpc_url in chain.live_price_rpc_urls:
             try:
@@ -229,7 +227,7 @@ class NetworkQuoteScenarios:
                                     "jsonrpc": "2.0",
                                     "id": 1,
                                     "method": "eth_call",
-                                    "params": [{"to": feed_address, "data": selector}, "latest"],
+                                    "params": [{"to": chain.native_usd_feed_address, "data": selector}, "latest"],
                                 },
                             )
                         ).json()["result"]
@@ -240,7 +238,7 @@ class NetworkQuoteScenarios:
                 continue
             answer = decode(["uint80", "int256", "uint256", "uint256", "uint80"], bytes.fromhex(replies[0][2:]))[1]
             return Decimal(answer).scaleb(-int(replies[1], 16))
-        raise AssertionError(f"no live price for {feed_address} on {chain.name}: {failures}")
+        raise AssertionError(f"no live price for {chain.native_usd_feed_address} on {chain.name}: {failures}")
 
     def check_close(self, actual: Decimal, *, expected: Decimal, description: str) -> None:
         self.checks.require(

@@ -60,8 +60,7 @@ class GatewayAPI:
             page = reply.json()
             self.checks.require(set(page) == {"items", "next_cursor"}, message=f"{path} answers {sorted(page)}")
             items += page["items"]
-            cursor = page["next_cursor"]
-            if cursor is None:
+            if (cursor := page["next_cursor"]) is None:
                 break
             self.checks.require(
                 len(page["items"]) == limit,

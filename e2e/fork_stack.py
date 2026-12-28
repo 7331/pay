@@ -1,26 +1,6 @@
-"""The e2e stack on an anvil fork of Polygon mainnet, shared by every flow that needs no live
-network: `ForkStack` starts it, runs a flow's scenarios on it and removes it.
-
-`PAY_E2E_FORK_CHAIN` picks the fork (2026-10-14): `polygon` (the default, chain key `local_fork`),
-`arbitrum` (an anvil fork of Arbitrum One, chain key `local_arbitrum_fork`; the same scenarios, with ETH where they say
-POL, whole coins, so "2 POL" is "2 ETH") or `mixed`: the Polygon fork as above plus a second anvil, `anvil-arbitrum`
-(compose profile `local-arbitrum-chain`), an Arbitrum One fork of its own VM on its own port, both chains enabled and
-both read live prices over public endpoints (`PAY_PRICE_RPC_URLS_*`), so the two networks' feeds are real and move.
-Mixed is for checks that need both networks (the payer picks the network, quantity link slot races); its scenarios are
-the caller's: `ForkStack.clients` holds one `ForkChainClient` per network by chain key, `ForkStack.chain` is the primary
-one's.
-
-`ForkStack.run_scenarios` brings up its own Compose project (pay-7331-e2e, image tag pay-7331-backend:e2e, both renamed
-by `PAY_E2E_STACK_NAME`) with the `local-chain` profile: anvil forks Polygon from drpc (`--block-time 1
---slots-in-an-epoch 1`, so `finalized` trails `latest` by 2 blocks), the factory is deployed with the contracts' forge
-script, then migrate, api and watcher start against it. It signs up an account on `/` in Chromium with a virtual
-authenticator (e2e/account_passkey_session.py) whose payout address is the stack's operator destination
-(`PAY_DEFAULT_DESTINATION_ADDRESS`, the only receiver the float refunds for) and which is the stack's operator account
-(`PAY_OPERATOR_ACCOUNT_IDS`: the first account signed up, so id 1, checked after the sign-up; operator alerts go to it
-and only its invoices get float refunds), runs each scenario (one failing does not skip the rest), writes the log and
-results to the scratch folder and removes the stack unless asked to keep it. Invoice and refund events are read from the
-`account_events` table. The operator is anvil's dev account #0; payers are fresh local keys (`StackAccounts.create`);
-nothing is sent to a real network.
+"""The e2e stack on anvil forks, shared by every flow that needs no live network: `ForkStack` starts it, runs a flow's
+scenarios on it and removes it. The operator is anvil's dev account #0, payers are fresh local keys, and nothing is sent
+to a real network.
 """
 
 from pathlib import Path
@@ -197,8 +177,7 @@ class ForkStack:
              "--rpc-url", network.anvil_url, "--broadcast", "--private-key", DEV_PRIVATE_KEYS[1]],
             added_environment=forge_environment,
         )  # fmt: skip
-        factory_match = re.search(r"DepositForwarderFactory: (0x[0-9a-fA-F]{40})", deploy_output)
-        if factory_match is None:
+        if (factory_match := re.search(r"DepositForwarderFactory: (0x[0-9a-fA-F]{40})", deploy_output)) is None:
             raise AssertionError(f"forge script printed no factory address on {network.chain_key}")
         return factory_match.group(1)
 

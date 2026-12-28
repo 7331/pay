@@ -53,7 +53,9 @@ class WebhookReceiverContainer:
         outcome = await self.runner.run_for_outcome(arguments)
         if outcome.exit_code != 0:
             raise subprocess.CalledProcessError(outcome.exit_code, arguments, outcome.output, outcome.error_output)
-        return [self.documents.parse_object(line) for line in outcome.output.splitlines() if line.strip()]
+        return [
+            self.documents.object_reader.validate_json(line) for line in outcome.output.splitlines() if line.strip()
+        ]
 
     def read_record_type(self, record: dict[str, object]) -> str:
         """The event type in the delivery's body, or ``discord``."""
@@ -62,7 +64,7 @@ class WebhookReceiverContainer:
         return str(self.read_body(record).get("type"))
 
     def read_body(self, record: dict[str, object]) -> dict[str, object]:
-        return self.documents.parse_object(str(record["body"]))
+        return self.documents.object_reader.validate_json(str(record["body"]))
 
     def select_records(self, records: list[dict[str, object]], *, event_type: str) -> list[dict[str, object]]:
         return [record for record in records if self.read_record_type(record) == event_type]

@@ -17,9 +17,6 @@ class JSONDocuments:
         self.object_list_reader = TypeAdapter(list[dict[str, object]])
         self.list_reader = TypeAdapter(list[object])
 
-    def parse_object(self, text: str | bytes) -> dict[str, object]:
-        return self.object_reader.validate_json(text)
-
     def read_object(self, document: object, *path: str | int) -> dict[str, object]:
         """The object at ``path``: ``read_object(invoice, "sweeps", -1)`` is the last sweep."""
         return self.object_reader.validate_python(self.read_value(document, *path))

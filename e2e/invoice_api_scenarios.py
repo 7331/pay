@@ -1,4 +1,4 @@
-"""Fork e2e scenarios of ``polygon_fork_flow.py``: what the invoice routes answer and refuse."""
+"""Fork e2e scenarios of ``polygon_fork_flow.py``: what the invoice routes answer."""
 
 import secrets
 
@@ -25,7 +25,7 @@ class InvoiceAPIScenarios:
         """``replace_expired`` (2026-10-21): a live invoice comes back unchanged; once it expired, a new invoice with a new
         deposit replaces it for the order (``?order_id=`` finds the new one, the two point at each other) and is paid;
         POL sent afterwards to the old deposit is late money on the old invoice, swept to the destination, and the new
-        invoice's amounts do not move. An order whose expired invoice got late money is refused 400
+        invoice's amounts do not move. An order whose expired invoice got late money is answered 400
         ``invoice_not_replaceable``."""
         destination = Account.create().address
         payer = self.payer.address
@@ -130,7 +130,7 @@ class InvoiceAPIScenarios:
             description="late money flagged",
             condition=lambda current: bool(current["has_late_payment"]),
         )
-        # Not ``create_invoice``, which raises on a refusal.
+        # Not ``create_invoice``, which raises on an error.
         error_reply = await self.http_client.post(
             f"{self.api.url}/invoices",
             json={
@@ -347,17 +347,17 @@ class InvoiceAPIScenarios:
                 f"chain_settings.{self.network.chain_key}.accuracy_percent",
             ),
         ]
-        refusals = []
+        checked_fields = []
         for method, path, request_body, unknown_field in invalid_requests:
             reply = await self.api.send_respecting_rate_limit(
                 method=method, url=f"{self.api.url}{path}", json=request_body, headers=self.api.account_headers
             )
-            refusal = reply.json()
+            error_document = reply.json()
             self.checks.require(
                 reply.status_code == 400
-                and refusal["detail"] == "validation_error"
-                and refusal["field"] == unknown_field,
+                and error_document["detail"] == "validation_error"
+                and error_document["field"] == unknown_field,
                 message=f"{method} {path} with {unknown_field}: {reply.status_code} {reply.text[:200]}",
             )
-            refusals.append(f"{path} {unknown_field}")
-        return refusals
+            checked_fields.append(f"{path} {unknown_field}")
+        return checked_fields

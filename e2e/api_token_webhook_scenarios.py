@@ -319,5 +319,8 @@ class APITokenWebhookScenarios:
                 elif line.startswith("id:"):
                     sent_ids.append(line.removeprefix("id:").strip())
                 elif line.startswith("data:") and event_name == "caught_up":
-                    return {"sent_ids": sent_ids, **self.documents.parse_object(line.removeprefix("data:"))}
+                    return {
+                        "sent_ids": sent_ids,
+                        **self.documents.object_reader.validate_json(line.removeprefix("data:")),
+                    }
         raise AssertionError("the event stream ended before caught_up")

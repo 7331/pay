@@ -47,7 +47,7 @@ class NetworkPaymentScenarios:
         }
 
     async def scenario_visitor_invoice_paid_in_arbitrum_usdc_and_swept(self) -> dict[str, object]:
-        """3. A visitor's `/` invoice, the payer picks Arbitrum USDC: confirming, paid, swept."""
+        """A visitor's `/` invoice, the payer picks Arbitrum USDC: confirming, paid, swept."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="arbitrum_pay")
         destination = Account.create().address
         link_url = await self.create_invoice_as_visitor_on_front_page(run, destination=destination)
@@ -68,7 +68,7 @@ class NetworkPaymentScenarios:
         )
 
     async def scenario_visitor_invoice_paid_in_polygon_usdc_and_swept(self) -> dict[str, object]:
-        """4. The same invoice kind, the payer picks Polygon USDC: paid, swept."""
+        """The same invoice kind, the payer picks Polygon USDC: paid, swept."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="polygon_pay")
         destination = Account.create().address
         invoice = await self.choice.create_public_invoice(

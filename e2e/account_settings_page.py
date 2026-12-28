@@ -28,8 +28,7 @@ class AccountSettingsPage:
         await self.page.click("#settings_confirm_api_token_button")
         created_api_token = self.page.locator("#settings_created_api_token")
         await expect(created_api_token).to_contain_text("pay_tok_", timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
-        token_match = re.search(r"pay_tok_[A-Za-z0-9_-]+", await created_api_token.inner_text())
-        if token_match is None:
+        if (token_match := re.search(r"pay_tok_[A-Za-z0-9_-]+", await created_api_token.inner_text())) is None:
             raise AssertionError("settings showed no pay_tok_ token")
         await self.page.click("#settings_api_token_done_button")
         await expect(self.page.get_by_test_id("settings_api_token_row")).to_have_count(1)
@@ -44,8 +43,7 @@ class AccountSettingsPage:
         await self.page.click("#settings_confirm_webhook_button")
         webhook_secret = self.page.locator("#settings_webhook_secret")
         await expect(webhook_secret).to_contain_text("whsec_", timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
-        secret_match = re.search(r"whsec_[A-Za-z0-9+/=]+", await webhook_secret.inner_text())
-        if secret_match is None:
+        if (secret_match := re.search(r"whsec_[A-Za-z0-9+/=]+", await webhook_secret.inner_text())) is None:
             raise AssertionError("settings showed no whsec_ secret")
         await self.page.click("#settings_webhook_secret_done_button")
         await expect(self.page.locator("#settings_webhook_url")).to_contain_text(str(urlsplit(webhook_url).hostname))

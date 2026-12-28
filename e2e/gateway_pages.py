@@ -92,8 +92,7 @@ class GatewayPages:
 
     def read_invoice_id(self, page_url: str) -> str:
         """The invoice id in the address of an invoice page."""
-        id_match = re.search(r"/i/(inv_[1-9A-HJ-NP-Za-km-z]+)$", page_url)
-        if id_match is None:
+        if (id_match := re.search(r"/i/(inv_[1-9A-HJ-NP-Za-km-z]+)$", page_url)) is None:
             raise AssertionError(f"{page_url} is not an invoice page")
         return id_match.group(1)
 
@@ -102,8 +101,7 @@ class GatewayPages:
         import cv2  # noqa: PLC0415 (only this check needs it)
 
         await qr_locator.screenshot(path=screenshot_path)
-        image = cv2.imread(str(screenshot_path), cv2.IMREAD_GRAYSCALE)
-        if image is None:
+        if (image := cv2.imread(str(screenshot_path), cv2.IMREAD_GRAYSCALE)) is None:
             raise AssertionError(f"OpenCV cannot read {screenshot_path}")
         # OpenCV's classic detector misses some codes at one size and reads them at another (2026-10-09; a 576 px share QR
         # at 3x on 2026-10-14), so the ArUco-based detector reads first and the classic one tries a few sizes after it.

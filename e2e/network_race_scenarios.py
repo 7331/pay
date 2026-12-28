@@ -42,7 +42,7 @@ class NetworkRaceScenarios:
         }
 
     async def scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expiry(self) -> dict[str, object]:
-        """2. A quantity-1 link, two payers on different networks, the slot held, then freed by a zero-pay expiry."""
+        """A quantity-1 link, two payers on different networks, the slot held, then freed by a zero-pay expiry."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="link_race")
         destination = Account.create().address
         link_reply = await self.stack.http_client.post(
@@ -108,12 +108,12 @@ class NetworkRaceScenarios:
         )
         self.checks.require(held_link["paid_count"] == 0, message=f"paid_count {held_link['paid_count']}")
         for chain in (self.polygon, self.arbitrum):
-            refused = await self.stack.http_client.post(
+            late_reply = await self.stack.http_client.post(
                 slot_url, json={"asset_symbol": "USDC", "chain_id": chain.chain_key}
             )
             self.checks.require(
-                refused.status_code == 400 and refused.json()["detail"] == "sold_out",
-                message=f"{chain.name}: {refused.status_code}",
+                late_reply.status_code == 400 and late_reply.json()["detail"] == "sold_out",
+                message=f"{chain.name}: {late_reply.status_code}",
             )
         payer_page = await run.open_phone_page()
         await payer_page.goto(link_url)
@@ -185,7 +185,7 @@ class NetworkRaceScenarios:
         return reply.json()
 
     async def scenario_pair_is_one_way_and_a_racing_second_pick_fails(self) -> dict[str, object]:
-        """5. Two picks at once (API), then a stale second tab (browser)."""
+        """Two picks at once (API), then a stale second tab (browser)."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="pair_one_way")
         destination = Account.create().address
         accepted_assets = {self.polygon.chain_key: ["USDC"], self.arbitrum.chain_key: ["USDC"]}
@@ -230,7 +230,7 @@ class NetworkRaceScenarios:
             message=f"row {still}",
         )
 
-        # A tab that loaded the picker before the other one picked: its tap is refused and a reload shows one network
+        # A tab that loaded the picker before the other one picked: its tap is an error and a reload shows one network
         # only.
         await self.stack.compose.forget_rate_limit_budgets()
         tab_invoice = await self.choice.create_public_invoice(destination=destination, accepted_assets=accepted_assets)
@@ -254,7 +254,7 @@ class NetworkRaceScenarios:
         )
         self.checks.require(
             await stale_page.get_by_test_id("invoice_deposit_address").count() == 0,
-            message="the refused tab shows an address",
+            message="the tab that picked too late shows an address",
         )
         await run.take_screenshot(stale_page, moment="stale_tab_error")
         self.checks.require(
@@ -291,6 +291,7 @@ class NetworkRaceScenarios:
                 "screenshots": run.screenshot_paths}  # fmt: skip
 
     def check_no_page_errors_except_conflicts(self, run: BrowserScenarioRun) -> None:
-        """A refused pick is a 400 the browser logs as a console error; any other page error fails the run."""
+        """A pick that comes too late is a 400 the browser logs as a console error; any other page error fails the
+        run."""
         unexpected = [error for error in run.page_errors if "status of 400" not in error]
         self.checks.require(not unexpected, message=f"the pages reported errors: {unexpected}")

@@ -46,7 +46,7 @@ class PaymentCheckScenarios:
         }
 
     async def scenario_paid_button_checks_the_chain(self) -> dict[str, object]:
-        """7. "I've paid": the deposit reread after a right-coin send, then every transaction-hash case on a USDC-only
+        """ "I've paid": the deposit reread after a right-coin send, then every transaction-hash case on a USDC-only
         invoice, the wrong-coin hash recorded and sent back by itself. The watcher is paused while the page is read, so
         nothing but the check can explain what the page says."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="i_paid")
@@ -262,7 +262,7 @@ class PaymentCheckScenarios:
         await dark_page.context.close()
 
     async def scenario_send_lock_survives_a_reload(self) -> dict[str, object]:
-        """8. The wallet send's lock is kept per invoice in the tab's sessionStorage: a reload before the invoice moves
+        """The wallet send's lock is kept per invoice in the tab's sessionStorage: a reload before the invoice moves
         locks the page again and asks the chain about that hash. The watcher is paused for the on-its-way case, so only
         the stored hash can explain the lock."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="send_lock")
@@ -271,7 +271,7 @@ class PaymentCheckScenarios:
         usdc_invoice_id, reverted_hash, messages["failed"] = await self.check_lock_clears_after_revert(run)
         other_invoice_id, elsewhere_hash, messages["other_address"] = await self.check_lock_clears_after_stray_send(run)
         # The scenarios before spend the 10-a-minute write budget, so a reload's check can get a 429; the page asks
-        # again after Retry-After (the lines above prove it got its answer), but Chromium still logs the refused fetch.
+        # again after Retry-After (the lines above prove it got its answer), but Chromium still logs the 429.
         run.page_errors = [error for error in run.page_errors if "status of 429 (Too Many Requests)" not in error]
         run.check_no_page_errors()
         return {"pol_invoice_id": pol_invoice_id, "payment_tx": payment_hash, "usdc_invoice_id": usdc_invoice_id,

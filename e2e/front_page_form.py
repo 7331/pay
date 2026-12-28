@@ -61,7 +61,7 @@ class FrontPageForm:
         await expect(account_page.locator("#account_sheet_trigger")).to_have_text(re.compile(r"^@"))
         await expect(account_page.locator("#create_button")).to_be_enabled()
         await expect(account_page.locator("#account_tab_new")).to_have_attribute("aria-current", "page")
-        # A refused submit marks the field under itself, and typing clears it.
+        # A failed submit marks the field under itself, and typing clears it.
         await account_page.fill("#amount_input", "")
         await account_page.click("#create_button")
         await expect(account_page.locator("#amount_error")).to_contain_text("amount")
@@ -120,11 +120,11 @@ class FrontPageForm:
         await self.run.take_screenshot(account_page, moment="account_form_filled")
 
     async def create_link_signed_out(self, *, receiver_address: str, note: str) -> str:
-        """A visitor with no account on `/` (no account tab bar): an amount below $1 and a missing receiver are refused
-        under their own fields, then the receiver, a note behind "Add a note", the $1 chip and "Create link" make a
-        one-off invoice and land on its page under the share Drawer. A tap on a coin through the Drawer selects nothing;
-        after "Done" the commit stays disabled for the maker; a reload keeps the share icon, not the Drawer; Back gives
-        a fresh form. Returns the invoice page's URL."""
+        """A visitor with no account on `/` (no account tab bar): an amount below $1 and a missing receiver show an
+        error under their own fields, then the receiver, a note behind "Add a note", the $1 chip and "Create link" make
+        a one-off invoice and land on its page under the share Drawer. A tap on a coin through the Drawer selects
+        nothing; after "Done" the commit stays disabled for the maker; a reload keeps the share icon, not the Drawer;
+        Back gives a fresh form. Returns the invoice page's URL."""
         visitor_context = await self.run.browser.new_context(
             viewport=PAYER_PHONE_VIEWPORT,
             locale=BROWSER_LOCALE,
@@ -167,8 +167,7 @@ class FrontPageForm:
         # A tap where a coin sits, through the open Drawer, must not reach it: the coin choice is one-way on the server.
         usdc_option = visitor_page.get_by_test_id("coin_option_USDC")
         await expect(usdc_option).to_have_count(1, timeout=30_000)
-        usdc_option_box = await usdc_option.bounding_box()
-        if usdc_option_box is None:
+        if (usdc_option_box := await usdc_option.bounding_box()) is None:
             raise AssertionError("no box for the USDC coin row")
         await visitor_page.mouse.click(
             usdc_option_box["x"] + usdc_option_box["width"] / 2, usdc_option_box["y"] + usdc_option_box["height"] / 2

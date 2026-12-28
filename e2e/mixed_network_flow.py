@@ -1,40 +1,10 @@
-"""Mixed-network end-to-end run on two anvil forks, Polygon and Arbitrum One. Run by hand
-when the payer-picks-the-network flow changes:
+"""Mixed-network end-to-end run on two anvil forks, Polygon and Arbitrum One, by hand when the network choice changes.
 
-    PAY_E2E_FORK_CHAIN=mixed uv run --project backend python e2e/mixed_network_flow.py \\
+    PAY_E2E_FORK_CHAIN=mixed uv run --project backend python e2e/mixed_network_flow.py \
         [--scratch-folder DIR] [--keep-stack] [--scenario NAME]
 
-`PAY_E2E_STACK_NAME`, `PAY_E2E_API_PORT`, `PAY_E2E_ANVIL_PORT` and `PAY_E2E_ANVIL_ARBITRUM_PORT` give parallel runs their
-own stack (e2e/fork_stack.py). The stack, the signed-up account (a virtual passkey in headless Chromium), the watcher and
-the operator's sweeps are the real system; payers are fresh local keys and the money is fork money. Pages run at 390 px.
-Both networks read live prices over public endpoints, so the quotes are real and move.
-
-1. Estimates (API): an account invoice offers coins on both networks. It names no network (`chain` is null) until the
-   pick; its options start with the first network asked for, whichever that is (the stored `chain_key` is that one's
-   too), and a pick names the picked one. Every option is priced by its own network's Chainlink feed (read here
-   independently over the same public endpoints), the same stablecoin asks the same on both, and the quote after a pick
-   uses the picked network's price.
-2. Quantity-1 link, two payers on different networks at once: exactly one 201 and one 400 `sold_out`; the slot stays held
-   (the page says "All taken for now", a later request is refused too); once the holder's invoice expires unpaid the slot
-   is free again (the account's view says so, the page offers both networks again) and a payer takes it by tapping.
-3. A visitor makes a $5 invoice on `/` (both networks ticked), the payer sees "USDC · Polygon" and "USDC · Arbitrum" rows
-   side by side and no address; the forward button names the coin and the network before the address shows; the payer
-   picks Arbitrum USDC, sends it with the Arbitrum fork slowed down: "Confirming", then "Paid", then the operator's sweep
-   is final on Arbitrum and the destination holds the USDC there and none on Polygon.
-4. The same on Polygon: Polygon USDC picked, paid, swept.
-5. The pair is one-way: two picks of different networks at the same moment get one 200 and one 400
-   `asset_already_picked`, the invoice keeps the winner's network, and the same pick again is refused; a second
-   browser tab left on the picker is told a coin was already picked and then shows only the winner's network.
-6. A signed-in maker ticks coins per network on `/` (Polygon USDC and USDC.e, Arbitrum ETH and USDT); the account's saved
-   coins are exactly those, the invoice offers exactly those four pairs, and a reload of `/` shows them again.
-7. A coin-priced maker (currency USDC) starts with two networks, the currency leaves one network, and the maker switches
-   it to Arbitrum: the invoice is made on Arbitrum.
-8. Per-network defaults (API): with 60 minutes and 0.5% saved on Polygon and 20 minutes and 2% on Arbitrum, an invoice
-   offering both made without terms waits 60 minutes for the pick, keeps both networks' terms, and the Arbitrum pick
-   gives it 20 minutes from the pick and 2%, even after the settings changed; a Polygon-only one gets 60 minutes and
-   0.5%.
-
-Screenshots, the log and the results go to the scratch folder. Nothing is sent to a real network.
+Both networks read live prices over public endpoints, so the quotes are real and move. Payers are fresh local keys, the
+pages run at 390 px, and nothing is sent to a real network.
 """
 
 import sys

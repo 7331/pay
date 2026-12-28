@@ -43,7 +43,7 @@ class NetworkMakerScenarios:
         }
 
     async def scenario_maker_ticks_coins_per_network_and_they_are_saved_exactly(self) -> dict[str, object]:
-        """6. The signed-in maker's per-network ticks."""
+        """The signed-in maker's per-network ticks."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="maker_ticks")
         wanted = {self.polygon.chain_key: ["USDC", "USDC.e"], self.arbitrum.chain_key: ["ETH", "USDT"]}
         destination = Account.create().address
@@ -108,7 +108,7 @@ class NetworkMakerScenarios:
                 "offered_pairs": self.choice.list_offered_pairs(invoice), "screenshots": run.screenshot_paths}  # fmt: skip
 
     async def scenario_coin_priced_usdc_maker_leaves_two_networks_then_switches_to_arbitrum(self) -> dict[str, object]:
-        """7. Currency USDC takes the maker to one network; the maker moves it to Arbitrum and creates."""
+        """Currency USDC takes the maker to one network; the maker moves it to Arbitrum and creates."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="coin_priced_switch")
         account_page = await run.open_account_page()
         await account_page.goto(f"{self.public_base_url}/")

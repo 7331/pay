@@ -95,5 +95,7 @@ class ParallelFlowLane:
                 await process.wait()
                 raise
         results_path = flow_folder / "e2e_results.json"
-        scenarios = JSONDocuments().parse_object(results_path.read_text()) if results_path.exists() else {}
+        scenarios = (
+            JSONDocuments().object_reader.validate_json(results_path.read_text()) if results_path.exists() else {}
+        )
         return {"exit_code": exit_code, "scenarios": scenarios}
