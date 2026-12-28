@@ -14,7 +14,13 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts import models
-from app.payments.accounts.models import AccountAccess, SavedInvoicePaymentTerms, SellerSupportContact
+from app.payments.accounts.account_access_updater import AccountAccessUpdater
+from app.payments.accounts.models import (
+    AccountAccess,
+    SavedInvoicePaymentTerms,
+    SellerSupportContact,
+    UpdateAccountRequest,
+)
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.support_contact_parser import SupportContactParser
 from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
@@ -34,6 +40,71 @@ class AccountPreferencesService:
         self.repository = AccountRepository(session=session)
         self.chains_service = chains_service
         self.support_contact_parser = SupportContactParser()
+        self.account_access_updater = AccountAccessUpdater()
+
+    async def save_account_settings(
+        self, account_access: AccountAccess, *, update_request: UpdateAccountRequest
+    ) -> AccountAccess:
+        """Saves the settings the request names (one a network names as null goes back to the server's default); answers
+        the account with them. All of it is saved in the caller's transaction, so one refusal rolls the rest back."""
+        requested_settings = (update_request.chain_settings or {}).items()
+        if accepted_asset_symbols_by_chain := {
+            chain_key: chain_settings.accepted_assets
+            for chain_key, chain_settings in requested_settings
+            if chain_settings.accepted_assets
+        }:
+            account_access = self.account_access_updater.replace_accepted_asset_symbols_by_chain(
+                account_access,
+                accepted_asset_symbols_by_chain=await self.save_accepted_asset_symbols(
+                    account_access, accepted_asset_symbols_by_chain=accepted_asset_symbols_by_chain
+                ),
+            )
+        if "support_contact" in update_request.model_fields_set:
+            account_access = self.account_access_updater.replace_support_contact(
+                account_access,
+                support_contact=await self.save_support_contact(
+                    account_access, support_contact=update_request.support_contact
+                ),
+            )
+        if confirmations_final_by_chain := {
+            chain_key: chain_settings.required_confirmations
+            for chain_key, chain_settings in requested_settings
+            if "required_confirmations" in chain_settings.model_fields_set
+        }:
+            account_access = self.account_access_updater.replace_confirmations_final_by_chain(
+                account_access,
+                confirmations_final_by_chain=await self.save_confirmations_final_by_chain(
+                    account_access, confirmations_final_by_chain=confirmations_final_by_chain
+                ),
+            )
+        invoice_lifetime_seconds_by_chain = {
+            chain_key: chain_settings.invoice_lifetime_seconds
+            for chain_key, chain_settings in requested_settings
+            if "invoice_lifetime_seconds" in chain_settings.model_fields_set
+        }
+        accuracy_percent_by_chain = {
+            chain_key: chain_settings.underpayment_tolerance_percent
+            for chain_key, chain_settings in requested_settings
+            if "underpayment_tolerance_percent" in chain_settings.model_fields_set
+        }
+        if invoice_lifetime_seconds_by_chain or accuracy_percent_by_chain:
+            (
+                saved_lifetime_seconds_by_chain,
+                saved_accuracy_percent_by_chain,
+            ) = await self.save_invoice_payment_terms_by_chain(
+                account_access,
+                invoice_lifetime_seconds_by_chain=invoice_lifetime_seconds_by_chain,
+                accuracy_percent_by_chain=accuracy_percent_by_chain,
+            )
+            account_access = self.account_access_updater.replace_invoice_payment_terms_by_chain(
+                account_access,
+                invoice_lifetime_seconds_by_chain=saved_lifetime_seconds_by_chain,
+                accuracy_percent_by_chain=saved_accuracy_percent_by_chain,
+            )
+        # A network named with no settings at all passed none of the saves, which refuse an unknown one.
+        for chain_key in update_request.chain_settings or {}:
+            self.chains_service.get_chain(chain_key)
+        return account_access
 
     async def resolve_accepted_asset_symbols_by_chain(
         self, account_id: int, *, saved_by_chain: dict[str, list[str]]
@@ -74,7 +145,7 @@ class AccountPreferencesService:
                 case MoneroChainConfiguration() if chain.key not in account_access.accepted_asset_symbols_by_chain:
                     raise ApiRefusalBuilder().build(
                         ApiErrorCode.VALIDATION_ERROR,
-                        message=f"accepted_assets_by_chain.{chain_key}: set a Monero wallet in settings first",
+                        message=f"chain_settings.{chain_key}.accepted_assets: set a Monero wallet in settings first",
                     )
                 case _:
                     pass
@@ -84,7 +155,7 @@ class AccountPreferencesService:
             if not normalized_symbols:
                 raise ApiRefusalBuilder().build(
                     ApiErrorCode.VALIDATION_ERROR,
-                    message=f"accepted_assets_by_chain.{chain_key}: tick at least one coin",
+                    message=f"chain_settings.{chain_key}.accepted_assets: tick at least one coin",
                 )
             normalized_by_chain[chain.key] = normalized_symbols
         if normalized_by_chain:
@@ -123,7 +194,7 @@ class AccountPreferencesService:
                 case _:
                     raise ApiRefusalBuilder().build(
                         ApiErrorCode.VALIDATION_ERROR,
-                        message=f"confirmations_final_by_chain.{chain_key}: only a Monero chain takes a count",
+                        message=f"chain_settings.{chain_key}.required_confirmations: only a Monero chain takes a count",
                     )
         if normalized_by_chain:
             await self.repository.merge_confirmations_final_by_chain(

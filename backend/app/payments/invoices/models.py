@@ -760,7 +760,7 @@ class PaymentCheckResponse(ApiResponse):
 class MoneroChainSummary(ApiResponse):
     """An enabled Monero chain an account can set a wallet on."""
 
-    key: str
+    id: str
     name: str
     network: MoneroNetwork
 
@@ -768,37 +768,37 @@ class MoneroChainSummary(ApiResponse):
 class MoneroWallet(ApiResponse):
     """The account's active wallet of one Monero chain; never the view key."""
 
-    chain_key: str
+    chain_id: str
     primary_address: str
     network: MoneroNetwork
     confirmed_lookahead_minor_count: int
     # Allocated minors past the highest one with an output seen in a block.
     unreceived_minor_gap: int
     # True once the gap reached the warning (the confirmed lookahead less 50): `/activity` shows the widening line.
-    lookahead_warning: bool
+    has_lookahead_warning: bool
     created_at: datetime
 
 
 class MoneroWalletSettingsResponse(ApiResponse):
-    """``GET`` and ``PUT /account-monero-wallet`` and ``POST /account-monero-wallet/lookahead-confirmations``."""
+    """``GET`` and ``PUT /account/monero-wallet`` and ``POST /account/monero-wallet/lookahead-confirmations``."""
 
     monero_chains: list[MoneroChainSummary]
     wallet: MoneroWallet | None
 
 
 class MoneroWalletChangeOptionsRequest(ApiRequest):
-    """``POST /account-monero-wallet/change-options``: the wallet the passkey check approves; the ``PUT`` that carries
+    """``POST /account/monero-wallet/change-options``: the wallet the passkey check approves; the ``PUT`` that carries
     the assertion must name the same one."""
 
-    chain_key: str = Field(min_length=1, max_length=32)
+    chain_id: str = Field(min_length=1, max_length=32)
     primary_address: str = Field(min_length=1, max_length=106)
 
 
 class SetMoneroWalletRequest(ApiRequest):
-    """``PUT /account-monero-wallet``: the wallet and ``credential.toJSON()`` of the passkey check from ``POST
-    /account-monero-wallet/change-options``."""
+    """``PUT /account/monero-wallet``: the wallet and ``credential.toJSON()`` of the passkey check from ``POST
+    /account/monero-wallet/change-options``."""
 
-    chain_key: str = Field(min_length=1, max_length=32)
+    chain_id: str = Field(min_length=1, max_length=32)
     # A standard primary address is 95 base58 characters. Only bounded here: the sidecar judges length, checksum and
     # network, so every wrong address is one refusal, `monero_address_invalid`.
     primary_address: str = Field(min_length=1, max_length=106)
@@ -807,10 +807,10 @@ class SetMoneroWalletRequest(ApiRequest):
 
 
 class ConfirmMoneroLookaheadRequest(ApiRequest):
-    """``POST /account-monero-wallet/lookahead-confirmations``: the receiver ran ``set subaddress-lookahead 50:1000``
+    """``POST /account/monero-wallet/lookahead-confirmations``: the receiver ran ``set subaddress-lookahead 50:1000``
     in this chain's wallet."""
 
-    chain_key: str = Field(min_length=1, max_length=32)
+    chain_id: str = Field(min_length=1, max_length=32)
 
 
 class InvoiceCreated(LogEvent):

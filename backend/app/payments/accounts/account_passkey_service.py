@@ -55,7 +55,7 @@ class AccountPasskeyService:
             label=account_passkey.label,
             created_at=account_passkey.created_at,
             last_used_at=account_passkey.last_used_at,
-            used_by_current_session=account_passkey.id == current_session_passkey_id,
+            is_current_session=account_passkey.id == current_session_passkey_id,
         )
 
     async def list_passkeys(self, account_access: AccountAccess) -> list[AccountPasskeySummary]:
