@@ -5,7 +5,6 @@ operator float."""
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Query, Response
-from fastapi.responses import StreamingResponse
 
 from app.lifespan.dependencies import ClientIpAddressDependency
 from app.payments.accounts.dependencies import (
@@ -17,6 +16,8 @@ from app.payments.accounts.dependencies import (
 from app.payments.accounts.errors import OriginMismatchError
 from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
+from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
+from app.payments.invoices.csv_streaming_response import CsvStreamingResponse
 from app.payments.invoices.dependencies import (
     InvoiceExportServiceDependency,
     InvoiceServiceDependency,
@@ -48,11 +49,8 @@ from app.payments.invoices.models import (
     RefundOfferListResponse,
     RefundRequestRequest,
 )
-from app.payments.invoices.offered_chains import (
-    list_every_asset_symbol,
-    read_requested_chain_keys,
-    resolve_account_invoice_offer,
-)
+from app.payments.invoices.offered_chains import OfferedChainsResolver
+from app.payments.invoices.svg_image_response import SvgImageResponse
 from app.payments.monero_wallets.errors import (
     MoneroLookaheadExhaustedError,
     MoneroSidecarUnavailableError,
@@ -69,20 +67,6 @@ from app.shared.path_params import API_PREFIX, InvoiceIdPath
 invoices_router = APIRouter(prefix=API_PREFIX, tags=["invoices"])
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
-
-
-class SvgImageResponse(Response):
-    """An SVG image: its media type set on the class, so the OpenAPI document names it
-    (https://fastapi.tiangolo.com/advanced/custom-response/)."""
-
-    media_type = "image/svg+xml"
-
-
-class CsvStreamingResponse(StreamingResponse):
-    """CSV text, streamed; Starlette adds ``charset=utf-8`` to the header of a ``text/`` type."""
-
-    media_type = "text/csv"
-
 
 # Every refusal of making an invoice that the request alone can cause, with or without an account.
 INVOICE_CREATION_ERRORS = (
@@ -129,7 +113,7 @@ async def create_public_invoice(
     chain_keys = (
         invoice_service.list_invoiceable_evm_chain_keys()
         if defaulted_chains
-        else read_requested_chain_keys(
+        else AccountInvoiceOfferResolver().read_requested_chain_keys(
             chain=None, chains=invoice_request.chains, assets_by_chain=invoice_request.assets_by_chain
         )
     )
@@ -143,7 +127,9 @@ async def create_public_invoice(
             or (
                 []
                 if invoice_request.assets_by_chain
-                else list_every_asset_symbol(invoice_service.chains_service, chain_keys=chain_keys)
+                else OfferedChainsResolver(invoice_service.chains_service).list_every_asset_symbol(
+                    chain_keys=chain_keys
+                )
             ),
             assets_by_chain=invoice_request.assets_by_chain,
             destination_address=destination_address,
@@ -189,9 +175,13 @@ async def create_account_invoice(
     account's saved coins on each chain and a coin amount its own coin, so ``amount`` and ``currency`` alone make an
     invoice. ``lifetime_seconds`` and ``accuracy_percent`` apply to every offered chain; left out, each chain takes the
     account's saved default for it, else the server's (30 minutes, 1%)."""
-    is_api_token_request = isinstance(account_access, AccountApiTokenAccess)
+    match account_access:
+        case AccountApiTokenAccess():
+            creation_channel = InvoiceCreationChannel.API_TOKEN
+        case AccountAccess():
+            creation_channel = InvoiceCreationChannel.WEB
     currency = invoice_request.currency.upper()
-    offer = resolve_account_invoice_offer(
+    offer = AccountInvoiceOfferResolver().resolve_account_invoice_offer(
         invoiceable_evm_chain_keys=invoice_service.list_invoiceable_evm_chain_keys(),
         chain=invoice_request.chain,
         chains=invoice_request.chains,
@@ -223,12 +213,15 @@ async def create_account_invoice(
             refresh_expired=invoice_request.refresh_expired,
         ),
         client_ip_address=client_ip_address,
-        creation_channel=InvoiceCreationChannel.API_TOKEN if is_api_token_request else InvoiceCreationChannel.WEB,
+        creation_channel=creation_channel,
     )
-    if isinstance(account_access, AccountAccess) and invoice.fiat_currency is not None:
-        await account_preferences_service.save_accepted_asset_symbols(
-            account_access, accepted_asset_symbols_by_chain=invoice_service.offered_assets_of_invoice(invoice)
-        )
+    match account_access:
+        case AccountAccess() if invoice.fiat_currency is not None:
+            await account_preferences_service.save_accepted_asset_symbols(
+                account_access, accepted_asset_symbols_by_chain=invoice_service.offered_assets_of_invoice(invoice)
+            )
+        case _:
+            pass
     return await invoice_service.read_account_invoice(invoice.id, account_id=account_access.account_id)
 
 

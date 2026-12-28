@@ -8,10 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.creation_limits import AdmittedClientNetwork
 from app.payments.invoices.enums import InvoiceStatus
-from app.payments.invoices.invoice_payment_terms import (
-    find_payment_terms_while_choosing,
-    present_payment_terms_by_chain,
-)
+from app.payments.invoices.invoice_payment_terms import InvoicePaymentTermsResolver
 from app.payments.invoices.models import InvoicePaymentTerms, NewInvoice
 from app.payments.invoices.tables import Invoice
 from app.shared.base_unit_converter import BaseUnitConverter
@@ -56,7 +53,7 @@ class NewInvoiceRowBuilder:
         old client sees until the payer picks. ``payment_terms_by_chain`` has every offered chain's resolved terms
         (``invoice_payment_terms.py``)."""
         now = datetime.now(UTC)
-        payment_terms = find_payment_terms_while_choosing(payment_terms_by_chain)
+        payment_terms = InvoicePaymentTermsResolver().find_payment_terms_while_choosing(payment_terms_by_chain)
         chain_key, assets = next(iter(offered_assets.items()))
         single_asset = self.find_single_asset(offered_assets)
         crypto_amount_base_units = (
@@ -107,7 +104,7 @@ class NewInvoiceRowBuilder:
             callback_url=new_invoice.callback_url if new_invoice.account_id is not None else None,
             lifetime_seconds=payment_terms.lifetime_seconds,
             accuracy_percent=payment_terms.accuracy_percent,
-            payment_terms_by_chain=present_payment_terms_by_chain(payment_terms_by_chain),
+            payment_terms_by_chain=InvoicePaymentTermsResolver().present_payment_terms_by_chain(payment_terms_by_chain),
             expires_at=now + timedelta(seconds=payment_terms.lifetime_seconds),
             underpaid_open_until=new_invoice.underpaid_open_until,
         )

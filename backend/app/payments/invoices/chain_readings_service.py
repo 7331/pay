@@ -19,7 +19,9 @@ from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.accounting_service import CreditPrices, InvoiceAccountingService
 from app.payments.invoices.enums import ChainTransactionState, InvoiceEventType, InvoiceStatus
 from app.payments.invoices.errors import StrayTransactionRefusedError
+from app.payments.invoices.invoice_accounting_reader import InvoiceAccountingReader
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
+from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
 from app.payments.invoices.models import (
     AttributedPayment,
     AttributedStrayPayment,
@@ -40,7 +42,6 @@ from app.payments.invoices.models import (
     UnfinalPayment,
     WatchedDeposit,
 )
-from app.payments.invoices.presenters import accounting_state_of, terms_of
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.tables import Invoice, InvoiceStrayPayment
@@ -472,7 +473,7 @@ class ChainReadingsService:
             # What `latest` showed is gone (a reorg before finality): nothing was received after all.
             invoice.status = InvoiceStatus.AWAITING_PAYMENT
         invoice.latest_gross_base_units = max(gross_latest, invoice.received_base_units)
-        if invoice.status.is_settled_by_payment and not invoice.sweep_blocked:
+        if InvoiceStatusFactsService().is_settled_by_payment(invoice.status) and not invoice.sweep_blocked:
             # The gateway's first sweep moves whatever was paid; once its own sweep is final, the deposit is swept
             # again only for more than dust. A third party's sweep does not count (2026-10-09, live: after one, a
             # payer's 0.3 POL top-up, under the 0.5 floor, was left in the deposit).
@@ -547,9 +548,9 @@ class ChainReadingsService:
             return
         previous_status = invoice.status
         state = InvoiceAccountingService().apply_credit(
-            accounting_state_of(invoice),
+            InvoiceAccountingReader().read_accounting_state(invoice),
             gross_received_base_units=gross_received,
-            terms=terms_of(
+            terms=InvoiceAccountingReader().read_terms(
                 invoice, asset=asset, minimum_refund_usd=self.invoice_service.wiring.invoice_settings.minimum_refund_usd
             ),
             prices=prices,
@@ -558,7 +559,7 @@ class ChainReadingsService:
         invoice.credited_fiat_amount = state.credited_fiat_amount
         invoice.excess_base_units = state.excess_base_units
         invoice.status = state.status
-        if state.status.is_settled_by_payment and invoice.paid_at is None:
+        if InvoiceStatusFactsService().is_settled_by_payment(state.status) and invoice.paid_at is None:
             invoice.paid_at = datetime.now(UTC)
         if state.status != previous_status or state.status == InvoiceStatus.UNDERPAID:
             await self.invoice_service.record_invoice_event(invoice, event_type=STATUS_EVENTS[state.status])

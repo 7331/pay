@@ -40,6 +40,7 @@ from app.payments.invoices.enums import (
     RefundUnavailableReason,
     StrayRefundHandling,
 )
+from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
 from app.payments.invoices.models import (
     InvoiceAccountResponse,
     InvoiceFiat,
@@ -49,7 +50,7 @@ from app.payments.invoices.models import (
     InvoiceRefundOffer,
     InvoiceSweep,
 )
-from app.payments.invoices.payment_uris import build_payment_uri
+from app.payments.invoices.payment_uris import PaymentUriBuilder
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType
 from app.payments.static_deposit_addresses.models import (
     StaticDepositAddressPayment,
@@ -138,7 +139,7 @@ class SampleWebhookEventBuilder:
             "invoice.stray_payment": InvoiceStatus.AWAITING_PAYMENT,
             "schedule.invoice_created": InvoiceStatus.AWAITING_PAYMENT,
         }.get(event_type, InvoiceStatus.PAID)
-        is_paid = status.is_settled_by_payment
+        is_paid = InvoiceStatusFactsService().is_settled_by_payment(status)
         # As compute_remaining_base_units: 0 once paid, else the rest of the 5 USD (an expired or cancelled one's too).
         remaining = Decimal(0) if is_paid else max(amount_due - received, Decimal(0))
         created_at = now - timedelta(minutes=12)
@@ -152,7 +153,7 @@ class SampleWebhookEventBuilder:
         payments = (
             [
                 InvoicePublicPayment(
-                    tx_hash=SAMPLE_PAYMENT_HASH,
+                    transaction_hash=SAMPLE_PAYMENT_HASH,
                     sender=SAMPLE_PAYER_ADDRESS,
                     amount=self.decimal_amount_formatter.format_decimal_text(payment_amount),
                     block_number=SAMPLE_BLOCK_NUMBER,
@@ -165,7 +166,7 @@ class SampleWebhookEventBuilder:
         sweeps = {
             "invoice.swept": [
                 InvoiceSweep(
-                    tx_hash=SAMPLE_SWEEP_HASH,
+                    transaction_hash=SAMPLE_SWEEP_HASH,
                     asset_symbol=asset.symbol,
                     amount=self.decimal_amount_formatter.format_decimal_text(amount_due),
                     status=InvoiceSweepStatus.FINAL,
@@ -173,11 +174,11 @@ class SampleWebhookEventBuilder:
             ],
             "invoice.sweep_failed": [
                 InvoiceSweep(
-                    tx_hash=SAMPLE_SWEEP_HASH, asset_symbol=None, amount=None, status=InvoiceSweepStatus.FAILED
+                    transaction_hash=SAMPLE_SWEEP_HASH, asset_symbol=None, amount=None, status=InvoiceSweepStatus.FAILED
                 )
             ],
             "invoice.late_payment": [
-                InvoiceSweep(tx_hash=None, asset_symbol=None, amount=None, status=InvoiceSweepStatus.PENDING)
+                InvoiceSweep(transaction_hash=None, asset_symbol=None, amount=None, status=InvoiceSweepStatus.PENDING)
             ],
         }.get(event_type, [])
         refund_offer_reason = (
@@ -189,7 +190,7 @@ class SampleWebhookEventBuilder:
                     asset_symbol=native_asset.symbol,
                     amount="12.5",
                     sender=SAMPLE_PAYER_ADDRESS,
-                    tx_hash=SAMPLE_STRAY_HASH,
+                    transaction_hash=SAMPLE_STRAY_HASH,
                     block_number=SAMPLE_BLOCK_NUMBER,
                     final=True,
                     swept=False,
@@ -236,7 +237,7 @@ class SampleWebhookEventBuilder:
             success_url=None,
             expires_at=expires_at,
             underpaid_open_until=None,
-            payment_uri=build_payment_uri(
+            payment_uri=PaymentUriBuilder().build_payment_uri(
                 chain=chain,
                 asset=asset,
                 deposit_address=SAMPLE_DEPOSIT_ADDRESS,

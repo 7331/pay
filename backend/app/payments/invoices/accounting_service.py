@@ -18,6 +18,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from pydantic import BaseModel, ConfigDict
 
 from app.payments.invoices.enums import InvoiceStatus
+from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
 from app.shared.base_unit_converter import BaseUnitConverter
 
 HUNDRED = Decimal(100)
@@ -94,7 +95,7 @@ class InvoiceAccountingService:
         received = gross_received_base_units
         credited_fiat = state.credited_fiat_amount
         excess = state.excess_base_units
-        already_paid = state.status.is_settled_by_payment
+        already_paid = InvoiceStatusFactsService().is_settled_by_payment(state.status)
         paid = already_paid
         if terms.fiat_amount is not None:
             price_in_fiat = prices.asset_price_in_fiat
@@ -139,7 +140,7 @@ class InvoiceAccountingService:
         self, state: AccountingState, *, terms: InvoiceTerms, asset_price_in_fiat: Decimal | None
     ) -> int | None:
         """What is still to pay, in base units at ``asset_price_in_fiat`` for a fiat invoice; 0 once paid."""
-        if state.status.is_settled_by_payment:
+        if InvoiceStatusFactsService().is_settled_by_payment(state.status):
             return 0
         if terms.fiat_amount is not None:
             if asset_price_in_fiat is None:

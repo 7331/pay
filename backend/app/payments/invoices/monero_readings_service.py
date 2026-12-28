@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.payments.chains.models import AssetConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
+from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
 from app.payments.invoices.models import (
     MoneroLatePaymentCredited,
     MoneroPaymentCredited,
@@ -152,7 +153,7 @@ class MoneroReadingsService:
         if held and invoice.status == InvoiceStatus.AWAITING_PAYMENT:
             invoice.status = InvoiceStatus.CONFIRMING
         invoice.latest_gross_base_units = max(gross_latest, invoice.received_base_units)
-        if invoice.status.is_settled_by_payment:
+        if InvoiceStatusFactsService().is_settled_by_payment(invoice.status):
             # The payer paid the receiver's own wallet: nothing to sweep, so a settled invoice is done.
             invoice.closed_at = datetime.now(UTC)
         await self.record_seen_event(invoice, invoice_rows=invoice_rows)

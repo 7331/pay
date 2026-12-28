@@ -17,10 +17,11 @@ from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, Mon
 from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
+from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.models import InvoicePublicResponse, NewInvoice, PaymentLinkInvoiceCounts
-from app.payments.invoices.offered_chains import read_requested_chain_keys, resolve_offered_assets
+from app.payments.invoices.offered_chains import OfferedChainsResolver
 from app.payments.invoices.offered_pair_finder import OfferedPairFinder
 from app.payments.invoices.service import InvoiceService
 from app.payments.monero_wallets.errors import MoneroSidecarUnavailableError, MoneroWalletMissingError
@@ -171,9 +172,8 @@ class PaymentLinkService:
         Monero chain the account needs an active Monero wallet (``monero_wallet_missing`` without one) and the scanner
         sidecar must answer (503 ``monero_sidecar_unavailable`` otherwise, as an XMR invoice would be refused); each
         payer's tap takes the wallet active then, and the account view shows that one (PLAN.md section 14)."""
-        offered = resolve_offered_assets(
-            self.chains_service,
-            chain_keys=read_requested_chain_keys(
+        offered = OfferedChainsResolver(self.chains_service).resolve_offered_assets(
+            chain_keys=AccountInvoiceOfferResolver().read_requested_chain_keys(
                 chain=link_request.chain, chains=link_request.chains, assets_by_chain=link_request.assets_by_chain
             ),
             asset_symbols=link_request.assets or [],

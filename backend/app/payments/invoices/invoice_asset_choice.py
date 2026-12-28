@@ -18,7 +18,7 @@ from app.payments.invoices.errors import FactoryNotDeployedError, InvoiceStateEr
 from app.payments.invoices.evm_deposit_targets import EvmDepositTargets
 from app.payments.invoices.invoice_creation import InvoiceCreation
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
-from app.payments.invoices.invoice_payment_terms import find_chosen_chain_payment_terms
+from app.payments.invoices.invoice_payment_terms import InvoicePaymentTermsResolver
 from app.payments.invoices.models import InvoiceDepositDerived
 from app.payments.invoices.offered_pair_finder import OfferedPairFinder
 from app.payments.invoices.tables import Invoice
@@ -65,7 +65,9 @@ class InvoiceAssetChoice:
             offered_assets_by_chain, chain_key=chain_key, asset_symbol=asset_symbol
         )
         asset = self.chains_service.get_asset(chosen_chain_key, symbol=chosen_symbol)
-        chosen_chain_payment_terms = find_chosen_chain_payment_terms(invoice, chain_key=chosen_chain_key)
+        chosen_chain_payment_terms = InvoicePaymentTermsResolver().find_chosen_chain_payment_terms(
+            invoice, chain_key=chosen_chain_key
+        )
         invoice.lifetime_seconds = chosen_chain_payment_terms.lifetime_seconds
         invoice.accuracy_percent = chosen_chain_payment_terms.accuracy_percent
         invoice.chain_key = chosen_chain_key

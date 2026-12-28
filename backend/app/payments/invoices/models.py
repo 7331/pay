@@ -9,19 +9,18 @@ Typed log records of the invoices domain. Ids and public amounts only; never met
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
-import json
 import logging
-import re
 from typing import Annotated, Literal, Protocol
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.payments.accounts.enums import SupportContactKind
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
-from app.payments.chains.models import ChainAsset, InvoiceChain
+from app.payments.chains.models import AssetConfiguration, ChainAsset, InvoiceChain
 from app.payments.invoices.enums import (
     ChainTransactionState,
     InvoiceStatus,
@@ -30,6 +29,9 @@ from app.payments.invoices.enums import (
     RefundUnavailableReason,
     StrayRefundHandling,
 )
+from app.payments.invoices.metadata_bounds import MetadataBounds
+from app.payments.invoices.private_view_key_requirement import PrivateViewKeyRequirement
+from app.payments.invoices.request_time_bounds import RequestTimeBounds
 from app.payments.settlements.enums import OperationStatus
 from app.shared.control_character_refusal import ControlCharacterRefusal
 from app.shared.logging import LogEvent
@@ -379,10 +381,6 @@ class RecoveredDeposit(BaseModel):
     sweep_token_addresses: list[str]
     sweep_call_data: bytes = Field(repr=False)
 
-    @property
-    def matches_logged_deposit_address(self) -> bool:
-        return self.logged_deposit_address is None or self.logged_deposit_address == self.deposit_address
-
 
 class InvoiceSettlementState(BaseModel):
     """What reconcile needs of one invoice: whether it still takes payments and how its sweep stands."""
@@ -413,6 +411,17 @@ class SenderLessStrayPayment(BaseModel):
     final: bool
 
 
+class StraySenderRefundable(BaseModel):
+    """What one sender may get back in one stray asset: its final stray money minus refunds that moved or may move."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sender: str | None
+    sender_has_code: bool
+    asset: AssetConfiguration
+    refundable_base_units: int
+
+
 class DeferredAutomaticRefund(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -437,63 +446,21 @@ AssetsByChain = Annotated[
 ]
 
 # Room for an order's ids and a few short labels, near Stripe's metadata limits
-# (https://docs.stripe.com/api/metadata): every key and value travels in each webhook of the invoice.
+# (https://docs.stripe.com/api/metadata): every key and value travels in each webhook of the invoice. ``MetadataBounds``
+# holds the limits on the values.
 MAXIMUM_METADATA_KEYS = 50
 MAXIMUM_METADATA_KEY_LENGTH = 40
-MAXIMUM_METADATA_STRING_LENGTH = 500
-MAXIMUM_METADATA_JSON_BYTES = 8 * 1024
-
-
-def require_bounded_metadata_value(value: JsonValue) -> None:
-    """Every string of the value, nested ones and the keys of nested objects too, at most
-    ``MAXIMUM_METADATA_STRING_LENGTH`` characters and without NUL, which PostgreSQL's jsonb cannot hold
-    (https://www.postgresql.org/docs/current/datatype-json.html)."""
-    match value:
-        case str():
-            if len(value) > MAXIMUM_METADATA_STRING_LENGTH:
-                raise ValueError(f"a metadata string is at most {MAXIMUM_METADATA_STRING_LENGTH} characters")
-            if "\x00" in value:
-                raise ValueError("metadata must not contain NUL characters")
-        case dict():
-            for nested_key, nested_value in value.items():
-                require_bounded_metadata_value(nested_key)
-                require_bounded_metadata_value(nested_value)
-        case list():
-            for item in value:
-                require_bounded_metadata_value(item)
-        case _:
-            pass
-
-
-def require_bounded_metadata(metadata: dict[str, JsonValue]) -> dict[str, JsonValue]:
-    require_bounded_metadata_value(metadata)
-    if len(json.dumps(metadata, ensure_ascii=False, allow_nan=False).encode()) > MAXIMUM_METADATA_JSON_BYTES:
-        raise ValueError(f"metadata is at most {MAXIMUM_METADATA_JSON_BYTES} bytes as JSON")
-    return metadata
-
 
 MetadataKey = Annotated[str, Field(min_length=1, max_length=MAXIMUM_METADATA_KEY_LENGTH), ControlCharacterRefusal()]
 # The account's own keys and values, sent back on its reads and webhooks only; never shown to the payer.
 InvoiceMetadata = Annotated[
     dict[MetadataKey, JsonValue],
     Field(max_length=MAXIMUM_METADATA_KEYS),
-    AfterValidator(require_bounded_metadata),
+    MetadataBounds(),
 ]
 
-# A time a request sets (an underpaid invoice's last day, a schedule's start or end) lies within this of now, so a
-# typo of a year never reaches the database or the period arithmetic.
-MAXIMUM_REQUEST_TIME_DISTANCE = timedelta(days=5 * 366)
-
-
-def require_within_request_time_distance(moment: datetime) -> datetime:
-    """A time without a zone is UTC, as everywhere in the API."""
-    moment_in_utc = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-    if abs(moment_in_utc - datetime.now(UTC)) > MAXIMUM_REQUEST_TIME_DISTANCE:
-        raise ValueError("must be within 5 years of now")
-    return moment_in_utc
-
-
-RequestTime = Annotated[datetime, AfterValidator(require_within_request_time_distance)]
+# A time a request sets (an underpaid invoice's last day, a schedule's start or end).
+RequestTime = Annotated[datetime, RequestTimeBounds()]
 
 
 class CreateInvoiceRequest(ApiRequest):
@@ -588,7 +555,9 @@ class InvoiceQuote(ApiResponse):
 
 
 class InvoicePublicPayment(ApiResponse):
-    tx_hash: str | None
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    transaction_hash: str | None = Field(serialization_alias="tx_hash")
     sender: str | None
     amount: str
     block_number: int
@@ -599,14 +568,18 @@ class InvoiceSweep(ApiResponse):
     """A final sweep is one asset's DepositSwept event; a sweep under way or failed moves whatever the deposit holds,
     so its ``asset_symbol`` and ``amount`` are null."""
 
-    tx_hash: str | None
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    transaction_hash: str | None = Field(serialization_alias="tx_hash")
     asset_symbol: str | None
     amount: str | None
     status: InvoiceSweepStatus
 
 
 class InvoiceRefund(ApiResponse):
-    tx_hash: str | None
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    transaction_hash: str | None = Field(serialization_alias="tx_hash")
     recipient: str | None
     # The invoice's asset, or a stray payment's when one was sent back.
     asset_symbol: str | None
@@ -619,10 +592,12 @@ class InvoicePublicStrayPayment(ApiResponse):
     the rest. ``sender`` and ``tx_hash`` are null when no transaction explains it (a contract sent
     it)."""
 
+    model_config = ConfigDict(serialize_by_alias=True)
+
     asset_symbol: str
     amount: str
     sender: str | None
-    tx_hash: str | None
+    transaction_hash: str | None = Field(serialization_alias="tx_hash")
     block_number: int
     final: bool
     # Everything in its asset up to and including it has reached the receiver.
@@ -645,7 +620,8 @@ class InvoiceRefundOffer(ApiResponse):
 class InvoiceSellerSupportContact(ApiResponse):
     """How the payer reaches the seller: never the username."""
 
-    kind: Literal["email", "telegram", "url"]
+    # Members named one by one, so the API document lists the values on this field.
+    kind: Literal[SupportContactKind.EMAIL, SupportContactKind.TELEGRAM, SupportContactKind.URL]
     display_text: str
     # `mailto:...`, `https://t.me/name` or an https link.
     href: str
@@ -766,17 +742,6 @@ class PaymentCheckResponse(ApiResponse):
     invoice: InvoicePublicResponse
 
 
-# A private view key is 32 bytes, 64 hex characters (https://docs.getmonero.org/cryptography/asymmetric/private-key/).
-PRIVATE_VIEW_KEY_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
-
-
-def require_private_view_key_hex(private_view_key: SecretStr) -> SecretStr:
-    """Checked here, so the sidecar only ever sees a key of the right shape; the refusal never quotes the key."""
-    if not PRIVATE_VIEW_KEY_PATTERN.fullmatch(private_view_key.get_secret_value()):
-        raise ValueError("must be 64 hex characters")
-    return private_view_key
-
-
 class MoneroChainSummary(ApiResponse):
     """An enabled Monero chain an account can set a wallet on."""
 
@@ -822,7 +787,7 @@ class SetMoneroWalletRequest(ApiRequest):
     # A standard primary address is 95 base58 characters. Only bounded here: the sidecar judges length, checksum and
     # network, so every wrong address is one refusal, `monero_address_invalid`.
     primary_address: str = Field(min_length=1, max_length=106)
-    private_view_key: Annotated[SecretStr, AfterValidator(require_private_view_key_hex)]
+    private_view_key: Annotated[SecretStr, PrivateViewKeyRequirement()]
     credential: dict[str, JsonValue]
 
 

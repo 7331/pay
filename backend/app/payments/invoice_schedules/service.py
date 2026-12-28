@@ -49,14 +49,14 @@ from app.payments.invoice_schedules.periods import (
 )
 from app.payments.invoice_schedules.repository import InvoiceScheduleRepository
 from app.payments.invoice_schedules.tables import InvoiceSchedule
+from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceEventType
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT, InvoiceAmountRules
 from app.payments.invoices.models import NewInvoice
 from app.payments.invoices.offered_chains import (
     FIAT_CURRENCIES,
-    resolve_account_invoice_offer,
-    resolve_offered_assets,
+    OfferedChainsResolver,
 )
 from app.payments.invoices.service import InvoiceService
 from app.shared.base_unit_converter import BaseUnitConverter
@@ -229,7 +229,7 @@ class InvoiceScheduleService:
         account already has (409 ``order_id_prefix_taken``). Answers the schedule and each offered chain's coins."""
         account_id = account_access.account_id
         currency = schedule_request.currency.upper()
-        offer = resolve_account_invoice_offer(
+        offer = AccountInvoiceOfferResolver().resolve_account_invoice_offer(
             invoiceable_evm_chain_keys=self.invoice_service.list_invoiceable_evm_chain_keys(),
             chain=schedule_request.chain,
             chains=schedule_request.chains,
@@ -238,8 +238,7 @@ class InvoiceScheduleService:
             currency=currency,
             accepted_asset_symbols_by_chain=account_access.accepted_asset_symbols_by_chain,
         )
-        offered = resolve_offered_assets(
-            self.chains_service,
+        offered = OfferedChainsResolver(self.chains_service).resolve_offered_assets(
             chain_keys=offer.chain_keys,
             asset_symbols=offer.assets,
             assets_by_chain=offer.assets_by_chain,

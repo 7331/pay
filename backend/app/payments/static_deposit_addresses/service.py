@@ -18,8 +18,8 @@ from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.invoices.errors import FactoryNotDeployedError
+from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
 from app.payments.invoices.invoice_deposit_address_service import InvoiceDepositAddressService
-from app.payments.invoices.presenters import decode_cursor
 from app.payments.invoices.service import InvoiceService
 from app.payments.static_deposit_addresses.configuration import read_static_deposit_address_settings
 from app.payments.static_deposit_addresses.deposit_salts import derive_static_deposit_salt
@@ -51,7 +51,7 @@ NO_TOTALS = StaticDepositAddressTotals(received_usd=Decimal("0.00"), payment_cou
 
 
 def encode_static_deposit_address_cursor(static_deposit_address: StaticDepositAddress) -> str:
-    """The same opaque (created_at, id) cursor as the invoice list's (``decode_cursor`` reads both)."""
+    """The same opaque (created_at, id) cursor as the invoice list's (``InvoiceCursorCodec`` reads both)."""
     return base64.urlsafe_b64encode(
         f"{static_deposit_address.created_at.isoformat()}|{static_deposit_address.id}".encode()
     ).decode()
@@ -243,7 +243,7 @@ class StaticDepositAddressService:
             chain_key=chain_key,
             customer_reference=customer_reference,
             customer_reference_prefix=customer_reference_prefix,
-            after=decode_cursor(cursor) if cursor else None,
+            after=InvoiceCursorCodec().decode_cursor(cursor) if cursor else None,
             limit=STATIC_DEPOSIT_ADDRESSES_PER_PAGE + 1,
         )
         page = static_deposit_addresses[:STATIC_DEPOSIT_ADDRESSES_PER_PAGE]

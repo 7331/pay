@@ -537,7 +537,8 @@ a refund the float cannot cover waits as `waiting_for_float` and a
   automatic overpay refund (the watcher's pass returns early), no refund offer (`refund_offer.reason` is
   `receiver_settles`), `refund-offer`, `refund-requests` and the account's `POST /invoices/{id}/refunds` are refused
   with `refund_not_allowed`. The receiver settles with the payer. The one gate is `InvoiceService.allows_float_refunds`
-  (`pays_the_operator` in presenters.py), checked where a refund is offered, recorded and paid automatically.
+  (`pays_the_operator` in refund_eligibility_service.py), checked where a refund is offered, recorded and paid
+  automatically.
 
 - Allocation: final payments in chain order (block, transaction index, log index) fill the amount due first; whatever
   comes after belongs to its sender. Each sender can get back at most their own unrefunded excess. An unknown-sender
