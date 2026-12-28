@@ -114,13 +114,7 @@ class AccountWebhookService:
     ) -> ChangedAccountWebhookResponse:
         """The webhook after a change, with ``new_secret`` only in the answer that made it (the first set, a
         rotation)."""
-        account_webhook = await self.read_account_webhook(account_id)
-        return ChangedAccountWebhookResponse(
-            url=account_webhook.url,
-            disabled_at=account_webhook.disabled_at,
-            latest_deliveries=account_webhook.latest_deliveries,
-            secret=new_secret,
-        )
+        return ChangedAccountWebhookResponse(**dict(await self.read_account_webhook(account_id)), secret=new_secret)
 
     async def create_change_options(self, account_access: AccountAccess) -> dict[str, JsonValue]:
         return await self.account_service.create_fresh_passkey_check_options(
