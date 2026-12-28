@@ -2,13 +2,12 @@
 setting asks. A problem not seen for a while is over, so it alerts again when it comes back. A
 database lock keeps the API and the watcher from alerting twice."""
 
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import time
 
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.operator_alert_repeat_reader import OperatorAlertRepeatReader
@@ -32,8 +31,6 @@ OPERATOR_ALERT_PROBLEM_SEEN_REFRESH_AFTER = timedelta(minutes=5)
 # A reminder is due this much early: sightings come up to a refresh, or a timer's random delay, apart, and a strict
 # cut-off would push it a whole cycle.
 OPERATOR_ALERT_REMINDER_SLACK = timedelta(minutes=10)
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class OperatorAlertRecorder:

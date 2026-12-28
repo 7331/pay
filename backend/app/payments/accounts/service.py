@@ -39,6 +39,7 @@ from webauthn.helpers.structs import (
 )
 from webauthn.registration.verify_registration_response import VerifiedRegistration
 
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
 from app.payments.accounts.enums import AccountErrorCode, ChallengePurpose
 from app.payments.accounts.models import AccountAccess, GatewayDepositAddressCheck, PayoutAddressChange
 from app.payments.accounts.preferences_service import AccountPreferencesService
@@ -62,7 +63,6 @@ CEREMONY_TIMEOUT_MILLISECONDS = 300_000
 MAXIMUM_CREDENTIAL_ID_BYTES = 1023
 USER_HANDLE_BYTES = 32
 RELYING_PARTY_NAME = "pay-7331"
-ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 # Methods that change nothing; any other method on the cookie needs a matching Origin (CSRF, on top of SameSite).
 SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 

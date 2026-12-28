@@ -5,7 +5,6 @@ the lease its claim set. A crash between sending and saving sends the message ag
 
 import asyncio
 from collections import Counter, defaultdict
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 import functools
@@ -14,10 +13,10 @@ import random
 import httpx
 from pydantic import SecretStr
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession
 from standardwebhooks.webhooks import Webhook
 import structlog
 
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.configuration import ATTEMPT_TIMEOUT_SECONDS, AccountWebhookSettings
 from app.payments.account_webhooks.discord_delivery import AccountDiscordMessageSender
@@ -81,8 +80,6 @@ RETRY_SCHEDULE_SPAN = sum(RETRY_DELAYS, timedelta())
 MAXIMUM_RETRY_AFTER = timedelta(hours=1)
 # Longer numbers are not parsed (int() raises on thousands of digits): they are past the maximum anyway.
 RETRY_AFTER_MAXIMUM_DIGITS = 18
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 # Failures that end a delivery at once rather than on the schedule.

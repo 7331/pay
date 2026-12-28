@@ -3,7 +3,6 @@ pass every minute and the rest every 20 minutes, in slices, so more addresses ma
 balance decides how much came in and logs only say who sent it, so when they cannot be read the money is recorded with
 no sender."""
 
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 import math
@@ -16,6 +15,7 @@ import structlog
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.enums import StaticDepositScanTier
 from app.payments.chain_watcher.holder_balance_reader import HolderBalanceReader
 from app.payments.chain_watcher.models import ReconciliationFinding, StaticDepositScanPass
@@ -52,8 +52,6 @@ STATIC_DEPOSIT_ATTRIBUTION_MINIMUM_SECONDS = 900
 STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS = 2_000
 # The most eth_getLogs one slice's attribution makes; past it the slice's new money is recorded with no sender.
 STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE = 50
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class StaticDepositScanService:

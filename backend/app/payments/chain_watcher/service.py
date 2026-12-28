@@ -3,7 +3,6 @@ then move sweeps and refunds one step. A round uses one node, and if anything fa
 Balances wait until every past sweep is read, because money already swept out would look like it never came."""
 
 import asyncio
-from collections.abc import Callable
 from datetime import UTC, datetime
 from itertools import batched
 
@@ -19,10 +18,10 @@ from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
     BlockHeads,
     LogEntry,
-    Multicall3Call,
     TransactionReceipt,
 )
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.models import ResolvedFinality
 from app.payments.chain_watcher.native_attribution import NativeAttributionService
 from app.payments.chain_watcher.operator_alert_checks import OperatorAlertChecks
@@ -91,8 +90,6 @@ FINALIZED_REREAD_SECONDS = 64
 # transfer cursor (60 Polygon blocks, past its 2 to 5 s finality). A transfer a deeper reorg mines behind the cursor is
 # found by the rescan at the finalized block as money with no sender, never lost.
 UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS = 120
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class ChainWatcherService:
@@ -562,12 +559,8 @@ class ChainWatcherService:
         """Each deposit's own asset at the finalized block and at ``latest``; a token invoice's deposit also its native
         balance at ``latest`` (stray native money, INC-001). At most two calls a deposit at ``latest`` whatever the
         asset count: stray tokens are seen in the Transfer logs, which already name every token."""
-        own_asset_calls: list[Multicall3Call] = [
-            self.multicall3_codec.encode_native_balance_call(deposit.deposit_address)
-            if deposit.token_address is None
-            else self.multicall3_codec.encode_token_balance_call(
-                deposit.token_address, holder_address=deposit.deposit_address
-            )
+        own_asset_calls = [
+            self.multicall3_codec.encode_balance_call(deposit.deposit_address, token_address=deposit.token_address)
             for deposit in watched
         ]
         if not own_asset_calls:

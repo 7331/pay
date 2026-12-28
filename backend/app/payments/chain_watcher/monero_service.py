@@ -2,14 +2,12 @@
 operator. When the scanner does not answer or has stopped scanning, nothing is credited and no sign of life is written.
 While a wallet cannot be scanned nothing expires either, so no invoice closes on a payment we cannot see."""
 
-from collections.abc import Callable
-
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.monero_scanner_health import MoneroScannerHealthService
@@ -19,8 +17,6 @@ from app.payments.invoices.monero_readings_service import MoneroReadingsService
 from app.payments.invoices.wiring import InvoiceWiring
 
 logger = structlog.get_logger(__name__)
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class MoneroChainWatcherService:

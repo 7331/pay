@@ -3,7 +3,6 @@ from itertools import batched
 import math
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 
@@ -36,12 +35,12 @@ class HolderBalanceReader:
             block_hash=block_hash,
         )
         return [
-            {asset.symbol: self.read_balance(result) for asset, result in zip(assets, holder_results, strict=True)}
+            {
+                asset.symbol: self.multicall3_codec.decode_uint256_result(result)
+                for asset, result in zip(assets, holder_results, strict=True)
+            }
             for holder_results in batched(results, len(assets), strict=True)
         ]
-
-    def read_balance(self, result: Multicall3Result) -> int | None:
-        return self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else None
 
     def count_holders_per_chunk(self, chain: EVMChainConfiguration) -> int:
         """How many addresses one ``aggregate3`` eth_call reads in every coin of the chain."""

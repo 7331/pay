@@ -2,15 +2,14 @@
 report itself, and that ip-api still takes the sign-up screening key, which is prepaid and expires without notice. When
 Redis does not answer nothing is reported, because a dead Redis looks the same as a dead watcher."""
 
-from collections.abc import Callable
 import re
 import time
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import (
@@ -28,8 +27,6 @@ API_ALERT_CHECK_INTERVAL_SECONDS = 60
 WATCHER_SILENT_ALERT_AFTER_SECONDS = 120
 IP_API_MESSAGE_MARKUP_PATTERN = re.compile(r"[\[\]<>`]")
 IP_API_KEY_REJECTED_ALERT_KIND = "ip_api_key_rejected"
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class APIAlertChecks:

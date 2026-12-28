@@ -2,7 +2,6 @@
 open invoices get a pass often and old ones rarely, each in small slices, because one pass over everything grew too
 slow. The old pass is saved in Redis, so a deploy resumes it and does not start over."""
 
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import math
 
@@ -15,6 +14,7 @@ import structlog
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
+from app.infrastructure.postgres.client import SessionFactory
 from app.infrastructure.redis.keys import RedisKeyBuilder
 from app.payments.chain_watcher.enums import RescanTier
 from app.payments.chain_watcher.holder_balance_reader import HolderBalanceReader
@@ -43,8 +43,6 @@ RESCAN_MAXIMUM_BALANCE_CALLS_PER_TICK = 3_000
 RESCAN_OLD_TIER_RESERVED_BALANCE_CALLS_PER_TICK = MULTICALL3_CHUNK_SIZE
 # The old tier's Redis copy outlives one interval with no write (a watcher stopped that long) before it expires.
 OLD_RESCAN_TIER_STATE_TTL_SHARE_OF_INTERVAL = 2
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class DepositRescanService:

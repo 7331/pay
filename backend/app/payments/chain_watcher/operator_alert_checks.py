@@ -3,15 +3,14 @@ look after the operator keys. The keys come before any payout, so a key somebody
 it. A failure here is logged and never holds up payments."""
 
 import asyncio
-from collections.abc import Callable
 import time
 
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
@@ -32,8 +31,6 @@ OPERATOR_ALERT_CHECK_TIMEOUT_SECONDS = 60
 REPEATED_STEP_FAILURE_ALERT_PASSES = 10
 # It runs inside a tick: a slow endpoint may hold the tick this long, once a minute at most.
 OPERATOR_KEY_MAINTENANCE_TIMEOUT_SECONDS = 20
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class OperatorAlertChecks:

@@ -4,13 +4,13 @@ loses a NOTIFY while nobody listens, so the same catch-up read would be needed a
 read goes back ``LATE_COMMIT_WINDOW`` and skips what was already sent."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.account_events.account_event_presenter import AccountEventPresenter
 from app.payments.account_events.models import AccountEventResponse, AccountEventsCaughtUpResponse
 from app.payments.account_events.repository import AccountEventRepository
@@ -31,8 +31,6 @@ STREAM_QUEUE_EVENT_COUNT = 1000
 # Ids are taken at insert and committed later, so a lower id can appear after a higher one was sent: every read
 # re-reads this window and skips what it already sent.
 LATE_COMMIT_WINDOW = timedelta(minutes=2)
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class AccountEventStreamService:
