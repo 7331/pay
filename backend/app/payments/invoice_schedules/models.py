@@ -14,10 +14,10 @@ from app.payments.invoices.models import (
     ACCEPTED_ASSETS_DESCRIPTION,
     ADDRESS_PATTERN,
     AcceptedAssets,
+    InvoiceMetadata,
     InvoicePrice,
     InvoicePriceRequest,
 )
-from app.payments.invoices.request_value_bounds import InvoiceMetadata, RequestTime
 from app.shared.models import APIRequest, APIResponse, IdentifierText, MultilineText, WebPageURL
 
 # The payer gets the link from the account's server, not at checkout, so where the schedule sets no window a scheduled
@@ -55,10 +55,10 @@ class CreateScheduleRequest(APIRequest):
     callback_url: str | None = Field(default=None, min_length=1, max_length=2048)
     interval: ScheduleInterval
     # The first period's start (a time without a zone is UTC); now when left out, so the first invoice comes at once.
-    starts_at: RequestTime | None = None
+    starts_at: datetime | None = None
     # At most one end: after this many invoices, or no period starting at or after this time. Neither: until cancelled.
     ends_after_invoice_count: int | None = Field(default=None, ge=1, le=MAXIMUM_ENDS_AFTER_INVOICE_COUNT)
-    ends_at: RequestTime | None = None
+    ends_at: datetime | None = None
 
 
 class ScheduleResponse(APIResponse):

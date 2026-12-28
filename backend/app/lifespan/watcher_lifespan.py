@@ -2,7 +2,6 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.config import ApplicationSettings
@@ -27,8 +26,8 @@ from app.payments.invoice_schedules.runner_service import (
     ScheduledInvoiceRunner,
 )
 from app.payments.invoices.chain_readings_service import ChainReadingsService
+from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.settlements.models import OperationValue, StaticDepositSweep
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.operator_keys import OperatorKeyRing
 from app.payments.settlements.runner_service import SettlementRunner
@@ -78,7 +77,9 @@ class WatcherLifespan:
     async def log_operator_account_problems(self, database: Database, *, wiring: InvoiceWiring) -> None:
         """Once at watcher start: a WARNING when ``PAY_OPERATOR_ACCOUNT_IDS`` is empty, and one for each id it lists that
         no account has."""
-        if not (operator_account_ids := wiring.invoice_settings.operator_account_ids):
+        if not (
+            operator_account_ids := InvoiceConfigurationReader().list_operator_account_ids(wiring.invoice_settings)
+        ):
             logger.warning(
                 "No operator account configured; operator alerts are only logged and no invoice gets float refunds",
                 missing_setting="PAY_OPERATOR_ACCOUNT_IDS",
@@ -131,19 +132,17 @@ class WatcherLifespan:
             self.log_idle_chains(invoice_wiring, watched_chain_keys=watched_chain_keys)
             await self.log_operator_account_problems(database, wiring=invoice_wiring)
 
-            async def apply_settlement_outcome_to_invoice(session: AsyncSession, *, operation: OperationValue) -> None:
-                readings_service = ChainReadingsService(session, redis=redis_client.client, wiring=invoice_wiring)
-                await readings_service.apply_settlement_outcomes([operation])
-
-            async def apply_static_deposit_sweep_outcome(session: AsyncSession, *, outcome: StaticDepositSweep) -> None:
-                readings_service = StaticDepositReadingsService(
-                    session, redis=redis_client.client, wiring=invoice_wiring
-                )
-                await readings_service.apply_sweep_outcome(outcome)
-
             settlement_runner = SettlementRunner(
-                apply_settlement_outcome=apply_settlement_outcome_to_invoice,
-                apply_static_deposit_sweep_outcome=apply_static_deposit_sweep_outcome,
+                apply_settlement_outcome=lambda session: (
+                    ChainReadingsService(
+                        session, redis=redis_client.client, wiring=invoice_wiring
+                    ).apply_settlement_outcome
+                ),
+                apply_static_deposit_sweep_outcome=lambda session: (
+                    StaticDepositReadingsService(
+                        session, redis=redis_client.client, wiring=invoice_wiring
+                    ).apply_sweep_outcome
+                ),
                 session_factory=database.session_factory,
                 chains_service=invoice_wiring.chains_service,
                 operator_key_rings=operator_key_rings,

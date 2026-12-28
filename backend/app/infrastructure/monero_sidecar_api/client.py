@@ -2,7 +2,7 @@
 they are never logged and never put in an error: a failure comes back as a ``MoneroSidecarFailureKind``."""
 
 import httpx
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel, Secret, ValidationError
 import structlog
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
@@ -74,7 +74,7 @@ class MoneroSidecarAPIClient:
             return self.report_sidecar_failure(MoneroSidecarFailureKind.UNREADABLE, route=route)
 
     async def check_wallet(
-        self, primary_address: str, *, private_view_key: SecretStr, network: str
+        self, primary_address: str, *, private_view_key: Secret[str], network: str
     ) -> MoneroWalletCheckResult | MoneroSidecarFailureKind:
         return await self.request_sidecar(
             WALLET_CHECKS_ROUTE,
@@ -91,7 +91,7 @@ class MoneroSidecarAPIClient:
         self,
         primary_address: str,
         *,
-        private_view_key: SecretStr,
+        private_view_key: Secret[str],
         network: str,
         major_index: int,
         minor_index: int,

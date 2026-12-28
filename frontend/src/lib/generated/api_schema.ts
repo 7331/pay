@@ -2119,7 +2119,6 @@ export interface components {
                 [key: string]: components["schemas"]["JsonValue"];
             };
             primary_address: string;
-            /** Format: password */
             private_view_key: string;
         };
         /**

@@ -62,7 +62,7 @@ class CLIResourcesOpener:
             await database.assert_at_head()
             yield CLIDatabaseResources(
                 database=database,
-                public_base_url=application_settings.public_base_url,
+                public_base_url=application_settings.public_base_url.rstrip("/"),
                 chains_service=chains_service,
             )
         finally:

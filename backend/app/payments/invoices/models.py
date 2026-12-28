@@ -1,11 +1,11 @@
 """What the invoices domain takes in and gives out. Amounts are decimal strings and times are ISO 8601 UTC."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, Secret
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts.models import InvoiceSellerSupportContact
@@ -20,7 +20,6 @@ from app.payments.invoices.enums import (
     RefundUnavailableReason,
     StrayRefundHandling,
 )
-from app.payments.invoices.request_value_bounds import InvoiceMetadata, MoneroPrivateViewKey, RequestTime
 from app.payments.invoices.tables import (
     DepositSweepEvent,
     Invoice,
@@ -32,6 +31,7 @@ from app.payments.price_quotes.models import ChainPrices, QuoteValue
 from app.payments.settlements.enums import OperationStatus
 from app.payments.settlements.models import OperationValue
 from app.shared.models import (
+    SINGLE_LINE_PATTERN,
     APIRequest,
     APIResponse,
     IdentifierText,
@@ -127,17 +127,9 @@ class InvoicePaymentTarget(BaseModel):
     confirmations_final: int | None = None
 
 
-class InvoiceCallbackURLChecker(Protocol):
-    """Raises for a ``callback_url`` the account's webhooks could not send to, by the account webhook URL's rules (https, a
-    public host) and with no account webhook, whose secret signs the callbacks."""
-
-    async def check_invoice_callback_url(self, account_id: int, *, callback_url: str) -> None: ...
-
-
-# Makes the checker on a session. Wired by app/lifespan from payments/account_webhooks, which sits above this domain
-# (2026-10-21). A plain Callable, not a Protocol: ``InvoiceWiring`` is a pydantic model, which can check only that it is
-# callable.
-InvoiceCallbackURLCheck = Callable[[AsyncSession], InvoiceCallbackURLChecker]
+# Raises for a ``callback_url`` the account (by id) has no webhook secret to sign for, or that breaks the account webhook
+# URL's rules. Handed down by app/lifespan from payments/account_webhooks, which sits above this domain (2026-10-21).
+InvoiceCallbackURLCheck = Callable[[AsyncSession, int], Callable[[str], Awaitable[None]]]
 
 
 class PaymentLinkInvoiceCounts(BaseModel):
@@ -375,6 +367,14 @@ ACCEPTED_ASSETS_DESCRIPTION = (
 )
 
 
+# The account's own keys and values, sent back on its reads and webhooks only; never shown to the payer. At most 50 keys of
+# 40 characters, near Stripe's limits (https://docs.stripe.com/api/metadata); ``RequestValueChecker`` checks the values.
+InvoiceMetadata = Annotated[
+    dict[Annotated[str, Field(min_length=1, max_length=40, pattern=SINGLE_LINE_PATTERN)], JsonValue],
+    Field(max_length=50),
+]
+
+
 class InvoicePriceRequest(APIRequest):
     """What an invoice asks: an amount in ``USD`` or ``EUR``, or in a coin by its symbol (in any case)."""
 
@@ -393,7 +393,7 @@ class CreateInvoiceRequest(APIRequest):
     # takes the account's saved default for it, else the server's (30 minutes, 1%), fixed on the invoice when it is made.
     lifetime_seconds: InvoiceLifetimeSeconds | None = None
     underpayment_tolerance_percent: AccuracyPercent | None = None
-    underpaid_open_until: RequestTime | None = None
+    underpaid_open_until: datetime | None = None
     # Back to the shop (Cryptomus ``url_return``): the payer page's back button before paying, and its link after
     # paying when ``success_url`` is left out.
     return_url: WebPageURL | None = None
@@ -700,7 +700,8 @@ class SetMoneroWalletRequest(APIRequest):
     # A standard primary address is 95 base58 characters. Only bounded here: the sidecar judges length, checksum and
     # network, so every wrong address is one error, `monero_address_invalid`.
     primary_address: str = Field(min_length=1, max_length=106)
-    private_view_key: MoneroPrivateViewKey
+    # 32 bytes as hex (https://docs.getmonero.org/cryptography/asymmetric/private-key/).
+    private_view_key: Secret[Annotated[str, Field(pattern=r"^[0-9a-fA-F]{64}$")]]
     credential: dict[str, JsonValue]
 
 

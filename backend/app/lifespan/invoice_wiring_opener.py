@@ -27,7 +27,7 @@ class InvoiceWiringOpener:
     one reads the settings, so make it before you open anything."""
 
     def __init__(self, *, application_settings: ApplicationSettings) -> None:
-        self.public_base_url = application_settings.public_base_url
+        self.public_base_url = application_settings.public_base_url.rstrip("/")
         self.invoice_settings = InvoiceConfigurationReader().read_invoice_settings()
         self.screening_settings = ScreeningSettings()
         self.ip_api_key = IPAPISettings().ip_api_key
@@ -120,12 +120,17 @@ class InvoiceWiringOpener:
             invoice_settings=self.invoice_settings,
             screening_settings=self.screening_settings,
             public_base_url=self.public_base_url,
-            invoice_callback_url_check=functools.partial(
-                AccountWebhookService,
-                public_base_url=self.public_base_url,
-                chains_service=chains_service,
-                invoice_settings=self.invoice_settings,
-                allow_private_hosts=webhook_allow_private_hosts,
+            invoice_callback_url_check=lambda session, account_id: functools.partial(
+                AccountWebhookService(
+                    session,
+                    public_base_url=self.public_base_url,
+                    chains_service=chains_service,
+                    invoice_settings=self.invoice_settings,
+                    allow_private_hosts=webhook_allow_private_hosts,
+                ).check_invoice_callback_url,
+                account_id=account_id,
             ),
-            gateway_deposit_address_check=GatewayDepositAddressService,
+            gateway_deposit_address_check=lambda session: (
+                GatewayDepositAddressService(session).is_gateway_deposit_address
+            ),
         )

@@ -2,10 +2,8 @@
 commands print."""
 
 from datetime import datetime
-from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.infrastructure.safe_api.models import TokenAllowance
@@ -45,22 +43,6 @@ class OperationValue(OperationOutcome):
 
 class StaticDepositSweep(OperationOutcome):
     static_deposit_address_id: str
-
-
-class SettlementOutcomeApplier(Protocol):
-    """Applies an operation that just reached ``final``, ``failed``, ``needs_owner`` or ``waiting_for_float`` to its
-    invoice and records its events on the resolving transaction's session. The composition injects it into the
-    settlement runner from the domains above this one."""
-
-    async def __call__(self, session: AsyncSession, *, operation: OperationValue) -> None: ...
-
-
-class StaticDepositSweepOutcomeApplier(Protocol):
-    """Applies a static deposit sweep that just reached ``final``, ``failed`` or ``needs_owner`` to its address and
-    records its events on the resolving transaction's session, before it commits. The composition injects it into the settlement runner from the domains above this
-    one."""
-
-    async def __call__(self, session: AsyncSession, *, outcome: StaticDepositSweep) -> None: ...
 
 
 class RefundNeedingOwner(BaseModel):

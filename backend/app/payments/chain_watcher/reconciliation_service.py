@@ -48,7 +48,7 @@ WAL_ARCHIVING_FAILING_AFTER = timedelta(minutes=5)
 # Fifteen archive_timeout periods: about 15 segments (240 MB) waiting.
 WAL_ARCHIVING_STALLED_AFTER = timedelta(minutes=15)
 BYTES_PER_MEGABYTE = 1024 * 1024
-# The event each resolved operation records on its invoice (``ChainReadingsService.apply_settlement_outcomes``).
+# The event each resolved operation records on its invoice (``ChainReadingsService.apply_settlement_outcome``).
 OUTCOME_EVENT_TYPES: dict[tuple[OperationKind, OperationStatus], InvoiceEventType] = {
     (OperationKind.SWEEP, OperationStatus.FAILED): InvoiceEventType.SWEEP_FAILED,
     (OperationKind.REFUND, OperationStatus.FINAL): InvoiceEventType.REFUNDED,

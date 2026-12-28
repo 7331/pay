@@ -3,6 +3,7 @@ saved before it is sent and an unresolved operation never gets a new nonce, so a
 end is saved together with its effect on the invoice, always locking the operation before the invoice so the two cannot
 deadlock."""
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from eth_account.signers.local import LocalAccount
@@ -29,9 +30,9 @@ from app.payments.settlements.enums import (
     OperatorKeyStatus,
 )
 from app.payments.settlements.models import (
-    SettlementOutcomeApplier,
+    OperationValue,
     SettlementPassReadings,
-    StaticDepositSweepOutcomeApplier,
+    StaticDepositSweep,
     TransactionCall,
 )
 from app.payments.settlements.moved_amount_reader import MovedAmountReader
@@ -59,9 +60,11 @@ class SettlementRunner:
         operator_key_rings: dict[str, OperatorKeyRing],
         factory_clients: dict[str, DepositFactoryAPIClient],
         rpc_clients: dict[str, EVMRPCClient],
-        apply_settlement_outcome: SettlementOutcomeApplier,
-        apply_static_deposit_sweep_outcome: StaticDepositSweepOutcomeApplier,
+        apply_settlement_outcome: Callable[[AsyncSession], Callable[[OperationValue], Awaitable[None]]],
+        apply_static_deposit_sweep_outcome: Callable[[AsyncSession], Callable[[StaticDepositSweep], Awaitable[None]]],
     ) -> None:
+        """The two ``apply_`` functions record what an operation came to on its invoice or static address, on the
+        resolving transaction's session. They come from the domains above this one."""
         self.session_factory = session_factory
         self.apply_settlement_outcome = apply_settlement_outcome
         self.apply_static_deposit_sweep_outcome = apply_static_deposit_sweep_outcome
@@ -733,12 +736,10 @@ class SettlementRunner:
                     raise RuntimeError(
                         f"PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE: {locked.kind.value} {operation.id} -> {status.value}"
                     )
-                await self.apply_settlement_outcome(
-                    session, operation=self.operation_value_builder.build_operation_value(locked)
-                )
+                await self.apply_settlement_outcome(session)(self.operation_value_builder.build_operation_value(locked))
             elif locked.kind == OperationKind.STATIC_DEPOSIT_SWEEP:
-                await self.apply_static_deposit_sweep_outcome(
-                    session, outcome=self.operation_value_builder.build_static_deposit_sweep(locked)
+                await self.apply_static_deposit_sweep_outcome(session)(
+                    self.operation_value_builder.build_static_deposit_sweep(locked)
                 )
         logger.info(
             "Outgoing operation resolved",

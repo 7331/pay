@@ -44,6 +44,7 @@ from app.payments.invoices.models import (
 from app.payments.invoices.offered_chains import InvoiceOffers
 from app.payments.invoices.refund_rules import RefundRules
 from app.payments.invoices.repository import InvoiceRepository
+from app.payments.invoices.request_value_checker import RequestValueChecker
 from app.payments.invoices.tables import Invoice
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.service import MoneroWalletService
@@ -207,7 +208,7 @@ class InvoiceService:
             status=status,
             order_id=order_id,
             order_id_prefix=order_id_prefix,
-            paid_from=paid_from,
+            paid_from=RequestValueChecker().read_time(paid_from) if paid_from is not None else None,
             # One order has one current invoice, so no page follows it.
             after=self.page_cursor_codec.decode_cursor(cursor) if cursor and order_id is None else None,
             limit=page_limit + 1,
@@ -373,6 +374,12 @@ class InvoiceService:
     ) -> InvoiceAccountResponse:
         """An invoice on the account. In the browser a fiat invoice's coins become the account's starting coins, while an
         API token changes no setting."""
+        if invoice_request.metadata is not None:
+            RequestValueChecker().check_metadata(invoice_request.metadata)
+        if (underpaid_open_until := invoice_request.underpaid_open_until) is not None:
+            underpaid_open_until = RequestValueChecker().read_time_near_now(
+                underpaid_open_until, field="underpaid_open_until"
+            )
         currency = invoice_request.price.currency.upper()
         match account_access:
             case AccountAPITokenAccess():
@@ -395,7 +402,7 @@ class InvoiceService:
                 order_id=invoice_request.order_id,
                 lifetime_seconds=invoice_request.lifetime_seconds,
                 accuracy_percent=invoice_request.underpayment_tolerance_percent,
-                underpaid_open_until=invoice_request.underpaid_open_until,
+                underpaid_open_until=underpaid_open_until,
                 return_url=invoice_request.return_url,
                 success_url=invoice_request.success_url,
                 callback_url=invoice_request.callback_url,

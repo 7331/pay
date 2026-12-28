@@ -15,6 +15,7 @@ from app.payments.chains.models import AssetConfiguration, ChainConfiguration, M
 from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.invoice_rules import InvoiceRules
 from app.payments.invoices.repository import InvoiceRepository
+from app.payments.invoices.request_value_checker import RequestValueChecker
 from app.payments.invoices.tables import (
     DepositSweepEvent,
     Invoice,
@@ -132,6 +133,10 @@ class InvoiceExportService:
         created_before: datetime | None,
     ) -> tuple[str, AsyncIterator[str]]:
         """The file's name and its text, streamed; 400 ``time_range_invalid`` before the first byte."""
+        if created_from is not None:
+            created_from = RequestValueChecker().read_time(created_from)
+        if created_before is not None:
+            created_before = RequestValueChecker().read_time(created_before)
         if created_from is not None and created_before is not None and created_from >= created_before:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
         return f"pay-7331-invoices-{datetime.now(UTC):%Y%m%d}.csv", self.stream_account_invoices_csv(

@@ -2,6 +2,8 @@
 cookie or its API token, and the payer's public, rate-limited routes. Refunds stay session only: they pay from the
 operator float."""
 
+from datetime import datetime
+
 from fastapi import APIRouter, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import JsonValue
@@ -38,7 +40,6 @@ from app.payments.invoices.models import (
     RefundRequestRequest,
     SetMoneroWalletRequest,
 )
-from app.payments.invoices.request_value_bounds import UTCTime
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.settlements.enums import SettlementErrorCode
 from app.shared.enums import RequestErrorCode
@@ -171,7 +172,7 @@ async def list_account_invoices(
     status: InvoiceStatus | None = None,
     order_id: str | None = Query(default=None, min_length=1, max_length=128, pattern=SINGLE_LINE_PATTERN),
     order_id_prefix: str | None = Query(default=None, min_length=1, max_length=128, pattern=SINGLE_LINE_PATTERN),
-    paid_from: UTCTime | None = None,
+    paid_from: datetime | None = None,
     limit: PageLimit = DEFAULT_PAGE_LIMIT,
     cursor: PageCursor = None,
 ) -> InvoicePageResponse:
@@ -202,8 +203,8 @@ async def export_account_invoices_csv(
     account_access: AccountOrAPITokenAccessDependency,
     invoice_export_service: InvoiceExportServiceDependency,
     status: InvoiceStatus | None = None,
-    created_from: UTCTime | None = None,
-    created_before: UTCTime | None = None,
+    created_from: datetime | None = None,
+    created_before: datetime | None = None,
 ) -> CSVStreamingResponse:
     """The account's invoices and their payments, wrong-coin payments, sweeps and refunds as CSV, by session or API
     token, oldest first, streamed. ``created_from`` (inclusive) and ``created_before`` (exclusive) bound the invoices'

@@ -678,42 +678,34 @@ class ChainReadingsService:
 
     # Settlement outcomes
 
-    async def apply_settlement_outcomes(self, resolved_operations: list[OperationValue]) -> None:
-        """Run on the session that resolved the operations, before it commits (the watcher's ``SettlementRunner``
-        and the owner's CLI), so an outcome and its effect land together or not at all (2026-10-12)."""
-        operations = {operation.invoice_id: [] for operation in resolved_operations}
-        for operation in resolved_operations:
-            operations[operation.invoice_id].append(operation)
-        for invoice in await self.repository.lock_invoices(sorted(operations)):
-            for operation in operations[invoice.id]:
-                match (operation.kind, operation.status):
-                    case (OperationKind.SWEEP, OperationStatus.FAILED) if (
-                        operation.failure_reason == OperationFailureReason.OPERATOR_KEY_FROZEN
-                    ):
-                        # Its key was frozen: a new sweep for another key, in this transaction. Left to the next
-                        # reading, a closed invoice's would wait for the rescan's pass (2026-10-13). It leaves out
-                        # what the ended one did (``sweep-invoice --skip-token``).
-                        await self.invoice_service.request_sweep(
-                            invoice, skipped_token_addresses=operation.skipped_token_addresses
-                        )
-                    case (OperationKind.SWEEP, OperationStatus.FAILED):
-                        invoice.sweep_blocked = True
-                        await self.invoice_service.record_invoice_event(
-                            invoice, event_type=InvoiceEventType.SWEEP_FAILED
-                        )
-                    case (OperationKind.REFUND, OperationStatus.WAITING_FOR_FLOAT):
-                        await self.invoice_service.record_invoice_event(
-                            invoice, event_type=InvoiceEventType.REFUND_WAITING_FOR_FLOAT
-                        )
-                    case (OperationKind.REFUND, OperationStatus.NEEDS_OWNER):
-                        await self.invoice_service.record_invoice_event(
-                            invoice, event_type=InvoiceEventType.REFUND_NEEDS_OWNER
-                        )
-                    case (OperationKind.REFUND, OperationStatus.FINAL):
-                        await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.REFUNDED)
-                        await self.cancel_if_refunded_in_full(invoice)
-                    case _:
-                        pass
+    async def apply_settlement_outcome(self, operation: OperationValue) -> None:
+        """Run on the session that resolved the operation, before it commits (the watcher's ``SettlementRunner`` and the
+        owner's CLI), so an outcome and its effect land together or not at all (2026-10-12)."""
+        invoice = await self.invoice_service.get_invoice(operation.invoice_id, lock=True)
+        match (operation.kind, operation.status):
+            case (OperationKind.SWEEP, OperationStatus.FAILED) if (
+                operation.failure_reason == OperationFailureReason.OPERATOR_KEY_FROZEN
+            ):
+                # Its key was frozen: a new sweep for another key, in this transaction. Left to the next
+                # reading, a closed invoice's would wait for the rescan's pass (2026-10-13). It leaves out
+                # what the ended one did (``sweep-invoice --skip-token``).
+                await self.invoice_service.request_sweep(
+                    invoice, skipped_token_addresses=operation.skipped_token_addresses
+                )
+            case (OperationKind.SWEEP, OperationStatus.FAILED):
+                invoice.sweep_blocked = True
+                await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.SWEEP_FAILED)
+            case (OperationKind.REFUND, OperationStatus.WAITING_FOR_FLOAT):
+                await self.invoice_service.record_invoice_event(
+                    invoice, event_type=InvoiceEventType.REFUND_WAITING_FOR_FLOAT
+                )
+            case (OperationKind.REFUND, OperationStatus.NEEDS_OWNER):
+                await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.REFUND_NEEDS_OWNER)
+            case (OperationKind.REFUND, OperationStatus.FINAL):
+                await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.REFUNDED)
+                await self.cancel_if_refunded_in_full(invoice)
+            case _:
+                pass
 
     async def settle_refund_needing_owner(
         self, operation_id: int, *, paid_transaction_hash: str | None, nonce_taking_transaction_hash: str | None
@@ -731,7 +723,7 @@ class ChainReadingsService:
             operation = await settlement_service.mark_refund_paid_by_owner(
                 operation_id, transaction_hash=paid_transaction_hash, rpc_clients=rpc_clients
             )
-        await self.apply_settlement_outcomes([operation])
+        await self.apply_settlement_outcome(operation)
         return operation
 
     async def cancel_if_refunded_in_full(self, invoice: Invoice) -> None:

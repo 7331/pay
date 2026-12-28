@@ -196,10 +196,9 @@ class AccountWebhookService:
             account_id=account_id,
         )
 
-    async def check_invoice_callback_url(self, account_id: int, *, callback_url: str) -> None:
+    async def check_invoice_callback_url(self, callback_url: str, *, account_id: int) -> None:
         """An invoice's ``callback_url``: the webhook URL's rules (https, no user info or fragment, no address off the
-        public internet), and an account webhook whose secret signs it. The invoices domain's
-        ``InvoiceCallbackURLChecker``, wired by app/lifespan (this domain sits above invoices)."""
+        public internet), and an account webhook whose secret signs it."""
         self.webhook_url_checker.split_webhook_url(callback_url)
         if await self.repository.find_endpoint(account_id) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CALLBACK_URL_NEEDS_WEBHOOK)

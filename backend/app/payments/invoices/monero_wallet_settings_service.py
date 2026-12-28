@@ -6,7 +6,7 @@ import hashlib
 from http import HTTPStatus
 
 from fastapi import HTTPException
-from pydantic import JsonValue, SecretStr
+from pydantic import JsonValue, Secret
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
@@ -102,7 +102,7 @@ class MoneroWalletSettingsService:
         *,
         chain_key: str,
         primary_address: str,
-        private_view_key: SecretStr,
+        private_view_key: Secret[str],
         credential_json: dict[str, JsonValue],
     ) -> MoneroWalletSettingsResponse:
         """Sets the account's wallet of ``chain_key`` once the sidecar accepts the address and view key and the
