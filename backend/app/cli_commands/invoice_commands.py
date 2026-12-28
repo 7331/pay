@@ -75,7 +75,7 @@ class InvoiceCommands:
                 asset = chains_service.get_asset(refund.chain_key, symbol=refund.asset_symbol)
                 amount = DecimalAmountFormatter().format_base_units(refund.amount_base_units, decimals=asset.decimals)
                 typer.echo(
-                    f"{refund.operation_id}\t{refund.status}\t{refund.invoice_id}\t{amount} {refund.asset_symbol} to "
+                    f"{refund.operation_id}\t{refund.status.value}\t{refund.invoice_id}\t{amount} {refund.asset_symbol} to "
                     f"{refund.recipient_address}"
                     f"\tnonce {refund.nonce} of {refund.operator_address}\t{refund.created_at.isoformat()}"
                 )

@@ -37,6 +37,8 @@ FORGE_BINARY = Path.home() / ".foundry/bin/forge"
 ANVIL_BINARY = Path.home() / ".foundry/versions/foundry-rs/foundry/v1.8.5/anvil"
 # PAY_OPERATOR_ACCOUNT_IDS: the stack's own account is the first signed up on a fresh database (an identity column).
 OPERATOR_ACCOUNT_ID = 1
+# The schedule scenario watches more than one pass for a duplicate invoice.
+SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS = 1
 # The watcher's test-only hook (backend settlements/configuration.py): resolutions named `kind:status` raise after the
 # operation's new status is written and before its invoice effect, so the transaction rolls back whole.
 RESOLVE_FAILURE_HOOK_SETTING = "PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE"
@@ -90,6 +92,7 @@ class StackEnvironmentFile:
             "PAY_DEFAULT_DESTINATION_ADDRESS": Account.create().address,
             # The account the stack signs up first, on an empty accounts table.
             "PAY_OPERATOR_ACCOUNT_IDS": str(OPERATOR_ACCOUNT_ID),
+            "PAY_SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS": str(SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS),
             "PAY_MINIMUM_REFUND_USD": "1.00",
             # Every scenario creates from 127.0.0.1; the cap of 5 would stop the run.
             "PAY_MAXIMUM_OPEN_INVOICES_PER_IP": "1000",
@@ -109,8 +112,8 @@ class StackEnvironmentFile:
             "PAY_ANVIL_FORK_BLOCK_NUMBER": str(await self.read_fork_block_number(primary)),
         }
         for chain in self.chains.enabled:
-            suffix = chain.environment_suffix
-            settings[f"PAY_RPC_URLS_{suffix}"] = chain.anvil_container_url
+            suffix = chain.chain_key.upper()
+            settings[f"PAY_RPC_URLS_{suffix}"] = f"http://{chain.anvil_service}:8545"
             settings[f"PAY_FACTORY_ADDRESS_{suffix}"] = ""
             settings[f"PAY_OPERATOR_PRIVATE_KEY_{suffix}"] = DEV_PRIVATE_KEYS[0]
             settings[f"PAY_SWEEPER_PRIVATE_KEYS_{suffix}"] = ",".join(
@@ -223,11 +226,16 @@ class GatewayDatabase:
         output = await self.compose.run("exec", "-T", "postgres", "psql", "-U", "pay", "-d", "pay", "-tAc", statement)
         return output.strip()
 
-    async def expire_invoice_now(self, invoice_id: str, *, signed_out: bool = False) -> None:
-        """Five minutes is the shortest lifetime: move the deadline and let the watcher expire it. ``signed_out`` reads
-        the payer's view, for an invoice of an account other than the stack's own."""
+    async def end_payment_window(self, invoice_id: str) -> None:
+        """Five minutes is the shortest lifetime: move the deadline instead of waiting it out."""
+        self.check_invoice_id(invoice_id)
         await self.run_sql(f"update invoices set expires_at = now() - interval '1 day' where id = '{invoice_id}'")  # noqa: S608
-        await self.api.wait_for_invoice(
+
+    async def expire_invoice_now(self, invoice_id: str, *, signed_out: bool = False) -> dict[str, object]:
+        """The invoice once the watcher expired it. ``signed_out`` reads the payer's view, for an invoice of an account
+        other than the stack's own."""
+        await self.end_payment_window(invoice_id)
+        return await self.api.wait_for_invoice(
             invoice_id,
             description="expired",
             condition=lambda current: current["status"] == "expired",
@@ -258,6 +266,7 @@ class GatewayDatabase:
         return recorded_types
 
     async def count_operations(self, invoice_id: str, *, kind: str) -> int:
+        self.check_invoice_id(invoice_id)
         statement = f"SELECT count(*) FROM outgoing_operations WHERE invoice_id = '{invoice_id}' AND kind = '{kind}'"  # noqa: S608
         return int(await self.run_sql(statement))
 
@@ -272,18 +281,19 @@ class GatewayDatabase:
         )
 
     async def wait_for_operation_id(self, invoice_id: str, *, kind: str) -> str:
-        deadline = time.monotonic() + 120
-        while not (
-            operation_id := await self.run_sql(
+        self.check_invoice_id(invoice_id)
+        return await self.checks.wait_until(
+            lambda: self.run_sql(
                 f"SELECT id FROM outgoing_operations WHERE invoice_id = '{invoice_id}' AND kind = '{kind}' ORDER BY id LIMIT 1",  # noqa: S608
-            )
-        ):
-            self.checks.require(time.monotonic() < deadline, message=f"{invoice_id}: no {kind} recorded")
-            await asyncio.sleep(1)
-        return operation_id
+            ),
+            description=f"{kind} recorded for {invoice_id}",
+            timeout_seconds=120,
+            poll_interval_seconds=1,
+        )
 
     async def read_invoice_flag(self, invoice_id: str, *, condition: str) -> bool:
         """Whether the invoice's row meets ``condition``, written in SQL."""
+        self.check_invoice_id(invoice_id)
         return await self.run_sql(f"SELECT {condition} FROM invoices WHERE id = '{invoice_id}'") == "t"  # noqa: S608
 
     async def count_account_events(self, invoice_id: str, *, event_type: str) -> int:
@@ -303,11 +313,11 @@ class GatewayDatabase:
     async def wait_for_operator_alert(self, problem_key: str, *, timeout_seconds: float) -> float:
         """Seconds until an ``operator.alert`` with ``problem_key`` is recorded on the operator account."""
         started = time.monotonic()
-        while await self.count_operator_alerts(problem_key=problem_key) == 0:
-            self.checks.require(
-                time.monotonic() - started < timeout_seconds, message=f"no operator.alert {problem_key}"
-            )
-            await asyncio.sleep(2)
+        await self.checks.wait_until(
+            lambda: self.count_operator_alerts(problem_key=problem_key),
+            description=f"operator.alert {problem_key}",
+            timeout_seconds=timeout_seconds,
+        )
         return round(time.monotonic() - started, 1)
 
 
@@ -436,6 +446,17 @@ class WebhookReceiverContainer:
     def select_records(self, records: list[dict[str, object]], *, event_type: str) -> list[dict[str, object]]:
         return [record for record in records if self.read_record_type(record) == event_type]
 
+    def select_records_about(
+        self, records: list[dict[str, object]], *, event_type: str, object_name: str, object_id: str
+    ) -> list[dict[str, object]]:
+        """The deliveries of ``event_type`` whose ``data`` holds that object (``invoice``, ``deposit_address``). An
+        earlier scenario's retried delivery, or another invoice's, can land on the receiver too."""
+        return [
+            record
+            for record in self.select_records(records, event_type=event_type)
+            if self.documents.read_value(self.read_body(record), "data", object_name, "id") == object_id
+        ]
+
     async def wait_for_records(
         self, *, description: str, condition: Callable[[list[dict[str, object]]], bool]
     ) -> list[dict[str, object]]:
@@ -521,7 +542,7 @@ class ForkStack:
         self.chain = self.clients[self.chains.primary.chain_key]
         self.api = GatewayAPI(
             self.addresses.api_url,
-            chain_key=self.chains.primary.chain_key,
+            network=self.chains.primary,
             http_client=self.http_client,
             forget_rate_limit_budgets=self.compose.forget_rate_limit_budgets,
             log=self.log,
@@ -547,6 +568,8 @@ class ForkStack:
     async def run_scenarios(self, scenarios: Scenarios, *, browser: Browser | None = None) -> int:
         """Start the stack, run each named scenario, stop the stack; return the process exit code. ``browser`` signs up
         the account when given, else a throwaway one."""
+        if not scenarios:
+            raise ValueError("the flow has no scenarios to run")
         self.scratch_folder.mkdir(parents=True, exist_ok=True)
         self.environment.path.unlink(missing_ok=True)
         results: dict[str, dict[str, object]] = {}
@@ -598,7 +621,7 @@ class ForkStack:
             self.factory_addresses[network.chain_key] = await self.deploy_factory(self.clients[network.chain_key])
         for network in self.chains.enabled:
             self.environment.write_setting(
-                f"PAY_FACTORY_ADDRESS_{network.environment_suffix}", value=self.factory_addresses[network.chain_key]
+                f"PAY_FACTORY_ADDRESS_{network.chain_key.upper()}", value=self.factory_addresses[network.chain_key]
             )
         # Named services only: the anvils (and the factories on them) must not be recreated.
         await self.compose.run("up", "-d", "--wait", "postgres", "redis", "migrate", "api", "watcher")
@@ -623,7 +646,7 @@ class ForkStack:
         deploy_output = await self.runner.run(
             [str(FORGE_BINARY), "script", "--root", "contracts",
              "contracts/script/DeployDepositForwarderFactory.s.sol:DeployDepositForwarderFactory",
-             "--rpc-url", network.anvil_url, "--broadcast", "--private-key", DEV_PRIVATE_KEYS[1]],
+             "--rpc-url", client.anvil_url, "--broadcast", "--private-key", DEV_PRIVATE_KEYS[1]],
             added_environment=forge_environment,
         )  # fmt: skip
         if (factory_match := re.search(r"DepositForwarderFactory: (0x[0-9a-fA-F]{40})", deploy_output)) is None:

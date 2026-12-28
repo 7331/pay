@@ -68,7 +68,7 @@ class QuantityLinkPageScenarios:
         await expect(account_page.locator("#pay_with_coin_button")).to_be_disabled()
         await account_page.context.close()
         payment_link_id = link_url.rsplit("/", 1)[-1]
-        payment_link = await self.read_payment_link(payment_link_id)
+        payment_link = await self.api.read_payment_link(payment_link_id)
         self.checks.require(
             payment_link["quantity"] == 2 and payment_link["slots_left"] == 2, message=f"new link {payment_link}"
         )
@@ -184,7 +184,7 @@ class QuantityLinkPageScenarios:
             sold_out_reply.status_code == 400 and sold_out_reply.json()["detail"] == "sold_out",
             message=f"a fourth slot answered {sold_out_reply.status_code} {sold_out_reply.text}",
         )
-        payment_link = await self.read_payment_link(payment_link_id)
+        payment_link = await self.api.read_payment_link(payment_link_id)
         self.checks.require(
             payment_link["status"] == "sold_out" and payment_link["paid_count"] == 2,
             message=f"sold link {payment_link}",
@@ -277,13 +277,6 @@ class QuantityLinkPageScenarios:
             message=f"a closed link answered {closed_reply.status_code} {closed_reply.text}",
         )
         return race_link_id, race_statuses
-
-    async def read_payment_link(self, payment_link_id: str) -> dict[str, object]:
-        reply = await self.stack.http_client.get(
-            f"{self.api.url}/payment-links/{payment_link_id}", headers=self.api.account_headers
-        )
-        reply.raise_for_status()
-        return reply.json()
 
     async def request_last_slot_twice_at_once(self, payment_link_id: str) -> list[httpx.Response]:
         """Two payers' slot requests released together by a barrier, each on its own connection."""

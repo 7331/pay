@@ -192,6 +192,8 @@ class AccountWebhookDeliveryService:
                 messages_per_account=DISCORD_MESSAGES_PER_ACCOUNT_PER_CLAIM,
                 lease=DELIVERY_LEASE,
             )
+            if not discord_deliveries:
+                return True
             discord_deliveries_by_account_id: dict[int, list[AccountWebhookDelivery]] = defaultdict(list)
             for delivery in discord_deliveries:
                 discord_deliveries_by_account_id[delivery.account_id].append(delivery)
@@ -235,8 +237,6 @@ class AccountWebhookDeliveryService:
         targets: dict[int, DiscordWebhookAddress],
         lease_ends_at_by_account_id: dict[int, datetime],
     ) -> None:
-        if not deliveries_by_account_id:
-            return
         account_ids = sorted(deliveries_by_account_id)
         async with asyncio.TaskGroup() as send_task_group:
             send_tasks = [
@@ -250,12 +250,13 @@ class AccountWebhookDeliveryService:
         answers_by_account = [send_task.result() for send_task in send_tasks]
         now = datetime.now(UTC)
         async with self.session_factory() as session, session.begin():
-            repository = AccountWebhookRepository(session=session)
             account_webhook_service = self.build_account_webhook_service(session)
             # Webhook rows first, in account_id order, then the messages (the order every writer takes).
             current_discord_webhooks_by_account_id = {
                 discord_webhook.account_id: discord_webhook
-                for discord_webhook in await repository.lock_discord_webhooks_for_recording(account_ids)
+                for discord_webhook in await account_webhook_service.repository.lock_discord_webhooks_for_recording(
+                    account_ids
+                )
             }
             for account_id, answers in zip(account_ids, answers_by_account, strict=True):
                 await self.record_account_discord_send_result(
@@ -263,8 +264,7 @@ class AccountWebhookDeliveryService:
                     answers=answers,
                     target=targets.get(account_id),
                     current_discord_webhook=current_discord_webhooks_by_account_id.get(account_id),
-                    account_lease_ends_at=lease_ends_at_by_account_id.get(account_id),
-                    repository=repository,
+                    account_lease_ends_at=lease_ends_at_by_account_id[account_id],
                     account_webhook_service=account_webhook_service,
                     now=now,
                 )
@@ -322,8 +322,6 @@ class AccountWebhookDeliveryService:
     ) -> dict[int, DiscordWebhookAddress]:
         """Each account's current Discord webhook, its token opened; none for one deleted in Discord or whose token
         does not open, so its messages fail as unsendable."""
-        if not account_ids:
-            return {}
         targets: dict[int, DiscordWebhookAddress] = {}
         for discord_webhook in await repository.list_discord_webhooks_of_accounts(account_ids):
             if discord_webhook.deleted_in_discord_at is not None:
@@ -445,8 +443,7 @@ class AccountWebhookDeliveryService:
         answers: list[DiscordMessageAnswer],
         target: DiscordWebhookAddress | None,
         current_discord_webhook: AccountDiscordWebhook | None,
-        account_lease_ends_at: datetime | None,
-        repository: AccountWebhookRepository,
+        account_lease_ends_at: datetime,
         account_webhook_service: AccountWebhookService,
         now: datetime,
     ) -> None:
@@ -454,6 +451,7 @@ class AccountWebhookDeliveryService:
         messages may go once the rate limit allows and the failed one (if any) is due again, so none overtakes it. When the
         account set another webhook (or thread) while the messages were out, the old one's hold does not apply: they are
         all due now, to the new one."""
+        repository = account_webhook_service.repository
         account_id = deliveries[0].account_id
         discord_webhook_replaced = (
             target is not None
@@ -488,19 +486,18 @@ class AccountWebhookDeliveryService:
                     response_status=outcome.response_status,
                     deleted_at=now,
                 )
-            if status is AccountWebhookDeliveryStatus.PENDING and next_attempt_at is not None:
+            if next_attempt_at is not None:
                 account_next_send_at = max(account_next_send_at, next_attempt_at)
             self.log_delivery_attempted(delivery, outcome=outcome, status=status)
         for delivery in deliveries[len(answers) :]:
             await repository.release_unattempted_delivery(
                 delivery.id, lease_ends_at=self.read_lease_end(delivery), next_attempt_at=account_next_send_at
             )
-        if account_lease_ends_at is not None:
-            await repository.end_account_discord_send_lease(
-                account_id,
-                lease_ends_at=account_lease_ends_at,
-                next_discord_send_at=now if discord_webhook_replaced else account_next_send_at,
-            )
+        await repository.end_account_discord_send_lease(
+            account_id,
+            lease_ends_at=account_lease_ends_at,
+            next_discord_send_at=now if discord_webhook_replaced else account_next_send_at,
+        )
         if discord_webhook_replaced:
             await repository.make_held_discord_deliveries_due_now(account_id)
 
@@ -541,14 +538,13 @@ class AccountWebhookDeliveryService:
         )
         if next_attempt_at is not None and outcome.retry_not_before is not None:
             next_attempt_at = max(next_attempt_at, outcome.retry_not_before)
-        await repository.record_delivery_failure(
+        status = await repository.record_delivery_failure(
             delivery.id,
             lease_ends_at=lease_ends_at,
             response_status=outcome.response_status,
             failure_reason=failure_reason,
             next_attempt_at=next_attempt_at,
         )
-        status = AccountWebhookDeliveryStatus.PENDING if next_attempt_at else AccountWebhookDeliveryStatus.FAILED
         return status, next_attempt_at
 
     def schedule_next_attempt(self, scheduled_failure_count: int, *, failed_at: datetime) -> datetime | None:

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
 import { toast } from "sonner"
 
+import { LoadState } from "@/components/load_state"
 import { PageColumn } from "@/components/page_column"
 import { SignInGate } from "@/components/sign_in_gate"
 import { SiteTopBar } from "@/components/site_top_bar"
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { useCurrentTimeEverySecond } from "@/hooks/use_current_time_every_second"
 import { type PagedList, usePagedList } from "@/hooks/use_paged_list"
@@ -267,17 +269,17 @@ function AccountEventList({
   onOpenAccountEvent(accountEvent: AccountEvent): void
 }) {
   const accountEvents = mergeAccountEventsNewestFirst(...[liveEvents, eventHistory.rows].filter((rows) => rows !== null))
-  // The live events show even when the history's first page failed; "Load older" then tries that page again.
-  const historyFailed = eventHistory.rows === null && eventHistory.loadError !== ""
   return (
     <>
-      {accountEvents.length === 0 ? (
+      <LoadState name="your updates" loadError={eventHistory.loadError} neverLoaded={eventHistory.rows === null} onRetry={eventHistory.reloadShownRows} />
+      {accountEvents.length === 0 && !eventHistory.loadError ? (
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>{eventsCaughtUp ? "Quiet so far" : "Connecting…"}</EmptyTitle>
+            <EmptyTitle>{eventsCaughtUp && eventHistory.rows !== null ? "Quiet so far" : "Connecting…"}</EmptyTitle>
           </EmptyHeader>
         </Empty>
-      ) : (
+      ) : null}
+      {accountEvents.length > 0 ? (
         <ItemGroup id="event_list" className="gap-0 rounded-2xl border">
           {accountEvents.map((accountEvent) => (
             <Item key={accountEvent.id} asChild size="sm" className="min-h-14 rounded-none border-b-border last:border-b-transparent">
@@ -292,11 +294,8 @@ function AccountEventList({
             </Item>
           ))}
         </ItemGroup>
-      )}
-      <LoadOlderButton
-        id="load_older_events_button"
-        list={historyFailed ? { ...eventHistory, hasOlderRows: true, olderRowsLoadError: eventHistory.loadError } : eventHistory}
-      />
+      ) : null}
+      <LoadOlderButton id="load_older_events_button" list={eventHistory} />
     </>
   )
 }
@@ -358,47 +357,41 @@ function showEventToast(accountEvent: AccountEvent, openAccountEvent: (accountEv
 // The most rows the API answers at once.
 const largestPageSize = 200
 
-async function readPaidUsdSince(paidFrom: Date): Promise<string> {
+async function fetchPaidUsdSince(midnightMilliseconds: number) {
+  const paidFrom = new Date(midnightMilliseconds).toISOString()
   let totalCents = 0
   let cursor: string | null = null
   do {
-    const query = new URLSearchParams({ paid_from: paidFrom.toISOString(), limit: String(largestPageSize) })
+    const query = new URLSearchParams({ paid_from: paidFrom, limit: String(largestPageSize) })
     if (cursor !== null) query.set("cursor", cursor)
     const page: AccountInvoicePage = await fetchApiJson<AccountInvoicePage>(`/api/v1/invoices?${query}`)
     for (const invoice of page.items) {
-      if (statusIsPaid(invoice.status) && invoice.estimated_value.usd !== null) totalCents += Math.round(Number(invoice.estimated_value.usd) * 100)
+      if (!statusIsPaid(invoice.status)) continue
+      if (invoice.estimated_value.usd === null) throw new Error("A payment is missing its USD price.")
+      totalCents += Math.round(Number(invoice.estimated_value.usd) * 100)
     }
     cursor = page.next_cursor
   } while (cursor !== null)
-  return formatFiatAmount((totalCents / 100).toFixed(2), "USD")
+  return { midnightMilliseconds, amount: formatFiatAmount((totalCents / 100).toFixed(2), "USD") }
 }
 
-// What was paid since midnight here, whenever the invoices were made. Read again with `reloadCount` and when a new day
-// starts; a failed read keeps the last total, and says so when there is none.
+// Keep a total during a failed refresh only if it belongs to today.
 function PaidTodayTotal({ reloadCount }: { reloadCount: number }) {
-  const [paidTodayText, setPaidTodayText] = useState("…")
   const midnightMilliseconds = new Date(useCurrentTimeEverySecond()).setHours(0, 0, 0, 0)
-  useEffect(() => {
-    let isCurrent = true
-    readPaidUsdSince(new Date(midnightMilliseconds)).then(
-      (nextPaidTodayText) => {
-        if (isCurrent) setPaidTodayText(nextPaidTodayText)
-      },
-      (readError: unknown) => {
-        console.warn("Today's total could not be read.", readError)
-        if (isCurrent) setPaidTodayText((currentText) => (currentText === "…" ? "can't load" : currentText))
-      },
-    )
-    return () => {
-      isCurrent = false
-    }
-  }, [midnightMilliseconds, reloadCount])
+  const fetchTotal = useCallback(() => fetchPaidUsdSince(midnightMilliseconds), [midnightMilliseconds])
+  const { resource, loadError, reload } = useAccountResource(fetchTotal, reloadCount)
+  const total = resource?.midnightMilliseconds === midnightMilliseconds ? resource.amount : null
   return (
-    <p className="text-[15px] text-muted-foreground">
-      Paid today{" "}
-      <span data-testid="paid_today_total" className="font-semibold text-foreground tabular-nums">
-        {paidTodayText}
-      </span>
-    </p>
+    <div className="min-w-0">
+      {total !== null || !loadError ? (
+        <p className="text-[15px] text-muted-foreground">
+          Paid today{" "}
+          <span data-testid="paid_today_total" className="font-semibold text-foreground tabular-nums">
+            {total ?? "…"}
+          </span>
+        </p>
+      ) : null}
+      <LoadState name="today's total" loadError={loadError} neverLoaded={total === null} onRetry={reload} />
+    </div>
   )
 }

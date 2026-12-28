@@ -16,7 +16,6 @@ class ChainPrices(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    chain_key: str
     asset_prices_usd: dict[str, Decimal]
     eur_price_usd: Decimal
 
@@ -24,12 +23,9 @@ class ChainPrices(BaseModel):
 class QuoteValue(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    asset_symbol: str
-    fiat_currency: str
     asset_price_usd: Decimal
     fiat_price_usd: Decimal
     eur_price_usd: Decimal
-    fiat_amount: Decimal
     amount_base_units: int
     created_at: datetime
     expires_at: datetime

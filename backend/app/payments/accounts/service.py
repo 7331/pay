@@ -44,7 +44,7 @@ from app.payments.accounts.enums import AccountErrorCode, ChallengePurpose
 from app.payments.accounts.models import AccountAccess, GatewayDepositAddressCheck
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.repository import AccountRepository
-from app.payments.accounts.tables import Account, AccountPasskey, PasskeyChallenge
+from app.payments.accounts.tables import Account, AccountPasskey, AccountSession, PasskeyChallenge
 from app.payments.chains.service import ChainsService
 from app.shared.enums import RequestErrorCode
 
@@ -70,7 +70,7 @@ SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 class AccountService:
     def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
         self.repository = AccountRepository(session=session)
-        # The site a passkey belongs to: the host of ``PAY_PUBLIC_BASE_URL``, which ``ApplicationSettings`` checked. It
+        # A passkey belongs to the host of ``PAY_PUBLIC_BASE_URL``, checked at startup. The host
         # can't be an IP address, so it is ``localhost`` locally (https://www.w3.org/TR/webauthn-3/#rp-id).
         public_origin = urlsplit(public_base_url)
         self.relying_party_id = str(public_origin.hostname)
@@ -251,7 +251,7 @@ class AccountService:
         self, payout_address: str, *, gateway_deposit_address_check: GatewayDepositAddressCheck
     ) -> None:
         """A payout address is never one of this gateway's deposits (it would be swept back into itself)."""
-        if await gateway_deposit_address_check(self.repository.session).is_gateway_deposit_address(payout_address):
+        if await gateway_deposit_address_check(self.repository.session)(payout_address):
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PAYOUT_ADDRESS_IS_DEPOSIT_ADDRESS
             )
@@ -524,26 +524,22 @@ class AccountService:
             account_passkey_id=account_passkey.id,
             account_session_id=account_session.id,
         )
-        account_access = await self.build_account_access(
-            account, account_session_id=account_session.id, account_passkey_id=account_passkey.id
-        )
+        account_access = await self.build_account_access(account, account_session=account_session)
         return account_access, SecretStr(session_token)
 
-    async def build_account_access(
-        self, account: Account, *, account_session_id: int, account_passkey_id: int
-    ) -> AccountAccess:
+    async def build_account_access(self, account: Account, *, account_session: AccountSession) -> AccountAccess:
         account_preferences_service = self.account_preferences_service
         return AccountAccess(
             account_id=account.id,
             username=account.username,
             payout_address=account.payout_address,
-            account_session_id=account_session_id,
-            account_passkey_id=account_passkey_id,
+            account_session_id=account_session.id,
+            account_passkey_id=account_session.account_passkey_id,
             accepted_asset_symbols_by_chain=await account_preferences_service.resolve_accepted_asset_symbols_by_chain(
                 account.id, saved_by_chain=account.accepted_asset_symbols_by_chain
             ),
-            confirmations_final_by_chain=account_preferences_service.resolve_confirmations_final_by_chain(
-                saved_by_chain=account.confirmations_final_by_chain
+            confirmations_final_by_chain=account_preferences_service.resolve_saved_values_of_enabled_chains(
+                account.confirmations_final_by_chain
             ),
             invoice_lifetime_seconds_by_chain=account_preferences_service.resolve_saved_values_of_enabled_chains(
                 account.invoice_lifetime_seconds_by_chain
@@ -559,44 +555,50 @@ class AccountService:
             logger.info("Account signed out", account_session_id=account_access.account_session_id)
 
     async def authenticate_account(
-        self, session_token: SecretStr | None, *, request_method: str, origin_header: str | None
+        self, session_token: SecretStr | None, *, request_method: str, origin_header: str | None, challenge: str
     ) -> AccountAccess:
-        """The session cookie's unexpired session (an Authorization header counts for nothing); a request that changes
-        something needs ``Origin`` equal to the public origin."""
+        """``find_account_access`` for a route that needs an account: no cookie or a dead session is a 401 that names
+        ``challenge`` in ``WWW-Authenticate``."""
         if session_token is None:
-            raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=RequestErrorCode.UNAUTHORIZED)
+            raise HTTPException(
+                status_code=HTTPStatus.UNAUTHORIZED,
+                detail=RequestErrorCode.UNAUTHORIZED,
+                headers={"WWW-Authenticate": challenge},
+            )
+        if (
+            account_access := await self.find_account_access(
+                session_token, request_method=request_method, origin_header=origin_header
+            )
+        ) is None:
+            raise HTTPException(
+                status_code=HTTPStatus.UNAUTHORIZED,
+                detail=RequestErrorCode.ACCOUNT_SESSION_EXPIRED,
+                headers={"WWW-Authenticate": challenge},
+            )
+        return account_access
+
+    async def find_account_access(
+        self, session_token: SecretStr | None, *, request_method: str, origin_header: str | None
+    ) -> AccountAccess | None:
+        """The session cookie's unexpired session (an Authorization header counts for nothing), or None when signed out:
+        no cookie or a dead session. With a live session, a request that changes something needs ``Origin`` equal to the
+        public origin."""
+        if session_token is None:
+            return None
         session_token_hash = self.hash_secret_token(session_token.get_secret_value())
         if (found := await self.repository.find_unexpired_session(session_token_hash, now=datetime.now(UTC))) is None:
-            raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=RequestErrorCode.ACCOUNT_SESSION_EXPIRED)
+            return None
         if request_method.upper() not in SAFE_HTTP_METHODS and (
             origin_header is None or origin_header.lower() != self.expected_origin
         ):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.ORIGIN_MISMATCH)
-        account_session, account_passkey, account = found
-        return await self.build_account_access(
-            account, account_session_id=account_session.id, account_passkey_id=account_passkey.id
-        )
+        account_session, account = found
+        return await self.build_account_access(account, account_session=account_session)
 
     async def find_live_session_account_ids(self, account_session_ids: list[int]) -> dict[int, int]:
-        """``authenticate_account``'s session check for many sessions at once, by session id (the account event
+        """``find_account_access``'s session check for many sessions at once, by session id (the account event
         stream's shared poller): account id by session id, for those still unexpired. A sign-out or a deleted passkey
         deletes the session, so it is missing here."""
         if not account_session_ids:
             return {}
         return await self.repository.list_unexpired_session_account_ids(account_session_ids, now=datetime.now(UTC))
-
-    async def find_account_access(
-        self, session_token: SecretStr | None, *, request_method: str, origin_header: str | None
-    ) -> AccountAccess | None:
-        """``authenticate_account``, except that no cookie or a dead session is just signed out (None); a live
-        session from another origin is still an error."""
-        if session_token is None:
-            return None
-        try:
-            return await self.authenticate_account(
-                session_token, request_method=request_method, origin_header=origin_header
-            )
-        except HTTPException as error:
-            if error.detail == RequestErrorCode.ACCOUNT_SESSION_EXPIRED:
-                return None
-            raise

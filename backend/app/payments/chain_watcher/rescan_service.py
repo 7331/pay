@@ -22,7 +22,6 @@ from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
-    DepositCreationPosition,
     DepositCreationRange,
     DepositInCreationOrder,
 )
@@ -157,7 +156,6 @@ class DepositRescanService:
         if (last_started := self.last_pass_started_at_timestamp_by_tier.get(RescanTier.OLD)) is None:
             return
         state = OldRescanTierState(
-            chain_key=self.chain.key,
             running_pass=self.rescan_pass_by_tier.get(RescanTier.OLD),
             last_pass_started_at_timestamp=last_started,
         )
@@ -254,9 +252,7 @@ class DepositRescanService:
                 else:
                     position = RescanPassPosition(
                         creation_range_index=position.creation_range_index,
-                        last_position=DepositCreationPosition(
-                            created_at=page[-1].created_at, invoice_id=page[-1].invoice_id
-                        ),
+                        last_position=page[-1],
                     )
         return deposits, position
 

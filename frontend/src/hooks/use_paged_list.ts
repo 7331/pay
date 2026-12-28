@@ -40,65 +40,65 @@ export function usePagedList<Row extends { id: string }>(path: string, reloadCou
   const loadedPosition = useRef<{ rowCount: number; nextCursor: string | null }>({ rowCount: 0, nextCursor: null })
   const lastRequest = useRef<Promise<void>>(Promise.resolve())
 
-  const fetchPage = useCallback(
-    (cursor: string | null, limit: number) => {
-      const query = new URLSearchParams({ limit: String(limit) })
-      if (cursor !== null) query.set("cursor", cursor)
-      return fetchApiJson<ListPage<Row>>(`${path}?${query}`)
-    },
-    [path],
-  )
+  // A click or a live event can change a row while the server is sending an older copy of it.
+  const changesDuringRead = useRef<Map<string, (row: Row) => Row> | null>(null)
 
-  const loadShownRows = useCallback(async () => {
-    const wantedRowCount = Math.max(loadedPosition.current.rowCount, pageSize)
+  const loadRows = useCallback(async (which: "shown" | "older") => {
+    const { rowCount, nextCursor } = loadedPosition.current
+    if (which === "older" && nextCursor === null) return
+    const wantedRowCount = which === "older" ? pageSize : Math.max(rowCount, pageSize)
     const freshRows: Row[] = []
-    let cursor: string | null = null
+    let cursor = which === "older" ? nextCursor : null
+    const changes = new Map<string, (row: Row) => Row>()
+    changesDuringRead.current = changes
     try {
       do {
-        const page: ListPage<Row> = await fetchPage(cursor, Math.min(wantedRowCount - freshRows.length, largestPageSize))
+        const limit = Math.min(wantedRowCount - freshRows.length, largestPageSize)
+        const query = new URLSearchParams({ limit: String(limit) })
+        if (cursor !== null) query.set("cursor", cursor)
+        const page = await fetchApiJson<ListPage<Row>>(`${path}?${query}`)
         freshRows.push(...page.items)
         cursor = page.next_cursor
-      } while (cursor !== null && freshRows.length < wantedRowCount)
+      } while (which === "shown" && cursor !== null && freshRows.length < wantedRowCount)
     } catch (failure) {
-      setLoadError(describeError(failure))
+      if (which === "shown") setLoadError(describeError(failure))
+      else setOlderRowsLoadError(describeError(failure))
       return
+    } finally {
+      changesDuringRead.current = null
     }
-    loadedPosition.current = { rowCount: freshRows.length, nextCursor: cursor }
-    setRows(freshRows)
+    const updatedRows = freshRows.map((row) => changes.get(row.id)?.(row) ?? row)
+    loadedPosition.current = { rowCount: (which === "older" ? rowCount : 0) + updatedRows.length, nextCursor: cursor }
+    if (which === "older") {
+      setRows((currentRows) => currentRows && [...currentRows, ...updatedRows])
+    } else {
+      setRows(updatedRows)
+      setLoadError("")
+    }
     setNextCursor(cursor)
-    setLoadError("")
-  }, [fetchPage])
-
-  const loadNextPage = useCallback(async () => {
-    const { rowCount, nextCursor: cursor } = loadedPosition.current
-    if (cursor === null) return
-    try {
-      const page = await fetchPage(cursor, pageSize)
-      loadedPosition.current = { rowCount: rowCount + page.items.length, nextCursor: page.next_cursor }
-      setRows((currentRows) => currentRows && [...currentRows, ...page.items])
-      setNextCursor(page.next_cursor)
-      setOlderRowsLoadError("")
-    } catch (failure) {
-      setOlderRowsLoadError(describeError(failure))
-    }
-  }, [fetchPage])
-
-  useEffect(() => {
-    lastRequest.current = lastRequest.current.then(loadShownRows)
-  }, [loadShownRows, reloadCount])
+    setOlderRowsLoadError("")
+  }, [path])
 
   const reloadShownRows = useCallback(() => {
-    setLoadError("")
-    lastRequest.current = lastRequest.current.then(loadShownRows)
-  }, [loadShownRows])
+    lastRequest.current = lastRequest.current.then(() => loadRows("shown"))
+  }, [loadRows])
+
+  useEffect(reloadShownRows, [reloadShownRows, reloadCount])
 
   const firstPageIsMissing = rows === null
   const loadOlderRows = useCallback(() => {
     setOlderRowsAreLoading(true)
-    lastRequest.current = lastRequest.current.then(firstPageIsMissing ? loadShownRows : loadNextPage).then(() => setOlderRowsAreLoading(false))
-  }, [firstPageIsMissing, loadShownRows, loadNextPage])
+    lastRequest.current = lastRequest.current
+      .then(() => loadRows(firstPageIsMissing ? "shown" : "older"))
+      .finally(() => setOlderRowsAreLoading(false))
+  }, [firstPageIsMissing, loadRows])
 
   const changeRow = useCallback((rowId: string, change: (row: Row) => Row) => {
+    const changes = changesDuringRead.current
+    if (changes) {
+      const earlier = changes.get(rowId)
+      changes.set(rowId, earlier ? (row) => change(earlier(row)) : change)
+    }
     setRows((currentRows) => currentRows?.map((row) => (row.id === rowId ? change(row) : row)) ?? null)
   }, [])
 

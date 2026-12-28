@@ -8,7 +8,6 @@ import hmac
 from http import HTTPStatus
 
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
@@ -44,8 +43,8 @@ NO_TOTALS = StaticDepositAddressTotals(received_usd=Decimal("0.00"), payment_cou
 class StaticDepositAddressService:
     """An account's static deposit addresses and how the API shows them and their payments, on one session."""
 
-    def __init__(self, session: AsyncSession, *, invoice_service: InvoiceService) -> None:
-        self.repository = StaticDepositAddressRepository(session=session)
+    def __init__(self, invoice_service: InvoiceService) -> None:
+        self.repository = StaticDepositAddressRepository(session=invoice_service.repository.session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
 
@@ -64,7 +63,9 @@ class StaticDepositAddressService:
             value_usd=payment.amount_usd,
             asset_price_usd=payment.asset_price_usd,
             is_credited=payment.credited,
-            uncredited_reason="wrong_coin" if payment.uncredited_reason == UncreditedReason.WRONG_COIN.value else None,
+            uncredited_reason=UncreditedReason(payment.uncredited_reason)
+            if payment.uncredited_reason is not None
+            else None,
             transaction_hash=payment.transaction_hash,
             from_address=payment.sender,
             block_number=payment.block_number,

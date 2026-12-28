@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from http import HTTPStatus
 
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
@@ -46,11 +45,13 @@ logger = structlog.get_logger(__name__)
 class PaymentLinkService:
     """An account's quantity links and the payer's tap that takes a slot of one, on one session."""
 
-    def __init__(self, session: AsyncSession, *, invoice_service: InvoiceService) -> None:
-        self.repository = PaymentLinkRepository(session=session)
+    def __init__(self, invoice_service: InvoiceService) -> None:
+        self.repository = PaymentLinkRepository(session=invoice_service.repository.session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
-        self.account_preferences_service = AccountPreferencesService(session, chains_service=self.chains_service)
+        self.account_preferences_service = AccountPreferencesService(
+            self.repository.session, chains_service=self.chains_service
+        )
 
     def get_offered_assets_by_chain(self, payment_link: PaymentLink) -> dict[str, list[str]]:
         """The link's offered chains and coins, without a chain that is switched off now; a row from before migration
@@ -83,7 +84,6 @@ class PaymentLinkService:
         estimated_value, payment_options = await self.invoice_service.read_fiat_payment_options(
             payment_link.fiat_amount,
             fiat_currency=payment_link.fiat_currency,
-            first_chain_key=next(iter(offered_assets_by_chain), payment_link.chain_key),
             offered_assets_by_chain=offered_assets_by_chain,
         )
         status = self.decide_status(payment_link, counts=counts)
@@ -160,6 +160,7 @@ class PaymentLinkService:
         """Makes a link after the checks an invoice gets, so every payer's invoice can be made. On Monero the account
         needs an active wallet and the scanner must answer, and each payer's invoice takes the wallet active at their
         tap. Made in the browser, each offered chain's coins become the account's starting coins there."""
+        self.invoice_service.invoice_rules.check_invoice_terms(link_request)
         amount = BaseUnitConverter().parse_decimal_amount(link_request.price.amount)
         account_id = account_access.account_id
         currency = link_request.price.currency.upper()

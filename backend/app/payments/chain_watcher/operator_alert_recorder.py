@@ -11,7 +11,7 @@ from app.infrastructure.postgres.client import SessionFactory
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.operator_alert_repeat_reader import OperatorAlertRepeatReader
-from app.payments.chain_watcher.models import OperatorAlertRecording
+from app.payments.chain_watcher.enums import OperatorAlertOutcome
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceConfigurationReader, InvoiceSettings
 from app.payments.settlements.models import ReconciliationFinding
@@ -56,7 +56,7 @@ class OperatorAlertRecorder:
         *,
         chain_key: str | None,
         problem_cleared_after: timedelta = OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
-    ) -> OperatorAlertRecording:
+    ) -> OperatorAlertOutcome:
         """Records each finding with an ``alert_kind`` as seen, and alerts the ones that opened or whose reminder is
         due."""
         now_monotonic = time.monotonic()
@@ -72,19 +72,19 @@ class OperatorAlertRecorder:
             if finding.alert_kind is not None and finding.problem_key not in self.last_recorded_monotonic_by_problem_key
         ]
         if not due_findings:
-            return OperatorAlertRecording(alerted_problem_keys=[], operator_account_found=None)
-        recording = await self.record_due_findings(
+            return OperatorAlertOutcome.NOTHING_DUE
+        outcome = await self.record_due_findings(
             due_findings, chain_key=chain_key, problem_cleared_after=problem_cleared_after
         )
         # Only once committed: a failed transaction recorded nothing, so the next check tries these again.
         self.last_recorded_monotonic_by_problem_key.update(
             dict.fromkeys((finding.problem_key for finding in due_findings), now_monotonic)
         )
-        return recording
+        return outcome
 
     async def record_due_findings(
         self, due_findings: list[ReconciliationFinding], *, chain_key: str | None, problem_cleared_after: timedelta
-    ) -> OperatorAlertRecording:
+    ) -> OperatorAlertOutcome:
         async with self.session_factory() as session, session.begin():
             account_event_service = AccountEventService(
                 session, public_base_url=self.public_base_url, chains_service=self.chains_service
@@ -99,9 +99,7 @@ class OperatorAlertRecorder:
             if account_id is None:
                 for finding in due_findings:
                     self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=False)
-                return OperatorAlertRecording(
-                    alerted_problem_keys=[finding.problem_key for finding in due_findings], operator_account_found=False
-                )
+                return OperatorAlertOutcome.LOGGED_ONLY
             await account_event_service.delete_operator_alert_problems_last_seen_before(
                 now - OPERATOR_ALERT_PROBLEM_FORGOTTEN_AFTER
             )
@@ -109,7 +107,7 @@ class OperatorAlertRecorder:
             problems_by_key = await account_event_service.list_operator_alert_problems(
                 [finding.problem_key for finding in due_findings]
             )
-            alerted_problem_keys: list[str] = []
+            outcome = OperatorAlertOutcome.NOTHING_DUE
             for finding in due_findings:
                 is_reminder = False
                 if (problem := problems_by_key.get(finding.problem_key)) is None:
@@ -137,8 +135,8 @@ class OperatorAlertRecorder:
                     account_id=account_id,
                     account_event_service=account_event_service,
                 )
-                alerted_problem_keys.append(finding.problem_key)
-        return OperatorAlertRecording(alerted_problem_keys=alerted_problem_keys, operator_account_found=True)
+                outcome = OperatorAlertOutcome.RECORDED
+        return outcome
 
     async def record_operator_alert(
         self,

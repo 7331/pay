@@ -44,6 +44,8 @@ jobs:
         run: uvx pre-commit run --hook-stage pre-push --all-files backend-lint
       - name: ty
         run: uvx pre-commit run --hook-stage pre-push --all-files backend-types
+      - name: Backend tests
+        run: uvx pre-commit run --hook-stage pre-push --all-files backend-tests
       - name: Dead code (vulture)
         run: uvx pre-commit run --hook-stage pre-push --all-files backend-dead-code
       - name: Complexity gate (xenon)
@@ -156,7 +158,7 @@ jobs:
         run: uvx pre-commit run --hook-stage pre-push --all-files frontend-api-types-current
       - name: tsc -b
         run: uvx pre-commit run --hook-stage pre-push --all-files frontend-types
-      - name: oxlint
+      - name: oxlint, ESLint and dependency-cruiser
         run: uvx pre-commit run --hook-stage pre-push --all-files frontend-lint
       - name: Dead code (knip)
         run: uvx pre-commit run --hook-stage pre-push --all-files frontend-dead-code

@@ -168,20 +168,18 @@ async def change_payout_address(
     *,
     response: Response,
     account_access: AccountAccessDependency,
-    account_service: AccountServiceDependency,
     account_event_service: AccountEventServiceDependency,
     resources: ResourcesDependency,
 ) -> AccountSessionResponse:
     """Changes the payout address once the passkey check verifies, records ``account.payout_address_changed`` and
     answers the session view. Existing invoices keep their destination."""
     response.headers.update(NO_STORE_HEADERS)
-    await account_event_service.change_payout_address(
+    return await account_event_service.change_payout_address(
         account_access,
         payout_address=change_request.payout_address,
         credential_json=change_request.credential,
         gateway_deposit_address_check=resources.invoice_wiring.gateway_deposit_address_check,
     )
-    return account_service.account_preferences_service.present_account_session(account_access)
 
 
 @account_events_router.post("/account/passkeys/addition-options", tags=["passkeys"])

@@ -50,7 +50,6 @@ class WebhookReceiverHandler(BaseHTTPRequestHandler):
             answered_status = 500 if fail_this_time else 204
             self.record({
                 "path": self.path,
-                "host": self.headers["Host"],
                 "headers": {
                     name: self.headers[name] for name in ("webhook-id", "webhook-timestamp", "webhook-signature")
                 },
@@ -65,8 +64,8 @@ class WebhookReceiverHandler(BaseHTTPRequestHandler):
         with self.received_file_lock:
             answered_status, answer_body = self.choose_discord_answer(self.path.split("?", 1)[0], body=body)
             self.record({
-                "discord": True, "path": self.path, "host": self.headers["Host"],
-                "user_agent": self.headers["User-Agent"], "body": body, "answered_status": answered_status,
+                "discord": True, "path": self.path, "user_agent": self.headers["User-Agent"], "body": body,
+                "answered_status": answered_status,
             })  # fmt: skip
         self.send_response(answered_status)
         if answered_status == 429:

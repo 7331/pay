@@ -111,10 +111,8 @@ class InvoicePaymentScenarios:
         destination = self.stack.operator_destination_address
         destination_balance_before = await self.chain.read_native_balance(destination)
         payer = self.overpaying_payer.address
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="2",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=destination,
             note="e2e overpaid",
         )
@@ -160,22 +158,14 @@ class InvoicePaymentScenarios:
         """An invoice left to expire, paid late, swept by the rescan."""
         destination = Account.create().address
         payer = self.late_payer.address
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="1",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=destination,
             note="e2e late",
             lifetime_seconds=300,
         )
         invoice_id = str(invoice["id"])
-        # Five minutes is the shortest lifetime; move the deadline instead of waiting it out.
-        await self.database.run_sql(
-            f"update invoices set expires_at = now() - interval '1 day' where id = '{invoice_id}'"  # noqa: S608
-        )
-        await self.api.wait_for_invoice(
-            invoice_id, description="expired", condition=lambda current: current["status"] == "expired"
-        )
+        await self.database.expire_invoice_now(invoice_id)
         paid_wei = self.network.native_unit_wei
         await self.chain.pay_native(str(invoice["deposit_address"]), sender=payer, value_wei=paid_wei)
         invoice = await self.api.wait_for_invoice(
@@ -198,10 +188,8 @@ class InvoicePaymentScenarios:
         destination = Account.create().address
         payer = self.third_party_sweep_payer.address
         third_party = self.third_party.address
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="1",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=destination,
             note="e2e third party",
         )
@@ -253,10 +241,8 @@ class InvoicePaymentScenarios:
         payer = self.three_inputs_payer
         destination = self.stack.operator_destination_address
         destination_balance_before = await self.chain.read_native_balance(destination)
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="2",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=destination,
             note="e2e three inputs then the rest refunded",
         )
@@ -316,10 +302,8 @@ class InvoicePaymentScenarios:
         must not pay for a sweep of an empty deposit, and the invoice closes as paid (seen live)."""
         payer = self.partial_payer
         destination = Account.create().address
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="2",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=destination,
             note="e2e accept-partial after a third-party sweep",
         )
@@ -351,10 +335,10 @@ class InvoicePaymentScenarios:
             await self.database.run_sql(f"SELECT count(*) FROM outgoing_operations WHERE invoice_id = '{invoice_id}'")
         )
         self.checks.require(operations == 0, message=f"{operations} operations for an empty deposit")
-        closed = await self.database.run_sql(f"SELECT closed_at IS NOT NULL FROM invoices WHERE id = '{invoice_id}'")
+        is_closed = await self.database.read_invoice_flag(invoice_id, condition="closed_at IS NOT NULL")
         invoice = await self.api.read_invoice(invoice_id)
         self.checks.require(
-            invoice["status"] == "paid" and closed == "t", message=f"status {invoice['status']}, closed {closed}"
+            invoice["status"] == "paid" and is_closed, message=f"status {invoice['status']}, closed {is_closed}"
         )
         self.checks.require(
             await self.chain.read_native_balance(destination) == self.network.native_unit_wei,
@@ -365,10 +349,8 @@ class InvoicePaymentScenarios:
     async def scenario_payment_reorged_out_before_finality(self) -> dict[str, object]:
         """A payment seen at ``latest`` and reorged out before finality is never credited; a new payment is, once."""
         payer = self.reorged_payer.address
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="2",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=Account.create().address,
             note="e2e reorged payment",
         )
@@ -494,10 +476,8 @@ class InvoicePaymentScenarios:
         """Half paid, then the rest mined a second before ``underpaid_open_until`` and final only after it: the invoice
         stays open while the top-up is not final, then it is paid and swept once, with nothing flagged late."""
         payer = self.top_up_payer.address
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="2",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=Account.create().address,
             note="e2e top-up final after the deadline",
         )

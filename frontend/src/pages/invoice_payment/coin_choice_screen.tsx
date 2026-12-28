@@ -45,6 +45,7 @@ export function InvoiceCoinChoiceScreen({
   const onlyOption = paymentOptions.length === 1 ? paymentOptions[0] : null
   const selectedOptionKey = onlyOption ? buildPaymentOptionKey(onlyOption) : pickedOptionKey
   const selectedOption = paymentOptions.find((option) => buildPaymentOptionKey(option) === selectedOptionKey) ?? null
+  const trustOption = selectedOption ?? paymentOptions[0]
   const nothingToDeselect = pairIsFixed || onlyOption !== null
   const [isCommitting, setIsCommitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState("")
@@ -131,7 +132,7 @@ export function InvoiceCoinChoiceScreen({
       {/* In view before the address: a payer who sent the wrong coin must not think it vanished. */}
       <StrayPaymentAlert invoice={invoice} className="mt-4" />
       <SellerSupportLine invoice={invoice} />
-      <PaymentTrustLine chainKind={(selectedOption ?? paymentOptions[0])?.chain.kind} />
+      {trustOption ? <PaymentTrustLine chainKind={trustOption.chain.kind} /> : null}
     </PageColumn>
   )
 }

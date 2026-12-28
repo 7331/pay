@@ -8,7 +8,7 @@ import { ResponsiveSheet } from "@/components/responsive_sheet"
 import type { InvoiceChain } from "@/lib/api_types"
 import { readPayerStrings } from "@/lib/payer_language"
 
-export function PaymentTrustLine({ chainKind = "evm" }: { chainKind?: InvoiceChain["kind"] }) {
+export function PaymentTrustLine({ chainKind }: { chainKind: InvoiceChain["kind"] }) {
   const [trustSheetIsOpen, setTrustSheetIsOpen] = useState(false)
   const payerStrings = readPayerStrings()
   return (

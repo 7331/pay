@@ -3,8 +3,6 @@
 import asyncio
 from decimal import Decimal
 import hmac
-import re
-import time
 
 from eth_abi import encode
 from eth_account import Account
@@ -47,10 +45,8 @@ class OperatorSafetyNetScenarios:
             exit_code == 0, message=f"reconcile on a clean stack exited {exit_code}: {clean_output[-1500:]}"
         )
         destination = Account.create().address
-        invoice = await self.api.create_invoice(
+        invoice = await self.api.create_native_invoice(
             amount="2",
-            currency=self.network.native_symbol,
-            asset_symbols=[self.network.native_symbol],
             destination_address=destination,
             note="e2e reconcile: a sweep that reverts",
         )
@@ -80,12 +76,11 @@ class OperatorSafetyNetScenarios:
                 message=f"reconcile did not name {invoice_id}: {flagged_output[-2000:]}",
             )
             # The watcher checks every `operator_check_interval_seconds`.
-            deadline = time.monotonic() + 100
-            while await self.database.count_operator_alerts(kind="sweep_failed", invoice_id=invoice_id) == 0:
-                self.checks.require(
-                    time.monotonic() < deadline, message=f"no operator.alert sweep_failed for {invoice_id}"
-                )
-                await asyncio.sleep(2)
+            await self.checks.wait_until(
+                lambda: self.database.count_operator_alerts(kind="sweep_failed", invoice_id=invoice_id),
+                description=f"operator.alert sweep_failed for {invoice_id}",
+                timeout_seconds=100,
+            )
             # Past the next check: a problem still open is not alerted again before its reminder.
             await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
             alert_count = await self.database.count_operator_alerts(kind="sweep_failed", invoice_id=invoice_id)
@@ -148,10 +143,8 @@ class OperatorSafetyNetScenarios:
         for address in operator_balances:
             await self.chain.call("anvil_setBalance", address, hex(10**12))
         try:
-            invoice = await self.api.create_invoice(
+            invoice = await self.api.create_native_invoice(
                 amount="2",
-                currency=self.network.native_symbol,
-                asset_symbols=[self.network.native_symbol],
                 destination_address=Account.create().address,
                 note="e2e operator out of gas",
             )
@@ -183,9 +176,7 @@ class OperatorSafetyNetScenarios:
 
     async def delete_invoice_rows(self, invoice_id: str) -> None:
         """The invoice and every row naming it, as if Postgres had lost them: no row keeps its salt."""
-        self.checks.require(
-            re.fullmatch(r"inv_[0-9A-Za-z]+", invoice_id) is not None, message=f"not an invoice id: {invoice_id!r}"
-        )
+        self.database.check_invoice_id(invoice_id)
         await self.database.run_sql(
             "DO $$ DECLARE table_name_with_invoice text; BEGIN "
             "FOR table_name_with_invoice IN SELECT table_name FROM information_schema.columns "
@@ -412,13 +403,13 @@ class OperatorSafetyNetScenarios:
             self.checks.require(
                 exit_code == 0, message=f"sweep-invoice --skip-token usdc exited {exit_code}: {skip_output[-500:]}"
             )
-            deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
-            while await self.chain.read_native_balance(destination) != self.network.native_unit_wei:
-                self.checks.require(
-                    time.monotonic() < deadline,
-                    message=f"{invoice_id}: the {self.network.native_symbol} never reached the destination",
-                )
-                await asyncio.sleep(2)
+
+            await self.checks.wait_until(
+                lambda: self.chain.read_native_balance(destination),
+                condition=lambda balance: balance == self.network.native_unit_wei,
+                description=f"{self.network.native_symbol} of {invoice_id} at the destination",
+                timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
+            )
             self.checks.require(
                 await self.chain.read_usdc_balance(deposit_address) == amount_base_units,
                 message=f"{invoice_id}: the skipped USDC left the deposit",

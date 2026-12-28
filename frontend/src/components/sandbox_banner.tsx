@@ -1,7 +1,7 @@
 import { FlaskConical } from "lucide-react"
 import { use } from "react"
 
-import { InterfaceLabelsContext } from "@/components/interface_labels_context"
+import { InterfaceLabelsContext } from "@/lib/interface_labels_context"
 import { deploymentIsSandbox } from "@/lib/deployment_mode"
 import { cn } from "@/lib/class_names"
 

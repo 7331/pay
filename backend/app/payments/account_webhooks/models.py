@@ -93,16 +93,10 @@ class DiscordErrorBody(BaseModel):
 
 
 class SetAccountWebhookRequest(APIRequest):
-    """PUT /account/webhook: the URL and `credential.toJSON()` of the passkey check from
-    `POST /account/webhook/change-options`."""
+    """PUT /account/webhook and PUT /account/discord-webhook (the channel webhook's URL, Discord's "Copy Webhook URL"):
+    the URL and `credential.toJSON()` of the passkey check from that path's `/change-options`."""
 
     url: str = Field(min_length=1, max_length=WEBHOOK_URL_MAXIMUM_LENGTH)
-    credential: dict[str, JsonValue]
-
-
-class RotateAccountWebhookSecretRequest(APIRequest):
-    """POST /account/webhook/secret-rotation: `credential.toJSON()` of the passkey check."""
-
     credential: dict[str, JsonValue]
 
 
@@ -143,14 +137,6 @@ class ChangedAccountWebhookResponse(AccountWebhookResponse):
 
     # `whsec_...`, set only when this change made a new secret (the first URL set, every rotation); never shown again.
     secret: str | None
-
-
-class SetAccountDiscordWebhookRequest(APIRequest):
-    """PUT /account/discord-webhook: the channel webhook's URL (Discord's "Copy Webhook URL") and `credential.toJSON()`
-    of the passkey check from `POST /account/discord-webhook/change-options`."""
-
-    url: str = Field(min_length=1, max_length=WEBHOOK_URL_MAXIMUM_LENGTH)
-    credential: dict[str, JsonValue]
 
 
 class AccountDiscordWebhookResponse(APIResponse):

@@ -9,12 +9,14 @@ import { useLocation, useNavigate, useSearchParams } from "react-router"
 import { toast } from "sonner"
 
 import { ErrorAlert } from "@/components/error_alert"
+import { LoadState } from "@/components/load_state"
 import { PageColumn } from "@/components/page_column"
 import { ReceiverAddressField } from "@/components/receiver_address_field"
 import { SiteTopBar } from "@/components/site_top_bar"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import {
@@ -27,6 +29,7 @@ import {
 } from "@/hooks/use_chain_list"
 import { readReceiverAddressForNextInvoice, useNavigateToCreatedLink } from "@/hooks/use_created_invoice_share"
 import { addressPattern, shortenMiddle } from "@/lib/amount_formatting"
+import type { ListedChain } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
 import { isMoneyCurrency } from "@/lib/invoice_price"
@@ -60,8 +63,8 @@ const quietTextButtonClassName = cn(touchTargetButtonClassName, "px-2 text-muted
 
 // The amount's own sentence when it can't be sent: empty, not a number in its currency, or below $1.
 function describeAmountProblem(amountText: string, amountUnit: AmountUnit, currencyCode: string): string {
-  const decimalPattern = new RegExp(`^\\d+(\\.\\d{1,${amountUnit.fractionDigits}})?$`)
   if (!amountText) return "Type an amount, like 12.50."
+  const decimalPattern = new RegExp(`^\\d+(\\.\\d{1,${amountUnit.fractionDigits}})?$`)
   if (!decimalPattern.test(amountText) || Number(amountText) <= 0) return "That's not an amount: a number above zero, like 12.50."
   if (currencyCode === "USD" && Number(amountText) < minimumAmountUsd) return `The smallest invoice is $${minimumAmountUsd}.`
   return ""
@@ -82,8 +85,8 @@ export function InvoiceCreationPage() {
 
 function InvoiceCreationForm() {
   const { accountSession, refreshAccountSession, refreshSessionIfEnded, setSignUpPayoutAddressSuggestion } = useAccountSession()
-  const { chains: listedChains, chainLoadError } = useChainList()
-  const makerChains = listChainsForMaker(listedChains, accountSession)
+  const { chains: listedChains, chainLoadError, retryChainList } = useChainList()
+  const makerNetworks = listChainsForMaker(listedChains, accountSession)
   const pageLocation = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const [invoiceOptions, setInvoiceOptions] = useState<InvoiceOptions>(defaultInvoiceOptions)
@@ -112,30 +115,25 @@ function InvoiceCreationForm() {
   const navigateToCreatedLink = useNavigateToCreatedLink()
   const navigate = useNavigate()
 
-  // While the networks load, none can be picked yet.
-  const offeredNetworks = makerChains ?? []
-  const pickedNetworks = offeredNetworks.filter((network) => pickedNetworkIds?.includes(network.id))
-  const selectedNetworks = pickedNetworks.length > 0 ? pickedNetworks : pickStartingNetworks(offeredNetworks)
-  // An XMR link pays the account's Monero wallet from Settings; the server ignores a receiver address for it. Monero is
-  // one network on its own, never mixed with the EVM ones.
-  const paysMoneroWallet = selectedNetworks[0]?.kind === "monero"
-  const networkCoins = listCoinsAcrossNetworks(selectedNetworks)
+  const pickedNetworks = makerNetworks?.filter((network) => pickedNetworkIds?.includes(network.id))
+  const selectedNetworks = pickedNetworks?.length ? pickedNetworks : makerNetworks && pickStartingNetworks(makerNetworks)
+  const networkCoins = selectedNetworks && listCoinsAcrossNetworks(selectedNetworks)
   // Signed out, the options don't apply: the public invoice is in USD.
   const effectiveOptions = accountSession ? invoiceOptions : defaultInvoiceOptions
   const currencyIsCoin = !isMoneyCurrency(effectiveOptions.currencyCode)
   const amountUnit = describeAmountUnit(effectiveOptions.currencyCode, networkCoins)
   // Coin-denominated amounts name one network; fiat amounts let the payer choose among networks.
-  const coinPriceNetwork =
-    listNetworksOfferingSymbol(offeredNetworks, effectiveOptions.currencyCode).find((network) => network.id === coinPriceNetworkId) ??
-    listNetworksOfferingSymbol(selectedNetworks, effectiveOptions.currencyCode).at(0)
-  const acceptingNetworks = currencyIsCoin ? (coinPriceNetwork ? [coinPriceNetwork] : []) : selectedNetworks
-  // Each network keeps its own ticks: USDC can be accepted on Polygon alone. A coin-priced link is that coin everywhere.
-  const acceptedSymbolsByNetworkId: Record<string, string[]> = Object.fromEntries(
-    acceptingNetworks.map((network) => [
-      network.id,
-      currencyIsCoin ? [effectiveOptions.currencyCode] : readNetworkAcceptedSymbols(network, pickedSymbolsByNetworkId, accountSession),
-    ]),
-  )
+  let invoiceNetworks = selectedNetworks
+  if (currencyIsCoin && makerNetworks && selectedNetworks) {
+    const coinPriceNetwork = listNetworksOfferingSymbol(makerNetworks, effectiveOptions.currencyCode).find((network) => network.id === coinPriceNetworkId)
+    invoiceNetworks = coinPriceNetwork ? [coinPriceNetwork] : listNetworksOfferingSymbol(selectedNetworks, effectiveOptions.currencyCode).slice(0, 1)
+  }
+  // Keep the coins with their network. A maker can accept USDC on Polygon alone.
+  const acceptingNetworks = invoiceNetworks?.map((network) => ({
+    network,
+    symbols: currencyIsCoin ? [effectiveOptions.currencyCode] : readNetworkAcceptedSymbols(network, { pickedSymbolsByNetworkId, accountSession }),
+  }))
+  const paysMoneroWallet = invoiceNetworks?.[0]?.kind === "monero"
   const receiverAddress =
     typedReceiverAddress ??
     readReceiverAddressForNextInvoice(pageLocation.state, accountSession?.username ?? null) ??
@@ -168,17 +166,17 @@ function InvoiceCreationForm() {
 
   // A network ticked or unticked in the Accept sheet. Every network keeps its own coin ticks (a network that comes back
   // has them still), so nothing is merged or widened here.
-  function changeSelectedNetworkIds(nextNetworkIds: string[]) {
+  function changeSelectedNetworks(nextNetworks: ListedChain[]) {
     setFormError("")
-    const nextNetworks = offeredNetworks.filter((network) => nextNetworkIds.includes(network.id))
-    const [nextCoinPriceNetwork] = currencyIsCoin ? listNetworksOfferingSymbol(nextNetworks, effectiveOptions.currencyCode) : []
-    if (nextCoinPriceNetwork) {
-      setCoinPriceNetworkId(nextCoinPriceNetwork.id)
-      return
+    if (currencyIsCoin) {
+      const [nextCoinPriceNetwork] = listNetworksOfferingSymbol(nextNetworks, effectiveOptions.currencyCode)
+      if (nextCoinPriceNetwork) {
+        setCoinPriceNetworkId(nextCoinPriceNetwork.id)
+        return
+      }
+      changeInvoiceOptions({ currencyCode: defaultInvoiceOptions.currencyCode })
     }
-    setPickedNetworkIds(nextNetworkIds)
-    // A coin currency the new networks don't list goes back to dollars.
-    if (currencyIsCoin) changeInvoiceOptions({ currencyCode: defaultInvoiceOptions.currencyCode })
+    setPickedNetworkIds(nextNetworks.map((network) => network.id))
   }
 
   function changeNetworkAcceptedSymbols(networkId: string, nextSymbols: string[]) {
@@ -206,6 +204,7 @@ function InvoiceCreationForm() {
 
   async function submitInvoice(submitEvent: FormEvent) {
     submitEvent.preventDefault()
+    if (isCreating || !acceptingNetworks?.length) return
     const normalizedAmount = amountText.trim()
     const trimmedReceiverAddress = receiverAddress.trim()
     const nextAmountError = describeAmountProblem(normalizedAmount, amountUnit, effectiveOptions.currencyCode)
@@ -219,7 +218,7 @@ function InvoiceCreationForm() {
     const nextNoteError = [...noteText.trim()].length > maximumNoteLength ? `The note is too long: at most ${maximumNoteLength} characters.` : ""
     setNoteError(nextNoteError)
     setFormError("")
-    if (nextAmountError || nextReceiverAddressError || nextNoteError || acceptingNetworks.length === 0) return
+    if (nextAmountError || nextReceiverAddressError || nextNoteError) return
 
     let checkedOptions: CheckedInvoiceOptions | null = null
     if (accountSession) {
@@ -237,7 +236,7 @@ function InvoiceCreationForm() {
       const invoiceRequest = {
         amount: normalizedAmount,
         currencyCode: effectiveOptions.currencyCode,
-        acceptedSymbolsByNetworkId,
+        acceptedSymbolsByNetworkId: Object.fromEntries(acceptingNetworks.map(({ network, symbols }) => [network.id, symbols])),
         receiverAddress: paysMoneroWallet ? undefined : trimmedReceiverAddress,
         noteText: noteText.trim(),
       }
@@ -271,14 +270,38 @@ function InvoiceCreationForm() {
   if (repeatLabel) createButtonText = `Create ${repeatLabel.toLowerCase()} invoice`
   else if (payerQuantity !== null && payerQuantity > 1) createButtonText = `Create link for ${payerQuantity}`
 
+  function renderCoinChoices() {
+    if (!makerNetworks || !acceptingNetworks) {
+      return (
+        <LoadState
+          name="the coins"
+          loadError={chainLoadError}
+          neverLoaded
+          onRetry={retryChainList}
+          skeleton={<Skeleton className="h-12 w-full rounded-xl" />}
+        />
+      )
+    }
+    if (acceptingNetworks.length === 0) return <ErrorAlert>No network is available for this invoice.</ErrorAlert>
+    return (
+      <AcceptedCoinsRow
+        makerNetworks={makerNetworks}
+        acceptingNetworks={acceptingNetworks}
+        onSelectedNetworksChange={changeSelectedNetworks}
+        onNetworkAcceptedSymbolsChange={changeNetworkAcceptedSymbols}
+        lockedToSymbol={currencyIsCoin ? effectiveOptions.currencyCode : null}
+      />
+    )
+  }
+
   return (
     <form onSubmit={submitInvoice} noValidate className="contents">
       <PageColumn
         topBar={<SiteTopBar />}
         footer={
           <>
-            <ErrorAlert id="form_message_area">{formError || (chainLoadError && `Can't load the coins: ${chainLoadError}`)}</ErrorAlert>
-            <Button id="create_button" type="submit" className={cn(primaryActionButtonClassName, "w-full")} disabled={isCreating || acceptingNetworks.length === 0}>
+            <ErrorAlert id="form_message_area">{formError}</ErrorAlert>
+            <Button id="create_button" type="submit" className={cn(primaryActionButtonClassName, "w-full")} disabled={isCreating || !acceptingNetworks?.length}>
               {isCreating ? <Spinner /> : null}
               {isCreating ? "Creating link…" : createButtonText}
             </Button>
@@ -340,14 +363,7 @@ function InvoiceCreationForm() {
               onErrorTextChange={setReceiverAddressError}
             />
           )}
-          <AcceptedCoinsRow
-            makerNetworks={makerChains}
-            acceptingNetworks={acceptingNetworks}
-            onSelectedNetworkIdsChange={changeSelectedNetworkIds}
-            acceptedSymbolsByNetworkId={acceptedSymbolsByNetworkId}
-            onNetworkAcceptedSymbolsChange={changeNetworkAcceptedSymbols}
-            lockedToSymbol={currencyIsCoin ? effectiveOptions.currencyCode : null}
-          />
+          {renderCoinChoices()}
           <AnimatePresence initial={false}>
             {noteFieldIsShown && receiverAddressIsValid ? (
               // The height animation needs overflow hidden; 6 px of padding, taken back by negative margins, leaves room
@@ -391,7 +407,7 @@ function InvoiceCreationForm() {
             ) : (
               <span />
             )}
-            {accountSession ? (
+            {accountSession && networkCoins ? (
               <Button
                 id="invoice_options_button"
                 type="button"
@@ -409,7 +425,7 @@ function InvoiceCreationForm() {
             ) : null}
           </div>
         </div>
-        {accountSession ? (
+        {accountSession && networkCoins ? (
           <InvoiceOptionsSheet
             isOpen={optionsSheetIsShown}
             onOpenChange={changeOptionsSheetIsOpen}

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "oxlint",
+    "lint": "oxlint && eslint src vite.config.ts && depcruise --config .dependency-cruiser.mjs src",
     "typecheck": "tsc -b",
     "check:unused": "knip",
     "generate:api-types": "mkdir -p node_modules/.tmp && uv run --locked --project ../backend python ../backend/tools/dump_openapi.py node_modules/.tmp/openapi.json && openapi-typescript node_modules/.tmp/openapi.json --output src/lib/generated/api_schema.ts"
@@ -36,7 +36,10 @@
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
+    "@typescript-eslint/parser": "^8.77.0",
     "@vitejs/plugin-react": "^6.1.1",
+    "dependency-cruiser": "^18.9.1",
+    "eslint": "^10.17.0",
     "knip": "6.38.0",
     "openapi-typescript": "7.13.0",
     "oxlint": "^1.81.0",

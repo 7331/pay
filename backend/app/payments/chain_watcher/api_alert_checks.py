@@ -42,7 +42,7 @@ class APIAlertChecks:
             chain
             for chain in (*wiring.chains_service.evm_chains, *wiring.chains_service.monero_chains)
             if self.heartbeat_service.is_watched(
-                chain, monero_sidecar_is_configured=wiring.monero_sidecar_is_configured
+                chain, monero_sidecar_is_configured=bool(wiring.monero_sidecar.base_url)
             )
         ]
         self.sign_up_screening_service = SignUpScreeningService(

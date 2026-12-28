@@ -63,7 +63,10 @@ const applicationRouter = createBrowserRouter([
   },
 ])
 
-createRoot(document.getElementById("root")!).render(
+const rootElement = document.getElementById("root")
+if (!rootElement) throw new Error("The page is missing its root element.")
+
+createRoot(rootElement).render(
   <StrictMode>
     {/* Light and dark need nothing here: public/theme_before_first_paint.js keeps the class on <html> in step with
         prefers-color-scheme. Motion follows the device's reduced-motion setting: transforms off, fades kept. */}

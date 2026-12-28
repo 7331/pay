@@ -4,15 +4,14 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from app.lifespan.dependencies import DatabaseSession
 from app.payments.invoices.dependencies import InvoiceServiceDependency
 from app.payments.payment_links.service import PaymentLinkService
 
 
 def get_payment_link_service(
-    session: DatabaseSession, *, invoice_service: InvoiceServiceDependency
+    invoice_service: InvoiceServiceDependency,
 ) -> PaymentLinkService:
-    return PaymentLinkService(session, invoice_service=invoice_service)
+    return PaymentLinkService(invoice_service)
 
 
 PaymentLinkServiceDependency = Annotated[PaymentLinkService, Depends(get_payment_link_service)]

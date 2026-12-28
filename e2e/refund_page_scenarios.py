@@ -236,9 +236,7 @@ class RefundPageScenarios:
         )
         await run.take_screenshot(payer_page, moment="payer_underpaid_window_open")
         # The fork cannot wait out a real window; the window ends in the database instead.
-        await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{invoice_id}'"  # noqa: S608
-        )
+        await self.database.end_payment_window(invoice_id)
         refund_request_button = payer_page.locator("#refund_request_button")
         await expect(refund_request_button).to_have_text("Get my money back", timeout=30_000)
         await run.take_screenshot(payer_page, moment="payer_refund_offer")
@@ -424,9 +422,7 @@ class RefundPageScenarios:
         await self.check_account_sees_wrong_coin_sent_back(run, note=note)
 
         # Closed by the clock, the stray POL goes to the receiver; recorded while live, so it is not late money.
-        await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{invoice_id}'"  # noqa: S608
-        )
+        await self.database.end_payment_window(invoice_id)
         invoice = await self.api.wait_for_invoice(
             invoice_id,
             description=f"stray {self.native_symbol} swept",
@@ -507,12 +503,7 @@ class RefundPageScenarios:
             note="Browser e2e: INC-001 replay",
         )
         closed_invoice_id = str(closed_invoice["id"])
-        await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{closed_invoice_id}'"  # noqa: S608
-        )
-        await self.api.wait_for_invoice(
-            closed_invoice_id, description="expired", condition=lambda current: current["status"] == "expired"
-        )
+        await self.database.expire_invoice_now(closed_invoice_id)
         late_amount_wei = self.chain.to_base_units("30", decimals=18)
         late_payer_balance_before = await self.chain.read_native_balance(self.late_payer.address)
         late_transaction_hash = await self.chain.send_transaction(

@@ -2,7 +2,6 @@
 have it."""
 
 from decimal import Decimal
-import re
 
 from browser_pages import PAYER_PHONE_VIEWPORT, GatewayPages
 from fork_chains import ForkChain
@@ -29,7 +28,7 @@ class NetworkChoice:
                 str(self.documents.read_value(option, "chain", "id")),
                 str(self.documents.read_value(option, "asset", "symbol")),
             )
-            for option in self.read_payment_options(invoice_or_link)
+            for option in self.documents.read_objects(invoice_or_link, "payment_options")
         ]
 
     def read_option_amount(self, invoice_or_link: dict[str, object], *, chain: ForkChain, asset_symbol: str) -> Decimal:
@@ -44,21 +43,14 @@ class NetworkChoice:
                 return Decimal(str(option["amount"]))
         raise AssertionError(f"no option {asset_symbol} on {chain.chain_key}")
 
-    def read_payment_options(self, invoice_or_link: dict[str, object]) -> list[dict[str, object]]:
-        match invoice_or_link["payment_options"]:
-            case list() as options:
-                return self.documents.read_objects(options)
-            case options:
-                raise AssertionError(f"payment_options is {options!r}")
-
     async def create_public_invoice(
-        self, *, destination: str, accepted_assets: dict[str, list[str]], price_amount: str = "5", note: str = ""
+        self, *, destination: str, accepted_assets: dict[str, list[str]], note: str = ""
     ) -> dict[str, object]:
-        """What `/` posts signed out: a USD amount on both networks with the maker's exact coins on each."""
+        """What `/` posts signed out: 5 USD on both networks with the maker's exact coins on each."""
         reply = await self.stack.http_client.post(
             f"{self.api.url}/public/invoices",
             json={
-                "price": {"amount": price_amount, "currency": "USD"},
+                "price": {"amount": "5", "currency": "USD"},
                 "destination_address": destination,
                 "note": note,
                 "accepted_assets": accepted_assets,
@@ -89,18 +81,12 @@ class NetworkChoice:
         )
 
     async def read_invoice_row(self, invoice_id: str) -> dict[str, str]:
-        if not re.fullmatch(r"inv_[0-9A-Za-z]+", invoice_id):
-            raise AssertionError(f"not an invoice id: {invoice_id!r}")
+        self.database.check_invoice_id(invoice_id)
         row = await self.database.run_sql(
-            f"SELECT chain_key, coalesce(asset_symbol, ''), coalesce(deposit_address, ''), status FROM invoices WHERE id = '{invoice_id}'",  # noqa: S608
+            f"SELECT chain_key, coalesce(asset_symbol, ''), coalesce(deposit_address, '') FROM invoices WHERE id = '{invoice_id}'",  # noqa: S608
         )
-        chain_key, asset_symbol, deposit_address, status = row.split("|")
-        return {
-            "chain_key": chain_key,
-            "asset_symbol": asset_symbol,
-            "deposit_address": deposit_address,
-            "status": status,
-        }
+        chain_key, asset_symbol, deposit_address = row.split("|")
+        return {"chain_key": chain_key, "asset_symbol": asset_symbol, "deposit_address": deposit_address}
 
     async def pick_pair(self, invoice_id: str, *, chain: ForkChain, asset_symbol: str = "USDC") -> httpx.Response:
         return await self.stack.http_client.post(

@@ -100,8 +100,6 @@ class AccountWebhookErrorCode(StrEnum):
     DISCORD_WEBHOOK_NOT_SET = "discord_webhook_not_set"
     # Not https://discord.com/api/webhooks/<id>/<token>, optionally with ?thread_id=<thread id>.
     DISCORD_WEBHOOK_URL_INVALID = "discord_webhook_url_invalid"
-    # No sample exists for that event type.
-    EVENT_TYPE_NOT_SUPPORTED = "event_type_not_supported"
     # Setting the alert reminder cadence on an account that is not the operator's: no other gets alerts.
     NOT_OPERATOR_ACCOUNT = "not_operator_account"
     WEBHOOK_DELIVERY_NOT_FOUND = "webhook_delivery_not_found"

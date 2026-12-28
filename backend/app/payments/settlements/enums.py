@@ -17,6 +17,10 @@ class OperationKind(StrEnum):
     STATIC_DEPOSIT_SWEEP = "static_deposit_sweep"
 
 
+# The operator keys' own operations: no invoice, no static deposit address, no effect elsewhere.
+KEY_OPERATION_KINDS = frozenset(
+    {OperationKind.TOP_UP, OperationKind.TREASURY_RETURN, OperationKind.TREASURY_SAFE_CREATION}
+)
 # The factory's ``sweepToDestination``, for an invoice's deposit or a static deposit address.
 DEPOSIT_SWEEP_KINDS = frozenset({OperationKind.SWEEP, OperationKind.STATIC_DEPOSIT_SWEEP})
 
@@ -37,6 +41,15 @@ class OperationStatus(StrEnum):
 ACTIVE_STATUSES = frozenset(
     {OperationStatus.PENDING, OperationStatus.WAITING_FOR_FLOAT, OperationStatus.BROADCAST, OperationStatus.MINED}
 )
+# Not signed yet: its first attempt may still be signed.
+SIGNING_STATUSES = frozenset({OperationStatus.PENDING, OperationStatus.WAITING_FOR_FLOAT})
+# Signed: its nonce is taken, and it may still mine or be reorged out.
+SIGNED_STATUSES = frozenset({OperationStatus.BROADCAST, OperationStatus.MINED})
+# Active, without a refund that waits for float on purpose.
+UNRESOLVED_SENDING_STATUSES = frozenset({OperationStatus.PENDING, OperationStatus.BROADCAST, OperationStatus.MINED})
+# The refunds the owner may end by hand: an unproven end, and one waiting for float that may never be sendable (a
+# blacklisted token recipient, a reverting account; no nonce is used yet, 2026-10-09).
+OWNER_SETTLEABLE_REFUND_STATUSES = frozenset({OperationStatus.NEEDS_OWNER, OperationStatus.WAITING_FOR_FLOAT})
 
 
 class OperatorKeyStatus(StrEnum):
@@ -70,6 +83,18 @@ class OperationFailureReason(StrEnum):
     NONCE_TAKEN_ELSEWHERE = "nonce_taken_elsewhere"
     # The owner's ``mark-unpaid``.
     OWNER_MARKED_UNPAID = "owner_marked_unpaid"
+
+
+# A failed top-up whose sender was at fault backs off that key as a sender for ``TOP_UP_RETRY_AFTER_FAILURE``, not the
+# key it fills: another key can send it on the next look (2026-10-14).
+SENDER_FAILURE_REASONS = frozenset(
+    {
+        OperationFailureReason.OPERATOR_KEY_UNUSABLE,
+        OperationFailureReason.OPERATOR_KEY_RETIRED,
+        OperationFailureReason.OPERATOR_GAS_SHORT,
+        OperationFailureReason.OPERATOR_KEY_FROZEN,
+    }
+)
 
 
 class TreasurySafeCreationState(StrEnum):

@@ -8,10 +8,7 @@ class DecimalAmountFormatter:
 
     def format_base_units(self, base_units: int, *, decimals: int) -> str:
         """``201946000000000000000`` with 18 decimals is ``"201.946"``: no exponent, no trailing zeros."""
-        text = format(Decimal(base_units).scaleb(-decimals, context=EXACT_DECIMALS), "f")
-        if "." in text:
-            text = text.rstrip("0").rstrip(".")
-        return text or "0"
+        return self.format_decimal_text(Decimal(base_units).scaleb(-decimals, context=EXACT_DECIMALS))
 
     def format_decimal_text(self, value: Decimal) -> str:
         """``Decimal("1.50")`` is ``"1.5"``: no exponent, no trailing zeros, for prices, rates and percentages on the wire."""

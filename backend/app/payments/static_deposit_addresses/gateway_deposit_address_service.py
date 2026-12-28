@@ -5,7 +5,7 @@ from app.payments.static_deposit_addresses.repository import StaticDepositAddres
 
 
 class GatewayDepositAddressService:
-    """The gateway's deposit address check (``GatewayDepositAddressCheck``): an invoice's deposit or a static one."""
+    """The gateway's deposit address check: an invoice's deposit or a static one."""
 
     def __init__(self, session: AsyncSession) -> None:
         self.invoice_reconciliation_service = InvoiceReconciliationService(session)

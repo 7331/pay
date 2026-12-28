@@ -2,15 +2,22 @@
 invoice's snapshot: ``service.py`` locks, records and logs."""
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.accounting_service import InvoiceAccountingService, RefundableSplit, SenderRefundable
 from app.payments.invoices.configuration import InvoiceSettings
-from app.payments.invoices.enums import InvoiceStatus, RefundUnavailableReason, StrayRefundHandling
+from app.payments.invoices.enums import (
+    REFUNDABLE_STATUSES,
+    InvoiceStatus,
+    RefundUnavailableReason,
+    StrayRefundHandling,
+)
 from app.payments.invoices.models import InvoiceRefundOffer, InvoiceSnapshot, RefundOfferSender
 from app.payments.invoices.tables import Invoice, InvoiceStrayPayment
+from app.payments.price_quotes.models import ChainPrices
 from app.payments.settlements.enums import ACTIVE_STATUSES, OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -43,17 +50,15 @@ class RefundRules:
             for operation in self.list_refunds_in_asset(operations, asset_symbol=asset_symbol)
         )
 
-    def has_usd_price(self, asset: AssetConfiguration, *, snapshot: InvoiceSnapshot) -> bool:
-        return snapshot.prices is not None and asset.symbol in snapshot.prices.asset_prices_usd
-
-    def is_worth_refunding(self, base_units: int, *, asset: AssetConfiguration, snapshot: InvoiceSnapshot) -> bool:
-        """At least the minimum refund. False without a price too: callers that decide something once check
-        ``has_usd_price`` first, since a missing price means "decide later", never "below the minimum" (2026-10-12)."""
-        if snapshot.prices is None or (price_usd := snapshot.prices.asset_prices_usd.get(asset.symbol)) is None:
-            return False
+    def is_worth_refunding(
+        self, base_units: int, *, asset: AssetConfiguration, prices: ChainPrices, minimum_refund_usd: Decimal
+    ) -> bool:
+        """At least the minimum refund. Callers settle a snapshot without prices first: that means "decide later", never
+        "below the minimum" (2026-10-12)."""
         return (
-            InvoiceAccountingService().convert_to_whole_units(base_units, decimals=asset.decimals) * price_usd
-            >= snapshot.minimum_refund_usd
+            InvoiceAccountingService().convert_to_whole_units(base_units, decimals=asset.decimals)
+            * prices.asset_prices_usd[asset.symbol]
+            >= minimum_refund_usd
         )
 
     # What each sender may get back, in the invoice's own coin and in every stray one, less the refunds that moved or may
@@ -99,6 +104,14 @@ class RefundRules:
             filled_base_units=filled,
             refunded_by_sender=self.sum_refunds_by_sender(snapshot.operations, asset_symbol=invoice.asset_symbol),
         )
+
+    def list_offerable_senders(self, snapshot: InvoiceSnapshot) -> list[SenderRefundable]:
+        """The senders with money to get back who can sign for it; an address with contract code cannot."""
+        return [
+            sender
+            for sender in self.compute_refundable_split(snapshot).senders
+            if sender.refundable_base_units > 0 and not sender.sender_has_code
+        ]
 
     def compute_stray_refundables(self, snapshot: InvoiceSnapshot) -> list[tuple[AssetConfiguration, SenderRefundable]]:
         """Per known sender and coin, final stray rows only; money no transaction explains has no sender to send it back
@@ -153,12 +166,19 @@ class RefundRules:
             for sender in self.compute_refundable_split(snapshot).senders
             if self.can_refund_automatically(sender) and sender.sender not in senders_refunded_before
         ]
-        if candidates and not self.has_usd_price(asset, snapshot=snapshot):
+        if not candidates:
+            return [], set()
+        if (prices := snapshot.prices) is None:
             return [], {asset.symbol}
         return [
             (asset, sender)
             for sender in candidates
-            if self.is_worth_refunding(sender.refundable_base_units, asset=asset, snapshot=snapshot)
+            if self.is_worth_refunding(
+                sender.refundable_base_units,
+                asset=asset,
+                prices=prices,
+                minimum_refund_usd=snapshot.minimum_refund_usd,
+            )
         ], set()
 
     def list_automatic_stray_refunds(
@@ -175,9 +195,14 @@ class RefundRules:
                 for operation in self.list_refunds_in_asset(snapshot.operations, asset_symbol=asset.symbol)
             ):
                 continue
-            if not self.has_usd_price(asset, snapshot=snapshot):
+            if snapshot.prices is None:
                 deferred_asset_symbols.add(asset.symbol)
-            elif self.is_worth_refunding(refundable.refundable_base_units, asset=asset, snapshot=snapshot):
+            elif self.is_worth_refunding(
+                refundable.refundable_base_units,
+                asset=asset,
+                prices=snapshot.prices,
+                minimum_refund_usd=snapshot.minimum_refund_usd,
+            ):
                 refunds.append((asset, refundable))
         return refunds, deferred_asset_symbols
 
@@ -189,35 +214,35 @@ class RefundRules:
             return self.present_unavailable_offer(RefundUnavailableReason.NOT_OVERPAID)
         if (blocking_reason := self.find_blocking_reason(snapshot)) is not None:
             return self.present_unavailable_offer(blocking_reason)
-        split = self.compute_refundable_split(snapshot)
-        positive = [sender for sender in split.senders if sender.refundable_base_units > 0]
-        offerable = [sender for sender in positive if not sender.sender_has_code]
-        if offerable and not self.has_usd_price(asset, snapshot=snapshot):
+        if not (offerable_senders := self.list_offerable_senders(snapshot)):
+            return self.present_unavailable_offer(self.find_reason_without_sender(snapshot))
+        if (prices := snapshot.prices) is None:
             # Without a price the minimum is unknown, not missed (2026-10-13).
             return self.present_unavailable_offer(RefundUnavailableReason.PRICE_UNAVAILABLE)
         above_minimum = [
             sender
-            for sender in offerable
-            if self.is_worth_refunding(sender.refundable_base_units, asset=asset, snapshot=snapshot)
+            for sender in offerable_senders
+            if self.is_worth_refunding(
+                sender.refundable_base_units,
+                asset=asset,
+                prices=prices,
+                minimum_refund_usd=snapshot.minimum_refund_usd,
+            )
         ]
-        if above_minimum:
-            return InvoiceRefundOffer(
-                is_available=True,
-                unavailable_reason=None,
-                senders=[
-                    RefundOfferSender(
-                        from_address=sender.sender,
-                        amount=DecimalAmountFormatter().format_base_units(
-                            sender.refundable_base_units, decimals=asset.decimals
-                        ),
-                    )
-                    for sender in above_minimum
-                ],
-            )
-        return self.present_unavailable_offer(
-            self.find_reason_without_sender(
-                split, has_offerable_sender=bool(offerable), has_positive_sender=bool(positive), snapshot=snapshot
-            )
+        if not above_minimum:
+            return self.present_unavailable_offer(RefundUnavailableReason.BELOW_MINIMUM)
+        return InvoiceRefundOffer(
+            is_available=True,
+            unavailable_reason=None,
+            senders=[
+                RefundOfferSender(
+                    from_address=sender.sender,
+                    amount=DecimalAmountFormatter().format_base_units(
+                        sender.refundable_base_units, decimals=asset.decimals
+                    ),
+                )
+                for sender in above_minimum
+            ],
         )
 
     def present_unavailable_offer(self, reason: RefundUnavailableReason) -> InvoiceRefundOffer:
@@ -226,7 +251,7 @@ class RefundRules:
     def find_blocking_reason(self, snapshot: InvoiceSnapshot) -> RefundUnavailableReason | None:
         """Why no refund is offered before any sender is weighed, or None."""
         invoice = snapshot.invoice
-        if invoice.status not in {InvoiceStatus.OVERPAID, InvoiceStatus.UNDERPAID}:
+        if invoice.status not in REFUNDABLE_STATUSES:
             return RefundUnavailableReason.NOT_OVERPAID
         if not snapshot.float_refunds_allowed:
             return RefundUnavailableReason.RECEIVER_SETTLES
@@ -239,18 +264,10 @@ class RefundRules:
             return RefundUnavailableReason.REFUND_IN_PROGRESS
         return None
 
-    def find_reason_without_sender(
-        self,
-        split: RefundableSplit,
-        *,
-        has_offerable_sender: bool,
-        has_positive_sender: bool,
-        snapshot: InvoiceSnapshot,
-    ) -> RefundUnavailableReason:
-        """Why no sender is offered once every sender is weighed."""
-        if has_offerable_sender:
-            return RefundUnavailableReason.BELOW_MINIMUM
-        if has_positive_sender:
+    def find_reason_without_sender(self, snapshot: InvoiceSnapshot) -> RefundUnavailableReason:
+        """Why ``list_offerable_senders`` found nobody."""
+        split = self.compute_refundable_split(snapshot)
+        if any(sender.refundable_base_units > 0 for sender in split.senders):
             return RefundUnavailableReason.CONTRACT_SENDER
         refunds = self.list_refunds_in_asset(snapshot.operations, asset_symbol=snapshot.invoice.asset_symbol)
         if any(operation.status == OperationStatus.FINAL for operation in refunds):
@@ -272,7 +289,7 @@ class RefundRules:
         rows_of_sender = [row for row in snapshot.stray_payments if row.sender == stray_payment.sender]
         if stray_payment.sender is None or any(row.sender_has_code for row in rows_of_sender):
             return StrayRefundHandling.OWNER_SETTLES
-        if not self.has_usd_price(asset, snapshot=snapshot):
+        if snapshot.prices is None:
             # No price, no verdict of our own: the watcher's is the one that stands.
             return (
                 StrayRefundHandling.BELOW_MINIMUM
@@ -282,7 +299,12 @@ class RefundRules:
         sender_total_base_units = sum(
             row.amount_base_units for row in rows_of_sender if row.asset_symbol == stray_payment.asset_symbol
         )
-        if not self.is_worth_refunding(sender_total_base_units, asset=asset, snapshot=snapshot):
+        if not self.is_worth_refunding(
+            sender_total_base_units,
+            asset=asset,
+            prices=snapshot.prices,
+            minimum_refund_usd=snapshot.minimum_refund_usd,
+        ):
             return StrayRefundHandling.BELOW_MINIMUM
         return StrayRefundHandling.AUTOMATIC
 

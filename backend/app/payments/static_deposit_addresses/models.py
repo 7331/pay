@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.payments.chains.models import InvoiceChain
 from app.payments.invoices.models import MAXIMUM_INVOICE_ASSETS, AssetSymbol
+from app.payments.static_deposit_addresses.enums import UncreditedReason
 from app.payments.static_deposit_addresses.tables import CUSTOMER_REFERENCE_MAXIMUM_LENGTH
 from app.shared.models import APIRequest, APIResponse
 
@@ -100,7 +101,7 @@ class DepositAddressPayment(APIResponse):
     asset_price_usd: Decimal | None
     # False for a coin the address does not take: swept to the receiver with the rest, never counted.
     is_credited: bool
-    uncredited_reason: Literal["wrong_coin"] | None
+    uncredited_reason: Literal[UncreditedReason.WRONG_COIN] | None
     # Both null when no transaction explains the money (a contract sent it).
     transaction_hash: str | None
     from_address: str | None

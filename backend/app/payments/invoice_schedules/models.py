@@ -4,21 +4,10 @@ from datetime import datetime
 
 from pydantic import Field, JsonValue
 
-from app.payments.chains.invoice_payment_terms import (
-    MAXIMUM_INVOICE_LIFETIME_SECONDS,
-    AccuracyPercent,
-    InvoiceLifetimeSeconds,
-)
+from app.payments.chains.invoice_payment_terms import MAXIMUM_INVOICE_LIFETIME_SECONDS
 from app.payments.invoice_schedules.enums import ScheduleInterval, ScheduleStatus
-from app.payments.invoices.models import (
-    ACCEPTED_ASSETS_DESCRIPTION,
-    ADDRESS_PATTERN,
-    AcceptedAssets,
-    InvoicePrice,
-    InvoicePriceRequest,
-)
-from app.payments.invoices.request_value_bounds import InvoiceMetadata, RequestTime
-from app.shared.models import APIRequest, APIResponse, IdentifierText, MultilineText, WebPageURL
+from app.payments.invoices.models import InvoicePrice, InvoiceTemplateRequest
+from app.shared.models import APIResponse, IdentifierText
 
 # The payer gets the link from the account's server, not at checkout, so where the schedule sets no window a scheduled
 # invoice waits the longest an invoice may (12 hours), whatever the account's per-network window says;
@@ -29,36 +18,21 @@ MAXIMUM_ORDER_ID_PREFIX_LENGTH = 100
 MAXIMUM_ENDS_AFTER_INVOICE_COUNT = 10_000
 
 
-class CreateScheduleRequest(APIRequest):
+class CreateScheduleRequest(InvoiceTemplateRequest):
     """``POST /invoices``' fields for every invoice (no ``order_id``, ``replace_expired`` or
     ``underpaid_open_until``: each invoice gets its own order id, and an absolute time would not repeat), plus when."""
 
-    price: InvoicePriceRequest
-    # Resolved once, when the schedule is made: EVM networks only.
-    accepted_assets: AcceptedAssets | None = Field(default=None, description=ACCEPTED_ASSETS_DESCRIPTION)
-    destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
-    allow_contract_destination: bool = False
-    note: MultilineText = Field(default="", max_length=500)
-    metadata: InvoiceMetadata | None = None
     # Each invoice's ``order_id`` is ``<order_id_prefix>-<YYYYMMDD>`` of its period's start (UTC); the schedule's id
     # when left out.
     order_id_prefix: IdentifierText | None = Field(
         default=None, min_length=1, max_length=MAXIMUM_ORDER_ID_PREFIX_LENGTH
     )
-    # Every invoice's payment window and accepted shortfall. Window left out (or null): 12 hours, never the account's
-    # per-network window. Shortfall left out: the account's saved default for the invoice's network as it stands when
-    # the invoice is made, else 1%.
-    lifetime_seconds: InvoiceLifetimeSeconds | None = None
-    underpayment_tolerance_percent: AccuracyPercent | None = None
-    return_url: WebPageURL | None = None
-    success_url: WebPageURL | None = None
-    callback_url: str | None = Field(default=None, min_length=1, max_length=2048)
     interval: ScheduleInterval
     # The first period's start (a time without a zone is UTC); now when left out, so the first invoice comes at once.
-    starts_at: RequestTime | None = None
+    starts_at: datetime | None = None
     # At most one end: after this many invoices, or no period starting at or after this time. Neither: until cancelled.
     ends_after_invoice_count: int | None = Field(default=None, ge=1, le=MAXIMUM_ENDS_AFTER_INVOICE_COUNT)
-    ends_at: RequestTime | None = None
+    ends_at: datetime | None = None
 
 
 class ScheduleResponse(APIResponse):

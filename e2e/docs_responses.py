@@ -139,7 +139,7 @@ class DocsResponses:
             if DOCS_RESPONSES_PATH.exists()
             else {}
         )
-        if self.stack.settings.write_docs_responses == "1":
+        if self.stack.settings.write_docs_responses:
             DOCS_RESPONSES_PATH.write_text(self.format_responses({**committed_responses, **anonymized}))
             return DOCS_RESPONSES_PATH
         committed = {key: committed_responses[key] for key in anonymized if key in committed_responses}

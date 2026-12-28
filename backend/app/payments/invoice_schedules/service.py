@@ -9,7 +9,6 @@ from decimal import Decimal
 from http import HTTPStatus
 
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
@@ -51,11 +50,13 @@ RETRY_IN_SECONDS_BY_FAILURES = [60, 120, 300, 900, 1800, 3600]
 class InvoiceScheduleService:
     """An account's invoice schedules and the watcher's billing of their due periods, on one session."""
 
-    def __init__(self, session: AsyncSession, *, invoice_service: InvoiceService) -> None:
-        self.repository = InvoiceScheduleRepository(session=session)
+    def __init__(self, invoice_service: InvoiceService) -> None:
+        self.repository = InvoiceScheduleRepository(session=invoice_service.repository.session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
-        self.account_preferences_service = AccountPreferencesService(session, chains_service=self.chains_service)
+        self.account_preferences_service = AccountPreferencesService(
+            self.repository.session, chains_service=self.chains_service
+        )
 
     # The periods
 
@@ -216,6 +217,8 @@ class InvoiceScheduleService:
         """Makes the schedule after the checks its first invoice would get, except the price, which each invoice quotes
         when it is due. Every offered chain must answer now, since the runner does not check the destination again.
         Made in the browser at a fiat amount, each offered chain's coins become the account's starting coins there."""
+        self.invoice_service.invoice_rules.check_invoice_terms(schedule_request)
+        starts_at, ends_at = self.resolve_schedule_window(schedule_request)
         amount = BaseUnitConverter().parse_decimal_amount(schedule_request.price.amount)
         currency = schedule_request.price.currency.upper()
         invoice_offers = self.invoice_service.invoice_offers
@@ -230,7 +233,6 @@ class InvoiceScheduleService:
         if not (is_fiat := currency in FiatCurrency):
             # The one coin offered, as its network spells it (``USDC.e``), like the schedule's invoices.
             currency = offered[offered_chains[0].key][0].symbol
-        starts_at, ends_at = self.resolve_schedule_window(schedule_request)
         account_id = account_access.account_id
         destination_address, _ = await self.invoice_service.evm_deposit_service.check_destination(
             schedule_request.destination_address or account_access.payout_address,
@@ -274,7 +276,20 @@ class InvoiceScheduleService:
             created_invoice_count=0,
             consecutive_failure_count=0,
         )
-        await self.raise_if_order_id_prefix_is_taken(new_schedule, account_id=account_id)
+        if new_schedule.order_id_prefix is not None:
+            if await self.repository.live_account_invoice_schedule_uses_prefix(
+                account_id, order_id_prefix=new_schedule.order_id_prefix
+            ):
+                raise HTTPException(
+                    status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.ORDER_ID_PREFIX_USED_BY_SCHEDULE
+                )
+            first_order_id = self.build_order_id(
+                new_schedule, period_start=self.find_next_billed_period_start(new_schedule, now=datetime.now(UTC))
+            )
+            if await self.invoice_service.account_order_id_is_used(first_order_id, account_id=account_id):
+                raise HTTPException(
+                    status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.ORDER_ID_PREFIX_USED_BY_INVOICE
+                )
         invoice_schedule = await self.repository.insert_invoice_schedule(new_schedule)
         logger.info(
             "Invoice schedule created",
@@ -297,12 +312,19 @@ class InvoiceScheduleService:
     def resolve_schedule_window(self, schedule_request: CreateScheduleRequest) -> tuple[datetime, datetime | None]:
         """When the schedule starts (now when not given) and ends, in UTC; an end date next to
         ``ends_after_invoice_count``, or at or before the start, is a 400."""
-        starts_at = (schedule_request.starts_at or datetime.now(UTC)).astimezone(UTC)
+        starts_at = datetime.now(UTC)
+        if schedule_request.starts_at is not None:
+            starts_at = self.invoice_service.invoice_rules.read_time_near_now(
+                schedule_request.starts_at, field="starts_at"
+            ).astimezone(UTC)
         if schedule_request.ends_at is None:
             return starts_at, None
+        ends_at = self.invoice_service.invoice_rules.read_time_near_now(
+            schedule_request.ends_at, field="ends_at"
+        ).astimezone(UTC)
         if schedule_request.ends_after_invoice_count is not None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CONFLICTING_FIELDS)
-        if (ends_at := schedule_request.ends_at.astimezone(UTC)) <= starts_at:
+        if ends_at <= starts_at:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
         return starts_at, ends_at
 
@@ -318,26 +340,6 @@ class InvoiceScheduleService:
                         status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.SCHEDULE_NEEDS_EVM_CHAIN
                     )
         return offered_chains
-
-    async def raise_if_order_id_prefix_is_taken(self, new_schedule: InvoiceSchedule, *, account_id: int) -> None:
-        """400 for an order id prefix a live schedule of the account uses, or whose first invoice's order id an invoice
-        of the account already has (a cancelled schedule's, or one the account made itself): the runner could not bill
-        that period and the first invoice would be lost."""
-        if new_schedule.order_id_prefix is None:
-            return
-        if await self.repository.live_account_invoice_schedule_uses_prefix(
-            account_id, order_id_prefix=new_schedule.order_id_prefix
-        ):
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.ORDER_ID_PREFIX_USED_BY_SCHEDULE
-            )
-        first_order_id = self.build_order_id(
-            new_schedule, period_start=self.find_next_billed_period_start(new_schedule, now=datetime.now(UTC))
-        )
-        if await self.invoice_service.account_order_id_is_used(first_order_id, account_id=account_id):
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.ORDER_ID_PREFIX_USED_BY_INVOICE
-            )
 
     async def list_account_invoice_schedules(
         self, account_id: int, *, page_limit: int, cursor: str | None
@@ -433,30 +435,27 @@ class InvoiceScheduleService:
 
     # The watcher (runner_service.py)
 
-    async def list_due_invoice_schedule_ids(self, *, now: datetime, limit: int) -> list[str]:
-        return await self.repository.list_due_invoice_schedule_ids(now=now, limit=limit)
-
-    async def create_due_scheduled_invoice(self, invoice_schedule_id: str, *, now: datetime) -> str | None:
+    async def create_due_scheduled_invoice(self, invoice_schedule_id: str, *, now: datetime) -> None:
         """Makes the newest started period's invoice and moves the schedule on, in your transaction. Older periods
         nobody billed are skipped, so a watcher that was down for days makes one invoice and not a pile; one that was
-        down past the schedule's end date still bills the last period before it. Returns None when there was nothing to
+        down past the schedule's end date still bills the last period before it. Makes none when there is nothing to
         do or another runner has the schedule, and raises when the invoice cannot be made."""
         if (invoice_schedule := await self.repository.lock_due_invoice_schedule(invoice_schedule_id, now=now)) is None:
-            return None
+            return
         if self.has_reached_its_end(invoice_schedule):
             self.complete_invoice_schedule(invoice_schedule, now=now)
-            return None
+            return
         due_period_index = self.find_due_period_index(invoice_schedule, now=now)
         if due_period_index is None or due_period_index < invoice_schedule.next_period_index:
             self.wait_for_next_period(invoice_schedule)
-            return None
+            return
         period_start = self.compute_period_start(invoice_schedule, period_index=due_period_index)
         skipped_period_count = due_period_index - invoice_schedule.next_period_index
         if await self.invoice_service.invoice_schedule_period_is_billed(invoice_schedule.id, period_start=period_start):
             # Billed already (the schedule's own row says otherwise only if it was moved back by hand): move on.
             invoice_schedule.next_period_index = due_period_index + 1
             self.wait_for_next_period(invoice_schedule)
-            return None
+            return
         invoice = await self.invoice_service.invoice_creation.create_invoice(
             NewInvoice(
                 offer=InvoiceOffer(
@@ -511,7 +510,6 @@ class InvoiceScheduleService:
         else:
             self.wait_for_next_period(invoice_schedule)
         await self.repository.session.flush()
-        return invoice.id
 
     def wait_for_next_period(self, invoice_schedule: InvoiceSchedule) -> None:
         invoice_schedule.next_attempt_at = self.compute_period_start(

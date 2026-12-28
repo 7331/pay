@@ -4,18 +4,16 @@ from datetime import datetime
 
 from pydantic import Field
 
-from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
 from app.payments.invoices.models import (
-    ADDRESS_PATTERN,
     DECIMAL_TEXT_PATTERN,
     AcceptedAssets,
-    AssetSymbol,
     EstimatedValue,
     InvoicePrice,
+    InvoiceTermsRequest,
     PaymentOption,
 )
 from app.payments.payment_links.enums import PaymentLinkStatus
-from app.shared.models import APIRequest, APIResponse, MultilineText, WebPageURL
+from app.shared.models import APIRequest, APIResponse
 
 MAXIMUM_PAYMENT_LINK_QUANTITY = 1000
 
@@ -27,30 +25,14 @@ class PaymentLinkPriceRequest(APIRequest):
     currency: str = Field(pattern=r"^([Uu][Ss][Dd]|[Ee][Uu][Rr])$")
 
 
-class CreatePaymentLinkRequest(APIRequest):
+class CreatePaymentLinkRequest(InvoiceTermsRequest):
     price: PaymentLinkPriceRequest
     accepted_assets: AcceptedAssets | None = Field(
         default=None,
         description="The networks the payer picks from, in order, each with its coins, or null for the account's saved"
         " coins there. Left out or null, every enabled EVM network with the account's saved coins.",
     )
-    destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
-    allow_contract_destination: bool = False
-    note: MultilineText = Field(default="", max_length=500)
     quantity: int = Field(ge=1, le=MAXIMUM_PAYMENT_LINK_QUANTITY)
-    # Each payer's invoice's payment window and accepted shortfall. Left out (or null), each payer's invoice takes the
-    # account's saved default for the chain the payer picks, as it stands when that payer taps, else the server's.
-    lifetime_seconds: InvoiceLifetimeSeconds | None = None
-    underpayment_tolerance_percent: AccuracyPercent | None = None
-    return_url: WebPageURL | None = None
-
-
-class CreatePaymentLinkInvoiceRequest(APIRequest):
-    """The payer's pick: a coin on a network. ``chain_id`` may be left out only when the coin is offered on one
-    network."""
-
-    chain_id: str | None = Field(default=None, max_length=32)
-    asset_symbol: AssetSymbol
 
 
 class PaymentLinkPublicResponse(APIResponse):

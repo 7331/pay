@@ -93,7 +93,7 @@ async def create_sign_up_options(
     resources: ResourcesDependency,
 ) -> dict[str, JsonValue]:
     """WebAuthn registration options (``PublicKeyCredentialCreationOptionsJSON``) for a new account with this username
-    and payout address. Sign-up screening runs first, so a refused visitor is told before making a passkey."""
+    and payout address. Sign-up screening runs first, so a visitor it turns away is told before making a passkey."""
     await sign_up_screening_service.screen_client_ip_address(client_ip_address)
     response.headers.update(NO_STORE_HEADERS)
     return await account_service.create_sign_up_options(
@@ -222,7 +222,6 @@ async def read_current_session(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.SUPPORT_CONTACT_INVALID,
-        ChainErrorCode.NO_ASSET_PICKED,
         ChainErrorCode.CHAIN_NOT_ENABLED,
         ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED,
         ChainErrorCode.ASSET_NOT_SUPPORTED,

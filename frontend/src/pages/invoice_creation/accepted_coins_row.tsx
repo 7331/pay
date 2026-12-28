@@ -9,7 +9,6 @@ import { AcceptedCoinPicker } from "@/components/accepted_coin_picker"
 import { CoinLogo } from "@/components/coin_logo"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
 import type { ListedChain } from "@/lib/api_types"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
@@ -18,29 +17,16 @@ import { cn } from "@/lib/class_names"
 const logosShownInRow = 4
 const lastNetworkMessageMilliseconds = 2400
 
-// The ticked EVM networks after a tap on one of them, in the server's order; Monero never mixes with them.
-function readEVMNetworkIdsAfterTap(makerNetworks: ListedChain[], acceptingNetworks: ListedChain[], tappedNetwork: ListedChain, isPressed: boolean): string[] {
-  return makerNetworks
-    .filter((network) => network.kind === "evm")
-    .filter((network) => (network.id === tappedNetwork.id ? isPressed : acceptingNetworks.includes(network)))
-    .map((network) => network.id)
-}
-
 export function AcceptedCoinsRow({
   makerNetworks,
   acceptingNetworks,
-  onSelectedNetworkIdsChange,
-  acceptedSymbolsByNetworkId,
+  onSelectedNetworksChange,
   onNetworkAcceptedSymbolsChange,
   lockedToSymbol,
 }: {
-  // Every network the maker can use; null while the chain list loads.
-  makerNetworks: ListedChain[] | null
-  // The networks the link goes to: the ticked ones, or for a coin-priced link the one that lists that coin.
-  acceptingNetworks: ListedChain[]
-  onSelectedNetworkIdsChange(nextNetworkIds: string[]): void
-  // The coins ticked on each ticked network, by network id.
-  acceptedSymbolsByNetworkId: Record<string, string[]>
+  makerNetworks: ListedChain[]
+  acceptingNetworks: { network: ListedChain; symbols: string[] }[]
+  onSelectedNetworksChange(nextNetworks: ListedChain[]): void
   onNetworkAcceptedSymbolsChange(networkId: string, nextSymbols: string[]): void
   lockedToSymbol: string | null
 }) {
@@ -48,27 +34,29 @@ export function AcceptedCoinsRow({
   const [showsLastNetworkMessage, setShowsLastNetworkMessage] = useState(false)
   const lastNetworkMessageTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(lastNetworkMessageTimer.current), [])
-  if (!makerNetworks) return <Skeleton className="h-12 w-full rounded-xl" />
   const choosesNetworks = makerNetworks.length > 1
-  const acceptedSymbols = [...new Set(acceptingNetworks.flatMap((network) => acceptedSymbolsByNetworkId[network.id]))]
+  const acceptedSymbols = [...new Set(acceptingNetworks.flatMap(({ symbols }) => symbols))]
   const shownLogoSymbols = acceptedSymbols.slice(0, logosShownInRow)
   // Equal ticks everywhere read "on Polygon, Arbitrum"; differing ones say which coins sit on which network.
-  const everyNetworkAcceptsTheSame = acceptingNetworks.every(
-    (network) => acceptedSymbolsByNetworkId[network.id].join() === acceptedSymbolsByNetworkId[acceptingNetworks[0].id].join(),
-  )
+  const everyNetworkAcceptsTheSame = new Set(acceptingNetworks.map(({ symbols }) => symbols.join())).size === 1
   const networksSummary = everyNetworkAcceptsTheSame
-    ? `on ${acceptingNetworks.map((network) => network.name).join(", ")}`
-    : acceptingNetworks.map((network) => `${network.name}: ${acceptedSymbolsByNetworkId[network.id].join(", ")}`).join(" · ")
+    ? `on ${acceptingNetworks.map(({ network }) => network.name).join(", ")}`
+    : acceptingNetworks.map(({ network, symbols }) => `${network.name}: ${symbols.join(", ")}`).join(" · ")
 
-  const changeNetwork = (tappedNetwork: ListedChain, isPressed: boolean) => {
-    // A coin-priced link goes to one network, like a Monero one.
-    const takesOneNetwork = lockedToSymbol !== null || tappedNetwork.kind === "monero"
-    const nextNetworkIds = takesOneNetwork
-      ? (isPressed ? [tappedNetwork.id] : [])
-      : readEVMNetworkIdsAfterTap(makerNetworks, acceptingNetworks, tappedNetwork, isPressed)
-    if (nextNetworkIds.length > 0) {
+  function isSelected(network: ListedChain) {
+    return acceptingNetworks.some((choice) => choice.network.id === network.id)
+  }
+
+  function changeNetwork(tappedNetwork: ListedChain, { isPressed }: { isPressed: boolean }) {
+    // Keep EVM networks in the server's order. Monero and coin-priced links each stand alone.
+    const takesSeveral = lockedToSymbol === null && tappedNetwork.kind === "evm"
+    const nextNetworks = makerNetworks.filter((network) => {
+      if (network.id === tappedNetwork.id) return isPressed
+      return takesSeveral && network.kind === "evm" && isSelected(network)
+    })
+    if (nextNetworks.length > 0) {
       setShowsLastNetworkMessage(false)
-      onSelectedNetworkIdsChange(nextNetworkIds)
+      onSelectedNetworksChange(nextNetworks)
       return
     }
     window.clearTimeout(lastNetworkMessageTimer.current)
@@ -114,8 +102,8 @@ export function AcceptedCoinsRow({
                   key={network.id}
                   data-testid={`accepted_network_toggle_${network.id}`}
                   variant="outline"
-                  pressed={acceptingNetworks.some((acceptingNetwork) => acceptingNetwork.id === network.id)}
-                  onPressedChange={(isPressed) => changeNetwork(network, isPressed)}
+                  pressed={isSelected(network)}
+                  onPressedChange={(isPressed) => changeNetwork(network, { isPressed })}
                   aria-label={`Accept payments on ${network.name}`}
                   className="h-11 rounded-full px-4 text-[15px] font-medium data-[state=off]:text-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-transparent"
                 >
@@ -129,13 +117,13 @@ export function AcceptedCoinsRow({
           </div>
         ) : null}
         <div className="flex flex-col gap-5">
-          {acceptingNetworks.map((network) => (
+          {acceptingNetworks.map(({ network, symbols }) => (
             <div key={network.id} className="flex flex-col gap-2">
               {acceptingNetworks.length > 1 ? <p className="px-1 text-sm font-medium text-muted-foreground">{network.name}</p> : null}
               <AcceptedCoinPicker
                 network={network}
                 isOneOfSeveral={acceptingNetworks.length > 1}
-                acceptedSymbols={acceptedSymbolsByNetworkId[network.id]}
+                acceptedSymbols={symbols}
                 onAcceptedSymbolsChange={(nextSymbols) => onNetworkAcceptedSymbolsChange(network.id, nextSymbols)}
                 lockedToSymbol={lockedToSymbol}
               />

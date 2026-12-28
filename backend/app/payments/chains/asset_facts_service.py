@@ -5,10 +5,7 @@ from app.payments.chains.models import AssetConfiguration
 
 
 class AssetFactsService:
-    """Answers what an asset's configuration implies: whether it is the native coin, and its amounts in base units."""
-
-    def is_native(self, asset: AssetConfiguration) -> bool:
-        return asset.token_address is None
+    """An asset's configured amounts in base units, and which balances are worth a sweep."""
 
     def get_minimum_sweep_base_units(self, asset: AssetConfiguration) -> int:
         return int(asset.minimum_sweep_amount.scaleb(asset.decimals))

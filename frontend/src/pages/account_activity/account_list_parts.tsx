@@ -160,7 +160,7 @@ export function InvoiceStatusBadge({ invoiceStatus, paymentIsSeen = false }: { i
   return <RowBadge className={statusClassNames[invoiceStatus]}>{statusLabels[invoiceStatus] ?? invoiceStatus}</RowBadge>
 }
 
-export function RowBadge({ className, children }: { className?: string; children: ReactNode }) {
+export function RowBadge({ className, children }: { className: string | undefined; children: ReactNode }) {
   return (
     <Badge variant="secondary" className={cn("h-6 rounded-full px-2.5", className)}>
       {children}

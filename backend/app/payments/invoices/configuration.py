@@ -4,37 +4,21 @@
 ``PAY_PUBLIC_WRITES_PER_MINUTE_PER_IPV6_48``, ``PAY_API_TOKEN_INVOICE_CREATES_PER_MINUTE``,
 ``PAY_INVOICE_SALT_SEED``)."""
 
+from datetime import timedelta
 from decimal import Decimal
 from typing import Annotated
 
 from eth_utils import is_address, to_checksum_address
-from pydantic import Field, GetCoreSchemaHandler, SecretStr
-from pydantic_core import core_schema
-from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, EnvSettingsSource, NoDecode, SettingsConfigDict
 
 INVOICE_SALT_SEED_BYTES = 32
-# accounts.id is a bigint identity, so an id outside 1 .. 2**63 - 1 names no account.
+MAXIMUM_METADATA_STRING_LENGTH = 500
+MAXIMUM_METADATA_JSON_BYTES = 8 * 1024
+# A time a request sets lies within this of now, so a typo of a year never reaches the database or the period
+# arithmetic.
+MAXIMUM_REQUEST_TIME_DISTANCE = timedelta(days=5 * 366)
 MAXIMUM_ACCOUNT_ID = 2**63 - 1
-
-
-class OperatorAccountIDsFormat:
-    """Annotates ``PAY_OPERATOR_ACCOUNT_IDS``: account ids, comma-separated, read in their order."""
-
-    def __get_pydantic_core_schema__(  # noqa: PLR0917  # pydantic's hook
-        self, source_type: type[tuple[int, ...]], handler: GetCoreSchemaHandler
-    ) -> core_schema.CoreSchema:
-        return core_schema.no_info_before_validator_function(self.parse, schema=handler(source_type))
-
-    def parse(self, operator_account_ids_text: str) -> tuple[int, ...]:
-        account_id_texts = [text for part in operator_account_ids_text.split(",") if (text := part.strip())]
-        if not all(
-            text.isascii() and text.isdecimal() and 1 <= int(text) <= MAXIMUM_ACCOUNT_ID for text in account_id_texts
-        ):
-            raise ValueError("PAY_OPERATOR_ACCOUNT_IDS must be comma-separated account ids from 1 to 2**63 - 1")
-        account_ids = tuple(int(text) for text in account_id_texts)
-        if len(set(account_ids)) != len(account_ids):
-            raise ValueError("PAY_OPERATOR_ACCOUNT_IDS lists an account id twice")
-        return account_ids
 
 
 class InvoiceSettings(BaseSettings):
@@ -47,9 +31,7 @@ class InvoiceSettings(BaseSettings):
     # these accounts' own invoices paying ``default_destination_address`` get float refunds: payout addresses are not
     # verified, so anyone can sign up with the operator's address or make a signed-out invoice paying it. Empty: no
     # account gets operator alerts and no invoice gets float refunds.
-    operator_account_ids: Annotated[tuple[int, ...], NoDecode, OperatorAccountIDsFormat()] = Field(
-        default=(), validate_default=False
-    )
+    operator_account_ids: Annotated[tuple[int, ...], NoDecode]
     # An excess below this is kept, and a refund below it is not offered.
     minimum_refund_usd: Decimal = Decimal("1.00")
     # Unclosed invoices one client network may have made at once, signed in or not.
@@ -80,12 +62,27 @@ class InvoiceConfigurationReader:
     """Reads the invoice settings from the environment and raises for a value the process must not start with."""
 
     def read_invoice_settings(self) -> InvoiceSettings:
-        invoice_settings = InvoiceSettings()
+        account_ids = EnvSettingsSource(InvoiceSettings).env_vars.get("pay_operator_account_ids")
+        invoice_settings = InvoiceSettings(operator_account_ids=self.parse_operator_account_ids(account_ids))
         invoice_settings.default_destination_address = self.checksum_default_destination_address(
             invoice_settings.default_destination_address
         )
         self.raise_if_invoice_salt_seed_is_invalid(invoice_settings.invoice_salt_seed)
         return invoice_settings
+
+    def parse_operator_account_ids(self, value: str | None) -> tuple[int, ...]:
+        if value is None:
+            return ()
+        account_ids: list[int] = []
+        for part in value.split(","):
+            if not (text := part.strip()):
+                continue
+            if not text.isascii() or not text.isdecimal() or not 1 <= (account_id := int(text)) <= MAXIMUM_ACCOUNT_ID:
+                raise ValueError("PAY_OPERATOR_ACCOUNT_IDS must be comma-separated account ids from 1 to 2**63 - 1")
+            account_ids.append(account_id)
+        if len(set(account_ids)) != len(account_ids):
+            raise ValueError("PAY_OPERATOR_ACCOUNT_IDS lists an account id twice")
+        return tuple(account_ids)
 
     def find_operator_alert_account_id(self, invoice_settings: InvoiceSettings) -> int | None:
         """The account operator alerts go to: the first of ``PAY_OPERATOR_ACCOUNT_IDS``."""

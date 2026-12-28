@@ -14,13 +14,11 @@ class MoneroWalletValue(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: int
-    account_id: int
     chain_key: str
     # The receiver's primary address (public): shown back in settings, an XMR invoice's destination and a Monero
     # quantity link's. The view key is never in this value.
     primary_address: str
     network: MoneroNetwork
-    major_index: int
     next_minor_index: int
     confirmed_lookahead_minor_count: int
     created_at: datetime
@@ -35,5 +33,3 @@ class MoneroSubaddressAllocation(BaseModel):
     # The wallet's primary address: the invoice's destination.
     primary_address: str
     subaddress_minor: int
-    # True when the gap has reached the warning: the caller raises it in `/activity`'s Needs you.
-    lookahead_warning: bool

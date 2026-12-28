@@ -284,14 +284,12 @@ class StaticDepositAddressScenarios:
         return static_deposit_address_id
 
     async def wait_for_usdc_balance(self, address: str, *, base_units: int, description: str) -> None:
-        chain = self.stack.chain
-        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
-        while await chain.read_usdc_balance(address) != base_units:
-            if time.monotonic() > deadline:
-                raise AssertionError(
-                    f"{description}: {await chain.read_usdc_balance(address)} USDC base units, expected {base_units}"
-                )
-            await asyncio.sleep(2)
+        await self.checks.wait_until(
+            lambda: self.stack.chain.read_usdc_balance(address),
+            condition=lambda balance: balance == base_units,
+            description=f"{description} ({base_units} USDC base units)",
+            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
+        )
 
     async def count_events(self, static_deposit_address_id: str, *, event_type: str) -> int:
         checked_id = self.check_address_id(static_deposit_address_id)
@@ -304,39 +302,33 @@ class StaticDepositAddressScenarios:
         )
 
     async def wait_for_events(self, static_deposit_address_id: str, *, event_type: str, count: int) -> None:
-        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
-        while await self.count_events(static_deposit_address_id, event_type=event_type) < count:
-            if time.monotonic() > deadline:
-                raise AssertionError(
-                    f"{static_deposit_address_id}: not {count} {event_type} in {SCENARIO_TIMEOUT_SECONDS} s"
-                )
-            await asyncio.sleep(2)
+        await self.checks.wait_until(
+            lambda: self.count_events(static_deposit_address_id, event_type=event_type),
+            condition=lambda recorded: recorded >= count,
+            description=f"{count} {event_type} of {static_deposit_address_id}",
+            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
+        )
 
     async def check_payment_webhook(
         self, static_deposit_address_id: str, *, webhook_secret: str, payment_hash: str
     ) -> None:
-        """``deposit_address.payment_received`` signed at the receiver. Only this address's records count: an earlier
-        scenario's retried delivery can land on this receiver too."""
-
-        def select_this_address_payment_records(records: list[dict[str, object]]) -> list[dict[str, object]]:
-            return [
-                record
-                for record in self.stack.webhook_receiver.select_records(
-                    records, event_type="deposit_address.payment_received"
-                )
-                if self.documents.read_value(
-                    self.stack.webhook_receiver.read_body(record), "data", "deposit_address", "id"
-                )
-                == static_deposit_address_id
-            ]
-
+        """``deposit_address.payment_received`` signed at the receiver, once for this address."""
+        payment_event = {
+            "event_type": "deposit_address.payment_received",
+            "object_name": "deposit_address",
+            "object_id": static_deposit_address_id,
+        }
         records = await self.stack.webhook_receiver.wait_for_records(
             description="deposit_address.payment_received delivered",
             condition=lambda records: (
-                [record["answered_status"] for record in select_this_address_payment_records(records)] == [204]
+                [
+                    record["answered_status"]
+                    for record in self.stack.webhook_receiver.select_records_about(records, **payment_event)
+                ]
+                == [204]
             ),
         )
-        received_record = select_this_address_payment_records(records)[0]
+        received_record = self.stack.webhook_receiver.select_records_about(records, **payment_event)[0]
         self.stack.webhook_receiver.check_signatures([received_record], webhook_secret=webhook_secret)
         webhook_data = self.documents.read_object(self.stack.webhook_receiver.read_body(received_record), "data")
         payment = self.documents.read_object(webhook_data, "payment")

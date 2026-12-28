@@ -23,7 +23,12 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
 from app.infrastructure.evm_rpc_api.models import BlockHead
-from app.payments.invoices.enums import InvoiceStatus, MoneroCrossCheckState
+from app.payments.invoices.enums import (
+    SETTLED_BY_PAYMENT_STATUSES,
+    UNPAID_STATUSES,
+    InvoiceStatus,
+    MoneroCrossCheckState,
+)
 from app.payments.invoices.models import (
     AttributedPayment,
     DepositCreationPosition,
@@ -148,7 +153,7 @@ class InvoiceRepository:
             .where(
                 Invoice.chain_key.in_(chain_keys),
                 Invoice.closed_at.is_(None),
-                Invoice.status.in_([InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT]),
+                Invoice.status.in_(UNPAID_STATUSES),
                 or_(Invoice.account_id.is_(None), Invoice.payment_link_id.is_not(None)),
             )
             .group_by(Invoice.chain_key)
@@ -161,7 +166,7 @@ class InvoiceRepository:
         swept, or underpaid and open for top-ups without an end)."""
         clock_close_time = case(
             (
-                Invoice.status.in_([InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT]),
+                Invoice.status.in_(UNPAID_STATUSES),
                 Invoice.expires_at,
             ),
             (Invoice.status == InvoiceStatus.UNDERPAID, Invoice.underpaid_open_until),
@@ -180,7 +185,7 @@ class InvoiceRepository:
         releases_slot = Invoice.status.in_([InvoiceStatus.EXPIRED, InvoiceStatus.CANCELLED]) & Invoice.late_payment.is_(
             False
         )
-        is_paid = Invoice.status.in_([InvoiceStatus.PAID, InvoiceStatus.OVERPAID])
+        is_paid = Invoice.status.in_(SETTLED_BY_PAYMENT_STATUSES)
         rows = await self.session.execute(
             select(
                 Invoice.payment_link_id,

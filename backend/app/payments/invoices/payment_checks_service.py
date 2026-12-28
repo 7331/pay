@@ -20,6 +20,7 @@ from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import ChainTransactionState, InvoiceErrorCode, PaymentCheckOutcome
+from app.payments.invoices.invoice_presenter import InvoicePresenter
 from app.payments.invoices.invoice_rules import InvoiceRules
 from app.payments.invoices.models import (
     ChainTransactionReading,
@@ -30,7 +31,6 @@ from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
 from app.payments.invoices.transaction_readings import ChainTransactionReader
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
@@ -89,9 +89,7 @@ class PaymentChecksService:
         return PaymentCheckResponse(
             outcome=result.outcome.value,
             asset_symbol=result.asset_symbol,
-            amount=DecimalAmountFormatter().format_base_units(result.amount_base_units, decimals=asset.decimals)
-            if asset is not None and result.amount_base_units is not None
-            else None,
+            amount=InvoicePresenter().format_optional_base_units(result.amount_base_units, asset=asset),
             invoice=await self.invoice_service.read_public_invoice(invoice.id),
         )
 
@@ -195,8 +193,8 @@ class PaymentChecksService:
                 return PaymentCheckResult(outcome=TRANSACTION_STATE_OUTCOMES[state])
             case ChainTransactionReading() as reading:
                 pass
-        deposit_address = self.invoice_rules.require_deposit_address(invoice).lower()
-        into_deposit = [transfer for transfer in reading.transfers if transfer.recipient.lower() == deposit_address]
+        deposit_address = self.invoice_rules.require_deposit_address(invoice)
+        into_deposit = [transfer for transfer in reading.transfers if transfer.recipient == deposit_address]
         in_invoice_coin = [transfer for transfer in into_deposit if transfer.asset_symbol == invoice.asset_symbol]
         if in_invoice_coin:
             return await self.judge_invoice_coin_payment(

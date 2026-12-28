@@ -11,8 +11,6 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
-from app.infrastructure.deposit_factory_api.client import DepositFactoryAPIClient
-from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
@@ -95,8 +93,6 @@ class ChainWatcherService:
         self,
         *,
         chain: EVMChainConfiguration,
-        rpc_client: EVMRPCClient,
-        factory_client: DepositFactoryAPIClient,
         settlement_runner: SettlementRunner,
         session_factory: SessionFactory,
         redis: Redis,
@@ -109,8 +105,8 @@ class ChainWatcherService:
         self.static_deposit_scan_service = static_deposit_scan_service
         self.operator_alert_checks = operator_alert_checks
         self.deposit_rescan_service = deposit_rescan_service
-        self.rpc_client = rpc_client
-        self.factory_client = factory_client
+        self.rpc_client = wiring.rpc_clients[chain.key]
+        self.factory_client = wiring.factory_clients[chain.key]
         self.settlement_runner = settlement_runner
         self.session_factory = session_factory
         self.redis = redis
@@ -433,9 +429,7 @@ class ChainWatcherService:
             transfer_block_numbers = sorted({entry.block_number for _, entry in watched_transfers})
             timestamp_by_block_number = {
                 head.number: head.timestamp
-                for head in (
-                    await endpoint.read_block_heads_by_number(transfer_block_numbers) if transfer_block_numbers else []
-                )
+                for head in await endpoint.read_block_heads_by_number(transfer_block_numbers)
             }
             senders_with_code = await endpoint.read_addresses_with_code(
                 sorted({self.transfer_log_reader.read_topic_address(entry.topics[1]) for _, entry in watched_transfers})
@@ -671,8 +665,6 @@ class ChainWatcherService:
     ) -> list[CanonicalTransactionPayments]:
         """What each transaction that left its block pays on the canonical chain; one mined again but not final yet is
         left for a later tick."""
-        if not rows_by_transaction:
-            return []
         receipts = await endpoint.read_transaction_receipts(
             [transaction_hash for _, _, transaction_hash in rows_by_transaction]
         )
@@ -687,8 +679,7 @@ class ChainWatcherService:
             {receipt.block_number for _, receipt in settled_receipts if receipt is not None and receipt.succeeded}
         )
         moved_timestamps = {
-            head.number: head.timestamp
-            for head in (await endpoint.read_block_heads_by_number(moved_block_numbers) if moved_block_numbers else [])
+            head.number: head.timestamp for head in await endpoint.read_block_heads_by_number(moved_block_numbers)
         }
         senders_with_code = await endpoint.read_addresses_with_code(
             sorted(

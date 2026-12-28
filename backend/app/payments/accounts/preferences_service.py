@@ -139,8 +139,8 @@ class AccountPreferencesService:
     async def save_accepted_asset_symbols(
         self, account_access: AccountAccess, *, accepted_asset_symbols_by_chain: dict[str, list[str]]
     ) -> None:
-        """Saves the named chains' coins as the account's starting ticks (an unknown symbol is 400, an empty list
-        too)."""
+        """Saves the named chains' coins, at least one each, as the account's starting ticks (an unknown symbol is
+        400)."""
         normalized_by_chain: dict[str, list[str]] = {}
         for chain_key, asset_symbols in accepted_asset_symbols_by_chain.items():
             chain = self.chains_service.get_chain(chain_key)
@@ -151,13 +151,9 @@ class AccountPreferencesService:
                 )
             for asset_symbol in asset_symbols:
                 self.chains_service.get_asset(chain.key, symbol=asset_symbol)
-            if not (
-                normalized_symbols := ChainFactsService().order_accepted_asset_symbols(
-                    chain, asset_symbols=asset_symbols
-                )
-            ):
-                raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.NO_ASSET_PICKED)
-            normalized_by_chain[chain.key] = normalized_symbols
+            normalized_by_chain[chain.key] = ChainFactsService().order_accepted_asset_symbols(
+                chain, asset_symbols=asset_symbols
+            )
         await self.repository.merge_accepted_asset_symbols(
             account_access.account_id, accepted_asset_symbols_by_chain=normalized_by_chain
         )
@@ -167,16 +163,6 @@ class AccountPreferencesService:
             account_id=account_access.account_id,
             chain_keys=sorted(normalized_by_chain),
         )
-
-    def resolve_confirmations_final_by_chain(self, *, saved_by_chain: dict[str, int]) -> dict[str, int]:
-        """The enabled Monero chains' counts: the saved one where the account set it, nothing where it did not (the
-        payer pages and the settings sheet then stand at the chain's ``chains.toml`` default). A saved key of a chain
-        that is not enabled here is left out (kept in the row)."""
-        return {
-            chain.key: saved_by_chain[chain.key]
-            for chain in self.chains_service.monero_chains
-            if chain.key in saved_by_chain
-        }
 
     async def save_confirmations_final_by_chain(
         self, account_access: AccountAccess, *, confirmations_final_by_chain: dict[str, int | None]

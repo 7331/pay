@@ -8,6 +8,7 @@ import { toast } from "sonner"
 import { AcceptedCoinPicker } from "@/components/accepted_coin_picker"
 import { AccountMoneroWalletSettings } from "@/components/account_monero_wallet_settings"
 import { ErrorAlert } from "@/components/error_alert"
+import { LoadState } from "@/components/load_state"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
@@ -22,13 +23,14 @@ import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
 import {
   describeUnderpaymentTolerancePercentProblem,
+  isValidLifetimeMinutes,
   maximumLifetimeMinutes,
   minimumLifetimeMinutes,
   normalizeUnderpaymentTolerancePercentText,
-} from "@/pages/invoice_creation/invoice_options"
+  secondsPerMinute,
+} from "@/lib/invoice_payment_terms"
 
 const inputClassName = "h-12 w-full min-w-0 rounded-xl px-3.5 text-base"
-const secondsPerMinute = 60
 
 type ChainSettingsChange = NonNullable<UpdateAccountRequest["chain_settings"]>[string]
 
@@ -45,8 +47,7 @@ interface TypedChainSettings {
 
 function describeLifetimeMinutesProblem(minutesText: string, isUnreadable: boolean): string {
   if (!minutesText.trim() && !isUnreadable) return ""
-  const minutes = Number(minutesText)
-  return Number.isInteger(minutes) && minutes >= minimumLifetimeMinutes && minutes <= maximumLifetimeMinutes
+  return isValidLifetimeMinutes(Number(minutesText))
     ? ""
     : `Whole minutes from ${minimumLifetimeMinutes} to ${maximumLifetimeMinutes}, or empty for the default.`
 }
@@ -106,7 +107,7 @@ function collectChangedChainSettings(typedSettings: TypedChainSettings, savedSet
 
 export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: { accountSession: AccountSession; isOpen: boolean; onClose(): void }) {
   const { saveAccountSettings } = useAccountSession()
-  const { chains, chainLoadError } = useChainList()
+  const { chains, chainLoadError, retryChainList } = useChainList()
   const [typedSettingsByChain, setTypedSettingsByChain] = useState<Record<string, TypedChainSettings>>({})
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
@@ -138,11 +139,11 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
 
   async function saveChainSettings(submitEvent: FormEvent) {
     submitEvent.preventDefault()
-    if (!somethingChanged || someFieldIsWrong) return
+    if (isSaving || !somethingChanged || someFieldIsWrong) return
     setSaveError("")
     setIsSaving(true)
     try {
-      await saveAccountSettings({ chain_settings: changedSettingsByChain })
+      if (!(await saveAccountSettings({ chain_settings: changedSettingsByChain }))) return
       toast.success("Coins and network defaults saved.")
       forgetTypedSettings()
       onClose()
@@ -163,22 +164,25 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
     >
       <form onSubmit={(submitEvent) => void saveChainSettings(submitEvent)} noValidate className="flex min-w-0 flex-col">
         <div className="flex min-w-0 flex-col gap-7">
-          {chains ? (
-            chains.map((chain) => (
-              <ChainSettingsSection
-                key={chain.id}
-                chain={chain}
-                savedSettings={accountSession.chain_settings[chain.id]}
-                typedSettings={typedSettingsByChain[chain.id] ?? {}}
-                onTypedSettingsChange={(changedFields) => changeTypedSettings(chain.id, changedFields)}
-              />
-            ))
-          ) : chainLoadError ? null : (
-            <Skeleton className="h-11 w-full rounded-full" />
-          )}
+          <LoadState
+            name="the networks"
+            loadError={chainLoadError}
+            neverLoaded={chains === null}
+            skeleton={<Skeleton className="h-11 w-full rounded-full" />}
+            onRetry={retryChainList}
+          />
+          {chains?.map((chain) => (
+            <ChainSettingsSection
+              key={chain.id}
+              chain={chain}
+              savedSettings={accountSession.chain_settings[chain.id]}
+              typedSettings={typedSettingsByChain[chain.id]}
+              onTypedSettingsChange={(changedFields) => changeTypedSettings(chain.id, changedFields)}
+            />
+          ))}
         </div>
         <ErrorAlert id="settings_accepted_coins_message" className="mt-4">
-          {saveError || (chainLoadError && `Can't load the networks: ${chainLoadError}`)}
+          {saveError}
         </ErrorAlert>
         <Button
           id="settings_save_accepted_coins_button"
@@ -202,14 +206,14 @@ function ChainSettingsSection({
 }: {
   chain: ListedChain
   savedSettings: AccountChainSettings | undefined
-  typedSettings: TypedChainSettings
+  typedSettings: TypedChainSettings | undefined
   onTypedSettingsChange(changedFields: TypedChainSettings): void
 }) {
   const isMonero = chain.kind === "monero"
-  const { lifetimeMinutes: lifetimeMinutesProblem, underpaymentTolerancePercent: underpaymentTolerancePercentProblem, confirmations: confirmationsProblem } = describeChainSettingsProblems(typedSettings)
+  const problems = typedSettings && describeChainSettingsProblems(typedSettings)
   const { lifetimeMinutesText, underpaymentTolerancePercentText, confirmationsText } = { ...formatSavedTexts(savedSettings), ...typedSettings }
   // A Monero network has no coins until the account has a wallet there, and takes no invoices before.
-  const acceptedSymbols = typedSettings.acceptedSymbols ?? savedSettings?.accepted_assets ?? null
+  const acceptedSymbols = typedSettings?.acceptedSymbols ?? savedSettings?.accepted_assets
   const defaultLifetimeMinutes = chain.default_invoice_lifetime_seconds / secondsPerMinute
   return (
     <section id={`settings_chain_section_${chain.id}`} aria-labelledby={`settings_chain_title_${chain.id}`} className="flex min-w-0 flex-col gap-4">
@@ -227,7 +231,7 @@ function ChainSettingsSection({
           />
           {/* minmax(0, 1fr): a column never grows past half the sheet whatever its input's intrinsic width. */}
           <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
-            <Field data-invalid={Boolean(lifetimeMinutesProblem) || undefined} className="min-w-0">
+            <Field data-invalid={Boolean(problems?.lifetimeMinutes) || undefined} className="min-w-0">
               <FieldLabel htmlFor={`settings_lifetime_minutes_input_${chain.id}`}>Time to pay, min</FieldLabel>
               <Input
                 id={`settings_lifetime_minutes_input_${chain.id}`}
@@ -239,15 +243,15 @@ function ChainSettingsSection({
                 autoComplete="off"
                 placeholder={`Default (${defaultLifetimeMinutes})`}
                 value={lifetimeMinutesText}
-                aria-invalid={Boolean(lifetimeMinutesProblem)}
-                aria-describedby={lifetimeMinutesProblem ? `settings_lifetime_minutes_error_${chain.id}` : undefined}
+                aria-invalid={Boolean(problems?.lifetimeMinutes)}
+                aria-describedby={problems?.lifetimeMinutes ? `settings_lifetime_minutes_error_${chain.id}` : undefined}
                 onChange={(changeEvent) => onTypedSettingsChange({ lifetimeMinutesText: changeEvent.target.value })}
                 // React skips onChange while an unreadable field's value stays "".
                 onInput={(inputEvent) => onTypedSettingsChange({ lifetimeMinutesIsUnreadable: inputEvent.currentTarget.validity.badInput })}
                 className={inputClassName}
               />
             </Field>
-            <Field data-invalid={Boolean(underpaymentTolerancePercentProblem) || undefined} className="min-w-0">
+            <Field data-invalid={Boolean(problems?.underpaymentTolerancePercent) || undefined} className="min-w-0">
               <FieldLabel htmlFor={`settings_underpayment_tolerance_percent_input_${chain.id}`}>Shortfall, %</FieldLabel>
               <Input
                 id={`settings_underpayment_tolerance_percent_input_${chain.id}`}
@@ -256,17 +260,17 @@ function ChainSettingsSection({
                 autoComplete="off"
                 placeholder={`Default (${chain.default_underpayment_tolerance_percent})`}
                 value={underpaymentTolerancePercentText}
-                aria-invalid={Boolean(underpaymentTolerancePercentProblem)}
-                aria-describedby={underpaymentTolerancePercentProblem ? `settings_underpayment_tolerance_percent_error_${chain.id}` : undefined}
+                aria-invalid={Boolean(problems?.underpaymentTolerancePercent)}
+                aria-describedby={problems?.underpaymentTolerancePercent ? `settings_underpayment_tolerance_percent_error_${chain.id}` : undefined}
                 onChange={(changeEvent) => onTypedSettingsChange({ underpaymentTolerancePercentText: changeEvent.target.value })}
                 className={inputClassName}
               />
             </Field>
           </div>
-          {lifetimeMinutesProblem ? <FieldError id={`settings_lifetime_minutes_error_${chain.id}`}>{lifetimeMinutesProblem}</FieldError> : null}
-          {underpaymentTolerancePercentProblem ? <FieldError id={`settings_underpayment_tolerance_percent_error_${chain.id}`}>{underpaymentTolerancePercentProblem}</FieldError> : null}
+          {problems?.lifetimeMinutes ? <FieldError id={`settings_lifetime_minutes_error_${chain.id}`}>{problems.lifetimeMinutes}</FieldError> : null}
+          {problems?.underpaymentTolerancePercent ? <FieldError id={`settings_underpayment_tolerance_percent_error_${chain.id}`}>{problems.underpaymentTolerancePercent}</FieldError> : null}
           {isMonero ? (
-            <Field data-invalid={Boolean(confirmationsProblem) || undefined}>
+            <Field data-invalid={Boolean(problems?.confirmations) || undefined}>
               <FieldLabel htmlFor={`settings_confirmations_input_${chain.id}`}>Confirmations</FieldLabel>
               <Input
                 id={`settings_confirmations_input_${chain.id}`}
@@ -277,14 +281,14 @@ function ChainSettingsSection({
                 autoComplete="off"
                 placeholder={`Default (${chain.required_confirmations ?? "…"})`}
                 value={confirmationsText}
-                aria-invalid={Boolean(confirmationsProblem)}
-                aria-describedby={confirmationsProblem ? `settings_confirmations_error_${chain.id}` : `settings_confirmations_description_${chain.id}`}
+                aria-invalid={Boolean(problems?.confirmations)}
+                aria-describedby={problems?.confirmations ? `settings_confirmations_error_${chain.id}` : `settings_confirmations_description_${chain.id}`}
                 onChange={(changeEvent) => onTypedSettingsChange({ confirmationsText: changeEvent.target.value })}
                 onInput={(inputEvent) => onTypedSettingsChange({ confirmationsIsUnreadable: inputEvent.currentTarget.validity.badInput })}
                 className={inputClassName}
               />
-              {confirmationsProblem ? (
-                <FieldError id={`settings_confirmations_error_${chain.id}`}>{confirmationsProblem}</FieldError>
+              {problems?.confirmations ? (
+                <FieldError id={`settings_confirmations_error_${chain.id}`}>{problems.confirmations}</FieldError>
               ) : (
                 <p id={`settings_confirmations_description_${chain.id}`} className="text-sm text-muted-foreground">
                   Blocks before an XMR payment counts. Fewer is faster but takes on the reorg risk.

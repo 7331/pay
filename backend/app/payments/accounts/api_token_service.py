@@ -128,7 +128,6 @@ class AccountAPITokenService:
         return AccountAPITokenAccess(
             account_id=account.id,
             payout_address=account.payout_address,
-            account_api_token_id=account_api_token.id,
             accepted_asset_symbols_by_chain=(
                 await self.account_service.account_preferences_service.resolve_accepted_asset_symbols_by_chain(
                     account.id, saved_by_chain=account.accepted_asset_symbols_by_chain

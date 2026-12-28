@@ -115,17 +115,21 @@ class InvoiceWiringOpener:
             chainlink_clients=chainlink_clients,
             ip_api_client=ip_api_client,
             monero_sidecar=monero_sidecar,
-            monero_sidecar_is_configured=bool(self.monero_sidecar_url),
             operator_key_addresses=operator_key_addresses,
             invoice_settings=self.invoice_settings,
             screening_settings=self.screening_settings,
             public_base_url=self.public_base_url,
-            invoice_callback_url_check=functools.partial(
-                AccountWebhookService,
-                public_base_url=self.public_base_url,
-                chains_service=chains_service,
-                invoice_settings=self.invoice_settings,
-                allow_private_hosts=webhook_allow_private_hosts,
+            invoice_callback_url_check=lambda session, account_id: functools.partial(
+                AccountWebhookService(
+                    session,
+                    public_base_url=self.public_base_url,
+                    chains_service=chains_service,
+                    invoice_settings=self.invoice_settings,
+                    allow_private_hosts=webhook_allow_private_hosts,
+                ).check_invoice_callback_url,
+                account_id=account_id,
             ),
-            gateway_deposit_address_check=GatewayDepositAddressService,
+            gateway_deposit_address_check=lambda session: (
+                GatewayDepositAddressService(session).is_gateway_deposit_address
+            ),
         )

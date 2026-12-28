@@ -13,6 +13,7 @@ from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.enums import InvoiceStatus
+from app.payments.invoices.invoice_presenter import InvoicePresenter
 from app.payments.invoices.invoice_rules import InvoiceRules
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import (
@@ -24,7 +25,6 @@ from app.payments.invoices.tables import (
 )
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.price_quotes.models import QuoteValue
-from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.price_quotes.service import PriceQuoteService
 from app.payments.settlements.enums import ACTIVE_STATUSES, OperationFailureReason, OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
@@ -119,7 +119,7 @@ class InvoiceExportService:
         self.wiring = wiring
         self.chains_service = wiring.chains_service
         self.chain_facts_service = ChainFactsService()
-        self.quote_facts_service = QuoteFactsService()
+        self.invoice_presenter = InvoicePresenter()
         self.invoice_rules = InvoiceRules()
         self.decimal_amount_formatter = DecimalAmountFormatter()
 
@@ -132,6 +132,10 @@ class InvoiceExportService:
         created_before: datetime | None,
     ) -> tuple[str, AsyncIterator[str]]:
         """The file's name and its text, streamed; 400 ``time_range_invalid`` before the first byte."""
+        if created_from is not None:
+            created_from = self.invoice_rules.read_time(created_from)
+        if created_before is not None:
+            created_before = self.invoice_rules.read_time(created_before)
         if created_from is not None and created_before is not None and created_from >= created_before:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
         return f"pay-7331-invoices-{datetime.now(UTC):%Y%m%d}.csv", self.stream_account_invoices_csv(
@@ -243,10 +247,10 @@ class InvoiceExportService:
         if chain is None:
             # A chain no longer enabled here: its amounts cannot be read without its decimals.
             return rows
-        quotes = batch.quotes_by_invoice.get(invoice.id, [])
+        quotes = batch.quotes_by_invoice[invoice.id]
         if asset is not None:
             rows.extend(
-                self.build_payment_row(invoice_columns, payment=payment, invoice=invoice, asset=asset, quotes=quotes)
+                self.build_payment_row(invoice_columns, payment=payment, asset=asset, quotes=quotes)
                 for payment in batch.payments_by_invoice.get(invoice.id, [])
             )
             rows.extend(
@@ -259,7 +263,7 @@ class InvoiceExportService:
                 )
             )
         rows.extend(
-            self.build_stray_payment_row(invoice_columns, stray_payment=stray_payment, invoice=invoice, chain=chain)
+            self.build_stray_payment_row(invoice_columns, stray_payment=stray_payment, chain=chain)
             for stray_payment in batch.stray_payments_by_invoice.get(invoice.id, [])
         )
         sweep_events = (
@@ -286,12 +290,14 @@ class InvoiceExportService:
             "note": self.neutralize_formula_text(invoice.note),
             "price_amount": format(invoice.fiat_amount, "f")
             if invoice.fiat_amount is not None
-            else self.format_amount(invoice.crypto_amount_base_units, asset=asset),
+            else self.invoice_presenter.format_optional_base_units(invoice.crypto_amount_base_units, asset=asset),
             "price_currency": invoice.fiat_currency or asset_symbol,
             "chain_id": invoice.chain_key if invoice.asset_symbol is not None else None,
             "asset_symbol": asset_symbol,
-            "amount_due": self.format_amount(invoice.amount_due_base_units, asset=asset),
-            "amount_received": self.format_amount(invoice.received_base_units, asset=asset),
+            "amount_due": self.invoice_presenter.format_optional_base_units(invoice.amount_due_base_units, asset=asset),
+            "amount_received": self.invoice_presenter.format_optional_base_units(
+                invoice.received_base_units, asset=asset
+            ),
             "destination_address": invoice.destination_address,
             "deposit_address": invoice.deposit_address,
             "paid_at": self.format_time(invoice.paid_at),
@@ -305,34 +311,29 @@ class InvoiceExportService:
         invoice_columns: dict[str, str | None],
         *,
         payment: InvoicePayment,
-        invoice: Invoice,
         asset: AssetConfiguration,
         quotes: list[QuoteValue],
     ) -> dict[str, str | None]:
-        quote = self.find_quote_live_at(quotes, block_timestamp=payment.block_timestamp)
+        quote = (
+            self.invoice_rules.find_live_quote(quotes, moment=datetime.fromtimestamp(payment.block_timestamp, tz=UTC))
+            if payment.block_timestamp is not None
+            else None
+        )
         return {
             **invoice_columns,
             "row_kind": "payment",
             "occurred_at": self.format_block_time(payment.block_timestamp),
             "row_status": "final" if payment.final else "confirming",
             "row_asset_symbol": asset.symbol,
-            "row_amount": self.format_amount(payment.amount_base_units, asset=asset),
+            "row_amount": self.invoice_presenter.format_optional_base_units(payment.amount_base_units, asset=asset),
             "asset_price_usd": self.decimal_amount_formatter.format_decimal_text(quote.asset_price_usd)
             if quote is not None
             else None,
             "transaction_hash": payment.transaction_hash,
             "block_number": str(payment.block_number),
             "from_address": payment.sender,
-            "to_address": invoice.deposit_address,
+            "to_address": invoice_columns["deposit_address"],
         }
-
-    def find_quote_live_at(self, quotes: list[QuoteValue], *, block_timestamp: int | None) -> QuoteValue | None:
-        """The newest quote live at a payment's block time."""
-        if block_timestamp is None:
-            return None
-        moment = datetime.fromtimestamp(block_timestamp, tz=UTC)
-        live_quotes = [quote for quote in quotes if self.quote_facts_service.is_live_at(quote, moment=moment)]
-        return live_quotes[-1] if live_quotes else None
 
     def build_monero_payment_rows(
         self,
@@ -359,7 +360,9 @@ class InvoiceExportService:
                         )
                         else "confirming",
                         "row_asset_symbol": asset.symbol,
-                        "row_amount": self.format_amount(monero_payment.amount_piconero, asset=asset),
+                        "row_amount": self.invoice_presenter.format_optional_base_units(
+                            monero_payment.amount_piconero, asset=asset
+                        ),
                         "transaction_hash": monero_payment.txid,
                         "block_number": str(monero_payment.block_height)
                         if monero_payment.block_height is not None
@@ -377,7 +380,6 @@ class InvoiceExportService:
         invoice_columns: dict[str, str | None],
         *,
         stray_payment: InvoiceStrayPayment,
-        invoice: Invoice,
         chain: ChainConfiguration,
     ) -> dict[str, str | None]:
         stray_asset = self.chain_facts_service.find_asset(chain, symbol=stray_payment.asset_symbol)
@@ -387,11 +389,13 @@ class InvoiceExportService:
             "occurred_at": self.format_block_time(stray_payment.block_timestamp),
             "row_status": "final" if stray_payment.final else "confirming",
             "row_asset_symbol": stray_payment.asset_symbol,
-            "row_amount": self.format_amount(stray_payment.amount_base_units, asset=stray_asset),
+            "row_amount": self.invoice_presenter.format_optional_base_units(
+                stray_payment.amount_base_units, asset=stray_asset
+            ),
             "transaction_hash": stray_payment.transaction_hash,
             "block_number": str(stray_payment.block_number),
             "from_address": stray_payment.sender,
-            "to_address": invoice.deposit_address,
+            "to_address": invoice_columns["deposit_address"],
         }
 
     # Money that left: sweeps to the receiver and refunds to a payer
@@ -418,7 +422,9 @@ class InvoiceExportService:
                     "occurred_at": self.format_time(event.created_at),
                     "row_status": "final",
                     "row_asset_symbol": sweep_asset.symbol,
-                    "row_amount": self.format_amount(event.amount_base_units, asset=sweep_asset),
+                    "row_amount": self.invoice_presenter.format_optional_base_units(
+                        event.amount_base_units, asset=sweep_asset
+                    ),
                     "transaction_hash": event.transaction_hash,
                     "block_number": str(event.block_number),
                     "from_address": event.deposit_address,
@@ -466,7 +472,9 @@ class InvoiceExportService:
                     "occurred_at": self.format_time(operation.created_at),
                     "row_status": operation.status.value,
                     "row_asset_symbol": operation.asset_symbol,
-                    "row_amount": self.format_amount(operation.amount_base_units, asset=refund_asset),
+                    "row_amount": self.invoice_presenter.format_optional_base_units(
+                        operation.amount_base_units, asset=refund_asset
+                    ),
                     "transaction_hash": operation.transaction_hash,
                     # Paid from the operator's float, never from the deposit.
                     "to_address": operation.recipient_address,
@@ -484,12 +492,6 @@ class InvoiceExportService:
         return (
             self.format_time(datetime.fromtimestamp(block_timestamp, tz=UTC)) if block_timestamp is not None else None
         )
-
-    def format_amount(self, amount_base_units: int | None, *, asset: AssetConfiguration | None) -> str | None:
-        """Empty for an unknown amount, and for a coin or a chain no longer enabled here, whose decimals are unknown."""
-        if amount_base_units is None or asset is None:
-            return None
-        return self.decimal_amount_formatter.format_base_units(amount_base_units, decimals=asset.decimals)
 
     def neutralize_formula_text(self, text: str | None) -> str | None:
         """Keeps typed text (a note, an order id) from running as a spreadsheet formula by putting ``'`` in front of it.

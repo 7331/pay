@@ -3,9 +3,9 @@
 Wire bodies of the account, passkey and session routes.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,17 +20,10 @@ from app.shared.models import APIRequest, APIResponse, SingleLineText
 ACCOUNT_SESSION_COOKIE_NAME = "__Host-pay_account_session"
 
 
-class GatewayDepositAddressChecker(Protocol):
-    """Whether a checksummed address is one of this gateway's deposit addresses, an invoice's or a static one; never a
-    payout address or an invoice destination, since money sent there would only be swept back to it (2026-10-21)."""
-
-    async def is_gateway_deposit_address(self, address: str) -> bool: ...
-
-
-# Makes the checker on a session. Built in the static deposit addresses domain and handed down by app/lifespan, as the
-# domains below it cannot import it. A plain Callable, as ``InvoiceCallbackURLCheck``: InvoiceWiring (a pydantic model)
-# holds it.
-GatewayDepositAddressCheck = Callable[[AsyncSession], GatewayDepositAddressChecker]
+# Whether a checksummed address is one of this gateway's deposit addresses, an invoice's or a static one: money sent there
+# would only be swept back to it, so it is never a payout address or an invoice destination (2026-10-21). Handed down by
+# app/lifespan, as the domains below static deposit addresses cannot import it.
+GatewayDepositAddressCheck = Callable[[AsyncSession], Callable[[str], Awaitable[bool]]]
 
 
 class AccountAccess(BaseModel):
@@ -65,7 +58,6 @@ class AccountAPITokenAccess(BaseModel):
 
     account_id: int
     payout_address: str
-    account_api_token_id: int
     # As on ``AccountAccess``: what an invoice made with no network or coin field offers.
     accepted_asset_symbols_by_chain: dict[str, list[str]]
 
@@ -127,8 +119,9 @@ class AccountPasskeyResponse(APIResponse):
 
 class FreshPasskeyCheckRequest(APIRequest):
     """`credential.toJSON()` of what navigator.credentials.get() returned for a fresh passkey check's options:
-    `POST /account/passkeys/registration-options` (from `POST /account/passkeys/addition-options`) and
-    `POST /account/passkeys/{id}/deletion` (from `POST /account/passkeys/{id}/deletion-options`)."""
+    `POST /account/passkeys/registration-options` (from `POST /account/passkeys/addition-options`),
+    `POST /account/passkeys/{id}/deletion` (from `POST /account/passkeys/{id}/deletion-options`) and
+    `POST /account/webhook/secret-rotation` (from `POST /account/webhook/change-options`)."""
 
     credential: dict[str, JsonValue]
 
@@ -182,7 +175,7 @@ RequiredConfirmations = Annotated[int, Field(ge=1, le=100)]
 
 class AccountChainSettingsRequest(APIRequest):
     """One network's settings: a field left out keeps its saved value, and null clears it back to the server's default.
-    ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is refused, null too."""
+    ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is an error, null too."""
 
     # Never empty when sent, so the empty list stands for a field left out.
     accepted_assets: AcceptedAssetSymbols = Field(default_factory=list)
@@ -239,9 +232,8 @@ class AccountAPITokenListResponse(APIResponse):
     next_cursor: str | None = None
 
 
-class ChangePayoutAddressRequest(APIRequest):
+class ChangePayoutAddressRequest(PayoutAddressChangeOptionsRequest):
     """PUT /account/payout-address: the same address and `credential.toJSON()` of the PublicKeyCredential
     that navigator.credentials.get() returned for those options."""
 
-    payout_address: str = Field(pattern=ADDRESS_PATTERN)
     credential: dict[str, JsonValue]

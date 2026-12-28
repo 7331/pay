@@ -3,13 +3,15 @@
 // underpaid invoice's window re-renders only this.
 import { CircleAlert } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import { toast } from "sonner"
 
 import { MoneroLookaheadCommand } from "@/components/account_monero_wallet_settings"
+import { LoadState } from "@/components/load_state"
 import { Button } from "@/components/ui/button"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
+import { useAccountResource } from "@/hooks/use_account_resource"
 import { useChainList } from "@/hooks/use_chain_list"
 import { useCurrentTimeEverySecond } from "@/hooks/use_current_time_every_second"
 import { describeError } from "@/lib/api_client"
@@ -28,15 +30,29 @@ export function NeedsYouSection({
   liveReloadCount: number
   onResolveInvoice(invoiceId: string): void
 }) {
-  const { moneroWalletsNeedingLookahead, confirmWidenedLookahead } = useAccountMoneroWallets(liveReloadCount)
+  const { chains, chainLoadError, retryChainList } = useChainList()
+  const moneroIsEnabled = chains?.some((chain) => chain.kind === "monero")
+  const wallets = useAccountResource(moneroIsEnabled ? readEveryMoneroWallet : null, liveReloadCount)
   const currentTimeMilliseconds = useCurrentTimeEverySecond()
+  const moneroWalletsNeedingLookahead = wallets.resource?.moneroWallets.filter((wallet) => wallet.has_lookahead_warning)
   const invoicesNeedingAccount = invoices.flatMap((invoice) => {
     const needText = describeInvoiceNeedingAccount(invoice, currentTimeMilliseconds)
     return needText ? [{ invoice, needText }] : []
   })
+  async function confirmWidenedLookahead(chainId: string) {
+    const { wallet } = await confirmMoneroLookahead(chainId)
+    if (!wallet) return
+    wallets.setResource((current) => current && {
+      ...current,
+      moneroWallets: current.moneroWallets.map((saved) => saved.chain_id === chainId ? wallet : saved),
+    })
+  }
+
   return (
     <AnimatePresence initial={false}>
-      {invoicesNeedingAccount.length > 0 || moneroWalletsNeedingLookahead.length > 0 ? (
+      <LoadState key="networks" name="the networks" loadError={chainLoadError} neverLoaded={chains === null} onRetry={retryChainList} />
+      <LoadState key="wallets" name="your Monero wallets" loadError={wallets.loadError} neverLoaded={wallets.resource === null} onRetry={wallets.reload} />
+      {invoicesNeedingAccount.length > 0 || moneroWalletsNeedingLookahead?.length ? (
         <motion.section
           key="needs_you"
           aria-labelledby="needs_you_heading"
@@ -50,7 +66,7 @@ export function NeedsYouSection({
             Needs you
           </h2>
           <ItemGroup id="needs_you_list" className="gap-0 rounded-2xl border border-warning/40 bg-warning/10">
-            {moneroWalletsNeedingLookahead.map((moneroWallet) => (
+            {moneroWalletsNeedingLookahead?.map((moneroWallet) => (
               <MoneroLookaheadNeedsYouRow key={moneroWallet.chain_id} moneroWallet={moneroWallet} onConfirmMoneroLookahead={confirmWidenedLookahead} />
             ))}
             {invoicesNeedingAccount.map(({ invoice, needText }) => (
@@ -144,38 +160,4 @@ function MoneroLookaheadNeedsYouRow({
       )}
     </Item>
   )
-}
-
-// The account's Monero wallets for `/activity`'s Needs you, read again after live events: a wallet whose run of unpaid
-// subaddresses reached the lookahead warning asks for the wider lookahead until the receiver taps "I set it". Only while
-// `/chains` lists a Monero chain. A load failure shows nothing: the invoice list already says when the API is down.
-function useAccountMoneroWallets(liveReloadCount: number) {
-  const [moneroWallets, setMoneroWallets] = useState<AccountMoneroWallet[]>([])
-  const { chains } = useChainList()
-  const moneroChainIsEnabled = chains?.some((chain) => chain.kind === "monero") ?? false
-
-  // Counts reads and confirmations: a read's reply is dropped once anything newer began or was confirmed.
-  const newestChangeNumber = useRef(0)
-  useEffect(() => {
-    if (!moneroChainIsEnabled) return
-    newestChangeNumber.current += 1
-    const changeNumber = newestChangeNumber.current
-    readEveryMoneroWallet().then(
-      ({ moneroWallets: loadedMoneroWallets }) => {
-        if (changeNumber === newestChangeNumber.current) setMoneroWallets(loadedMoneroWallets)
-      },
-      (loadFailure: unknown) => console.warn("Couldn't load the Monero wallets for Needs you.", loadFailure),
-    )
-  }, [liveReloadCount, moneroChainIsEnabled])
-
-  // Throws the API's error for the caller to show.
-  const confirmWidenedLookahead = useCallback(async (chainId: string) => {
-    const { wallet: updatedWallet } = await confirmMoneroLookahead(chainId)
-    newestChangeNumber.current += 1
-    if (updatedWallet) {
-      setMoneroWallets((currentWallets) => currentWallets.map((moneroWallet) => (moneroWallet.chain_id === chainId ? updatedWallet : moneroWallet)))
-    }
-  }, [])
-
-  return { moneroWalletsNeedingLookahead: moneroWallets.filter((moneroWallet) => moneroWallet.has_lookahead_warning), confirmWidenedLookahead }
 }

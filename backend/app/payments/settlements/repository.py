@@ -8,7 +8,15 @@ from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.settlements.enums import ACTIVE_STATUSES, OperationFailureReason, OperationKind, OperationStatus
+from app.payments.settlements.enums import (
+    ACTIVE_STATUSES,
+    KEY_OPERATION_KINDS,
+    SIGNED_STATUSES,
+    UNRESOLVED_SENDING_STATUSES,
+    OperationFailureReason,
+    OperationKind,
+    OperationStatus,
+)
 from app.payments.settlements.tables import (
     OperatorKeyState,
     OperatorNonce,
@@ -16,12 +24,6 @@ from app.payments.settlements.tables import (
     OutgoingOperation,
     RefundOffer,
 )
-
-UNRESOLVED_SENDING_STATUSES = [OperationStatus.PENDING, OperationStatus.BROADCAST, OperationStatus.MINED]
-# Signed: its nonce is taken, and it may still mine or be reorged out.
-SIGNED_STATUSES = [OperationStatus.BROADCAST, OperationStatus.MINED]
-# The operator keys' own operations: no invoice, no static deposit address, no effect elsewhere.
-KEY_OPERATION_KINDS = [OperationKind.TOP_UP, OperationKind.TREASURY_RETURN, OperationKind.TREASURY_SAFE_CREATION]
 
 
 class SettlementRepository:

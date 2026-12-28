@@ -11,13 +11,11 @@ from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.settlements.enums import OperationStatus, OperatorKeyStatus
+from app.payments.settlements.enums import SIGNING_STATUSES, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.models import SettlementPassReadings
 from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 
 logger = structlog.get_logger(__name__)
-
-SIGNING_STATUSES = {OperationStatus.PENDING, OperationStatus.WAITING_FOR_FLOAT}
 
 
 class SettlementPassReader:
@@ -81,8 +79,8 @@ class SettlementPassReader:
                 suggested_max_priority_fee_per_gas = await endpoint.read_max_priority_fee_per_gas()
             except httpx.HTTPError:
                 logger.warning(
-                    "A settlement pass's batched read failed; it reads one request at a time instead",
-                    read_name="priority_fee",
+                    "The node's priority fee suggestion could not be read; the chain's minimum tip is used",
+                    chain_key=chain.key,
                 )
                 suggested_max_priority_fee_per_gas = ChainFactsService().get_minimum_priority_fee_per_gas_wei(chain)
         return SettlementPassReadings(
@@ -101,8 +99,6 @@ class SettlementPassReader:
         read_batch: Callable[[list[str]], Awaitable[list[Value]]],
     ) -> dict[str, Value]:
         """``read_batch`` of every key; when the batch fails, each key alone, leaving out those that fail."""
-        if not keys:
-            return {}
         try:
             return dict(zip(keys, await read_batch(keys), strict=True))
         except httpx.HTTPError:

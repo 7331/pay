@@ -36,14 +36,14 @@ class InvoiceAPIScenarios:
             "lifetime_seconds": 300,
             "order_id": order_id,
         }
-        old_invoice = await self.create_native_invoice(**invoice_fields)
+        old_invoice = await self.api.create_native_invoice(amount="1", **invoice_fields)
         old_invoice_id = str(old_invoice["id"])
-        live_refresh = await self.create_native_invoice(**invoice_fields, replace_expired=True)
+        live_refresh = await self.api.create_native_invoice(amount="1", **invoice_fields, replace_expired=True)
         self.checks.require(
             live_refresh["id"] == old_invoice_id, message=f"refresh of a live invoice made {live_refresh['id']}"
         )
         await self.database.expire_invoice_now(invoice_id=old_invoice_id)
-        new_invoice = await self.create_native_invoice(**invoice_fields, replace_expired=True)
+        new_invoice = await self.api.create_native_invoice(amount="1", **invoice_fields, replace_expired=True)
         new_invoice_id = str(new_invoice["id"])
         self.checks.require(
             new_invoice_id != old_invoice_id and new_invoice["status"] == "awaiting_payment",
@@ -66,7 +66,7 @@ class InvoiceAPIScenarios:
         )
         found_invoice_ids = [item["id"] for item in found_reply.json()["items"]]
         self.checks.require(found_invoice_ids == [new_invoice_id], message=f"?order_id= found {found_invoice_ids}")
-        repeated_refresh = await self.create_native_invoice(**invoice_fields, replace_expired=True)
+        repeated_refresh = await self.api.create_native_invoice(amount="1", **invoice_fields, replace_expired=True)
         self.checks.require(
             repeated_refresh["id"] == new_invoice_id, message=f"a second refresh made {repeated_refresh['id']}"
         )
@@ -76,7 +76,7 @@ class InvoiceAPIScenarios:
         new_invoice = await self.api.wait_for_invoice(
             new_invoice_id,
             description="the refreshed invoice paid and swept",
-            condition=lambda current: current["status"] == "paid" and self.api.is_last_sweep_final(current),
+            condition=self.api.is_paid_and_swept,
         )
         await self.chain.pay_native(
             str(old_invoice["deposit_address"]), sender=payer, value_wei=self.network.native_unit_wei
@@ -107,13 +107,13 @@ class InvoiceAPIScenarios:
         old_event_types = await self.database.wait_for_account_events(
             old_invoice_id, expected_types={"invoice.expired", "invoice.late_payment", "invoice.swept"}
         )
-        paid_order_refresh = await self.create_native_invoice(**invoice_fields, replace_expired=True)
+        paid_order_refresh = await self.api.create_native_invoice(amount="1", **invoice_fields, replace_expired=True)
         self.checks.require(
             paid_order_refresh["id"] == new_invoice_id,
             message=f"refresh of a paid order made {paid_order_refresh['id']}",
         )
         late_order_fields = {**invoice_fields, "order_id": f"{order_id}-late"}
-        late_invoice = await self.create_native_invoice(**late_order_fields)
+        late_invoice = await self.api.create_native_invoice(amount="1", **late_order_fields)
         late_invoice_id = str(late_invoice["id"])
         await self.database.expire_invoice_now(invoice_id=late_invoice_id)
         await self.chain.pay_native(
@@ -141,13 +141,6 @@ class InvoiceAPIScenarios:
         )
         return {"old_invoice_id": old_invoice_id, "new_invoice_id": new_invoice_id, "destination_wei": destination_balance,
                 "old_invoice_events": old_event_types, "refresh_error": error_reply.json()["detail"]}  # fmt: skip
-
-    async def create_native_invoice(self, **fields: object) -> dict[str, object]:
-        """An invoice of 1 native coin; ``fields`` are the request's other fields by their own names."""
-        native_symbol = self.network.native_symbol
-        return await self.api.create_invoice(
-            amount="1", currency=native_symbol, asset_symbols=[native_symbol], **fields
-        )
 
     async def scenario_request_and_list_shapes(self) -> dict[str, object]:
         """What a client gets wrong most easily: an unpicked invoice's empty network and coin, paged lists, and a

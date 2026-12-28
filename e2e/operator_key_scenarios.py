@@ -176,11 +176,7 @@ class OperatorKeyScenarios:
         safe_balance_before = await self.chain.read_native_balance(safe_address)
         await self.chain.call("anvil_setBalance", REFUND_KEY_ADDRESS, hex(self.drained_balance_wei))
         try:
-            await self.checks.wait_until(
-                description="allowance_exhausted alert",
-                read=lambda: self.database.count_operator_alerts(problem_key=problem_key),
-                timeout_seconds=MAINTENANCE_WAIT_SECONDS,
-            )
+            await self.database.wait_for_operator_alert(problem_key, timeout_seconds=MAINTENANCE_WAIT_SECONDS)
             # Another look at the keys: no second alert before the reminder, still no top-up.
             await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
             alert_count = await self.database.count_operator_alerts(problem_key=problem_key)
@@ -215,20 +211,14 @@ class OperatorKeyScenarios:
         )
         await self.chain.pay_native(Account.create().address, sender=sweeper.address, value_wei=1)
 
-        async def is_sweeper_frozen() -> bool:
-            _, status = await self.read_key_state(sweeper.address)
-            return status == "frozen"
-
-        await self.checks.wait_until(
-            is_sweeper_frozen, description="frozen sweeper", timeout_seconds=MAINTENANCE_WAIT_SECONDS
+        key_id, _ = await self.checks.wait_until(
+            lambda: self.read_key_state(sweeper.address),
+            condition=lambda state: state[1] == "frozen",
+            description="frozen sweeper",
+            timeout_seconds=MAINTENANCE_WAIT_SECONDS,
         )
-        key_id, _ = await self.read_key_state(sweeper.address)
         problem_key = f"operator_key_used_elsewhere:{self.network.chain_key}:{key_id}"
-        await self.checks.wait_until(
-            description="operator_key_used_elsewhere alert",
-            read=lambda: self.database.count_operator_alerts(problem_key=problem_key),
-            timeout_seconds=60,
-        )
+        await self.database.wait_for_operator_alert(problem_key, timeout_seconds=60)
         list_code, list_output = await self.run_operator_command("list-keys")
         self.checks.require(list_code == 1 and "frozen" in list_output, message=f"list-keys: {list_output[-800:]}")
         invoice_ids = await self.pay_pol_invoices_in_one_block(count=3, note="e2e frozen sweeper")
@@ -308,12 +298,9 @@ class OperatorKeyScenarios:
 
     async def pay_pol_invoices_in_one_block(self, *, count: int, note: str) -> list[str]:
         """``count`` 2 POL invoices to fresh destinations, paid in one block by different payers; their ids, swept."""
-        native_symbol = self.network.native_symbol
         invoices = [
-            await self.stack.api.create_invoice(
+            await self.stack.api.create_native_invoice(
                 amount="2",
-                currency=native_symbol,
-                asset_symbols=[native_symbol],
                 destination_address=Account.create().address,
                 note=f"{note} {index}",
             )
@@ -422,9 +409,9 @@ class OperatorKeyScenarios:
         chain = self.chain
         safe_address = await self.create_treasury_safe()
         self.stack.environment.write_setting(
-            f"PAY_TREASURY_SAFE_ADDRESS_{chain.network.environment_suffix}", value=safe_address
+            f"PAY_TREASURY_SAFE_ADDRESS_{chain.network.chain_key.upper()}", value=safe_address
         )
-        await self.stack.compose.run("up", "-d", "--no-deps", "--force-recreate", "watcher")
+        await self.stack.watcher.recreate()
         setup_call_count = await self.check_setup_batch()
         execute_code, execute_output = await self.execute_setup()
         self.checks.require(
@@ -463,14 +450,13 @@ class OperatorKeyScenarios:
     async def check_setup_batch(self) -> int:
         """``treasury setup-transactions`` on a Safe with nothing set up; how many calls its batch holds."""
         batch_code, batch_output = await self.run_treasury_command("setup-transactions")
+        self.checks.require(batch_code == 0, message=f"setup-transactions: {batch_output[-800:]}")
         batch = self.read_setup_batch(batch_output)
-        transactions = self.documents.read_list(batch, "transactions") if "transactions" in batch else []
+        transactions = self.documents.read_list(batch, "transactions")
         # enableModule, four addDelegate (the refund key, three sweepers), six setAllowance (the refund key's POL, USDC
         # and USDT; each sweeper's POL).
         self.checks.require(
-            batch_code == 0
-            and len(transactions) == 1 + 4 + 3 + 3
-            and bool(self.documents.read_object(batch, "meta").get("checksum")),
+            len(transactions) == 1 + 4 + 3 + 3 and bool(self.documents.read_object(batch, "meta").get("checksum")),
             message=f"setup-transactions: {batch_output[-800:]}",
         )
         return len(transactions)
@@ -479,7 +465,7 @@ class OperatorKeyScenarios:
         """The batch is the indented object starting at its "version" key; the CLI's JSON log lines surround it. Its
         closing brace is the first one at the start of a line: a JSON text holds no line break inside a string."""
         if (batch_start := command_output.find('{\n  "version"')) < 0:
-            return {}
+            raise AssertionError(f"setup-transactions printed no batch: {command_output[-800:]}")
         batch_lines, closing_brace, _ = command_output[batch_start:].partition("\n}")
         return self.documents.object_reader.validate_json(batch_lines + closing_brace)
 

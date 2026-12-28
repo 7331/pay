@@ -134,7 +134,7 @@ class DiscordMessageBuilder:
             note = note[: NOTE_MAXIMUM_LENGTH - 1] + "…"
         line_parts.append(self.escape_discord_markdown(note))
         line_parts.append(self.read_data_text(account_event.data, "invoice", "url"))
-        return " · ".join(line_part for line_part in line_parts if line_part)[:DISCORD_CONTENT_MAXIMUM_LENGTH]
+        return " · ".join(line_part for line_part in line_parts if line_part)
 
     def describe_operator_alert_reminders(self, repeat_hours: int) -> str:
         if repeat_hours == 0:
@@ -177,7 +177,7 @@ class DiscordMessageBuilder:
             line_parts.append(self.describe_operator_alert_open_since(first_seen_at_text))
         line_parts.append(self.describe_operator_alert_reminders(repeat_hours))
         line_parts.append(activity_url)
-        return " · ".join(line_part for line_part in line_parts if line_part)[:DISCORD_CONTENT_MAXIMUM_LENGTH]
+        return " · ".join(line_part for line_part in line_parts if line_part)
 
     def build_discord_message_body(self, content: str) -> str:
         """The Execute Webhook JSON body: the content, sent as pay-7331, no mentions parsed, no link previews."""

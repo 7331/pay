@@ -158,7 +158,8 @@ interface RefundOutcome {
 }
 
 function summarizeRefundOutcome(invoice: PublicInvoice, refunds: PublicInvoice["refunds"]): RefundOutcome | null {
-  if (refunds.length === 0 || !invoice.asset) return null
+  const [firstRefund] = refunds
+  if (!firstRefund || !invoice.asset) return null
   const { decimals, symbol } = invoice.asset
   const movingRefunds = refunds.filter((refund) => !refundIsStuck(refund))
   const movingBaseUnits = movingRefunds.reduce((sum, refund) => sum + convertDecimalToBaseUnits(refund.amount, decimals), 0n)
@@ -167,11 +168,12 @@ function summarizeRefundOutcome(invoice: PublicInvoice, refunds: PublicInvoice["
   else if (movingRefunds.some((refund) => refund.status !== "final")) state = "underway"
   const recipients = [...new Set(refunds.map((refund) => refund.to_address).filter((address) => address !== null))]
   // One link can stand for one transaction only.
-  const sentTransactionHash = state === "sent" && refunds.length === 1 ? refunds[0].transaction_hash : null
+  const sentTransactionHash = state === "sent" && refunds.length === 1 ? firstRefund.transaction_hash : null
+  const [firstRecipient] = recipients
   return {
     state,
     amountText: `${formatDecimalForDisplay(convertBaseUnitsToDecimal(movingBaseUnits, decimals))} ${symbol}`,
-    recipientText: recipients.length === 1 ? shortenMiddle(recipients[0]) : readPayerStrings().walletsThatSentIt,
+    recipientText: firstRecipient && recipients.length === 1 ? shortenMiddle(firstRecipient) : readPayerStrings().walletsThatSentIt,
     refundTransactionUrl: sentTransactionHash && invoice.chain ? buildExplorerTransactionUrl(invoice.chain.explorer_url, sentTransactionHash) : null,
   }
 }
@@ -342,16 +344,6 @@ export function describeUsdEstimate(invoice: PublicInvoice, assetAmount: string)
   const productScale = 10n ** BigInt(amountPlaces + pricePlaces)
   const cents = (product * 100n + productScale / 2n) / productScale
   return `≈ ${formatFiatAmount(convertBaseUnitsToDecimal(cents, 2), "USD")}`
-}
-
-// Pads exact decimal strings to the same number of places ("23.9831" beside "23.98315" reads "23.98310"), so amounts
-// shown side by side line up; never drops a digit.
-export function padDecimalsToSamePlaces(decimalTexts: string[]): string[] {
-  const placeCount = Math.max(2, ...decimalTexts.map(countDecimalPlaces))
-  return decimalTexts.map((decimalText) => {
-    const [wholePart, fractionPart = ""] = decimalText.split(".")
-    return `${wholePart}.${fractionPart.padEnd(placeCount, "0")}`
-  })
 }
 
 // The invoice's own amount: its fiat amount, else its USD worth, else the crypto amount asked; null when the site no

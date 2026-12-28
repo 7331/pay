@@ -109,7 +109,7 @@ class MoneroScannerHealthService:
         return findings
 
     async def check_monero_scanner(self, chain: MoneroChainConfiguration) -> ReconciliationCheckResult:
-        if not self.wiring.monero_sidecar_is_configured:
+        if not self.wiring.monero_sidecar.base_url:
             return ReconciliationCheckResult(
                 check_name="monero_scanner",
                 summary=f"{chain.name} is idle: no wallet can be set, no XMR invoice made and nothing credited",

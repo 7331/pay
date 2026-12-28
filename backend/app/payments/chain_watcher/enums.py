@@ -21,6 +21,17 @@ class StaticDepositScanTier(StrEnum):
     COLD = "cold"
 
 
+class OperatorAlertOutcome(StrEnum):
+    """What ``OperatorAlertRecorder.record_new_findings`` did."""
+
+    # Every problem was alerted before and no reminder is due.
+    NOTHING_DUE = "nothing_due"
+    # Logged, but there is no operator account to record it on.
+    LOGGED_ONLY = "logged_only"
+    # At least one alert or reminder is on the operator account.
+    RECORDED = "recorded"
+
+
 class HostOperatorAlertKind(StrEnum):
     """What failed on the host (``record-operator-alert``)."""
 

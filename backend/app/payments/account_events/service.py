@@ -20,6 +20,7 @@ from app.payments.accounts.models import (
     AccountAccess,
     AccountAPITokenAccess,
     AccountPasskeyResponse,
+    AccountSessionResponse,
     GatewayDepositAddressCheck,
 )
 from app.payments.accounts.service import AccountService
@@ -130,8 +131,8 @@ class AccountEventService:
         payout_address: str,
         credential_json: dict[str, JsonValue],
         gateway_deposit_address_check: GatewayDepositAddressCheck,
-    ) -> None:
-        """``AccountService.change_payout_address`` plus its account event, one transaction."""
+    ) -> AccountSessionResponse:
+        """``AccountService.change_payout_address`` plus its account event, one transaction; answers the session view."""
         previous_payout_address = await self.account_service.change_payout_address(
             account_access,
             payout_address=payout_address,
@@ -147,6 +148,7 @@ class AccountEventService:
                 "payout_address": account_access.payout_address,
             },
         )
+        return self.account_service.account_preferences_service.present_account_session(account_access)
 
     async def enroll_passkey_by_link(
         self, token: SecretStr, *, credential_json: dict[str, JsonValue], label: str

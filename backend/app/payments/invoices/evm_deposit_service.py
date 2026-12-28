@@ -69,7 +69,7 @@ class EVMDepositService:
         address = to_checksum_address(destination_address)
         if address == ZERO_ADDRESS or any(address == chain.factory_address for chain in chains):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.DESTINATION_NOT_PAYABLE)
-        if await self.wiring.gateway_deposit_address_check(session).is_gateway_deposit_address(address):
+        if await self.wiring.gateway_deposit_address_check(session)(address):
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.DESTINATION_IS_DEPOSIT_ADDRESS
             )

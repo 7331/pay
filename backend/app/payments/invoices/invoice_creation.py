@@ -201,9 +201,7 @@ class InvoiceCreation:
         secret to sign with (``InvoiceCallbackURLCheck``)."""
         if account_id is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.CALLBACK_URL_NEEDS_ACCOUNT)
-        await self.wiring.invoice_callback_url_check(self.repository.session).check_invoice_callback_url(
-            account_id, callback_url=callback_url
-        )
+        await self.wiring.invoice_callback_url_check(self.repository.session, account_id)(callback_url)
 
     # Who may make one more invoice
 

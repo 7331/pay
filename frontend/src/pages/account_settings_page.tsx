@@ -28,7 +28,7 @@ import { useAccountSession } from "@/hooks/use_account_session"
 import { addressPattern, shortenMiddle } from "@/lib/amount_formatting"
 import { describeError, findApiError } from "@/lib/api_client"
 import type { AccountSession } from "@/lib/api_types"
-import { changePayoutAddressWithPasskey, describePasskeyError } from "@/lib/passkey_access"
+import { describePasskeyError } from "@/lib/passkey_access"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
 
@@ -40,8 +40,7 @@ const emailAddressPattern =
 const supportContactHint = "An email, a Telegram @name (5 to 32 letters, digits or _) or an https:// link."
 
 // Mirrors the API's check so a typo shows under the field before saving; the API stays the judge.
-function describeSupportContactProblem(supportContactText: string): string {
-  const trimmedText = supportContactText.trim()
+function describeSupportContactProblem(trimmedText: string | null): string {
   if (!trimmedText) return ""
   if (trimmedText.length > supportContactMaximumLength) return `At most ${supportContactMaximumLength} characters.`
   if (telegramHandlePattern.test(trimmedText) || emailAddressPattern.test(trimmedText)) return ""
@@ -141,7 +140,7 @@ function SignedInAccountSettings({ accountSession }: { accountSession: AccountSe
 // The address now (tap to copy), then the new one and a fresh passkey check of this account: the API asks for one of
 // its passkeys with user verification and changes nothing until it verifies.
 function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { currentPayoutAddress: string; isOpen: boolean; onClose(): void }) {
-  const { setAccountSession, refreshSessionIfEnded } = useAccountSession()
+  const { saveAccountSettings } = useAccountSession()
   const [newPayoutAddress, setNewPayoutAddress] = useState("")
   const [newPayoutAddressError, setNewPayoutAddressError] = useState("")
   const [changeError, setChangeError] = useState("")
@@ -157,6 +156,7 @@ function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { current
 
   async function confirmWithPasskey(submitEvent: FormEvent) {
     submitEvent.preventDefault()
+    if (passkeyPromptIsOpen) return
     setChangeError("")
     let nextAddressError = ""
     if (!newPayoutAddress) nextAddressError = "Paste the new address."
@@ -166,16 +166,15 @@ function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { current
     if (nextAddressError) return
     setPasskeyPromptIsOpen(true)
     try {
-      const updatedSession = await changePayoutAddressWithPasskey(newPayoutAddress)
-      setAccountSession(updatedSession)
+      const updatedSession = await saveAccountSettings({ payout_address: newPayoutAddress })
+      if (!updatedSession) return
       toast.success(`Payout address changed to ${shortenMiddle(updatedSession.payout_address)}.`)
-      setPasskeyPromptIsOpen(false)
       setNewPayoutAddress("")
       onClose()
     } catch (changeFailure) {
-      setPasskeyPromptIsOpen(false)
-      if (await refreshSessionIfEnded(changeFailure)) return
       setChangeError(describePasskeyError(changeFailure))
+    } finally {
+      setPasskeyPromptIsOpen(false)
     }
   }
 
@@ -230,9 +229,9 @@ function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSessi
   const [supportContactError, setSupportContactError] = useState("")
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
-  const savedSupportContact = accountSession.support_contact ?? ""
-  const supportContactText = typedSupportContact ?? savedSupportContact
-  const supportContactChanged = supportContactText.trim() !== savedSupportContact
+  const supportContactText = typedSupportContact ?? accountSession.support_contact
+  const nextSupportContact = supportContactText?.trim() || null
+  const supportContactChanged = nextSupportContact !== accountSession.support_contact
 
   function changeOpenState(nextIsOpen: boolean) {
     if (isSaving || nextIsOpen) return
@@ -244,15 +243,15 @@ function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSessi
 
   async function saveSupportContact(submitEvent: FormEvent) {
     submitEvent.preventDefault()
-    if (!supportContactChanged) return
+    if (isSaving || !supportContactChanged) return
     setSaveError("")
-    const nextSupportContactError = describeSupportContactProblem(supportContactText)
+    const nextSupportContactError = describeSupportContactProblem(nextSupportContact)
     setSupportContactError(nextSupportContactError)
     if (nextSupportContactError) return
     setIsSaving(true)
     try {
-      await saveAccountSettings({ support_contact: supportContactText.trim() || null })
-      toast.success(supportContactText.trim() ? "Support contact saved." : "Support contact removed.")
+      if (!(await saveAccountSettings({ support_contact: nextSupportContact }))) return
+      toast.success(nextSupportContact ? "Support contact saved." : "Support contact removed.")
       setTypedSupportContact(null)
       onClose()
     } catch (saveFailure) {
@@ -276,12 +275,13 @@ function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSessi
         <Field data-invalid={Boolean(supportContactError) || undefined}>
           <FieldLabel htmlFor="settings_support_contact_input">Email, Telegram @name or https:// link</FieldLabel>
           <Input
+            key={accountSession.support_contact}
             id="settings_support_contact_input"
             autoComplete="off"
             spellCheck={false}
             autoCapitalize="off"
             placeholder="e.g. help@yourshop.com or @yourshop"
-            value={supportContactText}
+            defaultValue={supportContactText ?? undefined}
             aria-invalid={Boolean(supportContactError)}
             aria-describedby={supportContactError ? "settings_support_contact_error" : undefined}
             onChange={(changeEvent) => {

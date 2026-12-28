@@ -22,7 +22,14 @@ from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
-from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceErrorCode, InvoiceEventType, InvoiceStatus
+from app.payments.invoices.enums import (
+    REFUNDABLE_STATUSES,
+    UNPAID_STATUSES,
+    InvoiceCreationChannel,
+    InvoiceErrorCode,
+    InvoiceEventType,
+    InvoiceStatus,
+)
 from app.payments.invoices.evm_deposit_service import EVMDepositService
 from app.payments.invoices.invoice_creation import InvoiceCreation
 from app.payments.invoices.invoice_presenter import InvoicePresenter
@@ -207,7 +214,7 @@ class InvoiceService:
             status=status,
             order_id=order_id,
             order_id_prefix=order_id_prefix,
-            paid_from=paid_from,
+            paid_from=self.invoice_rules.read_time(paid_from) if paid_from is not None else None,
             # One order has one current invoice, so no page follows it.
             after=self.page_cursor_codec.decode_cursor(cursor) if cursor and order_id is None else None,
             limit=page_limit + 1,
@@ -284,13 +291,12 @@ class InvoiceService:
         fiat_amount: Decimal,
         *,
         fiat_currency: str,
-        first_chain_key: str,
         offered_assets_by_chain: dict[str, list[str]],
     ) -> tuple[EstimatedValue, list[PaymentOption]]:
         """A fiat amount's USD and EUR worth (by the first offered chain's feeds) and every offered chain's options (not
         quotes); a chain without a feed has options with no amount and leaves the rest alone."""
         prices_by_chain = await self.find_prices_by_chain(list(offered_assets_by_chain))
-        first_prices = prices_by_chain.get(first_chain_key)
+        first_prices = next((prices_by_chain.get(chain_key) for chain_key in offered_assets_by_chain), None)
         estimated_value = InvoicePresenter().present_fiat_value(
             fiat_amount,
             fiat_currency=fiat_currency,
@@ -373,6 +379,11 @@ class InvoiceService:
     ) -> InvoiceAccountResponse:
         """An invoice on the account. In the browser a fiat invoice's coins become the account's starting coins, while an
         API token changes no setting."""
+        self.invoice_rules.check_invoice_terms(invoice_request)
+        if (underpaid_open_until := invoice_request.underpaid_open_until) is not None:
+            underpaid_open_until = self.invoice_rules.read_time_near_now(
+                underpaid_open_until, field="underpaid_open_until"
+            )
         currency = invoice_request.price.currency.upper()
         match account_access:
             case AccountAPITokenAccess():
@@ -395,7 +406,7 @@ class InvoiceService:
                 order_id=invoice_request.order_id,
                 lifetime_seconds=invoice_request.lifetime_seconds,
                 accuracy_percent=invoice_request.underpayment_tolerance_percent,
-                underpaid_open_until=invoice_request.underpaid_open_until,
+                underpaid_open_until=underpaid_open_until,
                 return_url=invoice_request.return_url,
                 success_url=invoice_request.success_url,
                 callback_url=invoice_request.callback_url,
@@ -446,8 +457,7 @@ class InvoiceService:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.INVOICE_CANCELLED)
         if invoice.status == InvoiceStatus.EXPIRED:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.INVOICE_EXPIRED)
-        cancellable = {InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT}
-        if invoice.status not in cancellable or invoice.received_base_units or invoice.latest_gross_base_units:
+        if invoice.status not in UNPAID_STATUSES or invoice.received_base_units or invoice.latest_gross_base_units:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.INVOICE_HAS_PAYMENT)
         # No coin picked yet: no address was shown, so no money can be on its way.
         if invoice.status != InvoiceStatus.AWAITING_ASSET and self.is_monero_invoice(invoice):
@@ -582,18 +592,20 @@ class InvoiceService:
         self.raise_if_top_up_is_underway(snapshot)
         if self.refund_rules.is_refund_under_way(snapshot.operations, asset_symbol=invoice.asset_symbol):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.REFUND_UNDERWAY)
-        offerable_senders = [
-            sender
-            for sender in self.refund_rules.compute_refundable_split(snapshot).senders
-            if sender.refundable_base_units > 0 and not sender.sender_has_code
-        ]
-        if offerable_senders and not self.refund_rules.has_usd_price(asset, snapshot=snapshot):
+        if not (offerable_senders := self.refund_rules.list_offerable_senders(snapshot)):
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
+        if (prices := snapshot.prices) is None:
             # Without a price the minimum is unknown, not missed (``RefundRules.present_refund_offer``, 2026-10-13).
             raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.PRICE_UNAVAILABLE)
         amount_by_sender = {
             sender.sender: sender.refundable_base_units
             for sender in offerable_senders
-            if self.refund_rules.is_worth_refunding(sender.refundable_base_units, asset=asset, snapshot=snapshot)
+            if self.refund_rules.is_worth_refunding(
+                sender.refundable_base_units,
+                asset=asset,
+                prices=prices,
+                minimum_refund_usd=snapshot.minimum_refund_usd,
+            )
         }
         if not amount_by_sender:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
@@ -624,15 +636,15 @@ class InvoiceService:
         """An invoice a payer or its account may ask a refund on, with its coin: overpaid or underpaid, paying the
         operator, on a chain that is switched on."""
         self.chains_service.get_chain(invoice.chain_key)
-        if invoice.status not in {InvoiceStatus.OVERPAID, InvoiceStatus.UNDERPAID}:
+        if invoice.status not in REFUNDABLE_STATUSES:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
-        snapshot = await self.load_snapshot(invoice)
-        if (asset := snapshot.asset) is None:
-            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
-        if not snapshot.float_refunds_allowed:
+        if not self.allows_float_refunds(invoice):
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.REFUND_RECEIVER_PAID_DIRECTLY
             )
+        snapshot = await self.load_snapshot(invoice)
+        if (asset := snapshot.asset) is None:
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
         return snapshot, asset
 
     async def refund_overpaid_excess_automatically(self, invoice: Invoice) -> set[str]:
@@ -710,21 +722,16 @@ class InvoiceService:
         """A refund closes an open underpaid invoice, so it waits until money already seen for it is final and
         credited: that top-up may pay the invoice, and what may go back depends on it."""
         invoice = snapshot.invoice
-        if (
-            invoice.status == InvoiceStatus.UNDERPAID
-            and invoice.closed_at is None
-            and (
-                invoice.latest_gross_base_units > invoice.received_base_units
-                or any(not payment.final for payment in snapshot.payments)
-            )
+        if invoice.status == InvoiceStatus.UNDERPAID and self.invoice_rules.has_uncredited_money(
+            invoice, payments=snapshot.payments
         ):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.INVOICE_PAYMENT_UNDERWAY)
 
     async def record_refund(self, invoice: Invoice, *, sender: str, amount_base_units: int) -> None:
         """The one way a signed or account refund is recorded."""
-        snapshot, asset = await self.load_refundable_snapshot(invoice)
         if sender == ZERO_ADDRESS:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
+        snapshot, asset = await self.load_refundable_snapshot(invoice)
         self.raise_if_top_up_is_underway(snapshot)
         refundable = next(
             (

@@ -2,10 +2,9 @@
 ``AccountOrAPITokenAccessDependency`` must also be in ``app/rate_limit_middleware.py``, which counts a token's requests
 by account."""
 
-from http import HTTPStatus
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, Security
+from fastapi import Depends, Request, Security
 from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import SecretStr
 
@@ -79,32 +78,17 @@ def read_account_session_token(
 AccountSessionTokenDependency = Annotated[SecretStr | None, Depends(read_account_session_token)]
 
 
-async def authenticate_session_cookie(
-    request: Request, *, session_token: SecretStr | None, account_service: AccountService, challenge: str
-) -> AccountAccess:
-    """The session cookie's account; its 401 names ``challenge`` in ``WWW-Authenticate``."""
-    try:
-        return await account_service.authenticate_account(
-            session_token, request_method=request.method, origin_header=request.headers.get("origin")
-        )
-    except HTTPException as session_error:
-        if session_error.status_code != HTTPStatus.UNAUTHORIZED:
-            raise
-        raise HTTPException(
-            status_code=session_error.status_code,
-            detail=session_error.detail,
-            headers={"WWW-Authenticate": challenge},
-        ) from session_error
-
-
 async def require_account_access(
     request: Request,
     *,
     session_token: AccountSessionTokenDependency,
     account_service: AccountServiceDependency,
 ) -> AccountAccess:
-    return await authenticate_session_cookie(
-        request, session_token=session_token, account_service=account_service, challenge=SESSION_COOKIE_CHALLENGE
+    return await account_service.authenticate_account(
+        session_token,
+        request_method=request.method,
+        origin_header=request.headers.get("origin"),
+        challenge=SESSION_COOKIE_CHALLENGE,
     )
 
 
@@ -146,8 +130,11 @@ async def require_account_or_api_token_access(
     # one, so it is 401 api_token_invalid and never handed on to the cookie.
     if (api_token := RequestReader().read_bearer_api_token(request)) is not None:
         return await account_api_token_service.authenticate_api_token(api_token)
-    return await authenticate_session_cookie(
-        request, session_token=session_token, account_service=account_service, challenge=BEARER_CHALLENGE
+    return await account_service.authenticate_account(
+        session_token,
+        request_method=request.method,
+        origin_header=request.headers.get("origin"),
+        challenge=BEARER_CHALLENGE,
     )
 
 

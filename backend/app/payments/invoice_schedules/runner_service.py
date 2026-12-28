@@ -11,15 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.postgres.client import SessionFactory
+from app.payments.invoice_schedules.repository import InvoiceScheduleRepository
 from app.payments.invoice_schedules.service import InvoiceScheduleService
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
+from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS = 15
 SCHEDULES_PER_PASS = 20
-UNEXPECTED_FAILURE_CODE = "internal_error"
 PERIOD_ALREADY_BILLED_FAILURE_CODE = "period_already_billed"
 SCHEDULED_INVOICE_UNIQUE_INDEX = "ux_invoices_invoice_schedule_id_period_start"
 
@@ -33,15 +33,13 @@ class ScheduledInvoiceRunner:
         self.wiring = wiring
 
     def build_invoice_schedule_service(self, session: AsyncSession) -> InvoiceScheduleService:
-        return InvoiceScheduleService(
-            session, invoice_service=InvoiceService(session, redis=self.redis, wiring=self.wiring)
-        )
+        return InvoiceScheduleService(InvoiceService(session, redis=self.redis, wiring=self.wiring))
 
     async def create_due_scheduled_invoices(self) -> bool:
         """One pass; False when more schedules were due than it took (run the next pass at once)."""
         now = datetime.now(UTC)
         async with self.session_factory() as session, session.begin():
-            due_invoice_schedule_ids = await self.build_invoice_schedule_service(session).list_due_invoice_schedule_ids(
+            due_invoice_schedule_ids = await InvoiceScheduleRepository(session=session).list_due_invoice_schedule_ids(
                 now=now, limit=SCHEDULES_PER_PASS + 1
             )
         for invoice_schedule_id in due_invoice_schedule_ids[:SCHEDULES_PER_PASS]:
@@ -75,7 +73,7 @@ class ScheduledInvoiceRunner:
                         "A schedule's due invoice failed with an unexpected error; retried later",
                         invoice_schedule_id=invoice_schedule_id,
                     )
-                    await self.record_failure(invoice_schedule_id, failure_code=UNEXPECTED_FAILURE_CODE)
+                    await self.record_failure(invoice_schedule_id, failure_code=RequestErrorCode.INTERNAL_ERROR)
 
     async def record_failure(self, invoice_schedule_id: str, *, failure_code: str) -> None:
         async with self.session_factory() as session, session.begin():

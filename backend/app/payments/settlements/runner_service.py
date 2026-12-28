@@ -3,6 +3,7 @@ saved before it is sent and an unresolved operation never gets a new nonce, so a
 end is saved together with its effect on the invoice, always locking the operation before the invoice so the two cannot
 deadlock."""
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from eth_account.signers.local import LocalAccount
@@ -23,15 +24,16 @@ from app.payments.chains.service import ChainsService
 from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.settlements.enums import (
     DEPOSIT_SWEEP_KINDS,
+    SIGNING_STATUSES,
     OperationFailureReason,
     OperationKind,
     OperationStatus,
     OperatorKeyStatus,
 )
 from app.payments.settlements.models import (
-    SettlementOutcomeApplier,
+    OperationValue,
     SettlementPassReadings,
-    StaticDepositSweepOutcomeApplier,
+    StaticDepositSweep,
     TransactionCall,
 )
 from app.payments.settlements.moved_amount_reader import MovedAmountReader
@@ -40,7 +42,7 @@ from app.payments.settlements.operation_transactions import OperationTransaction
 from app.payments.settlements.operation_value_builder import OperationValueBuilder
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyRing
-from app.payments.settlements.pass_readings import SIGNING_STATUSES, SettlementPassReader
+from app.payments.settlements.pass_readings import SettlementPassReader
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OperatorNonce, OutgoingAttempt, OutgoingOperation
 
@@ -59,9 +61,11 @@ class SettlementRunner:
         operator_key_rings: dict[str, OperatorKeyRing],
         factory_clients: dict[str, DepositFactoryAPIClient],
         rpc_clients: dict[str, EVMRPCClient],
-        apply_settlement_outcome: SettlementOutcomeApplier,
-        apply_static_deposit_sweep_outcome: StaticDepositSweepOutcomeApplier,
+        apply_settlement_outcome: Callable[[AsyncSession], Callable[[OperationValue], Awaitable[None]]],
+        apply_static_deposit_sweep_outcome: Callable[[AsyncSession], Callable[[StaticDepositSweep], Awaitable[None]]],
     ) -> None:
+        """The two ``apply_`` functions record what an operation came to on its invoice or static address, on the
+        resolving transaction's session. They come from the domains above this one."""
         self.session_factory = session_factory
         self.apply_settlement_outcome = apply_settlement_outcome
         self.apply_static_deposit_sweep_outcome = apply_static_deposit_sweep_outcome
@@ -221,9 +225,7 @@ class SettlementRunner:
                 if usable(ring.refund_account.address):
                     return ring.refund_account
             case OperationKind.TOP_UP | OperationKind.TREASURY_RETURN:
-                if failure_reason := self.transaction_builder.find_key_operation_failure_reason(
-                    operation, ring=ring, readings=readings
-                ):
+                if failure_reason := self.find_key_operation_failure_reason(operation, readings=readings):
                     await self.resolve(operation, status=OperationStatus.FAILED, failure_reason=failure_reason)
                     return None
                 return ring.accounts_by_address[operation.operator_address]
@@ -233,6 +235,31 @@ class SettlementRunner:
             kind=operation.kind.value,
             operator_address=operation.operator_address,
         )
+        return None
+
+    def find_key_operation_failure_reason(
+        self, operation: OutgoingOperation, *, readings: SettlementPassReadings
+    ) -> OperationFailureReason | None:
+        """Why the key of a top-up or treasury return cannot sign it (it then fails before any nonce is spent); None
+        when it can."""
+        ring = self.operator_key_rings[operation.chain_key]
+        status = self.pass_reader.get_key_status(readings, address=operation.operator_address)
+        if operation.operator_address not in ring.accounts_by_address or status == OperatorKeyStatus.FROZEN:
+            return OperationFailureReason.OPERATOR_KEY_UNUSABLE
+        if operation.kind != OperationKind.TOP_UP:
+            return None
+        if status != OperatorKeyStatus.ACTIVE:
+            # A retired key takes in nothing more: what it holds is going back to the treasury.
+            return OperationFailureReason.OPERATOR_KEY_RETIRED
+        recipient_address = operation.recipient_address
+        if recipient_address != operation.operator_address and (
+            recipient_address is None
+            or recipient_address not in ring.accounts_by_address
+            or self.pass_reader.get_key_status(readings, address=recipient_address) != OperatorKeyStatus.ACTIVE
+        ):
+            # Sent for another key (operator_key_maintenance_service.py): that key must be active too, so no allowance
+            # flows into a frozen or retired one.
+            return OperationFailureReason.TOP_UP_RECIPIENT_UNUSABLE
         return None
 
     async def send_first_attempt(
@@ -489,7 +516,7 @@ class SettlementRunner:
             # sends is never sent again (its recipient may be that key), and another key may send it next look.
             if newest_attempt_aged:
                 await self.resolve_without_receipt(
-                    operation, attempts=attempts, chain=chain, failure_reason=OperationFailureReason.OPERATOR_KEY_FROZEN
+                    operation, attempts=attempts, failure_reason=OperationFailureReason.OPERATOR_KEY_FROZEN
                 )
                 return
             if operation.kind == OperationKind.TOP_UP:
@@ -501,7 +528,6 @@ class SettlementRunner:
                 await self.resolve_without_receipt(
                     operation,
                     attempts=attempts,
-                    chain=chain,
                     failure_reason=OperationFailureReason.NONCE_TAKEN_ELSEWHERE,
                 )
             return
@@ -521,13 +547,12 @@ class SettlementRunner:
         operation: OutgoingOperation,
         *,
         attempts: list[OutgoingAttempt],
-        chain: EVMChainConfiguration,
         failure_reason: str,
     ) -> None:
         """Asks every node for a receipt before giving up on an operation, since one that is behind may just not have
         it. A node that does not answer is skipped, but two must have said no (one on a chain with a single node). If
         that was wrong, the owner settles the refund with ``mark-paid``."""
-        chain_endpoints = self.rpc_clients[chain.key].endpoints
+        chain_endpoints = self.rpc_clients[operation.chain_key].endpoints
         endpoints_without_receipt = 0
         for chain_endpoint in chain_endpoints:
             try:
@@ -594,11 +619,16 @@ class SettlementRunner:
             newest_attempt=newest_attempt,
             chain=chain,
             endpoint=endpoint,
-            operator_address=account.address,
             transaction_call=transaction_call,
-            max_fee_per_gas=max_fee,
         )
-        if gas_limit is None:
+        # Nothing is signed then: the newest attempt is rebroadcast, which its own fee caps already fit.
+        if gas_limit is None or not await self.operation_gas_service.can_pay(
+            operation,
+            endpoint=endpoint,
+            operator_address=account.address,
+            value=transaction_call.value,
+            gas_cost=gas_limit * max_fee,
+        ):
             # Read after the estimate: a call that now reverts is likely the first attempt mined since the pass's reads.
             latest_nonce = await endpoint.read_transaction_count(operation.operator_address, block_tag="latest")
             if latest_nonce <= nonce:
@@ -733,12 +763,10 @@ class SettlementRunner:
                     raise RuntimeError(
                         f"PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE: {locked.kind.value} {operation.id} -> {status.value}"
                     )
-                await self.apply_settlement_outcome(
-                    session, operation=self.operation_value_builder.build_operation_value(locked)
-                )
+                await self.apply_settlement_outcome(session)(self.operation_value_builder.build_operation_value(locked))
             elif locked.kind == OperationKind.STATIC_DEPOSIT_SWEEP:
-                await self.apply_static_deposit_sweep_outcome(
-                    session, outcome=self.operation_value_builder.build_static_deposit_sweep(locked)
+                await self.apply_static_deposit_sweep_outcome(session)(
+                    self.operation_value_builder.build_static_deposit_sweep(locked)
                 )
         logger.info(
             "Outgoing operation resolved",

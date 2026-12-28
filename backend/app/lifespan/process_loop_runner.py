@@ -25,18 +25,12 @@ class ProcessLoopRunner:
     ) -> None:
         """Run ``run_pass`` until cancelled, sleeping ``interval_seconds`` after each pass, except after a pass that
         returns False: more work is waiting, so the next starts at once. A pass that raises is logged; the loop goes on."""
-        try:
-            while True:
-                # Broad on purpose: the loop is the process's only runner of this pass, so no failure may end it.
-                try:
-                    more_work_waiting = await run_pass() is False
-                except Exception:
-                    logger.warning("A process loop pass failed; the loop goes on", loop_name=loop_name, exc_info=True)
-                    more_work_waiting = False
-                if not more_work_waiting:
-                    await asyncio.sleep(interval_seconds)
-        except asyncio.CancelledError:
-            raise
-        except BaseException:
-            logger.exception("A process loop died", loop_name=loop_name)
-            raise
+        while True:
+            # Broad on purpose: the loop is the process's only runner of this pass, so no failure may end it.
+            try:
+                more_work_waiting = await run_pass() is False
+            except Exception:
+                logger.warning("A process loop pass failed; the loop goes on", loop_name=loop_name, exc_info=True)
+                more_work_waiting = False
+            if not more_work_waiting:
+                await asyncio.sleep(interval_seconds)

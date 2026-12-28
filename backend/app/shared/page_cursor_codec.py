@@ -1,5 +1,4 @@
 import base64
-import binascii
 from datetime import datetime
 from http import HTTPStatus
 import re
@@ -29,7 +28,7 @@ class PageCursorCodec:
         try:
             moment_text, row_id = self.decode_url_safe_base64_text(cursor).split("|", 1)
             return datetime.fromisoformat(moment_text), row_id
-        except (ValueError, binascii.Error) as error:
+        except ValueError as error:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CURSOR_INVALID) from error
 
     def decode_url_safe_base64_text(self, text: str) -> str:

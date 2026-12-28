@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from http import HTTPStatus
 
 from fastapi import HTTPException
-from pydantic import SecretStr
+from pydantic import Secret, SecretStr
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
@@ -65,11 +65,9 @@ class MoneroWalletService:
     def present_wallet_value(self, wallet: AccountMoneroWallet) -> MoneroWalletValue:
         return MoneroWalletValue(
             id=wallet.id,
-            account_id=wallet.account_id,
             chain_key=wallet.chain_key,
             primary_address=wallet.primary_address,
             network=wallet.network,
-            major_index=wallet.major_index,
             next_minor_index=wallet.next_minor_index,
             confirmed_lookahead_minor_count=wallet.confirmed_lookahead_minor_count,
             created_at=wallet.created_at,
@@ -109,7 +107,7 @@ class MoneroWalletService:
         return self.present_wallet_value(wallet) if wallet is not None else None
 
     async def check_wallet_change(
-        self, account_id: int, *, chain_key: str, primary_address: str, private_view_key: SecretStr
+        self, account_id: int, *, chain_key: str, primary_address: str, private_view_key: Secret[str]
     ) -> None:
         """Every reason a wallet change can fail without a race, run before the passkey check consumes its challenge:
         ``chain_key`` an enabled Monero chain (400 ``chain_not_enabled`` for a chain not enabled here,
@@ -127,7 +125,7 @@ class MoneroWalletService:
         )
 
     async def save_checked_wallet(
-        self, account_id: int, *, chain_key: str, primary_address: str, private_view_key: SecretStr
+        self, account_id: int, *, chain_key: str, primary_address: str, private_view_key: Secret[str]
     ) -> MoneroWalletValue:
         """Saves a wallet ``check_wallet_change`` passed (no sidecar call here): only a change that landed in between
         fails it now (``monero_wallet_unchanged``, ``monero_address_taken``, ``monero_wallet_change_conflict``)."""
@@ -188,7 +186,7 @@ class MoneroWalletService:
         return self.present_wallet_value(wallet)
 
     async def check_wallet_keys(
-        self, primary_address: str, *, private_view_key: SecretStr, network: MoneroNetwork
+        self, primary_address: str, *, private_view_key: Secret[str], network: MoneroNetwork
     ) -> None:
         """The sidecar's checks; raises for an invalid address, a view key of another address, or no answer."""
         if len(primary_address) != PRIMARY_ADDRESS_LENGTH:
@@ -260,7 +258,7 @@ class MoneroWalletService:
             )
         subaddress_minor = await self.repository.take_next_minor(wallet.id)
         logger.info("Monero subaddress minor allocated", wallet_id=wallet.id, subaddress_minor=subaddress_minor)
-        if lookahead_warning := self.is_past_lookahead_warning(wallet_value, last_received_minor=last_received_minor):
+        if self.is_past_lookahead_warning(wallet_value, last_received_minor=last_received_minor):
             logger.warning(
                 "A Monero wallet's gap of subaddresses past its last received output reached the lookahead warning",
                 wallet_id=wallet.id,
@@ -271,7 +269,6 @@ class MoneroWalletService:
             monero_wallet_id=wallet.id,
             primary_address=wallet.primary_address,
             subaddress_minor=subaddress_minor,
-            lookahead_warning=lookahead_warning,
         )
 
     async def derive_invoice_subaddress(self, allocation: MoneroSubaddressAllocation) -> str:
@@ -292,7 +289,7 @@ class MoneroWalletService:
             raise RuntimeError("the sealed value does not open under this seed")
         match await self.monero_sidecar.derive_subaddress(
             wallet.primary_address,
-            private_view_key=SecretStr(private_view_key.decode()),
+            private_view_key=Secret[str](private_view_key.decode()),
             network=wallet.network,
             major_index=wallet.major_index,
             minor_index=allocation.subaddress_minor,

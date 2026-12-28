@@ -114,12 +114,10 @@ class InvoicePresenter:
         )
 
     def is_payment_on_its_way(self, snapshot: InvoiceSnapshot) -> bool:
-        """Also money that no transaction explains (a contract sent it): it shows in the balance alone."""
         invoice = snapshot.invoice
-        return invoice.closed_at is None and (
-            invoice.latest_gross_base_units > invoice.received_base_units
-            or any(not payment.final for payment in snapshot.payments)
-            or any(
+        return self.invoice_rules.has_uncredited_money(invoice, payments=snapshot.payments) or (
+            invoice.closed_at is None
+            and any(
                 self.invoice_rules.is_seen_by_payer(monero_payment, now=datetime.now(UTC))
                 for monero_payment in snapshot.monero_payments
             )
@@ -295,11 +293,11 @@ class InvoicePresenter:
         self, fiat_amount: Decimal, *, fiat_currency: str, asset: AssetConfiguration, prices: ChainPrices | None
     ) -> str | None:
         """The coin's amount for ``fiat_amount`` at the live feed price, rounded as a quote is; None without a price."""
-        if prices is None or (price_usd := prices.asset_prices_usd.get(asset.symbol)) is None or price_usd <= 0:
+        if prices is None:
             return None
         fiat_price_usd = QuoteFactsService().get_fiat_price_usd(prices, fiat_currency=fiat_currency)
         amount_base_units = BaseUnitConverter().ceil_to_base_units(
-            fiat_amount * fiat_price_usd / price_usd,
+            fiat_amount * fiat_price_usd / prices.asset_prices_usd[asset.symbol],
             decimals=asset.decimals,
             quote_decimals=asset.quote_decimals,
         )

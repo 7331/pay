@@ -5,7 +5,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.invoices.enums import InvoiceStatus
+from app.payments.invoices.enums import PAYMENT_WINDOW_OVER_STATUSES
 from app.payments.invoices.invoice_rules import InvoiceRules
 from app.payments.invoices.models import (
     DepositOnChain,
@@ -13,11 +13,6 @@ from app.payments.invoices.models import (
 )
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, InvoiceStrayPayment
-
-# No payment is due any more: whatever the deposit holds should be swept (or is dust).
-PAYMENT_WINDOW_OVER_STATUSES = frozenset(
-    {InvoiceStatus.PAID, InvoiceStatus.OVERPAID, InvoiceStatus.EXPIRED, InvoiceStatus.CANCELLED}
-)
 
 
 class InvoiceReconciliationService:

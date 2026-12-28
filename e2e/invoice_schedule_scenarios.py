@@ -20,17 +20,14 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 import re
 import secrets
-import time
 
 from docs_responses import DocsResponses
 from eth_account import Account
-from fork_stack import ForkStack
+from fork_stack import SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS, ForkStack
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
 import httpx
 from json_documents import JSONDocuments
 
-# The watcher's schedule pass runs every 15 s (backend/app/payments/invoice_schedules/runner_service.py): two passes.
-TWO_SCHEDULE_PASSES_SECONDS = 35
 SCHEDULED_INVOICE_CREATED = "schedule.invoice_created"
 DOCS_ORDER_ID_PREFIX = "customer-77-premium"
 INVOICE_SCHEDULE_ID_PATTERN = re.compile(r"sch_[1-9A-HJ-NP-Za-km-z]{22}")
@@ -79,27 +76,32 @@ class InvoiceSchedules:
 
     async def wait_for_invoices(self, invoice_schedule_id: str, *, count: int) -> list[dict[str, object]]:
         """The schedule's invoices, newest first, once there are ``count``; one more than that is a failure."""
-        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
-        while len(invoices := await self.list_invoices(invoice_schedule_id)) < count:
-            self.checks.require(
-                time.monotonic() < deadline,
-                message=f"{invoice_schedule_id}: {len(invoices)} invoices, not {count}, in {SCENARIO_TIMEOUT_SECONDS} s; "
-                f"schedule {await self.read(invoice_schedule_id)}",
-            )
-            await asyncio.sleep(1)
+
+        invoices = await self.checks.wait_until(
+            lambda: self.list_invoices(invoice_schedule_id),
+            condition=lambda invoices: len(invoices) >= count,
+            description=f"{count} invoices for {invoice_schedule_id}",
+            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
+            poll_interval_seconds=1,
+        )
         self.checks.require(
             len(invoices) == count, message=f"{invoice_schedule_id}: {len(invoices)} invoices, expected exactly {count}"
         )
         return invoices
 
     async def wait_until_completed(self, invoice_schedule_id: str) -> dict[str, object]:
-        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
-        while (invoice_schedule := await self.read(invoice_schedule_id))["status"] != "completed":
-            self.checks.require(
-                time.monotonic() < deadline, message=f"one-invoice schedule not completed: {invoice_schedule}"
-            )
-            await asyncio.sleep(1)
-        return invoice_schedule
+        return await self.checks.wait_until(
+            lambda: self.read(invoice_schedule_id),
+            condition=lambda schedule: schedule["status"] == "completed",
+            description=f"completed one-invoice schedule {invoice_schedule_id}",
+            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
+            poll_interval_seconds=1,
+        )
+
+    async def check_no_new_invoice(self, invoice_schedule_id: str, *, count: int) -> None:
+        # Two passes, plus five seconds for the watcher to run them on a busy stack.
+        await asyncio.sleep(2 * SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS + 5)
+        await self.wait_for_invoices(invoice_schedule_id, count=count)
 
     async def move_back(self, invoice_schedule_id: str, *, order_id_prefix: str, days: int) -> None:
         """Time travel: everything about the schedule happened ``days`` earlier, so its next period is due now: its
@@ -295,20 +297,16 @@ class InvoiceScheduleScenarios:
     ) -> dict[str, object]:
         """The invoice's one ``schedule.invoice_created``, signed, with the invoice and its URL; returns its body."""
         webhook_receiver = self.stack.webhook_receiver
-
-        def select_this_invoice_records(records: list[dict[str, object]]) -> list[dict[str, object]]:
-            return [
-                record
-                for record in webhook_receiver.select_records(records, event_type=SCHEDULED_INVOICE_CREATED)
-                if self.documents.read_value(webhook_receiver.read_body(record), "data", "invoice", "id")
-                == invoice["id"]
-            ]
-
+        created_event = {
+            "event_type": SCHEDULED_INVOICE_CREATED,
+            "object_name": "invoice",
+            "object_id": str(invoice["id"]),
+        }
         records = await webhook_receiver.wait_for_records(
             description=f"{SCHEDULED_INVOICE_CREATED} for {invoice['id']}",
-            condition=lambda records: bool(select_this_invoice_records(records)),
+            condition=lambda records: bool(webhook_receiver.select_records_about(records, **created_event)),
         )
-        matching = select_this_invoice_records(records)
+        matching = webhook_receiver.select_records_about(records, **created_event)
         self.checks.require(
             len(matching) == 1, message=f"{len(matching)} {SCHEDULED_INVOICE_CREATED} deliveries for {invoice['id']}"
         )
@@ -330,8 +328,7 @@ class InvoiceScheduleScenarios:
     ) -> None:
         """Rewound by hand to the period already billed: the passes find the period's invoice and move on."""
         await schedules.rewind_to_first_period(schedule_id)
-        await asyncio.sleep(TWO_SCHEDULE_PASSES_SECONDS)
-        await schedules.wait_for_invoices(schedule_id, count=1)
+        await schedules.check_no_new_invoice(schedule_id, count=1)
         rewound = await schedules.read(schedule_id)
         self.checks.require(
             rewound["created_invoice_count"] == 1
@@ -369,16 +366,14 @@ class InvoiceScheduleScenarios:
         )
         await schedules.post_action(schedule_id, action="pause")
         await schedules.move_back(schedule_id, order_id_prefix=order_id_prefix, days=1)
-        await asyncio.sleep(TWO_SCHEDULE_PASSES_SECONDS)
-        await schedules.wait_for_invoices(schedule_id, count=2)
+        await schedules.check_no_new_invoice(schedule_id, count=2)
         resumed = await schedules.post_action(schedule_id, action="resume")
         self.checks.require(
             resumed["status"] == "active"
             and datetime.fromisoformat(str(resumed["next_period_start"])) > datetime.now(UTC),
             message=f"resumed {resumed}",
         )
-        await asyncio.sleep(TWO_SCHEDULE_PASSES_SECONDS)
-        await schedules.wait_for_invoices(schedule_id, count=2)
+        await schedules.check_no_new_invoice(schedule_id, count=2)
         cancelled = await schedules.post_action(schedule_id, action="cancel")
         self.checks.require(
             cancelled["status"] == "cancelled" and cancelled["ended_at"] is not None, message=f"cancelled {cancelled}"
