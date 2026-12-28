@@ -1,8 +1,8 @@
 # pay-7331 Python SDK
 
-A small client for the [pay-7331 API](https://pay.7331.org/docs): invoices, quantity links, customer addresses,
-events, the CSV export, and webhook verification. Blocking (`PayClient`) and asyncio (`AsyncPayClient`), both on
-[httpx](https://www.python-httpx.org/), with typed [pydantic v2](https://docs.pydantic.dev/) responses. Python 3.10+.
+A small client for the [pay-7331 API](https://pay.7331.org/docs): make an invoice for an order, send the customer to
+its page, and get a verified webhook when it is paid. Blocking (`PayClient`) and asyncio (`AsyncPayClient`), on
+[httpx](https://www.python-httpx.org/) and [pydantic v2](https://docs.pydantic.dev/). Python 3.10+.
 
 It is not on PyPI. Install it from the repository:
 
@@ -19,7 +19,7 @@ Pin a commit by putting `@<commit>` before the `#` (pip's
 ## Quickstart
 
 Make an API token in Settings (it asks for your passkey and shows the token once). Keep it in your secret store and
-pass it in: the SDK reads no environment variable.
+pass it in, as a `str` or a pydantic `SecretStr`: the SDK reads no environment variable.
 
 ```python
 from pay_7331 import PayClient
@@ -27,15 +27,15 @@ from pay_7331 import PayClient
 PAY_API_TOKEN = "pay_tok_..."
 
 with PayClient(PAY_API_TOKEN) as pay:
-    invoice = pay.create_invoice(amount="5", currency="USD", order_id="order-1042")
+    invoice = pay.invoices.create(price={"amount": "5", "currency": "USD"}, order_id="order-1042")
     print(invoice.url)  # send the customer here
 
-    invoice = pay.read_invoice(invoice.id)
-    if invoice.is_paid:  # "paid" or "overpaid": final
+    invoice = pay.invoices.get(invoice.id)
+    if invoice.is_paid:
         ...  # fulfil order-1042
 ```
 
-The same with asyncio:
+With asyncio every call has the same name and arguments:
 
 ```python
 import asyncio
@@ -47,112 +47,40 @@ PAY_API_TOKEN = "pay_tok_..."
 
 async def create_checkout() -> str:
     async with AsyncPayClient(PAY_API_TOKEN) as pay:
-        invoice = await pay.create_invoice(amount="5", currency="USD", order_id="order-1042")
+        invoice = await pay.invoices.create(price={"amount": "5", "currency": "USD"}, order_id="order-1042")
         return invoice.url
 
 
 print(asyncio.run(create_checkout()))
 ```
 
-The sandbox (testnets, its own accounts and tokens) is `PayClient(token, base_url=pay_7331.SANDBOX_BASE_URL)`, i.e.
-`https://pay-sandbox.7331.org`. `timeout` is 30 seconds by default (httpx's own default is 5 s,
-[timeouts](https://www.python-httpx.org/advanced/timeouts/)); creating an invoice prices every offered network and
-can take a few seconds.
-
-## What it covers
-
-Every route an API token may call, plus the public reads a server needs:
-
-| Method | Route |
-| --- | --- |
-| `create_invoice`, `read_invoice`, `cancel_invoice`, `accept_partial_payment` | `POST /invoices`, `GET /invoices/{id}`, `POST /invoices/{id}/cancel`, `POST /invoices/{id}/accept-partial` |
-| `list_invoices`, `iterate_invoices`, `find_invoice_by_order_id` | `GET /invoices` (`status`, `order_id_prefix`, `cursor`; `order_id`) |
-| `export_invoices_csv`, `iterate_invoice_export_csv` | `GET /invoices/export.csv`, streamed |
-| `create_payment_link`, `list_payment_links`, `read_payment_link`, `close_payment_link` | `/payment-links` |
-| `create_static_deposit_address`, `read_static_deposit_address`, `list_static_deposit_addresses`, `iterate_static_deposit_addresses` | `/static-deposit-addresses` |
-| `list_events`, `iterate_events` | `GET /events` |
-| `list_chains`, `list_exchange_rates` | `GET /chains`, `GET /rates` |
-
-`create_invoice` takes the API's fields as keyword arguments: `amount`, `currency`, `chain`, `chains`, `assets`,
-`assets_by_chain`, `destination_address`, `allow_contract_destination`, `note`, `order_id`, `refresh_expired`,
-`lifetime_seconds`, `accuracy_percent`, `underpaid_open_until`, `return_url`, `success_url`, `callback_url`,
-`metadata`. Anything left out takes the API's default (for `lifetime_seconds` and `accuracy_percent`, the account's
-setting for each chain, else 30 minutes and 1%). The docs page explains each one.
-
-Amounts are `str`, `Decimal` or `int` going out and `Decimal` coming back, built from the API's decimal strings
-exactly; a float is refused. Times are timezone-aware `datetime`. Statuses are plain strings, so a status the API adds
-later does not break this SDK.
-
-`iterate_*` methods follow `next_cursor` page by page. The CSV export is streamed, never held in memory:
-
-```python
-from datetime import datetime, timezone
-
-with PayClient(PAY_API_TOKEN) as pay, open("invoices.csv", "wb") as csv_file:
-    pay.export_invoices_csv(csv_file, created_from=datetime(2026, 10, 1, tzinfo=timezone.utc))
-```
-
-## Errors
-
-Every refusal raises a `PayApiError` subclass with the API's `code` and `message`, the HTTP `status_code`, and
-`retry_after` (seconds) when the API sent `Retry-After`:
-
-| Status | Class |
-| --- | --- |
-| 400 | `PayValidationError` |
-| 401 | `PayAuthenticationError` (`api_token_invalid`: a malformed, unknown or revoked token) |
-| 403 | `PayPermissionError` |
-| 404 | `PayNotFoundError` (another account's id is 404 too) |
-| 409 | `PayConflictError` (`invoice_state_conflict`, `webhook_not_set`, ...) |
-| 429 | `PayRateLimitedError` (wait `retry_after`) |
-| 5xx | `PayServerError` |
-
-No answer at all (a timeout, a refused connection) is `PayTransportError`, its message naming the httpx error with
-the token redacted. A 2xx answer this SDK cannot read (a proxy's page, a field of another type) is `PayResponseError`.
-A token that is not `pay_tok_` and 43 to 128 base64url characters (a stray space or newline) is a `ValueError` from
-the constructor, which never quotes it. All the others are `PayError`.
-
-Nothing is retried for you. Reads are safe to repeat. A create is safe to repeat only when it names an `order_id`
-(invoices) or a `customer_reference` (customer addresses): the API then answers the one already made. After a create
-whose answer was lost, `find_invoice_by_order_id` tells you whether it was made.
+The sandbox has testnets and its own accounts and tokens: `PayClient(token, base_url=pay_7331.SANDBOX_BASE_URL)`.
 
 ## Webhooks
 
-Set your webhook URL in Settings and keep its `whsec_...` secret like the token. `verify_webhook` checks a delivery
-the [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
-way, with the standard library only: an HMAC-SHA256 over `webhook-id.webhook-timestamp.body` keyed with the base64
-after `whsec_`, any `v1,` entry of `webhook-signature` matching in constant time, and the timestamp within 5 minutes of
-now. Pass the body bytes exactly as received. It returns a `WebhookEvent` (`webhook_id`, `type`, `timestamp`, `data`,
-`is_test`, and `invoice`, `static_deposit_address` or `static_deposit_payment` parsed from `data`) or raises
-`WebhookVerificationError`.
-
-An event's `data` is the invoice or address as it was when the event was recorded. An event older than a field this
-SDK's models need raises `PayEventDataError` from `invoice`, `static_deposit_address` or `static_deposit_payment`:
-read the resource now instead (`read_invoice(event.invoice_id)`, or `read_static_deposit_address` with the address
-id). The same goes for `list_events`, whose `AccountEvent` has the same three.
-
-A plain [aiohttp](https://docs.aiohttp.org/en/stable/web_quickstart.html) server:
+Set your webhook URL in Settings and keep its `whsec_...` secret like the token. One call checks a delivery's
+signature and timestamp and returns its event. A plain
+[aiohttp](https://docs.aiohttp.org/en/stable/web_quickstart.html) server:
 
 ```python
 from aiohttp import web
 
-from pay_7331 import WebhookVerificationError, verify_webhook
+from pay_7331 import WebhookVerificationError, WebhookVerifier
 
-PAY_WEBHOOK_SECRET = "whsec_..."
-processed_webhook_ids: set[str] = set()  # use your database: the same id comes again on a retry
+webhook_verifier = WebhookVerifier("whsec_...")
+processed_event_ids: set[str] = set()  # use your database: a retry has the same id
 
 
 async def receive_pay_webhook(request: web.Request) -> web.Response:
     try:
-        event = verify_webhook(await request.read(), headers=request.headers, secret=PAY_WEBHOOK_SECRET)
+        event = webhook_verifier.verify(await request.read(), headers=request.headers, accept_tests=True)
     except WebhookVerificationError:
         return web.Response(status=400)
-    if event.is_test or event.webhook_id in processed_webhook_ids:
+    if event.is_test or event.id in processed_event_ids:
         return web.Response(status=204)
-    processed_webhook_ids.add(event.webhook_id)
-    invoice = event.invoice
-    if event.type in {"invoice.paid", "invoice.overpaid"} and invoice is not None:
-        ...  # queue fulfilment of invoice.order_id; reread it with read_invoice first
+    processed_event_ids.add(event.id)
+    if event.type in {"invoice.paid", "invoice.overpaid"} and event.invoice is not None:
+        ...  # queue fulfilment of event.invoice.order_id
     return web.Response(status=204)
 
 
@@ -161,9 +89,96 @@ application.add_routes([web.post("/pay-events", receive_pay_webhook)])
 web.run_app(application, port=8080)
 ```
 
-`is_test` is true for a "Send test" delivery from Settings (its `webhook_id` starts with `test_` and its sample
-invoice reads 404): never fulfil one. Delivery is at least once and may come out of order, so store `webhook_id` with
-the work it starts, answer 2xx quickly, and reread the invoice before you fulfil.
+- **Tests look real.** "Send test event" in Settings signs a paid invoice that does not exist. `accept_tests` has no
+  default so that you decide: with `False` a test is a `WebhookVerificationError`, with `True` you check
+  `event.is_test`, as above.
+- Pass the body exactly as received: JSON parsed and written again does not match its signature.
+- Deliveries can repeat and arrive out of order. Store `event.id` with the work it starts, and answer 2xx quickly.
+- `event.invoice` is set on `invoice.*`, `refund.*` and `schedule.*` events. `deposit_address.*` events have
+  `event.deposit_address` and `event.payment` or `event.sweep`. Each is as it stood when the event happened;
+  `pay.invoices.get(event.invoice.id)` reads it as it is now.
+- Deliveries follow
+  [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md). One
+  more than 5 minutes from now is refused (`tolerance_seconds`), so keep the server's clock in sync.
+
+`pay.events.iterate()` lists the same events, newest first, for what your webhook missed.
+
+## What it covers
+
+Every route an API token may call, plus the networks and rates:
+
+| Group | Calls |
+| --- | --- |
+| `pay.invoices` | `create`, `get`, `find_by_order_id`, `list`, `iterate`, `cancel`, `accept_partial_payment`, `export_csv` |
+| `pay.payment_links` | `create`, `get`, `list`, `iterate`, `list_invoices`, `iterate_invoices`, `close` |
+| `pay.deposit_addresses` | `create`, `get`, `list`, `iterate` |
+| `pay.schedules` | `create`, `get`, `list`, `iterate`, `list_invoices`, `iterate_invoices`, `pause`, `resume`, `cancel` |
+| `pay.events` | `list`, `iterate` |
+| `pay.chains`, `pay.rates` | `list` |
+
+Refunding a payer is not here: the API takes it only from a signed-in browser, never from an API token.
+
+- **Leave out what you do not need.** The API then uses your account's settings. An invoice for two networks, one with
+  your own choice of coins and one with its default coins:
+
+  ```python
+  pay.invoices.create(
+      price={"amount": "5", "currency": "USD"},
+      order_id="order-1042",
+      accepted_assets={"polygon": ["USDC", "POL"], "arbitrum": None},
+  )
+  ```
+
+- **Lists.** `list` answers one page, with `items` and `next_cursor`. `iterate` yields everything, one request a page.
+- **Amounts** are `str`, `Decimal` or `int` going out and `Decimal` coming back. A float is a `TypeError`.
+- **Statuses** are enums that are also strings: `invoice.status == InvoiceStatus.PAID` and `invoice.status == "paid"`
+  are the same test. A status the API adds later arrives as a plain string.
+- **An invoice answers** `is_paid` (fulfil the order), `is_payable` (the customer can still pay at `invoice.url`; it
+  goes by this machine's clock) and `is_cancellable`.
+- **The CSV export** is streamed, never held in memory:
+
+  ```python
+  with PayClient(PAY_API_TOKEN) as pay, open("invoices.csv", "wb") as csv_file:
+      csv_file.writelines(pay.invoices.export_csv(status="paid"))
+  ```
+
+## Errors
+
+A refusal is a `PayApiError` with the API's `code` and `message`, the HTTP `status_code`, and `retry_after_seconds`
+when the API said when to try again:
+
+| Status | Class |
+| --- | --- |
+| 400 | `PayValidationError` |
+| 401 | `PayAuthenticationError` |
+| 403 | `PayPermissionError` |
+| 404 | `PayNotFoundError` |
+| 409 | `PayConflictError` |
+| 429 | `PayRateLimitedError` |
+| 5xx | `PayServerError` |
+
+No answer, such as a timeout or a refused connection, is `PayTransportError`. An answer or a signed webhook this SDK
+cannot read, such as a proxy's page, is `PayResponseError`. All of them, and `WebhookVerificationError`, are
+`PayError`. None of their messages holds the token.
+
+**Nothing is retried for you.** Reads are safe to repeat. So is `pay.invoices.create` with an `order_id` and
+`pay.deposit_addresses.create`, which answer the one already made. A schedule with an `order_id_prefix` is not made
+twice either: the second create is a `PayConflictError`. A repeated `pay.payment_links.create` makes a second link.
+
+## Your own httpx client
+
+For a proxy, a certificate or shared connections, pass your own `httpx.Client` (or `httpx.AsyncClient`):
+
+```python
+import httpx
+
+with httpx.Client(proxy="http://proxy.example:3128", timeout=20) as http_client:
+    pay = PayClient(PAY_API_TOKEN, http_client=http_client)
+    print(pay.rates.list().items)
+```
+
+It keeps its own timeouts, unless you give `PayClient` a `timeout`, and the SDK never closes it. The SDK's own client
+waits 30 seconds, because creating an invoice prices every offered network and can take a few.
 
 ## Development
 

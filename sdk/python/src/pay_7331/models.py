@@ -1,78 +1,121 @@
-"""Typed responses of the pay-7331 API, field for field as the backend's schemas send them
-(backend/app/payments/*/schemas.py; PLAN.md sections 7.1, 8.1 and 17).
+"""What the API answers, field for field (https://pay.7331.org/docs).
 
-pydantic v2 models (https://docs.pydantic.dev/latest/concepts/models/). Amounts cross the wire as decimal strings and
-become ``decimal.Decimal`` here, which pydantic builds from the string exactly
-(https://docs.pydantic.dev/latest/api/standard_library_types/#decimaldecimal), so ``str(invoice.amount_due)`` is the
-API's text and no amount is ever a float. Times are timezone-aware ``datetime``. Statuses stay ``str``, not enums: a
-status the API adds later must not break an older SDK; so do the other kinds and reasons. Unknown fields are ignored for the same reason. Every model is
-frozen.
+Amounts travel as decimal strings and become ``Decimal`` here, never a float. Times are timezone-aware. Fields this
+release does not know are ignored.
+
+An event holds its invoice or deposit address as it stood when the event was recorded, so a field added to
+``Invoice``, ``DepositAddress`` or ``DepositAddressPayment`` later needs a default: older events lack it.
 """
 
-from datetime import datetime
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
 from decimal import Decimal
+from typing import Annotated, Generic, TypeAlias, TypedDict, TypeVar
 
-from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, JsonValue
 
-from pay_7331.errors import PayEventDataError
+from pay_7331.enums import (
+    ChainKind,
+    EventType,
+    InvoiceStatus,
+    PaymentLinkStatus,
+    RefundStatus,
+    RefundUnavailableReason,
+    ScheduleInterval,
+    ScheduleStatus,
+    StrayRefundHandling,
+    SupportContactKind,
+    SweepStatus,
+    UncreditedReason,
+)
 
-INVOICE_STATUSES_PAID = frozenset({"paid", "overpaid"})
+# A str, Decimal or int. A float is refused: it could not be exact.
+Amount: TypeAlias = str | Decimal | int
+# The networks a payer picks from, in order, each with its coins, or None for the network's default coins.
+AcceptedAssets: TypeAlias = Mapping[str, Sequence[str] | None]
+
+
+class PriceInput(TypedDict):
+    """What to ask for: ``{"amount": "5", "currency": "USD"}``. ``currency`` is USD, EUR or a coin's symbol."""
+
+    amount: Amount
+    currency: str
 
 
 class PayModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
 
+ItemType = TypeVar("ItemType", bound=PayModel)
+
+
+class Page(PayModel, Generic[ItemType]):
+    """One page of a list. Pass ``next_cursor`` back as ``cursor`` for the page after it; None on the last page."""
+
+    items: list[ItemType]
+    next_cursor: str | None
+
+
 class Asset(PayModel):
     symbol: str
     name: str
     decimals: int
-    # None for the chain's native coin.
+    # None for the network's native coin.
     token_address: str | None
 
 
 class Chain(PayModel):
-    """A network. In ``list_chains()`` it carries ``assets``, ``default_accepted_assets`` and the payment window and
-    shortfall an invoice on it takes when neither its maker nor its account set one; inside an invoice, link or
-    customer address the API sends none of them and they are None."""
+    """A network. ``id`` is its name in this API, such as ``polygon``: what every ``chain_id`` takes and answers."""
 
-    key: str
+    id: str
     name: str
-    # evm or monero.
-    kind: str
-    # None on a Monero chain.
-    chain_id: int | None
+    kind: Annotated[ChainKind | str, Field(union_mode="left_to_right")]
+    # The EIP-155 number a wallet switches to; None on Monero.
+    evm_chain_id: int | None
     explorer_url: str
+    # How long a payment usually takes to count.
     expected_finality_seconds: int
-    confirmations_final: int | None = None
-    assets: list[Asset] | None = None
-    default_accepted_assets: list[str] | None = None
-    default_invoice_lifetime_seconds: int | None = None
-    default_accuracy_percent: Decimal | None = None
+    # Monero only: an EVM network waits for its own finality instead.
+    required_confirmations: int | None
 
 
-class ExchangeRate(PayModel):
-    """USD and EUR per whole coin, as a new quote would price it now; both None while the chain's feeds are stale."""
+class ListedChain(Chain):
+    """A network a new invoice can use, its coins, and what an invoice on it takes when neither the request nor the
+    account says otherwise."""
 
-    chain: str
-    asset: str
+    assets: list[Asset]
+    default_accepted_assets: list[str]
+    default_invoice_lifetime_seconds: int
+    default_underpayment_tolerance_percent: Decimal
+
+
+class Rate(PayModel):
+    """What one whole coin is worth. A guide, not a quote; both None while the network's price feeds do not answer."""
+
+    chain_id: str
+    asset_symbol: str
     usd: Decimal | None
     eur: Decimal | None
 
 
-class Fiat(PayModel):
-    """``currency`` and ``amount`` are None on a coin-priced invoice; ``usd`` and ``eur`` None only when no feed
-    answers."""
+class Price(PayModel):
+    """What was asked. ``amount`` is None in one rare case: a price in a coin the gateway no longer lists."""
 
-    currency: str | None
     amount: Decimal | None
+    # USD, EUR or a coin's symbol.
+    currency: str
+
+
+class EstimatedValue(PayModel):
+    """What the price is worth in USD and EUR; either is None while no price feed answers."""
+
     usd: Decimal | None
     eur: Decimal | None
 
 
 class PaymentOption(PayModel):
-    """One coin on one network an ``awaiting_asset`` invoice or a link offers; ``amount`` None while that chain's
-    feeds do not answer. Not a quote."""
+    """One coin on one network the payer can still pick. ``amount`` is an estimate, None while the network's price
+    feeds do not answer."""
 
     chain: Chain
     asset: Asset
@@ -85,314 +128,296 @@ class Quote(PayModel):
 
 
 class Payment(PayModel):
-    tx_hash: str | None
-    sender: str | None
+    # Both None when no transaction explains the money; the sender is always None on Monero, which hides it.
+    transaction_hash: str | None
+    from_address: str | None
     amount: Decimal
     block_number: int
-    final: bool
-
-
-class Sweep(PayModel):
-    """``asset_symbol`` and ``amount`` are None while a sweep is under way or failed."""
-
-    tx_hash: str | None
-    asset_symbol: str | None
-    amount: Decimal | None
-    status: str
-
-
-class Refund(PayModel):
-    tx_hash: str | None
-    recipient: str | None
-    asset_symbol: str | None
-    amount: Decimal
-    status: str
+    is_final: bool
 
 
 class StrayPayment(PayModel):
-    """Money in a coin the invoice did not ask for: never counted as payment."""
+    """Money in a coin the invoice did not ask for. It never counts as payment."""
 
     asset_symbol: str
     amount: Decimal
-    sender: str | None
-    tx_hash: str | None
+    from_address: str | None
+    transaction_hash: str | None
     block_number: int
-    final: bool
-    swept: bool
-    # automatic, receiver_settles, owner_settles or below_minimum.
-    refund_handling: str
+    is_final: bool
+    is_swept: bool
+    refund_handling: Annotated[StrayRefundHandling | str, Field(union_mode="left_to_right")]
 
 
-class RefundSender(PayModel):
-    sender: str
+class Sweep(PayModel):
+    """A transfer from the deposit address to the receiver. The coin and the amount are None until it is final."""
+
+    transaction_hash: str | None
+    asset_symbol: str | None
+    amount: Decimal | None
+    status: Annotated[SweepStatus | str, Field(union_mode="left_to_right")]
+
+
+class Refund(PayModel):
+    transaction_hash: str | None
+    to_address: str | None
+    asset_symbol: str | None
+    amount: Decimal
+    status: Annotated[RefundStatus | str, Field(union_mode="left_to_right")]
+
+
+class RefundableSender(PayModel):
+    from_address: str
     amount: Decimal
 
 
 class RefundOffer(PayModel):
-    available: bool
-    reason: str | None
-    senders: list[RefundSender]
+    """Whether the gateway would send money back to the payer, and why not."""
+
+    is_available: bool
+    unavailable_reason: Annotated[RefundUnavailableReason | str | None, Field(union_mode="left_to_right")]
+    senders: list[RefundableSender]
 
 
-class SellerSupportContact(PayModel):
-    # email, telegram or url.
-    kind: str
+class SupportContact(PayModel):
+    kind: Annotated[SupportContactKind | str, Field(union_mode="left_to_right")]
     display_text: str
     href: str
 
 
-class MoneroInvoiceDetails(PayModel):
-    confirmations: int
-    confirmations_final: int
-
-
 class Invoice(PayModel):
-    """The account's view of an invoice (``GET /invoices/{id}``), also the ``data`` of every ``invoice.*`` event.
-
-    Fulfil an order on ``is_paid`` (``paid`` or ``overpaid``); ``partial`` says the seller accepted a short payment."""
+    """Fulfil an order when ``is_paid``. ``url`` is the page to send the customer to."""
 
     id: str
     url: str
-    status: str
-    partial: bool
-    late_payment: bool
-    sweep_blocked: bool
-    chain: Chain
+    status: Annotated[InvoiceStatus | str, Field(union_mode="left_to_right")]
+    order_id: str | None
+    # Your own keys and values; the payer never sees them.
+    metadata: dict[str, JsonValue] | None
+    price: Price
+    estimated_value: EstimatedValue
+    # What the payer picked; both None until then.
+    chain: Chain | None
     asset: Asset | None
-    assets: list[str]
+    # What there is to pick from while the status is ``awaiting_asset``; empty after.
     payment_options: list[PaymentOption]
     deposit_address: str | None
+    # In the picked coin; all None until the pick.
     amount_due: Decimal | None
     amount_received: Decimal | None
     amount_remaining: Decimal | None
-    fiat: Fiat
     quote: Quote | None
-    note: str
-    return_url: str | None
-    success_url: str | None = None
-    expires_at: datetime | None
-    underpaid_open_until: datetime | None
+    # A wallet link holding the address and the amount.
     payment_uri: str | None
+    # You took an underpaid amount as paid in full.
+    is_partial_payment_accepted: bool
+    # Money arrived after the invoice was closed.
+    has_late_payment: bool
+    # Monero only: a payment is on its way and not in a block yet.
+    is_payment_seen: bool
+    # A transfer to the receiver failed and the gateway's operator looks into it.
+    is_sweep_blocked: bool
+    # Monero only.
+    confirmations: int | None
+    required_confirmations: int | None
     payments: list[Payment]
+    stray_payments: list[StrayPayment]
     sweeps: list[Sweep]
     refunds: list[Refund]
     refund_offer: RefundOffer
-    stray_payments: list[StrayPayment]
-    seen: bool = False
-    confirmations: int | None = None
-    confirmations_final: int | None = None
-    seller_support_contact: SellerSupportContact | None
+    destination_address: str
+    # In percent. Provisional, like ``expires_at``, while the payer still picks among several networks.
+    underpayment_tolerance_percent: Decimal
+    note: str
+    return_url: str | None
+    success_url: str | None
+    callback_url: str | None
+    # The payment link or the schedule that made it, and the start of the period the schedule bills.
+    payment_link_id: str | None
+    schedule_id: str | None
+    schedule_period_start: datetime | None
+    # The expired invoice of the same order this one replaced, and the one that replaced this.
+    replaces_invoice_id: str | None
+    replaced_by_invoice_id: str | None
+    seller_support_contact: SupportContact | None
+    # When the payment window closes.
+    expires_at: datetime | None
+    # When an underpaid invoice stops taking top-ups; None when it has no such time.
+    underpaid_open_until: datetime | None
+    # When it became paid, overpaid or accepted as partially paid.
+    paid_at: datetime | None
     created_at: datetime
     updated_at: datetime
-    destination_address: str
-    order_id: str | None
-    metadata: dict[str, JsonValue] | None
-    accuracy_percent: Decimal
-    payment_link_id: str | None
-    paid_at: datetime | None
-    callback_url: str | None = None
-    refreshed_from_invoice_id: str | None = None
-    refreshed_into_invoice_id: str | None = None
-    monero: MoneroInvoiceDetails | None = None
 
     @property
     def is_paid(self) -> bool:
-        """``paid`` or ``overpaid``: accepted and final."""
-        return self.status in INVOICE_STATUSES_PAID
+        """The money is final and the order can be fulfilled: ``paid`` or ``overpaid``, a partial payment you
+        accepted included."""
+        return self.status in {InvoiceStatus.PAID, InvoiceStatus.OVERPAID}
 
+    @property
+    def is_payable(self) -> bool:
+        """The customer can still pay at ``url``: nothing was paid and the payment window is open, or it is underpaid
+        and still takes top-ups. False while ``confirming``, when a payment is already on its way."""
+        now = datetime.now(timezone.utc)
+        match self.status:
+            case InvoiceStatus.AWAITING_ASSET | InvoiceStatus.AWAITING_PAYMENT:
+                return self.expires_at is None or now < self.expires_at
+            case InvoiceStatus.UNDERPAID:
+                # Any refund in the invoice's own coin closes it, though its status stays ``underpaid``.
+                own_symbol = self.asset.symbol if self.asset is not None else None
+                is_refunded = any(refund.asset_symbol == own_symbol for refund in self.refunds)
+                return not is_refunded and (self.underpaid_open_until is None or now < self.underpaid_open_until)
+            case _:
+                return False
 
-class InvoicePage(PayModel):
-    """Newest first, 50 a page; pass ``next_cursor`` back as ``cursor`` until it is None."""
-
-    invoices: list[Invoice]
-    next_cursor: str | None
+    @property
+    def is_cancellable(self) -> bool:
+        """``pay.invoices.cancel`` would take it: ``awaiting_asset`` or ``awaiting_payment`` with no money received or
+        on its way."""
+        return (
+            self.status in {InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT}
+            and not self.amount_received
+            and not self.is_payment_seen
+        )
 
 
 class PaymentLink(PayModel):
-    """A quantity link as its account sees it. ``status`` is open, all_taken, sold_out or closed. ``lifetime_seconds``
-    and ``accuracy_percent`` are None when the link was made without them: each payer's invoice then takes the
-    account's default for its chain."""
+    """One link that up to ``quantity`` customers pay, each through an invoice of their own."""
 
     id: str
     url: str
-    status: str
+    status: Annotated[PaymentLinkStatus | str, Field(union_mode="left_to_right")]
     quantity: int
+    # Free now; paid; and held, by paid invoices and open ones together.
     slots_left: int
-    chain: Chain
-    assets: list[str]
-    payment_options: list[PaymentOption]
-    fiat: Fiat
-    note: str
-    created_at: datetime
-    destination_address: str
-    lifetime_seconds: int | None
-    accuracy_percent: Decimal | None
-    return_url: str | None
-    slots_held: int
     paid_count: int
+    slots_held: int
+    price: Price
+    estimated_value: EstimatedValue
+    payment_options: list[PaymentOption]
+    destination_address: str
+    # None when each invoice takes the account's setting for the network its payer picks.
+    lifetime_seconds: int | None
+    underpayment_tolerance_percent: Decimal | None
+    note: str
+    return_url: str | None
+    created_at: datetime
     closed_at: datetime | None
 
 
-class PaymentLinkWithInvoices(PaymentLink):
-    """``GET /payment-links/{id}``: the link and its newest 200 invoices."""
-
-    invoices: list[Invoice]
-
-
-class StaticDepositPayment(PayModel):
-    """One payment into a customer address. Credit your customer by ``id`` (one transfer may be several rows, or one
-    row several transfers), with ``amount_usd`` of a ``credited`` one."""
+class DepositAddressPayment(PayModel):
+    """Credit your customer with ``value_usd`` once per ``id``, and only when ``is_credited``."""
 
     id: str
     asset_symbol: str
     amount: Decimal
-    amount_usd: Decimal | None
+    # What it was worth when it was credited; None only for money that was not credited.
+    value_usd: Decimal | None
     asset_price_usd: Decimal | None
-    credited: bool
-    # None when credited; wrong_coin so far.
-    uncredited_reason: str | None
-    tx_hash: str | None
-    sender: str | None
+    is_credited: bool
+    uncredited_reason: Annotated[UncreditedReason | str | None, Field(union_mode="left_to_right")]
+    # Both None when no transaction explains the money: a contract sent it.
+    transaction_hash: str | None
+    from_address: str | None
     block_number: int
     created_at: datetime
 
 
-class StaticDepositAddress(PayModel):
-    """A customer's permanent deposit address. ``payments`` is filled only by ``read_static_deposit_address``."""
+class DepositAddressSweep(PayModel):
+    transaction_hash: str | None
+    status: Annotated[SweepStatus | str, Field(union_mode="left_to_right")]
+
+
+class DepositAddress(PayModel):
+    """A customer's permanent address: they pay to ``address`` as often as they like."""
 
     id: str
     customer_reference: str
     chain: Chain
-    assets: list[str]
-    deposit_address: str
+    # The coins it credits.
+    asset_symbols: list[str]
+    address: str
     destination_address: str
-    sweep_blocked: bool
-    received_usd: Decimal
+    is_sweep_blocked: bool
+    # The credited payments only.
+    total_received_usd: Decimal
     payment_count: int
     last_payment_at: datetime | None
     created_at: datetime
-    payments: list[StaticDepositPayment]
+    # The newest 100, and only from ``pay.deposit_addresses.get``; empty everywhere else.
+    payments: list[DepositAddressPayment]
 
 
-class StaticDepositAddressPage(PayModel):
-    static_deposit_addresses: list[StaticDepositAddress]
-    next_cursor: str | None
-
-
-class AccountEvent(PayModel):
-    """One event of ``GET /events``: by API token exactly the events the webhook sends. ``data`` is the invoice (as
-    ``Invoice``) for ``invoice.*`` and ``refund.*`` types and ``{"static_deposit_address", "payment" | "sweep"}`` for
-    ``static_address.*`` types; ``invoice``, ``static_deposit_address`` and ``static_deposit_payment`` parse those, and
-    raise ``PayEventDataError`` on an event older than a field the model needs. ``id`` is ``evt_...``, the same as the
-    ``webhook-id`` the webhook sent the event with; a delivery queued before event ids took this form keeps its numeric
-    ``webhook-id`` on retries and resends."""
+class Schedule(PayModel):
+    """Makes an invoice every ``interval``. You send each one's ``url`` to the customer: the gateway sends nothing."""
 
     id: str
-    type: str
-    invoice_id: str | None
+    status: Annotated[ScheduleStatus | str, Field(union_mode="left_to_right")]
+    interval: Annotated[ScheduleInterval | str, Field(union_mode="left_to_right")]
+    starts_at: datetime
+    ends_after_invoice_count: int | None
+    ends_at: datetime | None
+    # None once it has ended.
+    next_period_start: datetime | None
+    created_invoice_count: int
+    last_invoice_created_at: datetime | None
+    # Why the last attempt made no invoice, an API error code; None after a success.
+    last_failure_code: str | None
+    last_failure_at: datetime | None
+    price: Price
+    accepted_assets: dict[str, list[str]]
+    destination_address: str
+    note: str
+    metadata: dict[str, JsonValue] | None
+    # Each invoice's ``order_id`` is this, a dash and the period's first day as YYYYMMDD.
+    order_id_prefix: str
+    # None: 12 hours.
+    lifetime_seconds: int | None
+    # None: the account's setting for the invoice's network.
+    underpayment_tolerance_percent: Decimal | None
+    return_url: str | None
+    success_url: str | None
+    callback_url: str | None
+    paused_at: datetime | None
+    ended_at: datetime | None
     created_at: datetime
-    data: JsonValue
-
-    @property
-    def invoice(self) -> Invoice | None:
-        return parse_event_invoice(self.type, data=self.data)
-
-    @property
-    def static_deposit_address(self) -> StaticDepositAddress | None:
-        return parse_event_static_deposit_address(self.type, data=self.data)
-
-    @property
-    def static_deposit_payment(self) -> StaticDepositPayment | None:
-        return parse_event_static_deposit_payment(self.type, data=self.data)
+    updated_at: datetime
 
 
-class AccountEventPage(PayModel):
-    """Newest first; ``next_cursor`` reads the older page, None once there is none."""
+class Event(PayModel):
+    """Something that happened to an invoice or a deposit address, as it stood then. ``invoice`` is set on
+    ``invoice.*``, ``refund.*`` and ``schedule.*`` events; ``deposit_address`` on ``deposit_address.*`` ones, with the
+    ``payment`` or the ``sweep`` the event is about."""
 
-    events: list[AccountEvent]
-    next_cursor: str | None
+    # The same id a webhook delivers the event under.
+    id: str
+    type: Annotated[EventType | str, Field(union_mode="left_to_right")]
+    created_at: datetime
+    # None on an event about a deposit address.
+    invoice_id: str | None
+    invoice: Invoice | None = Field(default=None, validation_alias=AliasPath("data", "invoice"))
+    deposit_address: DepositAddress | None = Field(default=None, validation_alias=AliasPath("data", "deposit_address"))
+    payment: DepositAddressPayment | None = Field(default=None, validation_alias=AliasPath("data", "payment"))
+    sweep: DepositAddressSweep | None = Field(default=None, validation_alias=AliasPath("data", "sweep"))
+    # The same as sent, for what this release has no field for.
+    data: JsonValue = Field(repr=False)
 
 
 class WebhookEvent(PayModel):
-    """A verified webhook delivery (``verify_webhook``). ``webhook_id`` is the ``webhook-id`` header, the same on
-    every retry and resend: store it and process each id once. ``is_test`` is True for a "Send test" delivery (the
-    body's top-level ``"test": true``; its ``webhook_id`` starts ``test_`` and its sample invoice id reads 404): never
-    fulfil one."""
+    """A verified webhook delivery. Never fulfil one with ``is_test``: "Send test event" in Settings sent it and its
+    invoice does not exist.
 
-    webhook_id: str
-    type: str
-    timestamp: datetime
-    data: JsonValue
+    ``id`` is the same on every retry, so store it and skip one you have seen. ``invoice``, ``deposit_address``,
+    ``payment`` and ``sweep`` are set as on ``Event``."""
+
     is_test: bool
-
-    @property
-    def invoice(self) -> Invoice | None:
-        return parse_event_invoice(self.type, data=self.data)
-
-    @property
-    def static_deposit_address(self) -> StaticDepositAddress | None:
-        return parse_event_static_deposit_address(self.type, data=self.data)
-
-    @property
-    def static_deposit_payment(self) -> StaticDepositPayment | None:
-        return parse_event_static_deposit_payment(self.type, data=self.data)
-
-
-STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX = "static_address."
-
-
-def parse_event_invoice(event_type: str, *, data: JsonValue) -> Invoice | None:
-    """The invoice an ``invoice.*`` or ``refund.*`` event carries; None for any other type. ``PayEventDataError`` when
-    the snapshot predates a field ``Invoice`` needs."""
-    if not event_type.startswith(("invoice.", "refund.")) or not isinstance(data, dict):
-        return None
-    try:
-        return Invoice.model_validate(data)
-    except ValidationError as error:
-        invoice_id = data.get("id")
-        raise PayEventDataError(
-            f"the {event_type} event's invoice snapshot does not parse (an event older than this SDK's Invoice "
-            f"fields): call read_invoice({invoice_id!r}) for the invoice as it is now"
-        ) from error
-
-
-def find_event_static_deposit_address_data(event_type: str, *, data: JsonValue) -> dict[str, JsonValue] | None:
-    if not event_type.startswith(STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX) or not isinstance(data, dict):
-        return None
-    address_data = data.get("static_deposit_address")
-    return address_data if isinstance(address_data, dict) else None
-
-
-def build_static_deposit_address_event_data_error(event_type: str, *, data: JsonValue) -> PayEventDataError:
-    address_data = find_event_static_deposit_address_data(event_type, data=data)
-    address_id = address_data.get("id") if address_data is not None else None
-    return PayEventDataError(
-        f"the {event_type} event's data does not parse (an event older than this SDK's models): call "
-        f"read_static_deposit_address({address_id!r}) for the address and its payments as they are now"
-    )
-
-
-def parse_event_static_deposit_address(event_type: str, *, data: JsonValue) -> StaticDepositAddress | None:
-    """The customer address a ``static_address.*`` event carries (its ``payments`` empty); None for any other type.
-    ``PayEventDataError`` when the snapshot predates a field ``StaticDepositAddress`` needs."""
-    address_data = find_event_static_deposit_address_data(event_type, data=data)
-    if address_data is None:
-        return None
-    try:
-        return StaticDepositAddress.model_validate(address_data)
-    except ValidationError as error:
-        raise build_static_deposit_address_event_data_error(event_type, data=data) from error
-
-
-def parse_event_static_deposit_payment(event_type: str, *, data: JsonValue) -> StaticDepositPayment | None:
-    """The payment a ``static_address.payment_received`` or ``static_address.stray_payment`` event carries; None for
-    any other type (a sweep event carries ``sweep`` instead). ``PayEventDataError`` when it does not parse."""
-    if not event_type.startswith(STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX) or not isinstance(data, dict):
-        return None
-    payment_data = data.get("payment")
-    if not isinstance(payment_data, dict):
-        return None
-    try:
-        return StaticDepositPayment.model_validate(payment_data)
-    except ValidationError as error:
-        raise build_static_deposit_address_event_data_error(event_type, data=data) from error
+    id: str
+    type: Annotated[EventType | str, Field(union_mode="left_to_right")]
+    timestamp: datetime
+    invoice: Invoice | None = Field(default=None, validation_alias=AliasPath("data", "invoice"))
+    deposit_address: DepositAddress | None = Field(default=None, validation_alias=AliasPath("data", "deposit_address"))
+    payment: DepositAddressPayment | None = Field(default=None, validation_alias=AliasPath("data", "payment"))
+    sweep: DepositAddressSweep | None = Field(default=None, validation_alias=AliasPath("data", "sweep"))
+    # The same as sent, for what this release has no field for.
+    data: JsonValue = Field(repr=False)
