@@ -745,7 +745,7 @@ class SetMoneroWalletRequest(APIRequest):
 
     chain_id: str = Field(min_length=1, max_length=32)
     # A standard primary address is 95 base58 characters. Only bounded here: the sidecar judges length, checksum and
-    # network, so every wrong address is one refusal, `monero_address_invalid`.
+    # network, so every wrong address is one error, `monero_address_invalid`.
     primary_address: str = Field(min_length=1, max_length=106)
     private_view_key: MoneroPrivateViewKey
     credential: dict[str, JsonValue]

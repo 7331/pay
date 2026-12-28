@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.enums import InvoiceErrorCode, InvoiceStatus, MoneroCrossCheckState
-from app.payments.invoices.tables import DepositSweepEvent, Invoice, MoneroPayment
+from app.payments.invoices.tables import DepositSweepEvent, Invoice, InvoiceStrayPayment, MoneroPayment
 
 # Ten minutes: five mainnet blocks for the sidecar to scan the block a departed transaction landed in.
 MONERO_POOL_DEPARTURE_GRACE_SECONDS = 600
@@ -53,12 +53,22 @@ class InvoiceRules:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         return invoice.deposit_address
 
-    def sum_swept_by_token(self, sweep_events: Sequence[DepositSweepEvent]) -> dict[str | None, int]:
-        """What one deposit's sweeps moved out of it per token address, None for the native coin."""
-        swept_by_token: dict[str | None, int] = {}
+    def sum_swept(self, sweep_events: Sequence[DepositSweepEvent]) -> dict[tuple[str, str | None], int]:
+        """What the sweeps moved out per deposit and token address, None for the native coin."""
+        swept: dict[tuple[str, str | None], int] = {}
         for event in sweep_events:
-            swept_by_token[event.token_address] = swept_by_token.get(event.token_address, 0) + event.amount_base_units
-        return swept_by_token
+            key = (event.deposit_address, event.token_address)
+            swept[key] = swept.get(key, 0) + event.amount_base_units
+        return swept
+
+    def sum_stray_by_symbol(self, stray_payments: Sequence[InvoiceStrayPayment]) -> dict[str, int]:
+        """One invoice's money in each coin it did not ask for, final or not."""
+        stray_by_symbol: dict[str, int] = {}
+        for stray_payment in stray_payments:
+            stray_by_symbol[stray_payment.asset_symbol] = (
+                stray_by_symbol.get(stray_payment.asset_symbol, 0) + stray_payment.amount_base_units
+            )
+        return stray_by_symbol
 
     # Monero: only money in a block that a second operator confirmed is credited, never money in the pool. A payment that
     # just left the pool counts as on its way for ``MONERO_POOL_DEPARTURE_GRACE_SECONDS``, so no invoice expires in the

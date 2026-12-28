@@ -17,7 +17,7 @@ from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroTransactionCheck, MoneroTransactionCheckOutcome
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import ChainTransactionState, InvoiceErrorCode, PaymentCheckOutcome
 from app.payments.invoices.invoice_rules import InvoiceRules
@@ -128,18 +128,14 @@ class PaymentChecksService:
         latest_results, finalized_results = await self.invoice_service.wiring.rpc_clients[chain.key].call_with_failover(
             read_balances
         )
-        swept_by_token = self.invoice_rules.sum_swept_by_token(
+        swept_by_deposit_and_token = self.invoice_rules.sum_swept(
             await self.repository.list_sweep_events(chain.key, deposit_addresses=[deposit_address])
         )
         stray_payments = await self.repository.list_stray_payments([invoice.id])
-        stray_by_symbol: dict[str, int] = {}
-        for stray_payment in stray_payments:
-            stray_by_symbol[stray_payment.asset_symbol] = (
-                stray_by_symbol.get(stray_payment.asset_symbol, 0) + stray_payment.amount_base_units
-            )
+        stray_by_symbol = self.invoice_rules.sum_stray_by_symbol(stray_payments)
         wrong_coin_confirming: PaymentCheckResult | None = None
         for asset, latest_result, finalized_result in zip(chain.assets, latest_results, finalized_results, strict=True):
-            swept = swept_by_token.get(asset.token_address, 0)
+            swept = swept_by_deposit_and_token.get((deposit_address, asset.token_address), 0)
             gross_latest = self.evm_deposit_service.read_balance(latest_result) + swept
             if asset.symbol == invoice.asset_symbol:
                 if gross_latest > invoice.received_base_units:
@@ -226,14 +222,11 @@ class PaymentChecksService:
     ) -> PaymentCheckResult:
         """Counted once the watcher has its final row and a credit; money after the invoice closed is late and never
         counted; anything else counts on the watcher's tick after it is final."""
-        asset: AssetConfiguration | None = ChainFactsService().find_asset(
-            self.invoice_service.chains_service.get_chain(invoice.chain_key), symbol=invoice.asset_symbol or ""
-        )
-        symbol = asset.symbol if asset is not None else invoice.asset_symbol
         payment_rows = [
             payment
             for payment in await self.repository.list_payments([invoice.id])
-            if (payment.transaction_hash or "").lower() == reading.transaction_hash.lower()
+            if payment.transaction_hash is not None
+            and payment.transaction_hash.lower() == reading.transaction_hash.lower()
         ]
         if reading.final and invoice.received_base_units > 0 and any(payment.final for payment in payment_rows):
             outcome = PaymentCheckOutcome.PAYMENT_COUNTED
@@ -241,7 +234,9 @@ class PaymentChecksService:
             outcome = PaymentCheckOutcome.PAYMENT_AFTER_CLOSE
         else:
             outcome = PaymentCheckOutcome.PAYMENT_CONFIRMING
-        return PaymentCheckResult(outcome=outcome, asset_symbol=symbol, amount_base_units=amount_base_units)
+        return PaymentCheckResult(
+            outcome=outcome, asset_symbol=invoice.asset_symbol, amount_base_units=amount_base_units
+        )
 
     # On Monero
 

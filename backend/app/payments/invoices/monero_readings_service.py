@@ -9,7 +9,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
-from app.payments.chains.models import AssetConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import SETTLED_BY_PAYMENT_STATUSES, InvoiceEventType, InvoiceStatus
 from app.payments.invoices.invoice_rules import InvoiceRules
@@ -41,10 +41,7 @@ class MoneroReadingsService:
             }
         )
         locked_invoices = await self.repository.lock_invoices(invoice_ids_with_rows)
-        rows_by_invoice: dict[str, list[MoneroPayment]] = defaultdict(list)
-        for monero_payment in await self.repository.list_monero_payments(invoice_ids_with_rows, lock=True):
-            rows_by_invoice[monero_payment.invoice_id].append(monero_payment)
-        asset = chain.assets[0]
+        rows_by_invoice = await self.lock_rows_by_invoice(invoice_ids_with_rows)
         held_invoice_ids: list[str] = []
         for invoice in locked_invoices:
             if invoice.closed_at is not None or invoice.asset_symbol is None:
@@ -53,16 +50,9 @@ class MoneroReadingsService:
             if confirmed_tip_height is not None:
                 invoice.latest_reading_block_number = confirmed_tip_height
             self.credit_and_uncredit_rows(invoice, invoice_rows=invoice_rows)
-            held = any(self.invoice_rules.is_held(monero_payment) for monero_payment in invoice_rows)
-            await self.apply_invoice_reading(
-                invoice,
-                chain=chain,
-                asset=asset,
-                invoice_rows=invoice_rows,
-                confirmed_tip_height=confirmed_tip_height,
-                held=held,
-            )
-            if held:
+            if await self.apply_invoice_reading(
+                invoice, chain=chain, invoice_rows=invoice_rows, confirmed_tip_height=confirmed_tip_height
+            ):
                 held_invoice_ids.append(invoice.id)
         return held_invoice_ids
 
@@ -77,26 +67,35 @@ class MoneroReadingsService:
                     monero_payment_id=monero_payment.id,
                 )
             elif monero_payment.credited_at is not None and not self.invoice_rules.is_creditable(monero_payment):
-                monero_payment.credited_at = None
-                logger.warning(
-                    "A credited Monero output's block left the chain (a reorg); its credit was taken back",
-                    invoice_id=invoice.id,
-                    monero_payment_id=monero_payment.id,
-                )
+                self.take_back_credit(monero_payment)
+
+    def take_back_credit(self, monero_payment: MoneroPayment) -> None:
+        monero_payment.credited_at = None
+        logger.warning(
+            "A credited Monero output's block left the chain (a reorg); its credit was taken back",
+            invoice_id=monero_payment.invoice_id,
+            monero_payment_id=monero_payment.id,
+        )
+
+    async def lock_rows_by_invoice(self, invoice_ids: list[str]) -> dict[str, list[MoneroPayment]]:
+        """Taken after the invoices' own locks."""
+        rows_by_invoice: dict[str, list[MoneroPayment]] = defaultdict(list)
+        for monero_payment in await self.repository.list_monero_payments(invoice_ids, lock=True):
+            rows_by_invoice[monero_payment.invoice_id].append(monero_payment)
+        return rows_by_invoice
 
     async def apply_invoice_reading(
         self,
         invoice: Invoice,
         *,
         chain: MoneroChainConfiguration,
-        asset: AssetConfiguration,
         invoice_rows: list[MoneroPayment],
         confirmed_tip_height: int | None,
-        held: bool,
-    ) -> None:
+    ) -> bool:
         """``ChainReadingsService.apply_deposit_reading``'s steps with credited outputs as `latest` and those counted
         at final (at the confirmed tip) as the finalized gross; nothing is swept, a settled invoice closes. A held
-        invoice credits no rise at all (nothing credits until the operator settles it)."""
+        invoice credits no rise at all (nothing credits until the operator settles it). Returns whether it is held."""
+        held = any(self.invoice_rules.is_held(monero_payment) for monero_payment in invoice_rows)
         credited_rows = [
             monero_payment for monero_payment in invoice_rows if self.invoice_rules.is_credited(monero_payment)
         ]
@@ -115,7 +114,7 @@ class MoneroReadingsService:
         if gross_final > invoice.received_base_units and not held:
             await self.chain_readings_service.credit_rise(
                 invoice,
-                asset=asset,
+                asset=chain.assets[0],
                 gross_received=gross_final,
                 block_timestamp=self.find_rise_first_seen_timestamp(invoice, final_rows=final_rows),
             )
@@ -135,6 +134,7 @@ class MoneroReadingsService:
         await self.record_seen_event(invoice, invoice_rows=invoice_rows)
         if held:
             await self.record_held_event(invoice)
+        return held
 
     def find_rise_first_seen_timestamp(self, invoice: Invoice, *, final_rows: list[MoneroPayment]) -> int:
         """When the newest output of the rise was first seen (in the pool, usually), as Unix seconds: a payer who paid
@@ -190,27 +190,21 @@ class MoneroReadingsService:
             chain.key, closed_after=closed_after
         )
         locked_invoices = await self.repository.lock_invoices(late_invoice_ids)
-        rows_by_invoice: dict[str, list[MoneroPayment]] = defaultdict(list)
-        for monero_payment in await self.repository.list_monero_payments(late_invoice_ids, lock=True):
-            rows_by_invoice[monero_payment.invoice_id].append(monero_payment)
+        rows_by_invoice = await self.lock_rows_by_invoice(late_invoice_ids)
         now = datetime.now(UTC)
         for invoice in locked_invoices:
             if invoice.closed_at is None:
                 continue
             for monero_payment in rows_by_invoice[invoice.id]:
                 if monero_payment.credited_at is not None and not self.invoice_rules.is_creditable(monero_payment):
-                    monero_payment.credited_at = None
-                    logger.warning(
-                        "A credited Monero output's block left the chain (a reorg); its credit was taken back",
-                        invoice_id=invoice.id,
-                        monero_payment_id=monero_payment.id,
-                    )
-            late_rows = [
-                monero_payment
-                for monero_payment in rows_by_invoice[invoice.id]
-                if monero_payment.credited_at is None and self.invoice_rules.is_creditable(monero_payment)
-            ]
-            if not late_rows:
+                    self.take_back_credit(monero_payment)
+            if not (
+                late_rows := [
+                    monero_payment
+                    for monero_payment in rows_by_invoice[invoice.id]
+                    if monero_payment.credited_at is None and self.invoice_rules.is_creditable(monero_payment)
+                ]
+            ):
                 continue
             for monero_payment in late_rows:
                 monero_payment.credited_at = now

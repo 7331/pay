@@ -420,7 +420,7 @@ class InvoicePresenter:
         becomes of it (``refund_handling``); none on a chain that is switched off, whose decimals are unknown."""
         if snapshot.chain is None:
             return []
-        swept_by_token = self.invoice_rules.sum_swept_by_token(snapshot.sweep_events)
+        swept = self.invoice_rules.sum_swept(snapshot.sweep_events)
         running_total_by_symbol: dict[str, int] = {}
         views: list[InvoicePublicStrayPayment] = []
         for stray_payment in snapshot.stray_payments:
@@ -440,7 +440,10 @@ class InvoicePresenter:
                     transaction_hash=stray_payment.transaction_hash,
                     block_number=stray_payment.block_number,
                     is_final=stray_payment.final,
-                    is_swept=swept_by_token.get(asset.token_address, 0) >= running_total,
+                    is_swept=swept.get(
+                        (self.invoice_rules.require_deposit_address(snapshot.invoice), asset.token_address), 0
+                    )
+                    >= running_total,
                     refund_handling=self.refund_rules.decide_stray_refund_handling(
                         stray_payment, asset=asset, snapshot=snapshot
                     ),

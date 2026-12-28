@@ -20,7 +20,7 @@ from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceErrorCode, InvoiceEventType, InvoiceStatus
 from app.payments.invoices.evm_deposit_service import ZERO_ADDRESS, EVMDepositService
 from app.payments.invoices.invoice_creation import InvoiceCreation
@@ -125,7 +125,7 @@ class InvoiceService:
             if chain is not None and invoice.asset_symbol is not None
             else None,
             monero_payments=await self.repository.list_monero_payments([invoice.id])
-            if self.is_monero_chain(chain)
+            if chain in self.chains_service.monero_chains
             else [],
             payments=await self.repository.list_payments([invoice.id]),
             stray_payments=await self.repository.list_stray_payments([invoice.id]),
@@ -162,14 +162,7 @@ class InvoiceService:
         }
 
     def is_monero_invoice(self, invoice: Invoice) -> bool:
-        return self.is_monero_chain(self.chains_service.get_chain(invoice.chain_key))
-
-    def is_monero_chain(self, chain: ChainConfiguration | None) -> bool:
-        match chain:
-            case MoneroChainConfiguration():
-                return True
-            case _:
-                return False
+        return self.chains_service.get_chain(invoice.chain_key) in self.chains_service.monero_chains
 
     def allows_float_refunds(self, invoice: Invoice) -> bool:
         """Never on Monero: nothing can go back there (ring signatures hide the sender). Nor on a
@@ -210,24 +203,14 @@ class InvoiceService:
         ``order_id_prefix`` those whose ``order_id`` starts with it, so a server lists one customer's (2026-10-15)."""
         if order_id is not None and order_id_prefix is not None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CONFLICTING_FIELDS)
-        if order_id is not None:
-            found = await self.repository.find_account_invoice_by_order_id(order_id, account_id=account_id)
-            found_invoices = (
-                [found]
-                if found is not None
-                and (status is None or found.status == status)
-                and (paid_from is None or (found.paid_at is not None and found.paid_at >= paid_from))
-                else []
-            )
-            return await self.present_account_invoice_page(
-                [(invoice.created_at, invoice) for invoice in found_invoices], page_limit=page_limit
-            )
         invoices = await self.repository.list_account_invoices_page(
             account_id,
             status=status,
+            order_id=order_id,
             order_id_prefix=order_id_prefix,
             paid_from=paid_from,
-            after=self.page_cursor_codec.decode_cursor(cursor) if cursor else None,
+            # One order has one current invoice, so no page follows it.
+            after=self.page_cursor_codec.decode_cursor(cursor) if cursor and order_id is None else None,
             limit=page_limit + 1,
         )
         return await self.present_account_invoice_page(
@@ -327,15 +310,16 @@ class InvoiceService:
         )
 
     async def render_invoice_qr_svg(self, invoice_id: str, *, address_only: bool) -> str:
-        view = await self.read_public_invoice(invoice_id)
+        invoice = await self.get_invoice(invoice_id)
+        if invoice.asset_symbol is None:
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
+        view = InvoicePresenter().present_public_invoice(await self.load_snapshot(invoice))
         text = view.deposit_address if address_only else view.payment_uri
         if text is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         buffer = BytesIO()
         segno.make(text, error="m").save(buffer, kind="svg", scale=8, border=2, xmldecl=False, svgns=True)
         return buffer.getvalue().decode()
-
-    # Making invoices
 
     async def sum_finalized_deposit_sweeps(
         self, chain_key: str, *, deposit_addresses: list[str], up_to_block_number: int
@@ -350,6 +334,8 @@ class InvoiceService:
             key = (deposit_address.lower(), token_address.lower() if token_address else None)
             swept_by_deposit_and_token[key] = swept_by_deposit_and_token.get(key, 0) + total
         return swept_by_deposit_and_token
+
+    # Making invoices
 
     async def create_public_invoice(
         self,
@@ -591,17 +577,9 @@ class InvoiceService:
 
     async def create_refund_offers(self, invoice_id: str) -> RefundOfferListResponse:
         """Not screened: only the address that paid can sign for the money, and screening a payer at refund time
-        could refuse the payer who paid (2026-10-09)."""
+        could turn away the payer who paid (2026-10-09)."""
         invoice = await self.get_invoice(invoice_id, lock=True)
-        chain = self.chains_service.get_chain(invoice.chain_key)
-        snapshot = await self.load_snapshot(invoice)
-        asset = snapshot.asset
-        if asset is None or invoice.status not in {InvoiceStatus.OVERPAID, InvoiceStatus.UNDERPAID}:
-            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
-        if not snapshot.float_refunds_allowed:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.REFUND_RECEIVER_PAID_DIRECTLY
-            )
+        snapshot, asset = await self.load_refundable_snapshot(invoice)
         if self.refund_rules.is_underpaid_within_payment_window(invoice, now=datetime.now(UTC)):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.REFUND_TOO_EARLY)
         self.raise_if_top_up_is_underway(snapshot)
@@ -625,7 +603,7 @@ class InvoiceService:
         offers = await self.settlement_service.create_refund_offers(
             invoice.id,
             public_base_url=self.wiring.public_base_url,
-            chain=self.chains_service.get_evm_chain(chain.key),
+            chain=self.chains_service.get_evm_chain(invoice.chain_key),
             deposit_address=self.invoice_rules.require_deposit_address(invoice),
             asset=asset,
             drafts=drafts,
@@ -644,6 +622,21 @@ class InvoiceService:
             ],
             next_cursor=None,
         )
+
+    async def load_refundable_snapshot(self, invoice: Invoice) -> tuple[InvoiceSnapshot, AssetConfiguration]:
+        """An invoice a payer or its account may ask a refund on, with its coin: overpaid or underpaid, paying the
+        operator, on a chain that is switched on."""
+        self.chains_service.get_chain(invoice.chain_key)
+        if invoice.status not in {InvoiceStatus.OVERPAID, InvoiceStatus.UNDERPAID}:
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
+        snapshot = await self.load_snapshot(invoice)
+        if (asset := snapshot.asset) is None:
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
+        if not snapshot.float_refunds_allowed:
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.REFUND_RECEIVER_PAID_DIRECTLY
+            )
+        return snapshot, asset
 
     async def refund_overpaid_excess_automatically(self, invoice: Invoice) -> set[str]:
         """Sends each sender's overpaid excess back from the float once it is final, only on invoices that pay the
@@ -731,17 +724,8 @@ class InvoiceService:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.INVOICE_PAYMENT_UNDERWAY)
 
     async def record_refund(self, invoice: Invoice, *, sender: str, amount_base_units: int) -> None:
-        """The one way a signed or account refund is recorded; refused unless the invoice pays the operator and its
-        chain is switched on."""
-        self.chains_service.get_chain(invoice.chain_key)
-        snapshot = await self.load_snapshot(invoice)
-        asset = snapshot.asset
-        if asset is None or invoice.status not in {InvoiceStatus.OVERPAID, InvoiceStatus.UNDERPAID}:
-            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
-        if not snapshot.float_refunds_allowed:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.REFUND_RECEIVER_PAID_DIRECTLY
-            )
+        """The one way a signed or account refund is recorded."""
+        snapshot, asset = await self.load_refundable_snapshot(invoice)
         if sender == ZERO_ADDRESS:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
         self.raise_if_top_up_is_underway(snapshot)

@@ -3,9 +3,10 @@ decisions."""
 
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, case, delete, func, or_, select, tuple_, update
+from sqlalchemy import ColumnElement, Select, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
 from app.infrastructure.evm_rpc_api.models import BlockHead
@@ -34,14 +35,26 @@ STRAY_PAYMENT_CONFLICT_COLUMNS = [
 ]
 
 
+# What a payment row takes from its transaction's canonical block, whichever table it is in.
+CANONICAL_PAYMENT_COLUMNS = (
+    "transaction_index",
+    "sender",
+    "sender_has_code",
+    "amount_base_units",
+    "block_number",
+    "block_hash",
+    "block_timestamp",
+    "final",
+)
+
+
 class InvoiceRepository:
     def __init__(self, *, session: AsyncSession) -> None:
         self.session = session
 
-    async def insert_invoice(self, invoice: Invoice) -> Invoice:
+    async def insert_invoice(self, invoice: Invoice) -> None:
         self.session.add(invoice)
         await self.session.flush()
-        return invoice
 
     async def find_invoice(self, invoice_id: str, *, lock: bool = False) -> Invoice | None:
         statement = select(Invoice).where(Invoice.id == invoice_id)
@@ -67,10 +80,12 @@ class InvoiceRepository:
             InvoiceStrayPayment.invoice_id,
             MoneroPayment.invoice_id,
         ):
-            found = await self.session.scalar(
-                select(money_row_invoice_id).where(money_row_invoice_id == invoice_id).limit(1)
-            )
-            if found is not None:
+            if (
+                await self.session.scalar(
+                    select(money_row_invoice_id).where(money_row_invoice_id == invoice_id).limit(1)
+                )
+                is not None
+            ):
                 return True
         return False
 
@@ -79,16 +94,18 @@ class InvoiceRepository:
         confirmed (0 when none): the base the receiver's wallet scans its lookahead from. A pool
         row, a row awaiting its check or a disagreeing one may never reach the receiver's wallet, so it does not move
         the base. Over ``ux_invoices_monero_wallet_id_subaddress_minor`` and ``ix_monero_payments_invoice_id``."""
-        last_received_minor = await self.session.scalar(
-            select(func.max(Invoice.subaddress_minor))
-            .join(MoneroPayment, MoneroPayment.invoice_id == Invoice.id)
-            .where(
-                Invoice.monero_wallet_id == monero_wallet_id,
-                MoneroPayment.block_height.is_not(None),
-                MoneroPayment.cross_check_state == MoneroCrossCheckState.CONFIRMED,
+        return (
+            await self.session.scalar(
+                select(func.max(Invoice.subaddress_minor))
+                .join(MoneroPayment, MoneroPayment.invoice_id == Invoice.id)
+                .where(
+                    Invoice.monero_wallet_id == monero_wallet_id,
+                    MoneroPayment.block_height.is_not(None),
+                    MoneroPayment.cross_check_state == MoneroCrossCheckState.CONFIRMED,
+                )
             )
+            or 0
         )
-        return last_received_minor or 0
 
     async def exists_deposit_address(self, address: str) -> bool:
         return (await self.session.scalar(select(func.count()).where(Invoice.deposit_address == address)) or 0) > 0
@@ -171,35 +188,40 @@ class InvoiceRepository:
             if payment_link_id
         }
 
+    async def list_newest_first(
+        self,
+        statement: Select[Invoice],
+        *,
+        moment: InstrumentedAttribute[datetime] | InstrumentedAttribute[datetime | None],
+        after: tuple[datetime, str] | None,
+        limit: int,
+    ) -> list[Invoice]:
+        """One page of the statement's invoices by ``moment``; ``after`` is the (moment, id) of the last row of the
+        previous page."""
+        if after is not None:
+            statement = statement.where(tuple_(moment, Invoice.id) < tuple_(*after))
+        return list(await self.session.scalars(statement.order_by(moment.desc(), Invoice.id.desc()).limit(limit)))
+
     async def list_payment_link_invoices_page(
         self, payment_link_id: str, *, account_id: int, after: tuple[datetime, str] | None, limit: int
     ) -> list[Invoice]:
-        """A quantity link's invoices, newest first; ``after`` is the (created_at, id) of the last row of the previous
-        page."""
-        statement = (
-            select(Invoice)
-            .where(Invoice.payment_link_id == payment_link_id, Invoice.account_id == account_id)
-            .order_by(Invoice.created_at.desc(), Invoice.id.desc())
-            .limit(limit)
+        return await self.list_newest_first(
+            select(Invoice).where(Invoice.payment_link_id == payment_link_id, Invoice.account_id == account_id),
+            moment=Invoice.created_at,
+            after=after,
+            limit=limit,
         )
-        if after is not None:
-            statement = statement.where(tuple_(Invoice.created_at, Invoice.id) < tuple_(*after))
-        return list(await self.session.scalars(statement))
 
     async def list_invoice_schedule_invoices_page(
         self, invoice_schedule_id: str, *, account_id: int, after: tuple[datetime, str] | None, limit: int
     ) -> list[Invoice]:
-        """An invoice schedule's invoices, newest period first (``ux_invoices_invoice_schedule_id_period_start``: one
-        invoice per period); ``after`` is the (period start, id) of the last row of the previous page."""
-        statement = (
-            select(Invoice)
-            .where(Invoice.invoice_schedule_id == invoice_schedule_id, Invoice.account_id == account_id)
-            .order_by(Invoice.invoice_schedule_period_start.desc(), Invoice.id.desc())
-            .limit(limit)
+        """Newest period first (``ux_invoices_invoice_schedule_id_period_start``: one invoice per period)."""
+        return await self.list_newest_first(
+            select(Invoice).where(Invoice.invoice_schedule_id == invoice_schedule_id, Invoice.account_id == account_id),
+            moment=Invoice.invoice_schedule_period_start,
+            after=after,
+            limit=limit,
         )
-        if after is not None:
-            statement = statement.where(tuple_(Invoice.invoice_schedule_period_start, Invoice.id) < tuple_(*after))
-        return list(await self.session.scalars(statement))
 
     async def invoice_schedule_period_is_billed(self, invoice_schedule_id: str, *, period_start: datetime) -> bool:
         return (
@@ -216,29 +238,25 @@ class InvoiceRepository:
         account_id: int,
         *,
         status: InvoiceStatus | None,
+        order_id: str | None,
         order_id_prefix: str | None,
         paid_from: datetime | None,
         after: tuple[datetime, str] | None,
         limit: int,
     ) -> list[Invoice]:
-        """The account's invoices, newest first; ``after`` is the (created_at, id) of the last row of the previous
-        page. ``order_id_prefix`` is matched literally (``%`` and ``_`` escaped) over
+        """``order_id`` names the order's current invoice alone (as ``find_account_invoice_by_order_id``).
+        ``order_id_prefix`` is matched literally (``%`` and ``_`` escaped) over
         ``ix_invoices_account_id_order_id_pattern``."""
-        statement = (
-            select(Invoice)
-            .where(Invoice.account_id == account_id)
-            .order_by(Invoice.created_at.desc(), Invoice.id.desc())
-            .limit(limit)
-        )
+        statement = select(Invoice).where(Invoice.account_id == account_id)
         if status is not None:
             statement = statement.where(Invoice.status == status)
+        if order_id is not None:
+            statement = statement.where(Invoice.order_id == order_id, Invoice.refreshed_into_invoice_id.is_(None))
         if order_id_prefix is not None:
             statement = statement.where(Invoice.order_id.startswith(order_id_prefix, autoescape=True))
         if paid_from is not None:
             statement = statement.where(Invoice.paid_at >= paid_from)
-        if after is not None:
-            statement = statement.where(tuple_(Invoice.created_at, Invoice.id) < tuple_(*after))
-        return list(await self.session.scalars(statement))
+        return await self.list_newest_first(statement, moment=Invoice.created_at, after=after, limit=limit)
 
     async def list_account_invoices_for_export(
         self,
@@ -391,12 +409,11 @@ class InvoiceRepository:
         """The payment without its coin, which a row of ``invoice_payments`` leaves to its invoice."""
         return {name: value for name, value in payment if name != "asset_symbol"} | {"final": final}
 
-    async def insert_payments(self, payments: list[AttributedPayment], *, finalized_block_number: int) -> list[str]:
-        """Insert each payment once, final when its block (read by number this tick) is; the ids of the invoices that
-        got a new row."""
+    async def insert_payments(self, payments: list[AttributedPayment], *, finalized_block_number: int) -> None:
+        """Insert each payment once, final when its block (read by number this tick) is."""
         if not payments:
-            return []
-        result = await self.session.execute(
+            return
+        await self.session.execute(
             insert(InvoicePayment)
             .values(
                 [
@@ -407,9 +424,7 @@ class InvoiceRepository:
             .on_conflict_do_nothing(
                 index_elements=[InvoicePayment.invoice_id, InvoicePayment.transaction_hash, InvoicePayment.log_index]
             )
-            .returning(InvoicePayment.invoice_id)
         )
-        return list(result.scalars())
 
     async def list_unfinal_payments_up_to(self, invoice_ids: list[str], *, block_number: int) -> list[InvoicePayment]:
         if not invoice_ids:
@@ -453,19 +468,7 @@ class InvoiceRepository:
         await self.session.execute(
             statement.on_conflict_do_update(
                 index_elements=[InvoicePayment.invoice_id, InvoicePayment.transaction_hash, InvoicePayment.log_index],
-                set_={
-                    column: statement.excluded[column]
-                    for column in (
-                        "transaction_index",
-                        "sender",
-                        "sender_has_code",
-                        "amount_base_units",
-                        "block_number",
-                        "block_hash",
-                        "block_timestamp",
-                        "final",
-                    )
-                },
+                set_={column: statement.excluded[column] for column in CANONICAL_PAYMENT_COLUMNS},
             )
         )
 
@@ -559,19 +562,7 @@ class InvoiceRepository:
         await self.session.execute(
             statement.on_conflict_do_update(
                 index_elements=STRAY_PAYMENT_CONFLICT_COLUMNS,
-                set_={
-                    column: statement.excluded[column]
-                    for column in (
-                        "transaction_index",
-                        "sender",
-                        "sender_has_code",
-                        "amount_base_units",
-                        "block_number",
-                        "block_hash",
-                        "block_timestamp",
-                        "final",
-                    )
-                },
+                set_={column: statement.excluded[column] for column in CANONICAL_PAYMENT_COLUMNS},
             )
         )
         return True
