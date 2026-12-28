@@ -319,6 +319,8 @@ class OperatorKeyMaintenanceService:
         remaining_native_by_address = self.decisions.read_remaining_native_by_sending_address(
             chain, readings=readings, sending_addresses=sending_addresses
         )
+        # What the Safe has left once the top-ups already decided this look took their amount.
+        remaining_treasury_balances = {symbol: held or 0 for symbol, held in readings.treasury_balances.items()}
         for address in self.operator_key_facts_service.list_all_addresses(self.key_addresses):
             state = state_by_address.get(address)
             status = self.operator_key_facts_service.get_key_status(readings, address=address)
@@ -362,6 +364,7 @@ class OperatorKeyMaintenanceService:
                     readings=readings,
                     sending_addresses=sending_addresses,
                     remaining_native_by_address=remaining_native_by_address,
+                    remaining_treasury_balances=remaining_treasury_balances,
                     top_ups=top_ups,
                     findings=findings,
                 )
@@ -390,6 +393,7 @@ class OperatorKeyMaintenanceService:
         readings: OperatorKeyReadings,
         sending_addresses: list[str],
         remaining_native_by_address: dict[str, int],
+        remaining_treasury_balances: dict[str, int],
         top_ups: list[TopUpDecision],
         findings: list[OperatorKeyFinding],
     ) -> None:
@@ -443,7 +447,6 @@ class OperatorKeyMaintenanceService:
                 if allowance
                 else 0
             )
-            treasury_balance = readings.treasury_balances.get(asset.symbol) or 0
             if available <= 0:
                 findings.append(
                     self.decisions.build_allowance_exhausted_finding(
@@ -460,12 +463,13 @@ class OperatorKeyMaintenanceService:
             amount = min(
                 AssetFactsService().convert_to_base_units(asset, amount=rule.target_amount) - balance,
                 available,
-                treasury_balance,
+                remaining_treasury_balances.get(asset.symbol, 0),
             )
             # An empty Safe is ``treasury_low``'s alert.
             if amount <= 0:
                 continue
             remaining_native_by_address[sender_address] -= gas_cost
+            remaining_treasury_balances[asset.symbol] -= amount
             top_ups.append(
                 TopUpDecision(
                     operator_address=sender_address, recipient_address=address, asset=asset, amount_base_units=amount

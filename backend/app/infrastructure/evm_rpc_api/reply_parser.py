@@ -36,7 +36,24 @@ class EVMReplyParser:
             raise httpx.RemoteProtocolError(f"expected a hex quantity, got {type(value).__name__}") from None
         if not text.startswith("0x"):
             raise httpx.RemoteProtocolError(f"expected a hex quantity, got {type(value).__name__}")
-        return int(text, 16)
+        try:
+            return int(text, 16)
+        except ValueError:
+            raise httpx.RemoteProtocolError(f"expected a hex quantity, got {text[:100]!r}") from None
+
+    def hex_to_bytes(self, value: object) -> bytes:
+        text = self.text_of(value)
+        try:
+            return bytes.fromhex(text.removeprefix("0x"))
+        except ValueError:
+            raise httpx.RemoteProtocolError(f"expected hex bytes, got {text[:100]!r}") from None
+
+    def parse_address(self, value: object) -> str:
+        text = self.text_of(value)
+        try:
+            return to_checksum_address(text)
+        except ValueError:
+            raise httpx.RemoteProtocolError(f"expected an address, got {text[:100]!r}") from None
 
     def text_of(self, value: object) -> str:
         try:
@@ -65,9 +82,12 @@ class EVMReplyParser:
             fields = OBJECT_ADAPTER.validate_python(error)
         except ValidationError:
             fields = {"message": error}
-        return JSONRPCError.model_validate(
-            {"code": fields.get("code"), "message": str(fields.get("message", error)).lower()}
-        )
+        code = fields.get("code")
+        match code:
+            case list() | dict():
+                # No node means one of its error codes by that, and it cannot be looked up among them.
+                code = str(code)
+        return JSONRPCError.model_validate({"code": code, "message": str(fields.get("message", error)).lower()})
 
     def read_batch_replies(self, reply: object) -> list[dict[str, object]] | None:
         """A batch's replies as received. None when the reply is not a list: an endpoint refuses a whole batch with one
@@ -113,7 +133,7 @@ class EVMReplyParser:
     def parse_log_entry(self, value: object) -> LogEntry:
         entry = self.object_of(value)
         return LogEntry(
-            address=to_checksum_address(self.text_of(entry.get("address"))),
+            address=self.parse_address(entry.get("address")),
             topics=[self.text_of(topic).lower() for topic in self.list_of(entry.get("topics"))],
             data=self.text_of(entry.get("data")),
             block_number=self.hex_to_int(entry.get("blockNumber")),
@@ -148,8 +168,8 @@ class EVMReplyParser:
             transfers.append(
                 NativeTransfer(
                     transaction_hash=self.text_of(transaction.get("hash")),
-                    sender=to_checksum_address(self.text_of(transaction.get("from"))),
-                    recipient=to_checksum_address(self.text_of(recipient)) if recipient is not None else None,
+                    sender=self.parse_address(transaction.get("from")),
+                    recipient=self.parse_address(recipient) if recipient is not None else None,
                     value=amount,
                     block_number=head.number,
                     block_hash=head.hash,
@@ -164,8 +184,8 @@ class EVMReplyParser:
         recipient = transaction.get("to")
         return MinedTransaction(
             transaction_hash=self.text_of(transaction.get("hash")),
-            sender=to_checksum_address(self.text_of(transaction.get("from"))),
-            recipient=to_checksum_address(self.text_of(recipient)) if recipient is not None else None,
+            sender=self.parse_address(transaction.get("from")),
+            recipient=self.parse_address(recipient) if recipient is not None else None,
             value=self.hex_to_int(transaction.get("value")),
             block_number=self.hex_to_int(transaction.get("blockNumber")),
             block_hash=self.text_of(transaction.get("blockHash")),

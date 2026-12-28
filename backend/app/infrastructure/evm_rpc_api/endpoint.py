@@ -234,7 +234,7 @@ class EVMRPCEndpoint:
             "eth_call",
             parameters=[{"to": target_address, "data": "0x" + call_data.hex()}, self.block_reference(block_hash)],
         )
-        return bytes.fromhex(self.reply_parser.text_of(result).removeprefix("0x"))
+        return self.reply_parser.hex_to_bytes(result)
 
     async def aggregate3(self, calls: Sequence[Multicall3Call], *, block_hash: str | None) -> list[Multicall3Result]:
         """Multicall3 ``aggregate3`` in chunks of ``MULTICALL3_CHUNK_SIZE``, each pinned to ``block_hash`` (or

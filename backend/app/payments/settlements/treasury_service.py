@@ -5,6 +5,7 @@ key in this process, so it is only for test Safes."""
 import asyncio
 
 from eth_account import Account
+from eth_account.datastructures import SignedTransaction
 from eth_typing import HexStr
 from eth_utils import keccak, to_checksum_address
 from pydantic import BaseModel, ConfigDict, SecretStr
@@ -278,7 +279,7 @@ class TreasuryService:
             owner_address=owner_account.address,
         )
 
-        async def send(endpoint: EVMRPCEndpoint) -> str:
+        async def sign(endpoint: EVMRPCEndpoint) -> SignedTransaction:
             block_heads = await endpoint.read_block_heads()
             priority_fee = max(
                 await endpoint.read_max_priority_fee_per_gas(),
@@ -291,7 +292,7 @@ class TreasuryService:
             match estimated_gas:
                 case GasEstimateProblem():
                     raise RuntimeError(f"the node refuses the Safe transaction: {estimated_gas}")
-            signed = owner_account.sign_transaction(
+            return owner_account.sign_transaction(
                 {
                     "type": 2,
                     "chainId": chain.chain_id,
@@ -304,11 +305,16 @@ class TreasuryService:
                     "maxPriorityFeePerGas": min(priority_fee, fee_cap),
                 }
             )
-            if not await endpoint.send_raw_transaction(bytes(signed.raw_transaction)):
-                raise RuntimeError("the owner key cannot pay the Safe transaction's gas")
-            return "0x" + bytes(signed.hash).hex()
 
-        transaction_hash = await self.rpc_client.call_with_failover(send)
+        # Signed once: every node is sent the same bytes, so a lost answer never becomes a second transaction.
+        signed = await self.rpc_client.call_with_failover(sign)
+
+        async def send(endpoint: EVMRPCEndpoint) -> bool:
+            return await endpoint.send_raw_transaction(bytes(signed.raw_transaction))
+
+        if not await self.rpc_client.call_with_failover(send):
+            raise RuntimeError("the owner key cannot pay the Safe transaction's gas")
+        transaction_hash = "0x" + bytes(signed.hash).hex()
         receipt = await self.wait_for_receipt(transaction_hash)
         return SetupExecution(
             transaction_hash=transaction_hash,
