@@ -24,7 +24,7 @@ The log and results go to the scratch folder; the stack is removed at the end un
 import secrets
 import sys
 
-from async_sdk_client_checks import AsyncSdkClientChecks
+from async_sdk_client_checks import AsyncSDKClientChecks
 from eth_account import Account
 from flow_command import FlowCommand, Scenarios
 from fork_stack import ForkStack
@@ -32,8 +32,8 @@ import httpx
 from pay_7331.async_client import AsyncPayClient
 from pay_7331.client import PayClient
 from pay_7331.models import Invoice
-from sdk_webhook_checks import SdkWebhookChecks
-from sync_sdk_client_checks import SyncSdkClientChecks
+from sdk_webhook_checks import SDKWebhookChecks
+from sync_sdk_client_checks import SyncSDKClientChecks
 import uvloop
 
 # A well-formed invoice id no account has (``inv_`` and 22 base58 characters).
@@ -41,7 +41,7 @@ UNKNOWN_INVOICE_ID = "inv_" + "1" * 22
 SDK_TIMEOUT_SECONDS = 60
 
 
-class PythonSdkScenarios:
+class PythonSDKScenarios:
     """The one scenario of this flow."""
 
     def __init__(self, stack: ForkStack) -> None:
@@ -59,12 +59,12 @@ class PythonSdkScenarios:
         await webhook_receiver.start(receiver_environment={})
         try:
             merchant = await self.stack.sign_up_merchant(payout_address)
-            webhook_checks = SdkWebhookChecks(self.stack, merchant=merchant)
+            webhook_checks = SDKWebhookChecks(self.stack, merchant=merchant)
             order_id_prefix = f"sdk-{secrets.token_hex(4)}:"
             order_id = f"{order_id_prefix}order-1"
             callback_path = f"/hooks/callback?order={order_id}"
             with PayClient(merchant.api_token, base_url=self.api_origin, timeout=SDK_TIMEOUT_SECONDS) as client:
-                client_checks = SyncSdkClientChecks(client, chain_key=self.stack.chain.network.chain_key)
+                client_checks = SyncSDKClientChecks(client, chain_key=self.stack.chain.network.chain_key)
                 client_checks.check_chains_and_rates()
                 invoice = client_checks.check_order_invoice(
                     order_id,
@@ -120,7 +120,7 @@ class PythonSdkScenarios:
     ) -> tuple[Invoice, bytes]:
         """Waits for the payment, then the async reads: order lookup, prefix iteration, CSV chunks, events, a 404."""
         async with AsyncPayClient(api_token, base_url=self.api_origin, timeout=SDK_TIMEOUT_SECONDS) as async_client:
-            client_checks = AsyncSdkClientChecks(async_client)
+            client_checks = AsyncSDKClientChecks(async_client)
             paid_invoice = await client_checks.wait_until_paid_and_swept(invoice_id)
             await client_checks.check_order_lookups(invoice_id, order_id=order_id, order_id_prefix=order_id_prefix)
             csv_bytes = await client_checks.export_csv()
@@ -149,4 +149,4 @@ if __name__ == "__main__":
     )
     options = command.parse_options()
     stack = ForkStack(options.scratch_folder, keep_stack=options.keep_stack)
-    sys.exit(uvloop.run(stack.run_scenarios(PythonSdkScenarios(stack).scenarios())))
+    sys.exit(uvloop.run(stack.run_scenarios(PythonSDKScenarios(stack).scenarios())))

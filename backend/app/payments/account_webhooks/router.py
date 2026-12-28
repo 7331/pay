@@ -23,11 +23,11 @@ from app.payments.account_webhooks.models import (
 from app.payments.account_webhooks.service import AccountWebhookService
 from app.payments.accounts.dependencies import AccountAccessDependency
 from app.payments.accounts.enums import AccountErrorCode
-from app.payments.accounts.router import FRESH_PASSKEY_CHECK_ERRORS, NO_STORE_HEADERS
+from app.payments.accounts.router import FRESH_PASSKEY_CHECK_ERRORS
 from app.payments.chains.enums import ChainErrorCode
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX
+from app.shared.path_params import API_PREFIX, NO_STORE_HEADERS
 
 account_webhooks_router = APIRouter(prefix=API_PREFIX)
 
@@ -36,7 +36,7 @@ def get_account_webhook_service(session: DatabaseSession, *, resources: Resource
     return AccountWebhookService(
         session,
         public_base_url=resources.invoice_wiring.public_base_url,
-        chains_service=resources.chains_service,
+        chains_service=resources.invoice_wiring.chains_service,
         invoice_settings=resources.invoice_wiring.invoice_settings,
         allow_private_hosts=resources.webhook_allow_private_hosts,
     )

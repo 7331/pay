@@ -174,10 +174,8 @@ class DepositBalanceReconciliationService:
                 if symbol not in static_deposit.skipped_sweep_token_symbols
             }:
                 held_by_address_id[static_deposit.static_deposit_address_id] = held
-        swept_address_ids = (
-            await self.static_deposit_readings_service.list_static_deposit_address_ids_with_active_sweep(
-                sorted(held_by_address_id)
-            )
+        swept_address_ids = await self.settlement_service.list_static_deposit_address_ids_with_active_sweep(
+            sorted(held_by_address_id)
         )
         findings: list[ReconciliationFinding] = []
         for static_deposit_address_id, held_by_symbol in sorted(held_by_address_id.items()):

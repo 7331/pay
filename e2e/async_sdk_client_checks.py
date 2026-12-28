@@ -11,7 +11,7 @@ from pay_7331.invoices.invoice_checker import InvoiceChecker
 from pay_7331.models import Invoice
 
 
-class AsyncSdkClientChecks:
+class AsyncSDKClientChecks:
     """Reads one account through the async client."""
 
     def __init__(self, async_client: AsyncPayClient) -> None:

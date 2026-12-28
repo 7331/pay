@@ -19,7 +19,7 @@ from app.payments.chain_watcher.operator_alert_recorder import (
 )
 from app.payments.chains.models import ChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.sign_up_screening.ip_api_key_rejection_service import IPAPIKeyRejectionService
+from app.payments.sign_up_screening.service import SignUpScreeningService
 
 logger = structlog.get_logger(__name__)
 
@@ -44,7 +44,9 @@ class APIAlertChecks:
     ) -> None:
         self.watched_chains = watched_chains
         self.heartbeat_service = WatcherHeartbeatService(redis)
-        self.ip_api_key_rejection_service = IPAPIKeyRejectionService(redis)
+        self.sign_up_screening_service = SignUpScreeningService(
+            redis, ip_api_client=wiring.ip_api_client, settings=wiring.screening_settings
+        )
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
             operator_account_ids_text=wiring.invoice_settings.operator_account_ids_text,
@@ -96,7 +98,7 @@ class APIAlertChecks:
     async def check_ip_api_key_rejection(self) -> None:
         """One pass: an alert when ip-api rejected the screening key within the marker's TTL."""
         try:
-            ip_api_message = await self.ip_api_key_rejection_service.find_recent_ip_api_key_rejection()
+            ip_api_message = await self.sign_up_screening_service.find_recent_ip_api_key_rejection()
         except RedisError:
             logger.warning("The API could not read the ip-api key rejection marker from Redis; this check is skipped")
             return

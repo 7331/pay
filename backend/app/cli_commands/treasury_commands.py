@@ -6,7 +6,7 @@ from pydantic_core import to_json
 from pydantic_settings import BaseSettings, EnvSettingsSource
 import typer
 
-from app.cli_commands.operator_key_report_formatter import OperatorKeyReportFormatter
+from app.cli_commands.operator_key_report import OperatorKeyReporter
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.lifespan.resources import CLIInvoiceResources
 from app.payments.settlements.configuration import OPERATOR_KEY_VARIABLE_PREFIXES
@@ -46,14 +46,14 @@ class TreasuryCommands:
 
     def read_owner_private_key(self, variable_name: str) -> SecretStr:
         """The Safe owner's key from the environment variable the operator named, matched exactly; an operator key's
-        variable is refused before it is read."""
+        variable is never read."""
         if variable_name.startswith(OPERATOR_KEY_VARIABLE_PREFIXES):
             raise typer.BadParameter(
                 "that is an operator key's variable: the Safe's owner is never an operator key",
                 param_hint="--owner-key-environment-variable",
             )
-        owner_private_key = EnvSettingsSource(BaseSettings, case_sensitive=True).env_vars.get(variable_name)
-        if not owner_private_key:
+        environment_variables = EnvSettingsSource(BaseSettings, case_sensitive=True).env_vars
+        if not (owner_private_key := environment_variables.get(variable_name)):
             raise typer.BadParameter(
                 "that environment variable is empty", param_hint="--owner-key-environment-variable"
             )
@@ -83,21 +83,15 @@ class TreasuryCommands:
             typer.echo(f"  delegate {address}: {'unreadable' if is_delegate is None else is_delegate}")
         for description in status.pending_setup_calls:
             typer.echo(f"  setup missing: {description}")
-        for line in OperatorKeyReportFormatter().format_lines(status.key_report):
+        for line in OperatorKeyReporter().format_lines(status.key_report):
             typer.echo(line)
         return not status.pending_setup_calls and not status.key_report.findings
 
     def build_treasury_service(self, resources: CLIInvoiceResources, *, chain_key: str) -> TreasuryService:
         wiring = resources.invoice_wiring
-        key_addresses = wiring.operator_key_addresses.get(chain_key)
-        if key_addresses is None:
-            raise typer.BadParameter(
-                f"PAY_OPERATOR_PRIVATE_KEY_{chain_key.upper()} is not set here: run the CLI in the watcher container",
-                param_hint="--chain",
-            )
         return TreasuryService(
             chain=wiring.chains_service.get_evm_chain(chain_key),
-            key_addresses=key_addresses,
+            key_addresses=OperatorKeyReporter().get_key_addresses(wiring, chain_key=chain_key),
             rpc_client=wiring.rpc_clients[chain_key],
             session_factory=resources.database.session_factory,
         )

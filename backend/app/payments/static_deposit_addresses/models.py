@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.payments.chains.models import InvoiceChain
 from app.payments.invoices.models import MAXIMUM_INVOICE_ASSETS, AssetSymbol
+from app.payments.static_deposit_addresses.tables import CUSTOMER_REFERENCE_MAXIMUM_LENGTH
 from app.shared.models import APIRequest, APIResponse
 
 
@@ -59,16 +60,6 @@ class StaticDepositRise(BaseModel):
     last_scanned_block_number: int | None
 
 
-class StaticDepositRiseSearch(BaseModel):
-    """A slice's new money, and the (address id, coin) pairs whose gross fell below what their rows hold (nothing
-    recorded for those; the scan logs a pair when it enters that state, not every pass)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    rises: list[StaticDepositRise]
-    gross_below_recorded_keys: frozenset[tuple[str, str]]
-
-
 class StaticDepositTransfer(BaseModel):
     """One Transfer log into a static address, read at or below the finalized block."""
 
@@ -84,8 +75,7 @@ class StaticDepositTransfer(BaseModel):
 
 
 # The merchant's own customer id: letters, digits and ``_ . : @ + -``, as an order id or an email address reads.
-CUSTOMER_REFERENCE_PATTERN = r"^[A-Za-z0-9_.:@+\-]{1,128}$"
-CUSTOMER_REFERENCE_MAXIMUM_LENGTH = 128
+CUSTOMER_REFERENCE_PATTERN = rf"^[A-Za-z0-9_.:@+\-]{{1,{CUSTOMER_REFERENCE_MAXIMUM_LENGTH}}}$"
 
 
 class CreateDepositAddressRequest(APIRequest):

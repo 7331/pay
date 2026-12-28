@@ -10,7 +10,7 @@ from pay_7331.models import WebhookEvent
 from pay_7331.webhook_verifier import WebhookVerifier
 
 
-class SdkWebhookChecks:
+class SDKWebhookChecks:
     """Gives the SDK the deliveries of one account as the receiver got them: the body's exact bytes and its headers."""
 
     def __init__(self, stack: ForkStack, *, merchant: MerchantAccount) -> None:

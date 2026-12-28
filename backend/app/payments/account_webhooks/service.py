@@ -50,7 +50,6 @@ from app.payments.invoices.configuration import InvoiceSettings
 from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import PublicIDGenerator
-from app.shared.timestamps import UtcTimestampFormatter
 
 logger = structlog.get_logger(__name__)
 
@@ -392,7 +391,7 @@ class AccountWebhookService:
         ``is_test`` key)."""
         body: dict[str, JsonValue] = {
             "type": event_type,
-            "timestamp": UtcTimestampFormatter().format_utc_timestamp(occurred_at),
+            "timestamp": occurred_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
             "data": data,
         }
         if is_test:

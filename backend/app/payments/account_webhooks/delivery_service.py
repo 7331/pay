@@ -119,7 +119,7 @@ class AccountWebhookDeliveryService:
             allow_private_hosts=webhook_settings.webhook_allow_private_hosts,
         )
         self.discord_send_pause_store = DiscordSendPauseStore(client=redis)
-        # No kept-alive connections for webhooks (lifespan/api_resources_opener.py): a pooled connection is reused by IP
+        # No kept-alive connections for webhooks (lifespan/lifespan.py): a pooled connection is reused by IP
         # alone.
         self.webhook_http_client = webhook_http_client
         self.webhook_url_checker = WebhookURLChecker(allow_private_hosts=webhook_settings.webhook_allow_private_hosts)

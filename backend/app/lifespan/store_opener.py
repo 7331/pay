@@ -6,7 +6,7 @@ from app.infrastructure.redis.client import RedisClient
 
 
 class StoreOpener:
-    """Opens Postgres and Redis for one process on its exit stack; refuses a schema behind Alembic head."""
+    """Opens Postgres and Redis for one process on its exit stack; a schema behind Alembic head stops the start."""
 
     async def open_stores(
         self,

@@ -216,16 +216,16 @@ class StaticDepositScanService:
         readings = await self.read_balances(endpoint, page=page, block_heads=block_heads)
         slice_address_ids = {scanned.static_deposit_address_id for scanned in page}
         async with self.session_factory() as session:
-            rise_search = await self.readings_on(session).find_rises(
+            rises, gross_below_recorded_keys = await self.readings_on(session).find_rises(
                 self.chain.key, readings=readings, finalized_block_number=block_heads.finalized.number
             )
         self.log_entered_states(
             slice_address_ids,
-            current_keys=rise_search.gross_below_recorded_keys,
+            current_keys=gross_below_recorded_keys,
             logged_keys=self.gross_below_recorded_keys,
             message="A static deposit address holds less than its payments explain; nothing recorded",
         )
-        if not (rises := rise_search.rises):
+        if not rises:
             # Nothing to record; money still held is asked to be swept again (a frozen key's sweep ended, say).
             if any(self.holds_sweepable_money(reading) for reading in readings):
                 await self.apply_slice_readings(readings=readings, transfers=[], block_heads=block_heads)
