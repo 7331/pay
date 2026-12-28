@@ -3,11 +3,12 @@
     uv run --project backend --with-editable sdk/python python e2e/run_all_flows.py [--groups 6] [--scratch-folder DIR]
 
 The scenarios of ``polygon_fork_flow.py`` are dealt out over ``--groups`` stacks, the longest first, beside one stack for
-``browser_flow.py`` and one for ``python_sdk_flow.py`` and then ``mixed_network_flow.py``. Most of a run is waiting (the
-longest scenarios sit out the watcher's five minutes), so side by side it lasts about as long as its longest scenarios.
+``browser_flow.py`` and one for ``python_sdk_flow.py``. Most of a run is waiting (the longest scenarios sit out the
+watcher's five minutes), so side by side it lasts about as long as its longest scenarios. ``mixed_network_flow.py`` comes
+last and alone: it reads live prices, so it cannot run in the quiet network of the others (``quiet_network.py``).
 
 The Polygon anvils fork one block through one cache (``fork_state_cache.py``), so all of them cost the public endpoint what
-one does. The mixed flow's Arbitrum fork and live prices still go to the public endpoints, for that one stack.
+one does. The mixed flow's Arbitrum fork and live prices go to the public endpoints as before.
 
 Each flow's log, results and output are in its folder in the scratch folder. The exit code is 0 when every scenario ran
 and passed; ``--scenario`` of the flow itself repeats a single one. Ctrl-C ends the flows, and each removes its stack.
@@ -65,6 +66,8 @@ class AllFlowsRun:
 
     async def run(self) -> int:
         self.scratch_folder.mkdir(parents=True, exist_ok=True)
+        # Before the stacks' forge scripts, which would each fetch missing ones at the same moment.
+        await self.runner.run(["git", "submodule", "update", "--init", "--recursive"])
         # The one that builds the image; every stack's own build then finds each layer made.
         await self.runner.run(["docker", "build", "-t", IMAGE, "-f", "backend/Dockerfile", "."])
         stack = ForkStack(self.scratch_folder, keep_stack=False)
@@ -84,6 +87,14 @@ class AllFlowsRun:
                 "PAY_E2E_FORK_STATE_NETWORK": cache.network_name,
             }
             results = await self.run_lanes(self.plan_lanes(scenario_names), shared_environment=shared_environment)
+            mixed_lane = ParallelFlowLane(
+                1,
+                flows=[LaneFlow(name="mixed_network", script="mixed_network_flow.py", fork_chain="mixed")],
+                scratch_folder=self.scratch_folder,
+                shared_environment=shared_environment,
+                in_quiet_network=False,
+            )
+            results |= await mixed_lane.run()
             cache_counts = await cache.read_counts()
         finally:
             await cache.stop()
@@ -102,10 +113,7 @@ class AllFlowsRun:
         return [
             *fork_lanes,
             [LaneFlow(name="browser", script="browser_flow.py")],
-            [
-                LaneFlow(name="python_sdk", script="python_sdk_flow.py"),
-                LaneFlow(name="mixed_network", script="mixed_network_flow.py", fork_chain="mixed"),
-            ],
+            [LaneFlow(name="python_sdk", script="python_sdk_flow.py")],
         ]
 
     def estimate_seconds(self, scenario_name: str) -> int:
@@ -119,8 +127,9 @@ class AllFlowsRun:
             tasks = []
             for number, flows in enumerate(lanes, start=1):
                 lane = ParallelFlowLane(
-                    number, flows=flows, scratch_folder=self.scratch_folder, shared_environment=shared_environment
-                )
+                    number, flows=flows, scratch_folder=self.scratch_folder, shared_environment=shared_environment,
+                    in_quiet_network=True,
+                )  # fmt: skip
                 tasks.append(task_group.create_task(lane.run()))
                 await asyncio.sleep(LANE_START_INTERVAL_SECONDS)
         return {name: flow_results for task in tasks for name, flow_results in task.result().items()}

@@ -3,7 +3,8 @@
 
 Every stack forks the same block (``PAY_E2E_POLYGON_FORK_BLOCK_NUMBER``), so what an anvil asks its fork endpoint has one
 answer for the whole run: each method with its parameters is asked once and kept, and an anvil that asks while another
-one waits for the same answer waits with it. An error and a null are passed on and not kept. ``GET /`` answers the counts.
+one waits for the same answer waits with it. A null and an error are passed on and not kept, but
+for a method the endpoint does not have. ``GET /`` answers the counts.
 
 One file on purpose, and only packages the backend image has: its text is passed to the container's ``python -c``.
 """
@@ -24,6 +25,8 @@ import uvicorn
 LISTEN_PORT = 8545
 UPSTREAM_ATTEMPTS = 6
 UPSTREAM_REQUESTS_AT_ONCE = 4
+# JSON-RPC's "method not found": anvil asks for eth_getAccountInfo first and goes on without it.
+METHOD_NOT_FOUND_CODE = -32601
 
 
 class ForkStateCacheSettings(BaseSettings):
@@ -36,6 +39,7 @@ class ForkStateCache:
         self.upstream_client = httpx.AsyncClient(timeout=30)
         self.upstream_slots = asyncio.Semaphore(UPSTREAM_REQUESTS_AT_ONCE)
         self.object_reader = TypeAdapter(dict[str, object])
+        self.method_not_found_error = {"code": METHOD_NOT_FOUND_CODE, "message": "method is not available"}
         self.answers: dict[bytes, dict[str, object]] = {}
         self.question_locks: defaultdict[bytes, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.asked_count = 0
@@ -68,7 +72,7 @@ class ForkStateCache:
             outcome = self.answers.get(question)
             if outcome is None:
                 outcome = await self.ask_upstream(question)
-                if outcome.get("result") is not None:
+                if outcome.get("result") is not None or outcome.get("error") == self.method_not_found_error:
                     self.answers[question] = outcome
         return {"jsonrpc": "2.0", "id": request.get("id"), **outcome}
 
@@ -91,7 +95,10 @@ class ForkStateCache:
                 continue
             if "result" in reply:
                 return {"result": reply["result"]}
-            failure = str(reply.get("error"))
+            error = self.object_reader.validate_python(reply.get("error", {}))
+            if error.get("code") == METHOD_NOT_FOUND_CODE:
+                return {"error": self.method_not_found_error}
+            failure = str(error)
         print(f"{method} failed: {failure}", flush=True)  # noqa: T201
         return {"error": {"code": -32000, "message": f"the forked endpoint did not answer: {failure}"}}
 
