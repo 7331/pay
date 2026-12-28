@@ -19,54 +19,45 @@ class CanonicalPaymentFinder:
         *,
         receipt: TransactionReceipt | None,
         block_timestamp_by_number: dict[int, int],
+        senders_with_code: set[str],
     ) -> list[AttributedPayment]:
-        """What a transaction pays the rows' invoice according to its canonical receipt: the Transfer logs of the
-        invoice's token into its deposit, or for a native payment the transaction itself, at the receipt's block and
-        that block's header timestamp. Nothing when the receipt is missing (the transaction left the chain) or
-        failed."""
+        """What a transaction pays the rows' invoice according to its canonical receipt, at the receipt's block and that
+        block's header timestamp. Nothing when the receipt is missing (the transaction left the chain) or failed."""
+        if receipt is None:
+            return []
+        return [
+            AttributedPayment(
+                invoice_id=rows[0].invoice_id,
+                transaction_hash=receipt.transaction_hash,
+                log_index=log_index,
+                transaction_index=receipt.transaction_index,
+                sender=sender,
+                sender_has_code=sender in senders_with_code,
+                amount_base_units=amount,
+                block_number=receipt.block_number,
+                block_hash=receipt.block_hash,
+                block_timestamp=block_timestamp_by_number[receipt.block_number],
+            )
+            for sender, amount, log_index in self.find_canonical_transfers(rows, receipt=receipt)
+        ]
+
+    def find_canonical_transfers(
+        self, rows: list[UnfinalPayment], *, receipt: TransactionReceipt | None
+    ) -> list[tuple[str, int, int]]:
+        """Sender, amount and log index of each Transfer log of the invoice's token into its deposit, or for a native
+        payment of the rows themselves."""
         if receipt is None or not receipt.succeeded:
             return []
-        block_timestamp = block_timestamp_by_number[receipt.block_number]
         first_row = rows[0]
         if first_row.token_address is None:
-            return [
-                AttributedPayment(
-                    invoice_id=row.invoice_id,
-                    transaction_hash=receipt.transaction_hash,
-                    log_index=row.log_index,
-                    transaction_index=receipt.transaction_index,
-                    sender=row.sender,
-                    amount_base_units=row.amount_base_units,
-                    block_number=receipt.block_number,
-                    block_hash=receipt.block_hash,
-                    block_timestamp=block_timestamp,
-                )
-                for row in rows
-                if row.sender is not None
-            ]
-        payments: list[AttributedPayment] = []
-        for entry in receipt.logs:
-            if (
-                entry.address.lower() != first_row.token_address.lower()
-                or len(entry.topics) != 3
-                or entry.topics[0] != TRANSFER_TOPIC
-                or entry.topics[2] != self.address_topic_encoder.encode_address_topic(first_row.deposit_address)
-            ):
-                continue
-            amount = int(entry.data, 16) if entry.data not in {"", "0x"} else 0
-            if amount == 0:
-                continue
-            payments.append(
-                AttributedPayment(
-                    invoice_id=first_row.invoice_id,
-                    transaction_hash=receipt.transaction_hash,
-                    log_index=entry.log_index,
-                    transaction_index=receipt.transaction_index,
-                    sender=to_checksum_address("0x" + entry.topics[1][-40:]),
-                    amount_base_units=amount,
-                    block_number=receipt.block_number,
-                    block_hash=receipt.block_hash,
-                    block_timestamp=block_timestamp,
-                )
-            )
-        return payments
+            return [(row.sender, row.amount_base_units, row.log_index) for row in rows if row.sender is not None]
+        deposit_topic = self.address_topic_encoder.encode_address_topic(first_row.deposit_address)
+        return [
+            (to_checksum_address("0x" + entry.topics[1][-40:]), amount, entry.log_index)
+            for entry in receipt.logs
+            if entry.address.lower() == first_row.token_address.lower()
+            and len(entry.topics) == 3
+            and entry.topics[0] == TRANSFER_TOPIC
+            and entry.topics[2] == deposit_topic
+            and (amount := int(entry.data, 16) if entry.data not in {"", "0x"} else 0)
+        ]

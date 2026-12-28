@@ -172,6 +172,8 @@ class AttributedPayment(BaseModel):
     log_index: int
     transaction_index: int
     sender: str
+    # A sender with contract code is never refunded automatically.
+    sender_has_code: bool
     amount_base_units: int
     block_number: int
     block_hash: str
@@ -190,6 +192,8 @@ class AttributedStrayPayment(BaseModel):
     log_index: int
     transaction_index: int
     sender: str | None
+    # False when there is no sender.
+    sender_has_code: bool
     amount_base_units: int
     block_number: int
     block_hash: str

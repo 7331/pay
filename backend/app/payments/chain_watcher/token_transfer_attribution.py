@@ -32,6 +32,7 @@ class TokenTransferAttributionService:
         transfer_entries: list[tuple[str, int, LogEntry]],
         *,
         timestamp_by_block_number: dict[int, int],
+        senders_with_code: set[str],
         invoice_and_own_token_by_deposit: dict[str, tuple[str, str | None]],
         asset_symbol_by_token: dict[str, str],
     ) -> tuple[list[AttributedPayment], list[AttributedStrayPayment]]:
@@ -40,12 +41,14 @@ class TokenTransferAttributionService:
         payments: list[AttributedPayment] = []
         stray_payments: list[AttributedStrayPayment] = []
         for invoice_id, amount, entry in transfer_entries:
+            sender = to_checksum_address("0x" + entry.topics[1][-40:])
             transfer = AttributedPayment(
                 invoice_id=invoice_id,
                 transaction_hash=entry.transaction_hash,
                 log_index=entry.log_index,
                 transaction_index=entry.transaction_index,
-                sender=to_checksum_address("0x" + entry.topics[1][-40:]),
+                sender=sender,
+                sender_has_code=sender in senders_with_code,
                 amount_base_units=amount,
                 block_number=entry.block_number,
                 block_hash=entry.block_hash,

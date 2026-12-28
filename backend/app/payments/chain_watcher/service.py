@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from itertools import batched
 
+from eth_utils import to_checksum_address
 import httpx
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -217,6 +218,7 @@ class ChainWatcherService:
             unfinished_native_ranges = await ChainWatcherRepository(session=session).list_native_scan_ranges(
                 self.chain.key
             )
+        await self.settle_payment_finality(endpoint, block_heads=block_heads, unfinal=unfinal_payments)
         native_attribution = await self.native_attribution_service.attribute_native_payments(
             endpoint,
             chain=self.chain,
@@ -227,32 +229,19 @@ class ChainWatcherService:
             unfinal_payments=unfinal_payments,
             unfinished_ranges=unfinished_native_ranges,
         )
-        await self.settle_payment_finality(endpoint, block_heads=block_heads, unfinal=unfinal_payments)
-        senders_with_code = await self.find_senders_with_code(
-            endpoint,
-            senders=[payment.sender for payment in native_attribution.payments]
-            + [
-                stray.sender
-                for stray in native_attribution.stray_payments + native_attribution.late_stray_payments
-                if stray.sender is not None
-            ],
-        )
         async with self.session_factory() as session, session.begin():
             readings = self.readings_on(session)
             await readings.record_payments(
                 native_attribution.payments,
-                senders_with_code=senders_with_code,
                 finalized_block_number=block_heads.finalized.number,
             )
             await readings.record_stray_payments(
                 native_attribution.stray_payments,
-                senders_with_code=senders_with_code,
                 finalized_block_number=block_heads.finalized.number,
             )
             await self.record_late_stray_payments(
                 readings,
                 stray_payments=native_attribution.late_stray_payments,
-                senders_with_code=senders_with_code,
                 finalized_block_number=block_heads.finalized.number,
             )
             await readings.apply_balances(
@@ -293,7 +282,6 @@ class ChainWatcherService:
         readings: ChainReadingsService,
         *,
         stray_payments: list[AttributedStrayPayment],
-        senders_with_code: set[str],
         finalized_block_number: int,
     ) -> None:
         """Stray native coin whose sender turned up after its money was recorded with none: the sender's row takes its
@@ -309,9 +297,7 @@ class ChainWatcherService:
             not in recorded_transactions
         ]
         await readings.absorb_sender_less_stray_rows(new_stray_payments, existing_stray_rows=recorded_rows)
-        await readings.record_stray_payments(
-            new_stray_payments, senders_with_code=senders_with_code, finalized_block_number=finalized_block_number
-        )
+        await readings.record_stray_payments(new_stray_payments, finalized_block_number=finalized_block_number)
 
     async def refund_excess_of_closed_invoices(
         self, readings: ChainReadingsService, *, payments: list[AttributedPayment]
@@ -472,25 +458,22 @@ class ChainWatcherService:
                     await endpoint.read_block_heads_by_number(transfer_block_numbers) if transfer_block_numbers else []
                 )
             }
+            senders_with_code = await endpoint.read_addresses_with_code(
+                sorted({to_checksum_address("0x" + entry.topics[1][-40:]) for _, _, entry in transfer_entries})
+            )
             payments, stray_payments = (
                 self.token_transfer_attribution_service.split_token_transfers_into_payments_and_stray_payments(
                     transfer_entries,
                     timestamp_by_block_number=timestamp_by_block_number,
+                    senders_with_code=senders_with_code,
                     invoice_and_own_token_by_deposit=invoice_and_own_token_by_deposit,
                     asset_symbol_by_token=asset_symbol_by_token,
                 )
             )
-            senders_with_code = await self.find_senders_with_code(
-                endpoint, senders=[payment.sender for payment in payments + stray_payments if payment.sender]
-            )
             async with self.session_factory() as session, session.begin():
                 readings = self.readings_on(session)
-                await readings.record_payments(
-                    payments, senders_with_code=senders_with_code, finalized_block_number=finalized_block_number
-                )
-                await readings.record_stray_payments(
-                    stray_payments, senders_with_code=senders_with_code, finalized_block_number=finalized_block_number
-                )
+                await readings.record_payments(payments, finalized_block_number=finalized_block_number)
+                await readings.record_stray_payments(stray_payments, finalized_block_number=finalized_block_number)
                 await ChainWatcherRepository(session=session).write_cursor(
                     self.chain.key,
                     stream_name=CursorStream.TOKEN_TRANSFER_LOGS,
@@ -574,10 +557,6 @@ class ChainWatcherService:
             self.log_range_blocks = min(self.log_range_blocks * 2, LOG_RANGE_BLOCKS)
             self.clean_log_reads_since_narrowed = 0
 
-    async def find_senders_with_code(self, endpoint: EVMRPCEndpoint, *, senders: list[str]) -> set[str]:
-        unique_senders = sorted(set(senders))
-        return await endpoint.read_addresses_with_code(unique_senders) if unique_senders else set()
-
     async def read_balances(
         self, endpoint: EVMRPCEndpoint, *, watched: list[WatchedDeposit], block_heads: BlockHeads
     ) -> list[DepositBalances]:
@@ -647,27 +626,16 @@ class ChainWatcherService:
         stray_finality = await self.resolve_finality(
             unfinal_stray, endpoint=endpoint, canonical_heads=canonical_heads, finalized_number=finalized_number
         )
-        senders_with_code = await self.find_senders_with_code(
-            endpoint,
-            senders=[
-                payment.sender
-                for finality in (payment_finality, stray_finality)
-                for transaction in finality.canonical_transactions
-                for payment in transaction.payments
-            ],
-        )
         async with self.session_factory() as session, session.begin():
             readings = self.readings_on(session)
             # A payment row with no transaction whose block left the chain stays as it is (none is written today).
             await readings.settle_payment_finality(
                 confirmed=payment_finality.confirmed,
                 canonical_transactions=payment_finality.canonical_transactions,
-                senders_with_code=senders_with_code,
             )
             await readings.settle_stray_payment_finality(
                 confirmed=stray_finality.confirmed,
                 canonical_transactions=stray_finality.canonical_transactions,
-                senders_with_code=senders_with_code,
                 dropped_stray_payment_ids=stray_finality.rows_off_chain,
             )
 
@@ -719,16 +687,33 @@ class ChainWatcherService:
                 )
             else:
                 moved_transactions.append(key)
-        receipts = (
-            await endpoint.read_transaction_receipts(
-                [transaction_hash for _, _, transaction_hash in moved_transactions]
-            )
-            if moved_transactions
-            else []
+        return ResolvedFinality(
+            confirmed=confirmed,
+            canonical_transactions=await self.read_moved_transactions(
+                {key: rows_by_transaction[key] for key in moved_transactions},
+                endpoint=endpoint,
+                finalized_number=finalized_number,
+            ),
+            rows_off_chain=rows_off_chain,
+        )
+
+    async def read_moved_transactions(
+        self,
+        rows_by_transaction: dict[tuple[str, str, str], list[UnfinalPayment]],
+        *,
+        endpoint: EVMRPCEndpoint,
+        finalized_number: int,
+    ) -> list[CanonicalTransactionPayments]:
+        """What each transaction that left its block pays on the canonical chain; one mined again but not final yet is
+        left for a later tick."""
+        if not rows_by_transaction:
+            return []
+        receipts = await endpoint.read_transaction_receipts(
+            [transaction_hash for _, _, transaction_hash in rows_by_transaction]
         )
         settled_receipts: list[tuple[tuple[str, str, str], TransactionReceipt | None]] = [
             (key, receipt)
-            for key, receipt in zip(moved_transactions, receipts, strict=True)
+            for key, receipt in zip(rows_by_transaction, receipts, strict=True)
             # Re-mined but not final yet: settled on a later tick.
             if receipt is None or receipt.block_number <= finalized_number
         ]
@@ -740,20 +725,28 @@ class ChainWatcherService:
             head.number: head.timestamp
             for head in (await endpoint.read_block_heads_by_number(moved_block_numbers) if moved_block_numbers else [])
         }
-        return ResolvedFinality(
-            confirmed=confirmed,
-            canonical_transactions=[
-                CanonicalTransactionPayments(
-                    invoice_id=invoice_id,
-                    asset_symbol=asset_symbol,
-                    transaction_hash=transaction_hash,
-                    payments=self.canonical_payment_finder.find_canonical_payments(
-                        rows_by_transaction[invoice_id, asset_symbol, transaction_hash],
-                        receipt=receipt,
-                        block_timestamp_by_number=moved_timestamps,
-                    ),
-                )
-                for (invoice_id, asset_symbol, transaction_hash), receipt in settled_receipts
-            ],
-            rows_off_chain=rows_off_chain,
+        senders_with_code = await endpoint.read_addresses_with_code(
+            sorted(
+                {
+                    sender
+                    for key, receipt in settled_receipts
+                    for sender, _, _ in self.canonical_payment_finder.find_canonical_transfers(
+                        rows_by_transaction[key], receipt=receipt
+                    )
+                }
+            )
         )
+        return [
+            CanonicalTransactionPayments(
+                invoice_id=invoice_id,
+                asset_symbol=asset_symbol,
+                transaction_hash=transaction_hash,
+                payments=self.canonical_payment_finder.find_canonical_payments(
+                    rows_by_transaction[invoice_id, asset_symbol, transaction_hash],
+                    receipt=receipt,
+                    block_timestamp_by_number=moved_timestamps,
+                    senders_with_code=senders_with_code,
+                ),
+            )
+            for (invoice_id, asset_symbol, transaction_hash), receipt in settled_receipts
+        ]

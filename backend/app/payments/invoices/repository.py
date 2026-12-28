@@ -335,9 +335,7 @@ class InvoiceRepository:
             )
         )
 
-    async def insert_payments(
-        self, payments: list[AttributedPayment], *, senders_with_code: set[str], finalized_block_number: int
-    ) -> list[str]:
+    async def insert_payments(self, payments: list[AttributedPayment], *, finalized_block_number: int) -> list[str]:
         """Insert each payment once, final when its block (read by number this tick) is; the ids of the invoices that
         got a new row."""
         if not payments:
@@ -346,19 +344,7 @@ class InvoiceRepository:
             insert(InvoicePayment)
             .values(
                 [
-                    {
-                        "invoice_id": payment.invoice_id,
-                        "transaction_hash": payment.transaction_hash,
-                        "log_index": payment.log_index,
-                        "transaction_index": payment.transaction_index,
-                        "sender": payment.sender,
-                        "sender_has_code": payment.sender in senders_with_code,
-                        "amount_base_units": payment.amount_base_units,
-                        "block_number": payment.block_number,
-                        "block_hash": payment.block_hash,
-                        "block_timestamp": payment.block_timestamp,
-                        "final": payment.block_number <= finalized_block_number,
-                    }
+                    {**payment.model_dump(), "final": payment.block_number <= finalized_block_number}
                     for payment in payments
                 ]
             )
@@ -397,7 +383,6 @@ class InvoiceRepository:
         *,
         transaction_hash: str,
         payments: list[AttributedPayment],
-        senders_with_code: set[str],
     ) -> None:
         """Make the invoice's rows of one transaction exactly ``payments``, all final: rows at another log index
         go, the rest are written at their canonical block (a row of the same log index is updated in place)."""
@@ -410,24 +395,7 @@ class InvoiceRepository:
         )
         if not payments:
             return
-        statement = insert(InvoicePayment).values(
-            [
-                {
-                    "invoice_id": payment.invoice_id,
-                    "transaction_hash": payment.transaction_hash,
-                    "log_index": payment.log_index,
-                    "transaction_index": payment.transaction_index,
-                    "sender": payment.sender,
-                    "sender_has_code": payment.sender in senders_with_code,
-                    "amount_base_units": payment.amount_base_units,
-                    "block_number": payment.block_number,
-                    "block_hash": payment.block_hash,
-                    "block_timestamp": payment.block_timestamp,
-                    "final": True,
-                }
-                for payment in payments
-            ]
-        )
+        statement = insert(InvoicePayment).values([{**payment.model_dump(), "final": True} for payment in payments])
         await self.session.execute(
             statement.on_conflict_do_update(
                 index_elements=[InvoicePayment.invoice_id, InvoicePayment.transaction_hash, InvoicePayment.log_index],
@@ -460,26 +428,8 @@ class InvoiceRepository:
 
     # Stray payments: money in an asset the invoice did not ask for (INC-001, 2026-10-11)
 
-    def build_stray_payment_row(
-        self, stray_payment: AttributedStrayPayment, *, senders_with_code: set[str], final: bool
-    ) -> dict[str, object]:
-        return {
-            "invoice_id": stray_payment.invoice_id,
-            "asset_symbol": stray_payment.asset_symbol,
-            "transaction_hash": stray_payment.transaction_hash,
-            "log_index": stray_payment.log_index,
-            "transaction_index": stray_payment.transaction_index,
-            "sender": stray_payment.sender,
-            "sender_has_code": stray_payment.sender is not None and stray_payment.sender in senders_with_code,
-            "amount_base_units": stray_payment.amount_base_units,
-            "block_number": stray_payment.block_number,
-            "block_hash": stray_payment.block_hash,
-            "block_timestamp": stray_payment.block_timestamp,
-            "final": final,
-        }
-
     async def insert_stray_payments(
-        self, stray_payments: list[AttributedStrayPayment], *, senders_with_code: set[str], finalized_block_number: int
+        self, stray_payments: list[AttributedStrayPayment], *, finalized_block_number: int
     ) -> list[str]:
         """Insert each stray payment once, final when its block is; the ids of the invoices that got a new final
         row."""
@@ -489,11 +439,7 @@ class InvoiceRepository:
             insert(InvoiceStrayPayment)
             .values(
                 [
-                    self.build_stray_payment_row(
-                        stray_payment,
-                        senders_with_code=senders_with_code,
-                        final=stray_payment.block_number <= finalized_block_number,
-                    )
+                    {**stray_payment.model_dump(), "final": stray_payment.block_number <= finalized_block_number}
                     for stray_payment in stray_payments
                 ]
             )
@@ -542,7 +488,6 @@ class InvoiceRepository:
         asset_symbol: str,
         transaction_hash: str,
         stray_payments: list[AttributedStrayPayment],
-        senders_with_code: set[str],
     ) -> bool:
         """Make the invoice's stray rows of one transaction and asset exactly ``stray_payments``, all final (as
         ``replace_transaction_payments``); True when any row is left."""
@@ -557,10 +502,7 @@ class InvoiceRepository:
         if not stray_payments:
             return False
         statement = insert(InvoiceStrayPayment).values(
-            [
-                self.build_stray_payment_row(stray_payment, senders_with_code=senders_with_code, final=True)
-                for stray_payment in stray_payments
-            ]
+            [{**stray_payment.model_dump(), "final": True} for stray_payment in stray_payments]
         )
         await self.session.execute(
             statement.on_conflict_do_update(

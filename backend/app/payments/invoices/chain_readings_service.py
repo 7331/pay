@@ -116,12 +116,8 @@ class ChainReadingsService:
 
     # Payments
 
-    async def record_payments(
-        self, payments: list[AttributedPayment], *, senders_with_code: set[str], finalized_block_number: int
-    ) -> None:
-        await self.repository.insert_payments(
-            payments, senders_with_code=senders_with_code, finalized_block_number=finalized_block_number
-        )
+    async def record_payments(self, payments: list[AttributedPayment], *, finalized_block_number: int) -> None:
+        await self.repository.insert_payments(payments, finalized_block_number=finalized_block_number)
 
     async def list_unfinal_payments(self, chain_key: str, *, up_to_block_number: int) -> list[UnfinalPayment]:
         chain = self.chains_service.get_chain(chain_key)
@@ -155,7 +151,6 @@ class ChainReadingsService:
         *,
         confirmed: dict[int, FinalPaymentBlock],
         canonical_transactions: list[CanonicalTransactionPayments],
-        senders_with_code: set[str],
     ) -> None:
         """Mark payments still at their block final, with the canonical header's timestamp; a transaction that moved
         or vanished has its rows replaced by what its canonical receipt shows, so one transfer is one row at its
@@ -172,17 +167,16 @@ class ChainReadingsService:
                 transaction.invoice_id,
                 transaction_hash=transaction.transaction_hash,
                 payments=transaction.payments,
-                senders_with_code=senders_with_code,
             )
 
     # Stray payments: money in an asset the invoice did not ask for (INC-001, 2026-10-11). Recorded and shown, swept
     # with the rest, never credited: nothing here touches the invoice's status or amounts.
 
     async def record_stray_payments(
-        self, stray_payments: list[AttributedStrayPayment], *, senders_with_code: set[str], finalized_block_number: int
+        self, stray_payments: list[AttributedStrayPayment], *, finalized_block_number: int
     ) -> None:
         invoice_ids = await self.repository.insert_stray_payments(
-            stray_payments, senders_with_code=senders_with_code, finalized_block_number=finalized_block_number
+            stray_payments, finalized_block_number=finalized_block_number
         )
         await self.record_stray_payment_events(invoice_ids)
 
@@ -250,36 +244,41 @@ class ChainReadingsService:
             for row in existing_stray_rows
             if row.transaction_hash == reading.transaction_hash
         }
-        stray_payments: list[AttributedStrayPayment] = []
-        for transfer in reading.transfers:
-            invoice = invoice_by_deposit.get(transfer.recipient)
-            if invoice is None or transfer.asset_symbol is None or transfer.asset_symbol == invoice.asset_symbol:
-                continue
-            if (invoice.id, transfer.asset_symbol, transfer.log_index) in recorded_keys:
-                continue
-            stray_payments.append(
-                AttributedStrayPayment(
-                    invoice_id=invoice.id,
-                    asset_symbol=transfer.asset_symbol,
-                    transaction_hash=reading.transaction_hash,
-                    log_index=transfer.log_index,
-                    transaction_index=reading.transaction_index,
-                    sender=transfer.sender,
-                    amount_base_units=transfer.amount_base_units,
-                    block_number=reading.block_number,
-                    block_hash=reading.block_hash,
-                    block_timestamp=reading.block_timestamp,
-                )
-            )
-        if not stray_payments:
+        new_transfers = [
+            (invoice, transfer.asset_symbol, transfer)
+            for transfer in reading.transfers
+            if (invoice := invoice_by_deposit.get(transfer.recipient)) is not None
+            and transfer.asset_symbol is not None
+            and transfer.asset_symbol != invoice.asset_symbol
+            and (invoice.id, transfer.asset_symbol, transfer.log_index) not in recorded_keys
+        ]
+        if not new_transfers:
             return []
 
         async def read_senders_with_code(endpoint: EVMRPCEndpoint) -> set[str]:
-            return await endpoint.read_addresses_with_code(sorted({payment.sender or "" for payment in stray_payments}))
+            return await endpoint.read_addresses_with_code(
+                sorted({transfer.sender for _, _, transfer in new_transfers})
+            )
 
         senders_with_code = await self.invoice_service.wiring.rpc_clients[chain_key].call_with_failover(
             read_senders_with_code
         )
+        stray_payments = [
+            AttributedStrayPayment(
+                invoice_id=invoice.id,
+                asset_symbol=asset_symbol,
+                transaction_hash=reading.transaction_hash,
+                log_index=transfer.log_index,
+                transaction_index=reading.transaction_index,
+                sender=transfer.sender,
+                sender_has_code=transfer.sender in senders_with_code,
+                amount_base_units=transfer.amount_base_units,
+                block_number=reading.block_number,
+                block_hash=reading.block_hash,
+                block_timestamp=reading.block_timestamp,
+            )
+            for invoice, asset_symbol, transfer in new_transfers
+        ]
         for payment in stray_payments:
             logger.info(
                 "Stray payment recorded by the operator from a transaction hash",
@@ -288,9 +287,7 @@ class ChainReadingsService:
                 asset_symbol=payment.asset_symbol,
             )
         await self.absorb_sender_less_stray_rows(stray_payments, existing_stray_rows=existing_stray_rows)
-        await self.record_stray_payments(
-            stray_payments, senders_with_code=senders_with_code, finalized_block_number=reading.finalized_block_number
-        )
+        await self.record_stray_payments(stray_payments, finalized_block_number=reading.finalized_block_number)
         return sorted({payment.invoice_id for payment in stray_payments})
 
     async def absorb_sender_less_stray_rows(
@@ -357,7 +354,6 @@ class ChainReadingsService:
         *,
         confirmed: dict[int, FinalPaymentBlock],
         canonical_transactions: list[CanonicalTransactionPayments],
-        senders_with_code: set[str],
         dropped_stray_payment_ids: list[int],
     ) -> None:
         """As ``settle_payment_finality`` for stray rows; a row with no transaction whose block left the chain is
@@ -381,7 +377,6 @@ class ChainReadingsService:
                     AttributedStrayPayment(asset_symbol=transaction.asset_symbol, **payment.model_dump())
                     for payment in transaction.payments
                 ],
-                senders_with_code=senders_with_code,
             )
             if rows_left:
                 newly_final_invoice_ids.append(transaction.invoice_id)

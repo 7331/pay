@@ -4,7 +4,7 @@ import httpx
 import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.models import BlockHeads, BlockTransactions
+from app.infrastructure.evm_rpc_api.models import BlockHeads, BlockTransactions, NativeTransfer
 from app.payments.chain_watcher.models import NativeAttribution, NativeRiseSelection, NativeScanRange
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
@@ -69,6 +69,11 @@ class NativeAttributionService:
         )
         new_transfers = await self.read_next_blocks(endpoint, ranges=new_ranges)
         late_transfers = await self.read_next_blocks(endpoint, ranges=unfinished_ranges)
+        senders_with_code = await endpoint.read_addresses_with_code(
+            sorted({transfer.sender for _, _, transfer in (new_transfers or []) + (late_transfers or [])})
+        )
+        new_payments = self.build_payments(new_transfers or [], senders_with_code=senders_with_code)
+        late_payments = self.build_payments(late_transfers or [], senders_with_code=senders_with_code)
         oldest_useful_block = block_heads.finalized.number - ChainFactsService().count_blocks_in_seconds(
             chain, seconds=NATIVE_ATTRIBUTION_GIVE_UP_SECONDS
         )
@@ -77,15 +82,13 @@ class NativeAttributionService:
         }
         return NativeAttribution(
             payments=[
-                transfer
-                for transfer in (new_transfers or []) + (late_transfers or [])
-                if transfer.invoice_id not in stray_invoice_ids
+                payment for payment in new_payments + late_payments if payment.invoice_id not in stray_invoice_ids
             ],
             stray_payments=self.add_unexplained_stray_native_rises(
                 [
-                    AttributedStrayPayment(asset_symbol=native_symbol, **transfer.model_dump())
-                    for transfer in new_transfers or []
-                    if transfer.invoice_id in stray_invoice_ids
+                    AttributedStrayPayment(asset_symbol=native_symbol, **payment.model_dump())
+                    for payment in new_payments
+                    if payment.invoice_id in stray_invoice_ids
                 ],
                 stray_deposit_by_invoice=selection.stray_deposit_by_invoice,
                 balance_by_invoice=balance_by_invoice,
@@ -93,9 +96,9 @@ class NativeAttributionService:
                 block_heads=block_heads,
             ),
             late_stray_payments=[
-                AttributedStrayPayment(asset_symbol=native_symbol, **transfer.model_dump())
-                for transfer in late_transfers or []
-                if transfer.invoice_id in stray_invoice_ids
+                AttributedStrayPayment(asset_symbol=native_symbol, **payment.model_dump())
+                for payment in late_payments
+                if payment.invoice_id in stray_invoice_ids
             ],
             unfinished_ranges=[
                 scan_range
@@ -117,9 +120,9 @@ class NativeAttributionService:
 
     async def read_next_blocks(
         self, endpoint: EVMRPCEndpoint, *, ranges: list[NativeScanRange]
-    ) -> list[AttributedPayment] | None:
-        """The transfers into the deposits in the next blocks of the ranges, which then start past those blocks. None when
-        the node does not serve them in time: the money is credited all the same and a later tick reads them."""
+    ) -> list[tuple[str, int, NativeTransfer]] | None:
+        """The transfers into the deposits in the next blocks of the ranges, which then start past those blocks, each with
+        its invoice id and block time. None when the node does not serve them in time: the money is credited all the same and a later tick reads them."""
         block_numbers = self.choose_block_numbers(ranges)
         try:
             async with asyncio.timeout(NATIVE_ATTRIBUTION_TIMEOUT_SECONDS):
@@ -225,10 +228,10 @@ class NativeAttributionService:
 
     def collect_native_transfers_into_ranges(
         self, blocks: list[BlockTransactions], *, ranges: list[NativeScanRange]
-    ) -> list[AttributedPayment]:
-        """Every native transfer whose ``tx.to`` is a range's deposit and whose block is in that range, in block order. A
-        block read for one deposit can hold an older transfer into another, which an earlier tick already counted."""
-        transfers: list[AttributedPayment] = []
+    ) -> list[tuple[str, int, NativeTransfer]]:
+        """Every native transfer whose ``tx.to`` is a range's deposit and whose block is in that range, in block order,
+        with that range's invoice id and the block time. A block read for one deposit can hold an older transfer into another, which an earlier tick already counted."""
+        transfers: list[tuple[str, int, NativeTransfer]] = []
         for block in blocks:
             for transfer in block.transfers:
                 invoice_id = next(
@@ -242,30 +245,37 @@ class NativeAttributionService:
                 )
                 if invoice_id is None:
                     continue
-                transfers.append(
-                    AttributedPayment(
-                        invoice_id=invoice_id,
-                        transaction_hash=transfer.transaction_hash,
-                        log_index=-1,
-                        transaction_index=transfer.transaction_index,
-                        sender=transfer.sender,
-                        amount_base_units=transfer.value,
-                        block_number=transfer.block_number,
-                        block_hash=transfer.block_hash,
-                        block_timestamp=block.head.timestamp,
-                    )
-                )
+                transfers.append((invoice_id, block.head.timestamp, transfer))
         return transfers
 
-    async def keep_succeeded_native_transfers(
-        self, endpoint: EVMRPCEndpoint, *, transfers: list[AttributedPayment]
+    def build_payments(
+        self, transfers: list[tuple[str, int, NativeTransfer]], *, senders_with_code: set[str]
     ) -> list[AttributedPayment]:
+        return [
+            AttributedPayment(
+                invoice_id=invoice_id,
+                transaction_hash=transfer.transaction_hash,
+                log_index=-1,
+                transaction_index=transfer.transaction_index,
+                sender=transfer.sender,
+                sender_has_code=transfer.sender in senders_with_code,
+                amount_base_units=transfer.value,
+                block_number=transfer.block_number,
+                block_hash=transfer.block_hash,
+                block_timestamp=block_timestamp,
+            )
+            for invoice_id, block_timestamp, transfer in transfers
+        ]
+
+    async def keep_succeeded_native_transfers(
+        self, endpoint: EVMRPCEndpoint, *, transfers: list[tuple[str, int, NativeTransfer]]
+    ) -> list[tuple[str, int, NativeTransfer]]:
         """The transfers whose transaction succeeded; no read when there are none."""
         if not transfers:
             return transfers
         # A reverted transaction moved nothing but still names a sender and a value: it must not become a payment
         # (it would claim another sender's refundable share, 2026-10-09).
-        receipts = await endpoint.read_transaction_receipts([transfer.transaction_hash for transfer in transfers])
+        receipts = await endpoint.read_transaction_receipts([transfer.transaction_hash for _, _, transfer in transfers])
         if any(receipt is None for receipt in receipts):
             raise httpx.RemoteProtocolError("a fetched block's transaction has no receipt at this endpoint")
         return [
@@ -301,6 +311,7 @@ class NativeAttributionService:
                         log_index=-1,
                         transaction_index=0,
                         sender=None,
+                        sender_has_code=False,
                         amount_base_units=rise - explained,
                         block_number=block_heads.latest.number,
                         block_hash=block_heads.latest.hash,
