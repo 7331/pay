@@ -10,7 +10,7 @@ import typer
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.lifespan.resources import CLIInvoiceResources
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.deposit_recovery_service import DepositRecoveryService
+from app.payments.invoices.evm_deposit_service import EVMDepositService
 from app.payments.invoices.models import DepositRecoveryRequest, RecoveredDeposit
 from app.payments.invoices.service import InvoiceService
 from app.payments.settlements.service import SettlementService
@@ -125,10 +125,10 @@ class InvoiceCommands:
         """True when every deposit was found and matched its log line. It sends nothing."""
         all_recovered = True
         async with CLIResourcesOpener().open_cli_chain_resources() as invoice_wiring:
-            recovery_service = DepositRecoveryService(invoice_wiring)
+            evm_deposit_service = EVMDepositService(invoice_wiring)
             for recovery_request in recovery_requests:
                 try:
-                    recovered_deposit = await recovery_service.recover_deposit(
+                    recovered_deposit = await evm_deposit_service.recover_deposit(
                         recovery_request.invoice_id,
                         destination_address=recovery_request.destination_address,
                         chain_key=recovery_request.chain_key,

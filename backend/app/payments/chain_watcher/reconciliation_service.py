@@ -791,17 +791,17 @@ class ReconciliationService:
         )
         findings = [
             ReconciliationFinding(
-                problem_key=f"refund_deferred:{refund.invoice_id}",
-                invoice_id=refund.invoice_id,
-                message=f"{refund.invoice_id}'s automatic refund has waited for a price for "
-                f"{self.describe_seconds((now - refund.deferred_since).total_seconds())}.",
+                problem_key=f"refund_deferred:{invoice_id}",
+                invoice_id=invoice_id,
+                message=f"{invoice_id}'s automatic refund has waited for a price for "
+                f"{self.describe_seconds((now - deferred_since).total_seconds())}.",
                 columns={
-                    "invoice": refund.invoice_id,
-                    "deferred since": refund.deferred_since.isoformat(),
-                    "waited": self.describe_seconds((now - refund.deferred_since).total_seconds()),
+                    "invoice": invoice_id,
+                    "deferred since": deferred_since.isoformat(),
+                    "waited": self.describe_seconds((now - deferred_since).total_seconds()),
                 },
             )
-            for refund in deferred
+            for invoice_id, deferred_since in deferred.items()
         ]
         return ReconciliationCheckResult(
             check_name="deferred_automatic_refunds",

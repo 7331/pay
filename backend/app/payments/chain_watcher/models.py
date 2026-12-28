@@ -4,14 +4,13 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
+from app.infrastructure.evm_rpc_api.models import BlockHead
 from app.payments.chain_watcher.enums import RescanTier, StaticDepositScanTier
 from app.payments.invoices.models import (
     AttributedPayment,
-    AttributedStrayPayment,
     CanonicalTransactionPayments,
     DepositCreationPosition,
     DepositCreationRange,
-    FinalPaymentBlock,
 )
 from app.payments.static_deposit_addresses.models import ScannedStaticDeposit
 
@@ -20,7 +19,7 @@ class ResolvedFinality(BaseModel):
     """What the canonical chain says about rows whose block is now final: rows confirmed where they are, transactions
     rebuilt from their receipts, and rows with no transaction whose block left the chain."""
 
-    confirmed: dict[int, FinalPaymentBlock]
+    confirmed: dict[int, BlockHead]
     canonical_transactions: list[CanonicalTransactionPayments]
     rows_off_chain: list[int]
 
@@ -41,9 +40,9 @@ class NativeAttribution(BaseModel):
     into token invoices' deposits (INC-001)."""
 
     payments: list[AttributedPayment]
-    stray_payments: list[AttributedStrayPayment]
+    stray_payments: list[AttributedPayment]
     # Found in blocks an earlier tick left unread: that tick recorded the money with no sender.
-    late_stray_payments: list[AttributedStrayPayment]
+    late_stray_payments: list[AttributedPayment]
     # What later ticks read.
     unfinished_ranges: list[NativeScanRange]
     # False when the node did not serve the blocks, so the next tick should use another one.

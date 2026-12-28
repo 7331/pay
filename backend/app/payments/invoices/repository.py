@@ -3,17 +3,21 @@ decisions."""
 
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, delete, func, select, tuple_, update
+from sqlalchemy import ColumnElement, Select, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
+from app.infrastructure.evm_rpc_api.models import BlockHead
 from app.payments.invoices.enums import InvoiceStatus, MoneroCrossCheckState
 from app.payments.invoices.models import (
     AttributedPayment,
-    AttributedStrayPayment,
     DepositCreationPosition,
     DepositCreationRange,
+    DepositInCreationOrder,
+    DepositOnChain,
+    PaymentLinkInvoiceCounts,
 )
 from app.payments.invoices.tables import (
     DepositSweepEvent,
@@ -31,14 +35,26 @@ STRAY_PAYMENT_CONFLICT_COLUMNS = [
 ]
 
 
+# What a payment row takes from its transaction's canonical block, whichever table it is in.
+CANONICAL_PAYMENT_COLUMNS = (
+    "transaction_index",
+    "sender",
+    "sender_has_code",
+    "amount_base_units",
+    "block_number",
+    "block_hash",
+    "block_timestamp",
+    "final",
+)
+
+
 class InvoiceRepository:
     def __init__(self, *, session: AsyncSession) -> None:
         self.session = session
 
-    async def insert_invoice(self, invoice: Invoice) -> Invoice:
+    async def insert_invoice(self, invoice: Invoice) -> None:
         self.session.add(invoice)
         await self.session.flush()
-        return invoice
 
     async def find_invoice(self, invoice_id: str, *, lock: bool = False) -> Invoice | None:
         statement = select(Invoice).where(Invoice.id == invoice_id)
@@ -64,10 +80,12 @@ class InvoiceRepository:
             InvoiceStrayPayment.invoice_id,
             MoneroPayment.invoice_id,
         ):
-            found = await self.session.scalar(
-                select(money_row_invoice_id).where(money_row_invoice_id == invoice_id).limit(1)
-            )
-            if found is not None:
+            if (
+                await self.session.scalar(
+                    select(money_row_invoice_id).where(money_row_invoice_id == invoice_id).limit(1)
+                )
+                is not None
+            ):
                 return True
         return False
 
@@ -76,16 +94,18 @@ class InvoiceRepository:
         confirmed (0 when none): the base the receiver's wallet scans its lookahead from. A pool
         row, a row awaiting its check or a disagreeing one may never reach the receiver's wallet, so it does not move
         the base. Over ``ux_invoices_monero_wallet_id_subaddress_minor`` and ``ix_monero_payments_invoice_id``."""
-        last_received_minor = await self.session.scalar(
-            select(func.max(Invoice.subaddress_minor))
-            .join(MoneroPayment, MoneroPayment.invoice_id == Invoice.id)
-            .where(
-                Invoice.monero_wallet_id == monero_wallet_id,
-                MoneroPayment.block_height.is_not(None),
-                MoneroPayment.cross_check_state == MoneroCrossCheckState.CONFIRMED,
+        return (
+            await self.session.scalar(
+                select(func.max(Invoice.subaddress_minor))
+                .join(MoneroPayment, MoneroPayment.invoice_id == Invoice.id)
+                .where(
+                    Invoice.monero_wallet_id == monero_wallet_id,
+                    MoneroPayment.block_height.is_not(None),
+                    MoneroPayment.cross_check_state == MoneroCrossCheckState.CONFIRMED,
+                )
             )
+            or 0
         )
-        return last_received_minor or 0
 
     async def exists_deposit_address(self, address: str) -> bool:
         return (await self.session.scalar(select(func.count()).where(Invoice.deposit_address == address)) or 0) > 0
@@ -97,8 +117,50 @@ class InvoiceRepository:
             select(func.pg_advisory_xact_lock(func.hashtextextended(f"account_invoice_creation:{account_id}", 0)))
         )
 
-    async def count_payment_link_invoices(self, payment_link_ids: list[str]) -> dict[str, tuple[int, int, int]]:
-        """(slots held, slots held for good, paid) per quantity link. A slot is held by every invoice but one that ended
+    # The caps on open invoices
+
+    async def lock_client_ip_hash(self, client_ip_hash: str) -> None:
+        """Serialize one client network's invoice creations until the transaction ends, so the open-invoice cap holds
+        in a burst."""
+        await self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(client_ip_hash, 0))))
+
+    async def count_open_invoices(self, condition: ColumnElement[bool]) -> int:
+        return await self.session.scalar(select(func.count()).where(condition, Invoice.closed_at.is_(None))) or 0
+
+    async def count_open_public_invoices_by_chain(self, chain_keys: list[str]) -> dict[str, int]:
+        """Invoices per chain that a public route made (signed out, or by a quantity link's payer) and that still
+        wait for a coin or a payment, so each closes on its own clock: an underpaid public one stays open for top-ups
+        with no end, and dust would hold the cap shut for good. Over ``ix_invoices_chain_key_open``."""
+        rows = await self.session.execute(
+            select(Invoice.chain_key, func.count())
+            .where(
+                Invoice.chain_key.in_(chain_keys),
+                Invoice.closed_at.is_(None),
+                Invoice.status.in_([InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT]),
+                or_(Invoice.account_id.is_(None), Invoice.payment_link_id.is_not(None)),
+            )
+            .group_by(Invoice.chain_key)
+        )
+        return dict(rows.tuples().all())
+
+    async def find_soonest_clock_close(self, client_network_condition: ColumnElement[bool]) -> datetime | None:
+        """When the first of the network's open invoices closes by the clock alone: an unpaid one at ``expires_at``,
+        an underpaid one at ``underpaid_open_until``. None when none of them has a clock (confirming, paid and not yet
+        swept, or underpaid and open for top-ups without an end)."""
+        clock_close_time = case(
+            (
+                Invoice.status.in_([InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT]),
+                Invoice.expires_at,
+            ),
+            (Invoice.status == InvoiceStatus.UNDERPAID, Invoice.underpaid_open_until),
+            else_=None,
+        )
+        return await self.session.scalar(
+            select(func.min(clock_close_time)).where(client_network_condition, Invoice.closed_at.is_(None))
+        )
+
+    async def count_payment_link_invoices(self, payment_link_ids: list[str]) -> dict[str, PaymentLinkInvoiceCounts]:
+        """Every listed link's counts, zero for a link with no invoice yet. A slot is held by every invoice but one that ended
         with nothing paid: `expired` or `cancelled` without a late payment. It is held for good once that invoice is
         paid or closed."""
         if not payment_link_ids:
@@ -117,41 +179,49 @@ class InvoiceRepository:
             .where(Invoice.payment_link_id.in_(payment_link_ids))
             .group_by(Invoice.payment_link_id)
         )
-        return {
-            payment_link_id: (slots_held, slots_held_for_good, paid)
+        no_invoices = PaymentLinkInvoiceCounts(slots_held=0, slots_held_for_good=0, paid=0)
+        return dict.fromkeys(payment_link_ids, no_invoices) | {
+            payment_link_id: PaymentLinkInvoiceCounts(
+                slots_held=slots_held, slots_held_for_good=slots_held_for_good, paid=paid
+            )
             for payment_link_id, slots_held, slots_held_for_good, paid in rows
             if payment_link_id
         }
 
+    async def list_newest_first(
+        self,
+        statement: Select[Invoice],
+        *,
+        moment: InstrumentedAttribute[datetime] | InstrumentedAttribute[datetime | None],
+        after: tuple[datetime, str] | None,
+        limit: int,
+    ) -> list[Invoice]:
+        """One page of the statement's invoices by ``moment``; ``after`` is the (moment, id) of the last row of the
+        previous page."""
+        if after is not None:
+            statement = statement.where(tuple_(moment, Invoice.id) < tuple_(*after))
+        return list(await self.session.scalars(statement.order_by(moment.desc(), Invoice.id.desc()).limit(limit)))
+
     async def list_payment_link_invoices_page(
         self, payment_link_id: str, *, account_id: int, after: tuple[datetime, str] | None, limit: int
     ) -> list[Invoice]:
-        """A quantity link's invoices, newest first; ``after`` is the (created_at, id) of the last row of the previous
-        page."""
-        statement = (
-            select(Invoice)
-            .where(Invoice.payment_link_id == payment_link_id, Invoice.account_id == account_id)
-            .order_by(Invoice.created_at.desc(), Invoice.id.desc())
-            .limit(limit)
+        return await self.list_newest_first(
+            select(Invoice).where(Invoice.payment_link_id == payment_link_id, Invoice.account_id == account_id),
+            moment=Invoice.created_at,
+            after=after,
+            limit=limit,
         )
-        if after is not None:
-            statement = statement.where(tuple_(Invoice.created_at, Invoice.id) < tuple_(*after))
-        return list(await self.session.scalars(statement))
 
     async def list_invoice_schedule_invoices_page(
         self, invoice_schedule_id: str, *, account_id: int, after: tuple[datetime, str] | None, limit: int
     ) -> list[Invoice]:
-        """An invoice schedule's invoices, newest period first (``ux_invoices_invoice_schedule_id_period_start``: one
-        invoice per period); ``after`` is the (period start, id) of the last row of the previous page."""
-        statement = (
-            select(Invoice)
-            .where(Invoice.invoice_schedule_id == invoice_schedule_id, Invoice.account_id == account_id)
-            .order_by(Invoice.invoice_schedule_period_start.desc(), Invoice.id.desc())
-            .limit(limit)
+        """Newest period first (``ux_invoices_invoice_schedule_id_period_start``: one invoice per period)."""
+        return await self.list_newest_first(
+            select(Invoice).where(Invoice.invoice_schedule_id == invoice_schedule_id, Invoice.account_id == account_id),
+            moment=Invoice.invoice_schedule_period_start,
+            after=after,
+            limit=limit,
         )
-        if after is not None:
-            statement = statement.where(tuple_(Invoice.invoice_schedule_period_start, Invoice.id) < tuple_(*after))
-        return list(await self.session.scalars(statement))
 
     async def invoice_schedule_period_is_billed(self, invoice_schedule_id: str, *, period_start: datetime) -> bool:
         return (
@@ -168,29 +238,25 @@ class InvoiceRepository:
         account_id: int,
         *,
         status: InvoiceStatus | None,
+        order_id: str | None,
         order_id_prefix: str | None,
         paid_from: datetime | None,
         after: tuple[datetime, str] | None,
         limit: int,
     ) -> list[Invoice]:
-        """The account's invoices, newest first; ``after`` is the (created_at, id) of the last row of the previous
-        page. ``order_id_prefix`` is matched literally (``%`` and ``_`` escaped) over
+        """``order_id`` names the order's current invoice alone (as ``find_account_invoice_by_order_id``).
+        ``order_id_prefix`` is matched literally (``%`` and ``_`` escaped) over
         ``ix_invoices_account_id_order_id_pattern``."""
-        statement = (
-            select(Invoice)
-            .where(Invoice.account_id == account_id)
-            .order_by(Invoice.created_at.desc(), Invoice.id.desc())
-            .limit(limit)
-        )
+        statement = select(Invoice).where(Invoice.account_id == account_id)
         if status is not None:
             statement = statement.where(Invoice.status == status)
+        if order_id is not None:
+            statement = statement.where(Invoice.order_id == order_id, Invoice.refreshed_into_invoice_id.is_(None))
         if order_id_prefix is not None:
             statement = statement.where(Invoice.order_id.startswith(order_id_prefix, autoescape=True))
         if paid_from is not None:
             statement = statement.where(Invoice.paid_at >= paid_from)
-        if after is not None:
-            statement = statement.where(tuple_(Invoice.created_at, Invoice.id) < tuple_(*after))
-        return list(await self.session.scalars(statement))
+        return await self.list_newest_first(statement, moment=Invoice.created_at, after=after, limit=limit)
 
     async def list_account_invoices_for_export(
         self,
@@ -295,8 +361,8 @@ class InvoiceRepository:
         creation_range: DepositCreationRange,
         after_position: DepositCreationPosition | None,
         limit: int,
-    ) -> list[tuple[str, str, datetime]]:
-        """(invoice id, deposit address, created at) of up to ``limit`` invoices on the chain in ``creation_range``,
+    ) -> list[DepositInCreationOrder]:
+        """Up to ``limit`` invoices on the chain in ``creation_range``,
         in (created_at, id) order after ``after_position`` (keyset on ``ix_invoices_created_at_id``; an unclosed-only
         range reads ``ix_invoices_chain_key_open``; None starts at the first)."""
         query = select(Invoice.id, Invoice.deposit_address, Invoice.created_at).where(
@@ -308,15 +374,15 @@ class InvoiceRepository:
             )
         rows = await self.session.execute(query.order_by(Invoice.created_at, Invoice.id).limit(limit))
         return [
-            (invoice_id, deposit_address, created_at)
+            DepositInCreationOrder(invoice_id=invoice_id, deposit_address=deposit_address, created_at=created_at)
             for invoice_id, deposit_address, created_at in rows
             if deposit_address is not None
         ]
 
     async def list_deposits_after(
         self, chain_key: str, *, after_invoice_id: str | None, limit: int
-    ) -> list[tuple[str, str]]:
-        """(invoice id, deposit address) of up to ``limit`` invoices on the chain in id order, after
+    ) -> list[DepositOnChain]:
+        """Up to ``limit`` invoices on the chain in id order, after
         ``after_invoice_id`` (keyset on the primary key; None starts at the first)."""
         query = select(Invoice.id, Invoice.deposit_address).where(
             Invoice.chain_key == chain_key, Invoice.deposit_address.is_not(None)
@@ -324,7 +390,11 @@ class InvoiceRepository:
         if after_invoice_id is not None:
             query = query.where(Invoice.id > after_invoice_id)
         rows = await self.session.execute(query.order_by(Invoice.id).limit(limit))
-        return [(invoice_id, deposit_address) for invoice_id, deposit_address in rows if deposit_address is not None]
+        return [
+            DepositOnChain(invoice_id=invoice_id, deposit_address=deposit_address)
+            for invoice_id, deposit_address in rows
+            if deposit_address is not None
+        ]
 
     async def list_invoices_by_deposit(self, chain_key: str, *, deposit_addresses: list[str]) -> list[Invoice]:
         if not deposit_addresses:
@@ -335,39 +405,26 @@ class InvoiceRepository:
             )
         )
 
-    async def insert_payments(
-        self, payments: list[AttributedPayment], *, senders_with_code: set[str], finalized_block_number: int
-    ) -> list[str]:
-        """Insert each payment once, final when its block (read by number this tick) is; the ids of the invoices that
-        got a new row."""
+    def build_payment_row(self, payment: AttributedPayment, *, final: bool) -> dict[str, object]:
+        """The payment without its coin, which a row of ``invoice_payments`` leaves to its invoice."""
+        return {name: value for name, value in payment if name != "asset_symbol"} | {"final": final}
+
+    async def insert_payments(self, payments: list[AttributedPayment], *, finalized_block_number: int) -> None:
+        """Insert each payment once, final when its block (read by number this tick) is."""
         if not payments:
-            return []
-        result = await self.session.execute(
+            return
+        await self.session.execute(
             insert(InvoicePayment)
             .values(
                 [
-                    {
-                        "invoice_id": payment.invoice_id,
-                        "transaction_hash": payment.transaction_hash,
-                        "log_index": payment.log_index,
-                        "transaction_index": payment.transaction_index,
-                        "sender": payment.sender,
-                        "sender_has_code": payment.sender in senders_with_code,
-                        "amount_base_units": payment.amount_base_units,
-                        "block_number": payment.block_number,
-                        "block_hash": payment.block_hash,
-                        "block_timestamp": payment.block_timestamp,
-                        "final": payment.block_number <= finalized_block_number,
-                    }
+                    self.build_payment_row(payment, final=payment.block_number <= finalized_block_number)
                     for payment in payments
                 ]
             )
             .on_conflict_do_nothing(
                 index_elements=[InvoicePayment.invoice_id, InvoicePayment.transaction_hash, InvoicePayment.log_index]
             )
-            .returning(InvoicePayment.invoice_id)
         )
-        return list(result.scalars())
 
     async def list_unfinal_payments_up_to(self, invoice_ids: list[str], *, block_number: int) -> list[InvoicePayment]:
         if not invoice_ids:
@@ -382,13 +439,11 @@ class InvoiceRepository:
             )
         )
 
-    async def mark_payment_final(
-        self, payment_id: int, *, block_number: int, block_hash: str, block_timestamp: int
-    ) -> None:
+    async def mark_payment_final(self, payment_id: int, *, block: BlockHead) -> None:
         await self.session.execute(
             update(InvoicePayment)
             .where(InvoicePayment.id == payment_id)
-            .values(block_number=block_number, block_hash=block_hash, block_timestamp=block_timestamp, final=True)
+            .values(block_number=block.number, block_hash=block.hash, block_timestamp=block.timestamp, final=True)
         )
 
     async def replace_transaction_payments(
@@ -397,7 +452,6 @@ class InvoiceRepository:
         *,
         transaction_hash: str,
         payments: list[AttributedPayment],
-        senders_with_code: set[str],
     ) -> None:
         """Make the invoice's rows of one transaction exactly ``payments``, all final: rows at another log index
         go, the rest are written at their canonical block (a row of the same log index is updated in place)."""
@@ -410,40 +464,11 @@ class InvoiceRepository:
         )
         if not payments:
             return
-        statement = insert(InvoicePayment).values(
-            [
-                {
-                    "invoice_id": payment.invoice_id,
-                    "transaction_hash": payment.transaction_hash,
-                    "log_index": payment.log_index,
-                    "transaction_index": payment.transaction_index,
-                    "sender": payment.sender,
-                    "sender_has_code": payment.sender in senders_with_code,
-                    "amount_base_units": payment.amount_base_units,
-                    "block_number": payment.block_number,
-                    "block_hash": payment.block_hash,
-                    "block_timestamp": payment.block_timestamp,
-                    "final": True,
-                }
-                for payment in payments
-            ]
-        )
+        statement = insert(InvoicePayment).values([self.build_payment_row(payment, final=True) for payment in payments])
         await self.session.execute(
             statement.on_conflict_do_update(
                 index_elements=[InvoicePayment.invoice_id, InvoicePayment.transaction_hash, InvoicePayment.log_index],
-                set_={
-                    column: statement.excluded[column]
-                    for column in (
-                        "transaction_index",
-                        "sender",
-                        "sender_has_code",
-                        "amount_base_units",
-                        "block_number",
-                        "block_hash",
-                        "block_timestamp",
-                        "final",
-                    )
-                },
+                set_={column: statement.excluded[column] for column in CANONICAL_PAYMENT_COLUMNS},
             )
         )
 
@@ -460,26 +485,8 @@ class InvoiceRepository:
 
     # Stray payments: money in an asset the invoice did not ask for (INC-001, 2026-10-11)
 
-    def build_stray_payment_row(
-        self, stray_payment: AttributedStrayPayment, *, senders_with_code: set[str], final: bool
-    ) -> dict[str, object]:
-        return {
-            "invoice_id": stray_payment.invoice_id,
-            "asset_symbol": stray_payment.asset_symbol,
-            "transaction_hash": stray_payment.transaction_hash,
-            "log_index": stray_payment.log_index,
-            "transaction_index": stray_payment.transaction_index,
-            "sender": stray_payment.sender,
-            "sender_has_code": stray_payment.sender is not None and stray_payment.sender in senders_with_code,
-            "amount_base_units": stray_payment.amount_base_units,
-            "block_number": stray_payment.block_number,
-            "block_hash": stray_payment.block_hash,
-            "block_timestamp": stray_payment.block_timestamp,
-            "final": final,
-        }
-
     async def insert_stray_payments(
-        self, stray_payments: list[AttributedStrayPayment], *, senders_with_code: set[str], finalized_block_number: int
+        self, stray_payments: list[AttributedPayment], *, finalized_block_number: int
     ) -> list[str]:
         """Insert each stray payment once, final when its block is; the ids of the invoices that got a new final
         row."""
@@ -489,11 +496,7 @@ class InvoiceRepository:
             insert(InvoiceStrayPayment)
             .values(
                 [
-                    self.build_stray_payment_row(
-                        stray_payment,
-                        senders_with_code=senders_with_code,
-                        final=stray_payment.block_number <= finalized_block_number,
-                    )
+                    {**stray_payment.model_dump(), "final": stray_payment.block_number <= finalized_block_number}
                     for stray_payment in stray_payments
                 ]
             )
@@ -520,14 +523,12 @@ class InvoiceRepository:
             (stray_payment, deposit_address) for stray_payment, deposit_address in rows if deposit_address is not None
         ]
 
-    async def mark_stray_payment_final(
-        self, stray_payment_id: int, *, block_number: int, block_hash: str, block_timestamp: int
-    ) -> str | None:
+    async def mark_stray_payment_final(self, stray_payment_id: int, *, block: BlockHead) -> str | None:
         """The row's invoice id, or None when another transaction already settled it."""
         return await self.session.scalar(
             update(InvoiceStrayPayment)
             .where(InvoiceStrayPayment.id == stray_payment_id, InvoiceStrayPayment.final.is_(False))
-            .values(block_number=block_number, block_hash=block_hash, block_timestamp=block_timestamp, final=True)
+            .values(block_number=block.number, block_hash=block.hash, block_timestamp=block.timestamp, final=True)
             .returning(InvoiceStrayPayment.invoice_id)
         )
 
@@ -541,8 +542,7 @@ class InvoiceRepository:
         *,
         asset_symbol: str,
         transaction_hash: str,
-        stray_payments: list[AttributedStrayPayment],
-        senders_with_code: set[str],
+        stray_payments: list[AttributedPayment],
     ) -> bool:
         """Make the invoice's stray rows of one transaction and asset exactly ``stray_payments``, all final (as
         ``replace_transaction_payments``); True when any row is left."""
@@ -557,27 +557,12 @@ class InvoiceRepository:
         if not stray_payments:
             return False
         statement = insert(InvoiceStrayPayment).values(
-            [
-                self.build_stray_payment_row(stray_payment, senders_with_code=senders_with_code, final=True)
-                for stray_payment in stray_payments
-            ]
+            [{**stray_payment.model_dump(), "final": True} for stray_payment in stray_payments]
         )
         await self.session.execute(
             statement.on_conflict_do_update(
                 index_elements=STRAY_PAYMENT_CONFLICT_COLUMNS,
-                set_={
-                    column: statement.excluded[column]
-                    for column in (
-                        "transaction_index",
-                        "sender",
-                        "sender_has_code",
-                        "amount_base_units",
-                        "block_number",
-                        "block_hash",
-                        "block_timestamp",
-                        "final",
-                    )
-                },
+                set_={column: statement.excluded[column] for column in CANONICAL_PAYMENT_COLUMNS},
             )
         )
         return True

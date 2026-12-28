@@ -14,11 +14,10 @@ from app.payments.invoices.models import (
     ACCEPTED_ASSETS_DESCRIPTION,
     ADDRESS_PATTERN,
     AcceptedAssets,
-    InvoiceMetadata,
     InvoicePrice,
     InvoicePriceRequest,
-    RequestTime,
 )
+from app.payments.invoices.request_value_bounds import InvoiceMetadata, RequestTime
 from app.shared.models import APIRequest, APIResponse, IdentifierText, MultilineText, WebPageURL
 
 # The payer gets the link from the account's server, not at checkout, so where the schedule sets no window a scheduled

@@ -12,21 +12,17 @@ import structlog
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
-from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
-from app.payments.invoices.invoice_amount_rules import InvoiceAmountRules
-from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
-from app.payments.invoices.invoice_facts_service import InvoiceFactsService
-from app.payments.invoices.invoice_price_presenter import InvoicePricePresenter
+from app.payments.invoices.enums import InvoiceCreationChannel
+from app.payments.invoices.invoice_presenter import InvoicePresenter
+from app.payments.invoices.invoice_rules import InvoiceRules
 from app.payments.invoices.models import (
+    InvoiceOffer,
     InvoicePageResponse,
     InvoicePublicResponse,
     NewInvoice,
     PaymentLinkInvoiceCounts,
 )
-from app.payments.invoices.offered_chains import OfferedChainsResolver
-from app.payments.invoices.offered_pair_finder import OfferedPairFinder
 from app.payments.invoices.service import InvoiceService
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.payment_links.enums import PaymentLinkErrorCode, PaymentLinkStatus
@@ -42,6 +38,7 @@ from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import PublicIDGenerator
+from app.shared.page_cursor_codec import PageCursorCodec
 
 logger = structlog.get_logger(__name__)
 
@@ -58,7 +55,7 @@ class PaymentLinkService:
     def get_offered_assets_by_chain(self, payment_link: PaymentLink) -> dict[str, list[str]]:
         """The link's offered chains and coins, without a chain that is switched off now; a row from before migration
         0027 offers its own chain and coins."""
-        offered_assets_by_chain = InvoiceFactsService().put_first_chain_first(
+        offered_assets_by_chain = InvoiceRules().put_first_chain_first(
             payment_link.offered_assets_by_chain or {payment_link.chain_key: list(payment_link.assets)},
             first_chain_key=payment_link.chain_key,
         )
@@ -97,7 +94,7 @@ class PaymentLinkService:
             quantity=payment_link.quantity,
             slots_left=0 if status == PaymentLinkStatus.CLOSED else max(payment_link.quantity - counts.slots_held, 0),
             payment_options=payment_options,
-            price=InvoicePricePresenter().present_fiat_price(
+            price=InvoicePresenter().present_fiat_price(
                 payment_link.fiat_amount, fiat_currency=payment_link.fiat_currency
             ),
             estimated_value=estimated_value,
@@ -165,40 +162,28 @@ class PaymentLinkService:
         needs an active wallet and the scanner must answer, and each payer's invoice takes the wallet active at their
         tap. Made in the browser, each offered chain's coins become the account's starting coins there."""
         amount = BaseUnitConverter().parse_decimal_amount(link_request.price.amount)
-        InvoiceAmountRules().raise_if_fiat_amount_is_invalid(amount)
         account_id = account_access.account_id
         currency = link_request.price.currency.upper()
-        offer = AccountInvoiceOfferResolver().resolve_account_invoice_offer(
+        invoice_offers = self.invoice_service.invoice_offers
+        offer = invoice_offers.resolve_account_invoice_offer(
             link_request.accepted_assets,
-            invoiceable_evm_chain_keys=self.invoice_service.list_invoiceable_evm_chain_keys()
-            if link_request.accepted_assets is None
-            else [],
             currency=currency,
             accepted_asset_symbols_by_chain=account_access.accepted_asset_symbols_by_chain,
         )
-        offered = OfferedChainsResolver(self.chains_service).resolve_offered_assets(
-            chain_keys=offer.chain_keys,
-            asset_symbols=offer.assets,
-            assets_by_chain=offer.assets_by_chain,
-            defaulted_chains=offer.defaulted_chains,
-        )
+        offered = invoice_offers.resolve_offered_assets(offer)
         chain = self.chains_service.get_chain(next(iter(offered)))
-        if any(
-            evm_chain.key in offered and evm_chain.key not in self.invoice_service.wiring.factory_clients
-            for evm_chain in self.chains_service.evm_chains
-        ):
-            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.FACTORY_NOT_DEPLOYED)
+        invoice_offers.raise_if_amount_is_invalid(amount, currency=currency, offered=offered)
         offered_symbols = {
             chain_key: [asset.symbol for asset in chain_assets] for chain_key, chain_assets in offered.items()
         }
         match chain:
             case EVMChainConfiguration():
-                evm_deposit_targets = self.invoice_service.evm_deposit_targets
-                destination_address, passed_chains = await evm_deposit_targets.check_destination_on_offered_chains(
+                destination_address, passed_chains = await self.invoice_service.evm_deposit_service.check_destination(
                     link_request.destination_address or account_access.payout_address,
                     chains=[self.chains_service.get_evm_chain(offered_chain_key) for offered_chain_key in offered],
                     allow_contract_destination=link_request.allow_contract_destination,
                     defaulted_chains=offer.defaulted_chains,
+                    session=self.repository.session,
                 )
                 offered_symbols = {
                     passed_chain.key: offered_symbols[passed_chain.key] for passed_chain in passed_chains
@@ -263,7 +248,7 @@ class PaymentLinkService:
         """The account's links, newest first."""
         payment_links = await self.repository.list_account_payment_links_page(
             account_id,
-            after=InvoiceCursorCodec().decode_cursor(cursor) if cursor else None,
+            after=PageCursorCodec().decode_cursor(cursor) if cursor else None,
             limit=page_limit + 1,
         )
         page_links = payment_links[:page_limit]
@@ -273,7 +258,7 @@ class PaymentLinkService:
                 await self.present_account(payment_link, counts=counts_by_link[payment_link.id])
                 for payment_link in page_links
             ],
-            next_cursor=InvoiceCursorCodec().encode_next_cursor(
+            next_cursor=PageCursorCodec().encode_next_cursor(
                 [(payment_link.created_at, payment_link.id) for payment_link in payment_links], page_limit=page_limit
             ),
         )
@@ -315,7 +300,7 @@ class PaymentLinkService:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=PaymentLinkErrorCode.PAYMENT_LINK_CLOSED)
         # The pair is checked and the slot counted and taken under the link row lock, so a payer racing for the last
         # slot cannot oversell it whichever chain it picks.
-        chosen_chain_key, chosen_symbol = OfferedPairFinder().find_offered_pair(
+        chosen_chain_key, chosen_symbol = self.invoice_service.invoice_offers.find_offered_pair(
             self.get_offered_assets_by_chain(payment_link), chain_key=chain_key, asset_symbol=asset_symbol
         )
         # Counted under the row lock, after any earlier holder of it committed (READ COMMITTED reads afresh).
@@ -327,12 +312,11 @@ class PaymentLinkService:
                 quantity=payment_link.quantity,
             )
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=PaymentLinkErrorCode.SOLD_OUT)
-        invoice = await self.invoice_service.create_invoice(
+        invoice = await self.invoice_service.invoice_creation.create_invoice(
             NewInvoice(
-                chain_keys=[chosen_chain_key],
+                offer=InvoiceOffer(chain_keys=[chosen_chain_key], assets=[chosen_symbol]),
                 amount=payment_link.fiat_amount,
                 currency=payment_link.fiat_currency,
-                assets=[chosen_symbol],
                 destination_address=payment_link.destination_address,
                 account_id=payment_link.account_id,
                 # Checked when the link was made; skipping the code read keeps the row lock short.
@@ -344,6 +328,7 @@ class PaymentLinkService:
                 payment_link_id=payment_link.id,
             ),
             client_ip_address=client_ip_address,
+            creation_channel=InvoiceCreationChannel.WEB,
         )
         logger.info(
             "A payer took a slot of a quantity link",

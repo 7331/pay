@@ -25,7 +25,6 @@ from app.payments.invoices.models import (
     DepositCreationPosition,
     DepositCreationRange,
     DepositInCreationOrder,
-    RescannedDeposit,
 )
 from app.payments.invoices.wiring import InvoiceWiring
 
@@ -200,12 +199,12 @@ class DepositRescanService:
         if rescanned := await self.read_rescan_balances(endpoint, deposits=deposits, block_heads=block_heads):
             async with self.session_factory() as session, session.begin():
                 await self.readings_on(session).apply_rescan(
-                    rescanned=rescanned, finalized_block_number=block_heads.finalized.number
+                    balances_by_invoice=rescanned, finalized_block_number=block_heads.finalized.number
                 )
         rescan_pass.position = next_position
         rescan_pass.ticks_taken += 1
         rescan_pass.deposits_read += len(deposits)
-        rescan_pass.deposits_with_money += sum(1 for deposit in rescanned if any(deposit.balances_by_symbol.values()))
+        rescan_pass.deposits_with_money += sum(1 for balances in rescanned.values() if any(balances.values()))
         pass_ended = next_position.creation_range_index >= len(rescan_pass.creation_ranges)
         if pass_ended:
             del self.rescan_pass_by_tier[rescan_pass.tier]
@@ -263,20 +262,18 @@ class DepositRescanService:
 
     async def read_rescan_balances(
         self, endpoint: EVMRPCEndpoint, *, deposits: list[DepositInCreationOrder], block_heads: BlockHeads
-    ) -> list[RescannedDeposit]:
-        """Each deposit's finalized balances; a coin whose read failed is left out and read again next pass."""
+    ) -> dict[str, dict[str, int]]:
+        """Each deposit's finalized balance per coin, by invoice id; a coin whose read failed is left out and read again
+        next pass."""
         balances_by_symbol_per_deposit = await self.holder_balance_reader.read_holder_balances(
             endpoint,
             holder_addresses=[deposit.deposit_address for deposit in deposits],
             assets=self.chain.assets,
             block_hash=block_heads.finalized.hash,
         )
-        return [
-            RescannedDeposit(
-                invoice_id=deposit.invoice_id,
-                balances_by_symbol={
-                    symbol: balance for symbol, balance in balances_by_symbol.items() if balance is not None
-                },
-            )
+        return {
+            deposit.invoice_id: {
+                symbol: balance for symbol, balance in balances_by_symbol.items() if balance is not None
+            }
             for deposit, balances_by_symbol in zip(deposits, balances_by_symbol_per_deposit, strict=True)
-        ]
+        }

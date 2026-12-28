@@ -53,7 +53,7 @@ class OperatorAlertChecks:
         self.heartbeat_service = WatcherHeartbeatService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
-            operator_account_ids_text=wiring.invoice_settings.operator_account_ids_text,
+            invoice_settings=wiring.invoice_settings,
             public_base_url=wiring.public_base_url,
             chains_service=wiring.chains_service,
         )

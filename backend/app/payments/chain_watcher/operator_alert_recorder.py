@@ -13,7 +13,7 @@ from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.operator_alert_repeat_reader import OperatorAlertRepeatReader
 from app.payments.chain_watcher.models import OperatorAlertRecording, ReconciliationFinding
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
+from app.payments.invoices.configuration import InvoiceConfigurationReader, InvoiceSettings
 
 logger = structlog.get_logger(__name__)
 
@@ -38,14 +38,12 @@ class OperatorAlertRecorder:
         self,
         *,
         session_factory: SessionFactory,
-        operator_account_ids_text: str,
+        invoice_settings: InvoiceSettings,
         public_base_url: str,
         chains_service: ChainsService,
     ) -> None:
         self.session_factory = session_factory
-        self.operator_alert_account_id = OperatorAccountIDsParser().find_operator_alert_account_id(
-            operator_account_ids_text
-        )
+        self.operator_alert_account_id = InvoiceConfigurationReader().find_operator_alert_account_id(invoice_settings)
         self.public_base_url = public_base_url
         self.chains_service = chains_service
         # Problems this process recorded lately, so a problem that lasts does not query Postgres every check.

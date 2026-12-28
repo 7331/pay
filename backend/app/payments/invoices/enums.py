@@ -16,6 +16,10 @@ class InvoiceCreationChannel(StrEnum):
     SCHEDULE = "schedule"
 
 
+# An account's own server or its schedule: counted against the account's open invoices, not a network's.
+CHANNELS_CAPPED_PER_ACCOUNT = frozenset({InvoiceCreationChannel.API_TOKEN, InvoiceCreationChannel.SCHEDULE})
+
+
 class InvoiceStatus(StrEnum):
     AWAITING_ASSET = "awaiting_asset"
     AWAITING_PAYMENT = "awaiting_payment"
@@ -25,6 +29,10 @@ class InvoiceStatus(StrEnum):
     OVERPAID = "overpaid"
     EXPIRED = "expired"
     CANCELLED = "cancelled"
+
+
+# Paid in full or over: the deposit is swept.
+SETTLED_BY_PAYMENT_STATUSES = frozenset({InvoiceStatus.PAID, InvoiceStatus.OVERPAID})
 
 
 class InvoiceEventType(StrEnum):
@@ -112,13 +120,12 @@ class QRKind(StrEnum):
 
 
 class ChainTransactionState(StrEnum):
-    """What the chain's RPC endpoints say of a transaction hash: no endpoint knows it, known but not in a block yet,
-    mined and reverted (receipt status 0: nothing moved), or mined and succeeded."""
+    """Why a transaction hash has no transfers to read: no endpoint knows it, it is not in a block yet, or it is mined
+    and reverted (receipt status 0: nothing moved)."""
 
     UNKNOWN = "unknown"
     NOT_MINED = "not_mined"
     FAILED = "failed"
-    SUCCEEDED = "succeeded"
 
 
 class PaymentCheckOutcome(StrEnum):

@@ -15,8 +15,7 @@ import structlog
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.enums import ChainErrorCode
-from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoice_schedules.enums import InvoiceScheduleErrorCode, ScheduleInterval, ScheduleStatus
 from app.payments.invoice_schedules.models import (
     DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS,
@@ -26,18 +25,15 @@ from app.payments.invoice_schedules.models import (
 )
 from app.payments.invoice_schedules.repository import InvoiceScheduleRepository
 from app.payments.invoice_schedules.tables import InvoiceSchedule
-from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
-from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceErrorCode, InvoiceEventType
-from app.payments.invoices.invoice_amount_rules import InvoiceAmountRules
-from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
-from app.payments.invoices.invoice_price_presenter import InvoicePricePresenter
-from app.payments.invoices.models import InvoicePageResponse, InvoicePrice, NewInvoice
-from app.payments.invoices.offered_chains import FIAT_CURRENCIES, OfferedChainsResolver
+from app.payments.invoices.enums import FiatCurrency, InvoiceCreationChannel, InvoiceEventType
+from app.payments.invoices.invoice_presenter import InvoicePresenter
+from app.payments.invoices.models import InvoiceOffer, InvoicePageResponse, InvoicePrice, NewInvoice
 from app.payments.invoices.service import InvoiceService
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import PublicIDGenerator
+from app.shared.page_cursor_codec import PageCursorCodec
 
 logger = structlog.get_logger(__name__)
 
@@ -169,8 +165,8 @@ class InvoiceScheduleService:
     def present_price(self, invoice_schedule: InvoiceSchedule) -> InvoicePrice:
         """Written as its invoices write it: two decimals in ``USD`` or ``EUR``, no trailing zeros in a coin."""
         amount = Decimal(invoice_schedule.amount)
-        if invoice_schedule.currency in FIAT_CURRENCIES:
-            return InvoicePricePresenter().present_fiat_price(amount, fiat_currency=invoice_schedule.currency)
+        if invoice_schedule.currency in FiatCurrency:
+            return InvoicePresenter().present_fiat_price(amount, fiat_currency=invoice_schedule.currency)
         return InvoicePrice(
             amount=DecimalAmountFormatter().format_decimal_text(amount), currency=invoice_schedule.currency
         )
@@ -218,34 +214,26 @@ class InvoiceScheduleService:
         Made in the browser at a fiat amount, each offered chain's coins become the account's starting coins there."""
         amount = BaseUnitConverter().parse_decimal_amount(schedule_request.price.amount)
         currency = schedule_request.price.currency.upper()
-        is_fiat = currency in FIAT_CURRENCIES
-        if is_fiat:
-            InvoiceAmountRules().raise_if_fiat_amount_is_invalid(amount)
-        starts_at, ends_at = self.resolve_schedule_window(schedule_request)
-        account_id = account_access.account_id
-        offer = AccountInvoiceOfferResolver().resolve_account_invoice_offer(
+        invoice_offers = self.invoice_service.invoice_offers
+        offer = invoice_offers.resolve_account_invoice_offer(
             schedule_request.accepted_assets,
-            invoiceable_evm_chain_keys=self.invoice_service.list_invoiceable_evm_chain_keys()
-            if schedule_request.accepted_assets is None
-            else [],
             currency=currency,
             accepted_asset_symbols_by_chain=account_access.accepted_asset_symbols_by_chain,
         )
-        offered = OfferedChainsResolver(self.chains_service).resolve_offered_assets(
-            chain_keys=offer.chain_keys,
-            asset_symbols=offer.assets,
-            assets_by_chain=offer.assets_by_chain,
-            defaulted_chains=offer.defaulted_chains,
-        )
+        offered = invoice_offers.resolve_offered_assets(offer)
         offered_chains = self.list_schedule_offered_evm_chains(list(offered))
-        if not is_fiat:
-            # As its network spells it (``USDC.e``), like the schedule's invoices.
-            currency = self.get_only_offered_asset(offered, currency=currency, amount=amount).symbol
-        destination_address, _ = await self.invoice_service.evm_deposit_targets.check_destination_on_offered_chains(
+        invoice_offers.raise_if_amount_is_invalid(amount, currency=currency, offered=offered)
+        if not (is_fiat := currency in FiatCurrency):
+            # The one coin offered, as its network spells it (``USDC.e``), like the schedule's invoices.
+            currency = offered[offered_chains[0].key][0].symbol
+        starts_at, ends_at = self.resolve_schedule_window(schedule_request)
+        account_id = account_access.account_id
+        destination_address, _ = await self.invoice_service.evm_deposit_service.check_destination(
             schedule_request.destination_address or account_access.payout_address,
             chains=offered_chains,
             allow_contract_destination=schedule_request.allow_contract_destination,
             defaulted_chains=False,
+            session=self.repository.session,
         )
         if schedule_request.callback_url is not None:
             await self.invoice_service.invoice_creation.check_callback_url(
@@ -314,33 +302,12 @@ class InvoiceScheduleService:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
         return starts_at, ends_at
 
-    def get_only_offered_asset(
-        self, offered: dict[str, list[AssetConfiguration]], *, currency: str, amount: Decimal
-    ) -> AssetConfiguration:
-        """The one coin a coin-priced schedule offers, on the one network that has it; the amount must be worth
-        sweeping."""
-        match list(offered.values()):
-            case [[asset]] if asset.symbol.casefold() == currency.casefold():
-                InvoiceAmountRules().raise_if_below_minimum_sweep(
-                    BaseUnitConverter().to_base_units(amount, decimals=asset.decimals), asset=asset
-                )
-                return asset
-            case _:
-                raise HTTPException(
-                    status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.CRYPTO_PRICE_NEEDS_ONE_ASSET
-                )
-
     def list_schedule_offered_evm_chains(self, offered_chain_keys: list[str]) -> list[EVMChainConfiguration]:
-        """The offered chains; one that is no EVM chain, or has no deposit factory configured, is a 400."""
+        """Each offered chain; 400 ``schedule_needs_evm_chain`` for one that is not an EVM chain."""
         offered_chains: list[EVMChainConfiguration] = []
         for chain_key in offered_chain_keys:
-            chain = self.chains_service.get_chain(chain_key)
-            match chain:
-                case EVMChainConfiguration():
-                    if chain_key not in self.invoice_service.wiring.factory_clients:
-                        raise HTTPException(
-                            status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.FACTORY_NOT_DEPLOYED
-                        )
+            match self.chains_service.get_chain(chain_key):
+                case EVMChainConfiguration() as chain:
                     offered_chains.append(chain)
                 case _:
                     raise HTTPException(
@@ -374,14 +341,14 @@ class InvoiceScheduleService:
         """The account's schedules, newest first."""
         invoice_schedules = await self.repository.list_account_invoice_schedules_page(
             account_id,
-            after=InvoiceCursorCodec().decode_cursor(cursor) if cursor else None,
+            after=PageCursorCodec().decode_cursor(cursor) if cursor else None,
             limit=page_limit + 1,
         )
         return SchedulePageResponse(
             items=[
                 self.present_invoice_schedule(invoice_schedule) for invoice_schedule in invoice_schedules[:page_limit]
             ],
-            next_cursor=InvoiceCursorCodec().encode_next_cursor(
+            next_cursor=PageCursorCodec().encode_next_cursor(
                 [(invoice_schedule.created_at, invoice_schedule.id) for invoice_schedule in invoice_schedules],
                 page_limit=page_limit,
             ),
@@ -486,14 +453,16 @@ class InvoiceScheduleService:
             invoice_schedule.next_period_index = due_period_index + 1
             self.wait_for_next_period(invoice_schedule)
             return None
-        invoice = await self.invoice_service.create_invoice(
+        invoice = await self.invoice_service.invoice_creation.create_invoice(
             NewInvoice(
-                chain_keys=invoice_schedule.chain_keys,
-                defaulted_chains=invoice_schedule.defaulted_chains,
+                offer=InvoiceOffer(
+                    chain_keys=invoice_schedule.chain_keys,
+                    assets=invoice_schedule.assets,
+                    assets_by_chain=invoice_schedule.assets_by_chain,
+                    defaulted_chains=invoice_schedule.defaulted_chains,
+                ),
                 amount=BaseUnitConverter().parse_decimal_amount(invoice_schedule.amount),
                 currency=invoice_schedule.currency,
-                assets=invoice_schedule.assets,
-                assets_by_chain=invoice_schedule.assets_by_chain,
                 destination_address=invoice_schedule.destination_address,
                 # Never None: lock_due_invoice_schedule takes only a schedule with an account.
                 account_id=invoice_schedule.account_id,

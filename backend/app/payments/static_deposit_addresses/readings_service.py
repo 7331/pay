@@ -175,7 +175,7 @@ class StaticDepositReadingsService:
         rises_by_id: dict[str, list[StaticDepositRise]] = {}
         for rise in rises:
             rises_by_id.setdefault(rise.static_deposit_address_id, []).append(rise)
-        prices = await self.invoice_service.find_chain_prices(chain.key) if rises else None
+        prices = await self.invoice_service.price_quote_service.find_chain_prices(chain.key) if rises else None
         transfers_by_deposit_and_token: dict[tuple[str, str], list[StaticDepositTransfer]] = {}
         for transfer in sorted(transfers, key=lambda transfer: (transfer.block_number, transfer.log_index)):
             key = (transfer.deposit_address.lower(), transfer.token_address.lower())

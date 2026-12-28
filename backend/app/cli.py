@@ -260,11 +260,11 @@ async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str
         message=f"{message} ({detail})" if detail else message,
         columns={"kind": kind.value, "detail": detail or ""},
     )
-    operator_account_ids_text = InvoiceConfigurationReader().read_invoice_settings().operator_account_ids_text
+    invoice_settings = InvoiceConfigurationReader().read_invoice_settings()
     async with CLIResourcesOpener().open_cli_database() as resources:
         recording = await OperatorAlertRecorder(
             session_factory=resources.database.session_factory,
-            operator_account_ids_text=operator_account_ids_text,
+            invoice_settings=invoice_settings,
             public_base_url=resources.public_base_url,
             chains_service=resources.chains_service,
         ).record_new_findings(

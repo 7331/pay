@@ -27,7 +27,6 @@ from app.payments.invoice_schedules.runner_service import (
     ScheduledInvoiceRunner,
 )
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import OperationValue, StaticDepositSweepOutcome
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
@@ -79,10 +78,7 @@ class WatcherLifespan:
     async def log_operator_account_problems(self, database: Database, *, wiring: InvoiceWiring) -> None:
         """Once at watcher start: a WARNING when ``PAY_OPERATOR_ACCOUNT_IDS`` is empty, and one for each id it lists that
         no account has."""
-        operator_account_ids = OperatorAccountIDsParser().parse_operator_account_ids(
-            wiring.invoice_settings.operator_account_ids_text
-        )
-        if not operator_account_ids:
+        if not (operator_account_ids := wiring.invoice_settings.operator_account_ids):
             logger.warning(
                 "No operator account configured; operator alerts are only logged and no invoice gets float refunds",
                 missing_setting="PAY_OPERATOR_ACCOUNT_IDS",

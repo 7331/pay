@@ -46,8 +46,7 @@ from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.configuration import InvoiceSettings
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
+from app.payments.invoices.configuration import InvoiceConfigurationReader, InvoiceSettings
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import PublicIDGenerator
 
@@ -85,9 +84,7 @@ class AccountWebhookService:
         self.public_base_url = public_base_url
         self.chains_service = chains_service
         # Operator alerts go to this account.
-        self.operator_alert_account_id = OperatorAccountIDsParser().find_operator_alert_account_id(
-            invoice_settings.operator_account_ids_text
-        )
+        self.operator_alert_account_id = InvoiceConfigurationReader().find_operator_alert_account_id(invoice_settings)
         self.repository = AccountWebhookRepository(session=session)
         self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
         self.webhook_secret_cipher = AccountWebhookSecretCipher(
