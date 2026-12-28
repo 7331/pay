@@ -26,7 +26,7 @@ export function AcceptedCoinPicker({
   lockedToSymbol,
 }: {
   chainAssets: ChainAsset[]
-  // Set when `/` ticks coins on several networks at once: their toggles' test ids then end in the network's key.
+  // Set when `/` ticks coins on several networks at once: their toggles' test ids then end in the network's id.
   networkId?: string
   networkName?: string
   acceptedSymbols: string[]

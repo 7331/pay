@@ -50,7 +50,7 @@ export function AcceptedCoinsRow({
   selectedNetworks: ListedChain[]
   acceptingNetworks: ListedChain[]
   onSelectedNetworkIdsChange(nextNetworkIds: string[]): void
-  // The coins ticked on each ticked network, by network key.
+  // The coins ticked on each ticked network, by network id.
   acceptedSymbolsByNetworkId: Record<string, string[]>
   onNetworkAcceptedSymbolsChange(networkId: string, nextSymbols: string[]): void
   lockedToSymbol: string | null
