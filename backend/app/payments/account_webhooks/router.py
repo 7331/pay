@@ -1,33 +1,33 @@
 """The signed-in account's webhook (PLAN.md sections 7 and 8.3; 2026-10-12). Passkey session cookie only, like every
 account route; changes need the matching ``Origin``. Setting the URL and rotating the secret also need a fresh passkey
-check from ``POST /account-webhook/change-options``.
+check from ``POST /account/webhook/change-options``.
 
-- ``GET /account-webhook``: the URL (null when none), ``disabled_at`` (set once the receiver answered 410 Gone) and
+- ``GET /account/webhook``: the URL (null when none), ``disabled_at`` (set once the receiver answered 410 Gone) and
   the newest 20 deliveries.
-- ``PUT /account-webhook`` (``{"url", "credential"}``): sets or changes the URL (turning a webhook a 410 disabled back
+- ``PUT /account/webhook`` (``{"url", "credential"}``): sets or changes the URL (turning a webhook a 410 disabled back
   on); the first set answers ``secret`` once.
-- ``POST /account-webhook/secret-rotation`` (``{"credential"}``): a new secret, answered once.
-- ``DELETE /account-webhook``: removes it; pending deliveries fail.
-- ``POST /account-webhook/test-events`` (``{"event_type"}``, optional): queues a test (202): ``webhook.test`` with a
+- ``POST /account/webhook/secret-rotation`` (``{"credential"}``): a new secret, answered once.
+- ``DELETE /account/webhook``: removes it; pending deliveries fail.
+- ``POST /account/webhook/test-events`` (``{"event_type"}``, optional): queues a test (202): ``webhook.test`` with a
   message, or a sample invoice in the state that event type leaves one in, marked ``"test": true`` (2026-10-21).
-- ``POST /account-webhook/deliveries/{id}/resend``: queues that message again, same ``webhook-id`` and body.
+- ``POST /account/webhook/deliveries/{id}/resend``: queues that message again, same ``webhook-id`` and body.
 - Both are 409 ``webhook_disabled`` while a 410 keeps the webhook disabled.
 
 The Discord webhook (2026-10-13, PLAN.md section 8.4), the same rules (a fresh passkey check to set it, from
-``POST /account-discord-webhook/change-options``):
+``POST /account/discord-webhook/change-options``):
 
-- ``GET /account-discord-webhook``: its webhook id and thread id (never the URL or token), whether Discord deleted it,
+- ``GET /account/discord-webhook``: its webhook id and thread id (never the URL or token), whether Discord deleted it,
   and the newest message's delivery.
-- ``PUT /account-discord-webhook`` (``{"url", "credential"}``): sets or replaces it, at most
+- ``PUT /account/discord-webhook`` (``{"url", "credential"}``): sets or replaces it, at most
   ``DISCORD_WEBHOOK_CHANGES_PER_DAY`` a day per account, counted once the URL and passkey check pass (else 429
   ``rate_limited``): every new webhook can earn the API's IP invalid requests from Discord until it is found deleted,
   and those are limited per IP (store.py). 409 ``discord_webhook_in_use`` when another account has that webhook.
-- ``PUT /account-discord-webhook/operator-alert-repeat`` (``{"repeat_hours"}``, 0 to 168): on the operator's account
+- ``PUT /account/discord-webhook/operator-alert-repeat`` (``{"repeat_hours"}``, 0 to 168): on the operator's account
   only (else 409 ``not_operator_account``) and with a webhook set (else 409 ``discord_webhook_not_set``), how often an
   operator alert that lasts is raised again; 0 alerts once per problem (2026-10-18). Session only: it changes no
   destination.
-- ``DELETE /account-discord-webhook``: removes it; pending messages fail.
-- ``POST /account-discord-webhook/test-messages``: queues a ``discord.test`` message (202).
+- ``DELETE /account/discord-webhook``: removes it; pending messages fail.
+- ``POST /account/discord-webhook/test-messages``: queues a ``discord.test`` message (202).
 """
 
 from typing import Annotated
@@ -93,7 +93,7 @@ AccountDiscordWebhookServiceDependency = Annotated[
 ]
 
 
-@account_webhooks_router.get("/account-webhook", tags=["webhooks"])
+@account_webhooks_router.get("/account/webhook", tags=["webhooks"])
 async def read_account_webhook(
     *,
     response: Response,
@@ -104,7 +104,7 @@ async def read_account_webhook(
     return await account_webhook_service.read_account_webhook(account_access.account_id)
 
 
-@account_webhooks_router.post("/account-webhook/change-options", tags=["webhooks"])
+@account_webhooks_router.post("/account/webhook/change-options", tags=["webhooks"])
 async def create_account_webhook_change_options(
     *,
     response: Response,
@@ -116,7 +116,7 @@ async def create_account_webhook_change_options(
     return await account_webhook_service.create_change_options(account_access)
 
 
-@account_webhooks_router.put("/account-webhook", tags=["webhooks"])
+@account_webhooks_router.put("/account/webhook", tags=["webhooks"])
 async def set_account_webhook(
     set_request: SetAccountWebhookRequest,
     *,
@@ -124,7 +124,7 @@ async def set_account_webhook(
     account_access: AccountAccessDependency,
     account_webhook_service: AccountWebhookServiceDependency,
 ) -> ChangedAccountWebhookResponse:
-    """Sets or changes the URL once the passkey check from ``POST /account-webhook/change-options`` verifies, turning
+    """Sets or changes the URL once the passkey check from ``POST /account/webhook/change-options`` verifies, turning
     a webhook disabled by a 410 back on. The first set answers ``secret``, once."""
     response.headers.update(NO_STORE_HEADERS)
     return await account_webhook_service.set_account_webhook(
@@ -132,7 +132,7 @@ async def set_account_webhook(
     )
 
 
-@account_webhooks_router.post("/account-webhook/secret-rotation", tags=["webhooks"])
+@account_webhooks_router.post("/account/webhook/secret-rotation", tags=["webhooks"])
 async def rotate_account_webhook_secret(
     rotation_request: RotateAccountWebhookSecretRequest,
     *,
@@ -148,14 +148,14 @@ async def rotate_account_webhook_secret(
     )
 
 
-@account_webhooks_router.delete("/account-webhook", status_code=status.HTTP_204_NO_CONTENT, tags=["webhooks"])
+@account_webhooks_router.delete("/account/webhook", status_code=status.HTTP_204_NO_CONTENT, tags=["webhooks"])
 async def remove_account_webhook(
     *, account_access: AccountAccessDependency, account_webhook_service: AccountWebhookServiceDependency
 ) -> None:
     await account_webhook_service.remove_account_webhook(account_access)
 
 
-@account_webhooks_router.post("/account-webhook/test-events", status_code=status.HTTP_202_ACCEPTED, tags=["webhooks"])
+@account_webhooks_router.post("/account/webhook/test-events", status_code=status.HTTP_202_ACCEPTED, tags=["webhooks"])
 async def send_account_webhook_test_event(
     test_request: SendTestWebhookEventRequest | None = None,
     *,
@@ -172,7 +172,7 @@ async def send_account_webhook_test_event(
 
 
 @account_webhooks_router.post(
-    "/account-webhook/deliveries/{delivery_id}/resend", status_code=status.HTTP_202_ACCEPTED, tags=["webhooks"]
+    "/account/webhook/deliveries/{delivery_id}/resend", status_code=status.HTTP_202_ACCEPTED, tags=["webhooks"]
 )
 async def resend_account_webhook_delivery(
     delivery_id: AccountWebhookDeliveryIdPath,
@@ -183,7 +183,7 @@ async def resend_account_webhook_delivery(
     return await account_webhook_service.resend_delivery(account_access, delivery_public_id=delivery_id)
 
 
-@account_webhooks_router.get("/account-discord-webhook", tags=["webhooks"])
+@account_webhooks_router.get("/account/discord-webhook", tags=["webhooks"])
 async def read_account_discord_webhook(
     *,
     response: Response,
@@ -194,7 +194,7 @@ async def read_account_discord_webhook(
     return await account_discord_webhook_service.read_account_discord_webhook(account_access.account_id)
 
 
-@account_webhooks_router.post("/account-discord-webhook/change-options", tags=["webhooks"])
+@account_webhooks_router.post("/account/discord-webhook/change-options", tags=["webhooks"])
 async def create_account_discord_webhook_change_options(
     *,
     response: Response,
@@ -206,7 +206,7 @@ async def create_account_discord_webhook_change_options(
     return await account_discord_webhook_service.create_change_options(account_access)
 
 
-@account_webhooks_router.put("/account-discord-webhook", tags=["webhooks"])
+@account_webhooks_router.put("/account/discord-webhook", tags=["webhooks"])
 async def set_account_discord_webhook(
     set_request: SetAccountDiscordWebhookRequest,
     *,
@@ -236,7 +236,7 @@ async def set_account_discord_webhook(
     )
 
 
-@account_webhooks_router.put("/account-discord-webhook/operator-alert-repeat", tags=["webhooks"])
+@account_webhooks_router.put("/account/discord-webhook/operator-alert-repeat", tags=["webhooks"])
 async def set_operator_alert_repeat(
     set_request: SetOperatorAlertRepeatRequest,
     *,
@@ -250,7 +250,7 @@ async def set_operator_alert_repeat(
     )
 
 
-@account_webhooks_router.delete("/account-discord-webhook", status_code=status.HTTP_204_NO_CONTENT, tags=["webhooks"])
+@account_webhooks_router.delete("/account/discord-webhook", status_code=status.HTTP_204_NO_CONTENT, tags=["webhooks"])
 async def remove_account_discord_webhook(
     *,
     account_access: AccountAccessDependency,
@@ -260,7 +260,7 @@ async def remove_account_discord_webhook(
 
 
 @account_webhooks_router.post(
-    "/account-discord-webhook/test-messages", status_code=status.HTTP_202_ACCEPTED, tags=["webhooks"]
+    "/account/discord-webhook/test-messages", status_code=status.HTTP_202_ACCEPTED, tags=["webhooks"]
 )
 async def send_account_discord_webhook_test_message(
     *,

@@ -90,7 +90,7 @@ class AccountWebhookService:
         return AccountWebhookResponse(
             url=endpoint.url if endpoint is not None else None,
             disabled_at=endpoint.disabled_at if endpoint is not None else None,
-            deliveries=[
+            latest_deliveries=[
                 self.delivery_presenter.present_delivery(delivery)
                 for delivery in await self.repository.list_latest_account_deliveries(
                     account_id, receiver_kind=AccountWebhookReceiverKind.STANDARD_WEBHOOK, limit=LISTED_DELIVERY_COUNT
@@ -107,7 +107,7 @@ class AccountWebhookService:
         return ChangedAccountWebhookResponse(
             url=account_webhook.url,
             disabled_at=account_webhook.disabled_at,
-            deliveries=account_webhook.deliveries,
+            latest_deliveries=account_webhook.latest_deliveries,
             secret=new_secret,
         )
 

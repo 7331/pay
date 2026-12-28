@@ -69,7 +69,7 @@ class MoneroWalletSettingsService:
 
     def list_monero_chain_summaries(self) -> list[MoneroChainSummary]:
         return [
-            MoneroChainSummary(key=chain.key, name=chain.name, network=MoneroNetwork(chain.network))
+            MoneroChainSummary(id=chain.key, name=chain.name, network=MoneroNetwork(chain.network))
             for chain in self.chains_service.monero_chains
         ]
 
@@ -78,14 +78,14 @@ class MoneroWalletSettingsService:
         if wallet is not None:
             last_received_minor = await self.find_last_received_subaddress_minor(wallet.id)
             monero_wallet = MoneroWallet(
-                chain_key=wallet.chain_key,
+                chain_id=wallet.chain_key,
                 primary_address=wallet.primary_address,
                 network=wallet.network,
                 confirmed_lookahead_minor_count=wallet.confirmed_lookahead_minor_count,
                 unreceived_minor_gap=MoneroLookaheadService().count_unreceived_minors(
                     wallet, last_received_minor=last_received_minor
                 ),
-                lookahead_warning=MoneroLookaheadService().is_past_warning(
+                has_lookahead_warning=MoneroLookaheadService().is_past_warning(
                     wallet, last_received_minor=last_received_minor
                 ),
                 created_at=wallet.created_at,
@@ -160,7 +160,7 @@ class MoneroWalletSettingsService:
             None,
             account_id=account_access.account_id,
             event_type=AccountEventType.MONERO_WALLET_SET,
-            data={"chain_key": chain_key},
+            data={"chain_id": chain_key},
         )
         return await self.present_wallet_settings(wallet)
 

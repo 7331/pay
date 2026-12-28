@@ -45,6 +45,7 @@ from app.payments.accounts.dependencies import (
     AccountOrApiTokenAccessDependency,
     AccountPasskeyServiceDependency,
     AccountServiceDependency,
+    AccountSessionPresenterDependency,
     PasskeyEnrollmentLinkServiceDependency,
 )
 from app.payments.accounts.models import (
@@ -62,7 +63,6 @@ from app.payments.accounts.models import (
 from app.payments.accounts.router import (
     NO_STORE_HEADERS,
     present_account_passkey_response,
-    present_account_session_response,
     start_session_response,
 )
 from app.shared.api_refusal_builder import ApiRefusalBuilder
@@ -185,7 +185,7 @@ async def stream_account_events(
                 yield ServerSentEvent(data=item, event="caught_up", retry=RECONNECT_DELAY_MILLISECONDS)
 
 
-@account_events_router.post("/accounts/current/payout-address-change-options", tags=["accounts"])
+@account_events_router.post("/account/payout-address/change-options", tags=["accounts"])
 async def create_payout_address_change_options(
     options_request: PayoutAddressChangeOptionsRequest,
     *,
@@ -205,13 +205,14 @@ async def create_payout_address_change_options(
     )
 
 
-@account_events_router.put("/accounts/current/payout-address", tags=["accounts"])
+@account_events_router.put("/account/payout-address", tags=["accounts"])
 async def change_payout_address(
     change_request: ChangePayoutAddressRequest,
     *,
     response: Response,
     account_access: AccountAccessDependency,
     account_event_service: AccountEventServiceDependency,
+    account_session_presenter: AccountSessionPresenterDependency,
     resources: ResourcesDependency,
 ) -> AccountSessionResponse:
     """Changes the payout address once the passkey check verifies, records ``account.payout_address_changed`` and
@@ -223,14 +224,14 @@ async def change_payout_address(
         credential_json=change_request.credential,
         gateway_deposit_address_check=resources.invoice_wiring.gateway_deposit_address_check,
     )
-    return present_account_session_response(
+    return account_session_presenter.present_account_session(
         AccountAccessUpdater().replace_payout_address(
             account_access, payout_address=payout_address_change.payout_address
         )
     )
 
 
-@account_events_router.post("/account-passkeys/addition-options", tags=["passkeys"])
+@account_events_router.post("/account/passkeys/addition-options", tags=["passkeys"])
 async def create_add_passkey_approval_options(
     *,
     response: Response,
@@ -243,7 +244,7 @@ async def create_add_passkey_approval_options(
     return await account_passkey_service.create_add_passkey_approval_options(account_access)
 
 
-@account_events_router.post("/account-passkeys/registration-options", tags=["passkeys"])
+@account_events_router.post("/account/passkeys/registration-options", tags=["passkeys"])
 async def create_add_passkey_options(
     approval_request: FreshPasskeyCheckRequest,
     *,
@@ -252,14 +253,14 @@ async def create_add_passkey_options(
     account_passkey_service: AccountPasskeyServiceDependency,
 ) -> dict[str, JsonValue]:
     """Registration options (``PublicKeyCredentialCreationOptionsJSON``) for one more passkey, once the check from
-    ``POST /account-passkeys/addition-options`` verifies."""
+    ``POST /account/passkeys/addition-options`` verifies."""
     response.headers.update(NO_STORE_HEADERS)
     return await account_passkey_service.create_add_passkey_options(
         account_access, approval_credential_json=approval_request.credential
     )
 
 
-@account_events_router.post("/account-passkeys", status_code=201, tags=["passkeys"])
+@account_events_router.post("/account/passkeys", status_code=201, tags=["passkeys"])
 async def add_account_passkey(
     passkey_request: PasskeyCredentialRequest,
     *,
@@ -275,7 +276,7 @@ async def add_account_passkey(
     return present_account_passkey_response(summary)
 
 
-@account_events_router.post("/account-passkeys/{account_passkey_id}/deletion-options", tags=["passkeys"])
+@account_events_router.post("/account/passkeys/{account_passkey_id}/deletion-options", tags=["passkeys"])
 async def create_delete_passkey_options(
     account_passkey_id: AccountPasskeyIdPath,
     *,
@@ -291,7 +292,7 @@ async def create_delete_passkey_options(
     )
 
 
-@account_events_router.post("/account-passkeys/{account_passkey_id}/deletion", status_code=204, tags=["passkeys"])
+@account_events_router.post("/account/passkeys/{account_passkey_id}/deletion", status_code=204, tags=["passkeys"])
 async def delete_account_passkey(
     account_passkey_id: AccountPasskeyIdPath,
     *,
@@ -325,9 +326,14 @@ async def enroll_passkey_by_link(
     *,
     response: Response,
     account_event_service: AccountEventServiceDependency,
+    account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
     """Adds the passkey, uses up the link, records ``account.passkey_enrolled_by_link`` and sets the session cookie."""
     passkey_enrollment = await account_event_service.enroll_passkey_by_link(
         SecretStr(enroll_request.token), credential_json=enroll_request.credential, label=enroll_request.label
     )
-    return start_session_response(response, started_session=passkey_enrollment.started_session)
+    return start_session_response(
+        response,
+        started_session=passkey_enrollment.started_session,
+        account_session_presenter=account_session_presenter,
+    )

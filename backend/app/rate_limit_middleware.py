@@ -67,23 +67,23 @@ PUBLIC_WRITE_PATHS = frozenset(
         "/api/v1/accounts",
         "/api/v1/sessions/authentication-options",
         "/api/v1/sessions",
-        "/api/v1/account-passkeys/addition-options",
-        "/api/v1/account-passkeys/registration-options",
-        "/api/v1/account-passkeys",
-        "/api/v1/accounts/current/payout-address-change-options",
-        "/api/v1/accounts/current/payout-address",
-        "/api/v1/account-api-tokens/creation-options",
-        "/api/v1/account-api-tokens",
-        "/api/v1/account-webhook/change-options",
-        "/api/v1/account-webhook",
-        "/api/v1/account-webhook/secret-rotation",
-        "/api/v1/account-webhook/test-events",
-        "/api/v1/account-discord-webhook/change-options",
-        "/api/v1/account-discord-webhook",
-        "/api/v1/account-discord-webhook/test-messages",
+        "/api/v1/account/passkeys/addition-options",
+        "/api/v1/account/passkeys/registration-options",
+        "/api/v1/account/passkeys",
+        "/api/v1/account/payout-address/change-options",
+        "/api/v1/account/payout-address",
+        "/api/v1/account/api-tokens/creation-options",
+        "/api/v1/account/api-tokens",
+        "/api/v1/account/webhook/change-options",
+        "/api/v1/account/webhook",
+        "/api/v1/account/webhook/secret-rotation",
+        "/api/v1/account/webhook/test-events",
+        "/api/v1/account/discord-webhook/change-options",
+        "/api/v1/account/discord-webhook",
+        "/api/v1/account/discord-webhook/test-messages",
         # The Monero wallet change stores a challenge and asks the sidecar (2026-10-14).
-        "/api/v1/account-monero-wallet/change-options",
-        "/api/v1/account-monero-wallet",
+        "/api/v1/account/monero-wallet/change-options",
+        "/api/v1/account/monero-wallet",
         # A passkey enrollment link's steps need no session, like sign-up, and each tries a token (2026-10-15).
         "/api/v1/passkey-enrollment-links/registration-options",
         "/api/v1/passkey-enrollment-links/passkeys",
@@ -98,8 +98,8 @@ PUBLIC_WRITE_PATHS = frozenset(
 # The id-bearing paths below are matched by the route's shape, any one path segment where the id goes, never by the id's
 # format: the route takes what its parameter coerces (pydantic's lax int takes `+5`, `5.0`, `5_0` and, URL-decoded,
 # `%205`), so a format check here would let such a spelling reach the route uncounted.
-# POST /api/v1/account-passkeys/{id}/deletion-options and /deletion: a fresh passkey check's two steps.
-ACCOUNT_PASSKEY_DELETION_PATH_PATTERN = re.compile(r"/api/v1/account-passkeys/[^/]+/(deletion-options|deletion)")
+# POST /api/v1/account/passkeys/{id}/deletion-options and /deletion: a fresh passkey check's two steps.
+ACCOUNT_PASSKEY_DELETION_PATH_PATTERN = re.compile(r"/api/v1/account/passkeys/[^/]+/(deletion-options|deletion)")
 
 ACCOUNT_EVENTS_PATH = "/api/v1/events"
 # The creations an API token's per-account create budget counts.

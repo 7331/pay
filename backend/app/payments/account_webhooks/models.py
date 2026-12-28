@@ -126,21 +126,21 @@ class DiscordErrorBody(BaseModel):
 
 
 class SetAccountWebhookRequest(ApiRequest):
-    """PUT /account-webhook: the URL and `credential.toJSON()` of the passkey check from
-    `POST /account-webhook/change-options`."""
+    """PUT /account/webhook: the URL and `credential.toJSON()` of the passkey check from
+    `POST /account/webhook/change-options`."""
 
     url: str = Field(min_length=1, max_length=WEBHOOK_URL_MAXIMUM_LENGTH)
     credential: dict[str, JsonValue]
 
 
 class RotateAccountWebhookSecretRequest(ApiRequest):
-    """POST /account-webhook/secret-rotation: `credential.toJSON()` of the passkey check."""
+    """POST /account/webhook/secret-rotation: `credential.toJSON()` of the passkey check."""
 
     credential: dict[str, JsonValue]
 
 
 class SendTestWebhookEventRequest(ApiRequest):
-    """POST /account-webhook/test-events: ``webhook.test`` (a message) or one of the invoice or static deposit address
+    """POST /account/webhook/test-events: ``webhook.test`` (a message) or one of the invoice or static deposit address
     event types, sent with a sample. Left out (no body), ``webhook.test``."""
 
     event_type: WebhookTestEventType = WebhookTestEventType.WEBHOOK_TEST
@@ -168,7 +168,7 @@ class AccountWebhookResponse(ApiResponse):
     # When the receiver answered 410 Gone and sending stopped; null while it is on. Setting the URL again clears it.
     disabled_at: datetime | None
     # The newest 20 deliveries, newest first.
-    deliveries: list[AccountWebhookDeliveryResponse]
+    latest_deliveries: list[AccountWebhookDeliveryResponse]
 
 
 class ChangedAccountWebhookResponse(AccountWebhookResponse):
@@ -179,8 +179,8 @@ class ChangedAccountWebhookResponse(AccountWebhookResponse):
 
 
 class SetAccountDiscordWebhookRequest(ApiRequest):
-    """PUT /account-discord-webhook: the channel webhook's URL (Discord's "Copy Webhook URL") and `credential.toJSON()`
-    of the passkey check from `POST /account-discord-webhook/change-options`."""
+    """PUT /account/discord-webhook: the channel webhook's URL (Discord's "Copy Webhook URL") and `credential.toJSON()`
+    of the passkey check from `POST /account/discord-webhook/change-options`."""
 
     url: str = Field(min_length=1, max_length=WEBHOOK_URL_MAXIMUM_LENGTH)
     credential: dict[str, JsonValue]
@@ -205,7 +205,7 @@ class AccountDiscordWebhookResponse(ApiResponse):
 
 
 class SetOperatorAlertRepeatRequest(ApiRequest):
-    """PUT /account-discord-webhook/operator-alert-repeat: hours between reminders of a lasting operator alert, 0 for
+    """PUT /account/discord-webhook/operator-alert-repeat: hours between reminders of a lasting operator alert, 0 for
     none (alert once per problem)."""
 
     repeat_hours: int = Field(ge=0, le=OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM)

@@ -112,7 +112,7 @@ class AccountPasskeySummary(BaseModel):
     created_at: datetime
     last_used_at: datetime | None
     # The passkey the asking session signed in with (`account_sessions.account_passkey_id`): the one in hand.
-    used_by_current_session: bool
+    is_current_session: bool
 
 
 class StartedAccountSession(BaseModel):
@@ -230,83 +230,97 @@ class AccountPasskeyResponse(ApiResponse):
     created_at: datetime
     last_used_at: datetime | None
     # True for the passkey this session signed in with (`/settings` marks it "Signed in with this").
-    used_by_current_session: bool
+    is_current_session: bool
 
 
 class FreshPasskeyCheckRequest(ApiRequest):
     """`credential.toJSON()` of what navigator.credentials.get() returned for a fresh passkey check's options:
-    `POST /account-passkeys/registration-options` (from `POST /account-passkeys/addition-options`) and
-    `POST /account-passkeys/{id}/deletion` (from `POST /account-passkeys/{id}/deletion-options`)."""
+    `POST /account/passkeys/registration-options` (from `POST /account/passkeys/addition-options`) and
+    `POST /account/passkeys/{id}/deletion` (from `POST /account/passkeys/{id}/deletion-options`)."""
 
     credential: dict[str, JsonValue]
 
 
 class RenameAccountPasskeyRequest(ApiRequest):
-    """PATCH /account-passkeys/{id}: the passkey's new name."""
+    """PATCH /account/passkeys/{id}: the passkey's new name."""
 
     label: SingleLineText = Field(min_length=1, max_length=100)
 
 
 class AccountPasskeyListResponse(ApiResponse):
-    passkeys: list[AccountPasskeyResponse]
+    items: list[AccountPasskeyResponse]
+    # Always null: an account's passkeys come in one page.
+    next_cursor: str | None = None
+
+
+class AccountChainSettingsResponse(ApiResponse):
+    """What the account's invoices take on one network when their maker names nothing else. A null number stands at the
+    server's default, which ``GET /chains`` lists per network."""
+
+    # The symbols of the coins its invoices start with ticked: saved, else the network's defaults. Null on a Monero
+    # network the account has no wallet on: its invoices cannot offer that network.
+    accepted_assets: list[str] | None
+    # The accepted shortfall in percent, a decimal string.
+    underpayment_tolerance_percent: str | None
+    # The payment window.
+    invoice_lifetime_seconds: int | None
+    # The confirmations an XMR invoice counts final at. Always null on a network that is not Monero.
+    required_confirmations: int | None
 
 
 class AccountSessionResponse(ApiResponse):
     username: str
     payout_address: str
-    # Every enabled chain's key and the coins its invoices start with ticked: saved, else the chain's defaults.
-    accepted_assets_by_chain: dict[str, list[str]]
-    # Every enabled Monero chain's key and the confirmations its XMR invoices count final at: the account's saved
-    # number where it set one; a chain left out stands at the chain's default.
-    confirmations_final_by_chain: dict[str, int]
-    # Every enabled chain's key and the payment window (seconds) and accepted shortfall (percent, a decimal string) its
-    # invoices take when their maker sets none: the account's saved one where it set one; a chain left out stands at
-    # the server's default (`GET /chains` lists it per chain).
-    invoice_lifetime_seconds_by_chain: dict[str, int]
-    accuracy_percent_by_chain: dict[str, str]
+    # Every enabled network, by chain id (`polygon`).
+    chain_settings: dict[str, AccountChainSettingsResponse]
     # As saved (an email address, `@telegram_name` or an https link); null when unset.
     support_contact: str | None
 
 
-# One chain's coins, as `assets` in POST /invoices: 1 to 16 symbols, matched case-insensitively.
+# One network's coins: 1 to 16 symbols, matched case-insensitively.
 AcceptedAssetSymbols = Annotated[
     list[Annotated[str, Field(min_length=1, max_length=20)]], Field(min_length=1, max_length=16)
 ]
 
 # One Monero chain's confirmations before an output counts final: 1 is trusting, the chain default is chains.toml's.
-ConfirmationsFinal = Annotated[int, Field(ge=1, le=100)]
+RequiredConfirmations = Annotated[int, Field(ge=1, le=100)]
 
 
-class UpdateCurrentAccountRequest(ApiRequest):
-    """PATCH /accounts/current: only the fields sent change. A chain left out of `accepted_assets_by_chain` keeps its
-    saved coins."""
+class AccountChainSettingsRequest(ApiRequest):
+    """One network's settings: a field left out keeps its saved value, and null clears it back to the server's default.
+    ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is refused, null too."""
 
-    accepted_assets_by_chain: dict[str, AcceptedAssetSymbols] | None = Field(default=None, max_length=8)
-    # The confirmations an XMR invoice counts final at, per enabled Monero chain key. A chain left
-    # out keeps its saved number; a number below the chain default is the receiver accepting the reorg risk; `null`
-    # clears the chain's saved number back to the default.
-    confirmations_final_by_chain: dict[str, ConfirmationsFinal | None] | None = Field(default=None, max_length=8)
-    # The payment window and the accepted shortfall per enabled chain key, for the account's invoices, quantity links
-    # and schedules made without one (300 to 43200 seconds; 0 to 5 percent, a number or a decimal string). A chain
-    # left out keeps its saved value; `null` clears it back to the server's default. Invoices already made keep theirs.
-    invoice_lifetime_seconds_by_chain: dict[str, InvoiceLifetimeSeconds | None] | None = Field(
-        default=None, max_length=8
-    )
-    accuracy_percent_by_chain: dict[str, AccuracyPercent | None] | None = Field(default=None, max_length=8)
+    # Never empty when sent, so the empty list stands for a field left out.
+    accepted_assets: AcceptedAssetSymbols = Field(default_factory=list)
+    # The accepted shortfall of the account's invoices, quantity links and schedules made without one: 0 to 5 percent, a
+    # number or a decimal string. Invoices already made keep theirs, here and below.
+    underpayment_tolerance_percent: AccuracyPercent | None = None
+    # Their payment window: 300 to 43200 seconds.
+    invoice_lifetime_seconds: InvoiceLifetimeSeconds | None = None
+    # The confirmations an XMR invoice counts final at. A number below the network's default is the receiver accepting
+    # the reorg risk.
+    required_confirmations: RequiredConfirmations | None = None
+
+
+class UpdateAccountRequest(ApiRequest):
+    """PATCH /account: only the fields sent change."""
+
+    # By chain id (`polygon`), enabled networks only. A network left out keeps its settings.
+    chain_settings: dict[str, AccountChainSettingsRequest] | None = Field(default=None, max_length=8)
     # An email address, a Telegram handle (`@name`, 5 to 32 of A-Z, a-z, 0-9, _) or an https link; "" or null clears
     # it. Left out, it stays.
     support_contact: SingleLineText | None = Field(default=None, max_length=200)
 
 
 class PayoutAddressChangeOptionsRequest(ApiRequest):
-    """POST /accounts/current/payout-address-change-options: the address the passkey check will approve."""
+    """POST /account/payout-address/change-options: the address the passkey check will approve."""
 
     payout_address: str = Field(pattern=ADDRESS_PATTERN)
 
 
 class CreateApiTokenRequest(ApiRequest):
-    """POST /account-api-tokens: the token's name and `credential.toJSON()` of the PublicKeyCredential that
-    navigator.credentials.get() returned for `POST /account-api-tokens/creation-options`."""
+    """POST /account/api-tokens: the token's name and `credential.toJSON()` of the PublicKeyCredential that
+    navigator.credentials.get() returned for `POST /account/api-tokens/creation-options`."""
 
     name: SingleLineText = Field(min_length=1, max_length=100)
     credential: dict[str, JsonValue]
@@ -326,11 +340,13 @@ class CreatedAccountApiTokenResponse(AccountApiTokenResponse):
 
 
 class AccountApiTokenListResponse(ApiResponse):
-    api_tokens: list[AccountApiTokenResponse]
+    items: list[AccountApiTokenResponse]
+    # Always null: an account's API tokens come in one page.
+    next_cursor: str | None = None
 
 
 class ChangePayoutAddressRequest(ApiRequest):
-    """PUT /accounts/current/payout-address: the same address and `credential.toJSON()` of the PublicKeyCredential
+    """PUT /account/payout-address: the same address and `credential.toJSON()` of the PublicKeyCredential
     that navigator.credentials.get() returned for those options."""
 
     payout_address: str = Field(pattern=ADDRESS_PATTERN)

@@ -3,7 +3,8 @@
 invoice creation). ``AccountSessionTokenDependency``: the cookie's token, if any. ``AccountServiceDependency``: the
 request-scoped AccountService. ``AccountPreferencesServiceDependency``: the account's saved coins, confirmation counts
 and support contact. ``PasskeyEnrollmentLinkServiceDependency``: the enrollment link service (2026-10-15).
-``AccountPasskeyServiceDependency``: the signed-in account's own passkeys.
+``AccountPasskeyServiceDependency``: the signed-in account's own passkeys. ``AccountSessionPresenterDependency``: the
+account as the session and settings routes answer it.
 ``AccountOrApiTokenAccessDependency``: a bearer API token or else the cookie, on the
 routes an account's own server calls (invoices 2026-10-12; the CSV export, cancel, accept-partial, quantity links
 and the event list 2026-10-21; static deposit addresses, PLAN.md section 17; app/rate_limit_middleware.py lists the
@@ -19,6 +20,7 @@ from starlette.exceptions import HTTPException
 
 from app.lifespan.dependencies import DatabaseSession, ResourcesDependency
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
+from app.payments.accounts.account_session_presenter import AccountSessionPresenter
 from app.payments.accounts.api_token_service import AccountApiTokenService
 from app.payments.accounts.bearer_api_token_reader import BearerApiTokenReader
 from app.payments.accounts.models import ACCOUNT_SESSION_COOKIE_NAME, AccountAccess, AccountApiTokenAccess
@@ -72,6 +74,13 @@ def get_account_preferences_service(
 
 
 AccountPreferencesServiceDependency = Annotated[AccountPreferencesService, Depends(get_account_preferences_service)]
+
+
+def get_account_session_presenter(resources: ResourcesDependency) -> AccountSessionPresenter:
+    return AccountSessionPresenter(chains_service=resources.chains_service)
+
+
+AccountSessionPresenterDependency = Annotated[AccountSessionPresenter, Depends(get_account_session_presenter)]
 
 
 def get_passkey_enrollment_link_service(
