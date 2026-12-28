@@ -228,7 +228,7 @@ export interface AmountUnit {
   quickAmounts: string[]
 }
 
-export function describeAmountUnit(currencyCode: string, chainAssets: ChainAsset[] | null): AmountUnit {
+export function describeAmountUnit(currencyCode: string, chainAssets: ChainAsset[]): AmountUnit {
   const fiatSign = fiatSignByCurrencyCode[currencyCode]
   if (fiatSign) {
     return {
@@ -241,7 +241,7 @@ export function describeAmountUnit(currencyCode: string, chainAssets: ChainAsset
     }
   }
   // The same symbol on two networks may count in different decimals: the fewest keeps the amount valid on both.
-  const coinDecimalCounts = (chainAssets ?? []).filter((asset) => asset.symbol === currencyCode).map((asset) => asset.decimals)
+  const coinDecimalCounts = chainAssets.filter((asset) => asset.symbol === currencyCode).map((asset) => asset.decimals)
   const coinDecimals = Math.min(...coinDecimalCounts, 18)
   return {
     sign: null,

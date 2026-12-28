@@ -88,8 +88,8 @@ function collectChangedChainSettings(typedSettings: TypedChainSettings, savedSet
   const savedTexts = formatSavedTexts(savedSettings)
   const change: ChainSettingsChange = {}
   const { acceptedSymbols, lifetimeMinutesText, underpaymentTolerancePercentText, confirmationsText } = typedSettings
-  const savedSymbols = savedSettings?.accepted_assets ?? []
-  if (acceptedSymbols && (acceptedSymbols.length !== savedSymbols.length || acceptedSymbols.some((symbol) => !savedSymbols.includes(symbol)))) {
+  const savedSymbols = savedSettings?.accepted_assets
+  if (acceptedSymbols && !(savedSymbols?.length === acceptedSymbols.length && acceptedSymbols.every((symbol) => savedSymbols.includes(symbol)))) {
     change.accepted_assets = acceptedSymbols
   }
   if (lifetimeMinutesText !== undefined && lifetimeMinutesText.trim() !== savedTexts.lifetimeMinutesText) {
