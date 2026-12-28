@@ -1,4 +1,4 @@
-"""The Monero chain kind's schema (2026-10-14; PLAN.md section 14): expand only.
+"""The Monero chain kind's schema (2026-10-14): expand only.
 
 - `account_monero_wallets`: an account's primary address and sealed private view key, one active row per account and
   chain (a change inserts a new row, or reactivates the account's own old row of that address, and sets `replaced_at`

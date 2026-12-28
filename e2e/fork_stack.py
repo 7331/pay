@@ -1,7 +1,7 @@
-"""The e2e stack on an anvil fork of Polygon mainnet (PLAN.md section 12), shared by every flow that needs no live
+"""The e2e stack on an anvil fork of Polygon mainnet, shared by every flow that needs no live
 network: `ForkStack` starts it, runs a flow's scenarios on it and removes it.
 
-`PAY_E2E_FORK_CHAIN` picks the fork (2026-10-14, PLAN.md section 15): `polygon` (the default, chain key `local_fork`),
+`PAY_E2E_FORK_CHAIN` picks the fork (2026-10-14): `polygon` (the default, chain key `local_fork`),
 `arbitrum` (an anvil fork of Arbitrum One, chain key `local_arbitrum_fork`; the same scenarios, with ETH where they say
 POL, whole coins, so "2 POL" is "2 ETH") or `mixed`: the Polygon fork as above plus a second anvil, `anvil-arbitrum`
 (compose profile `local-arbitrum-chain`), an Arbitrum One fork of its own VM on its own port, both chains enabled and

@@ -8,7 +8,7 @@ from app.payments.invoices.tables import Invoice
 
 
 class InvoicePaymentTermsResolver:
-    """An invoice's payment window and accepted shortfall on each offered chain (PLAN.md section 4). The maker's value
+    """An invoice's payment window and accepted shortfall on each offered chain. The maker's value
     comes first, then the account's saved one, then the server's. They are worked out once when the invoice is made, so
     changing your settings later moves no invoice."""
 

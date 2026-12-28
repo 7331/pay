@@ -1,4 +1,4 @@
-"""The payer's pick of a coin and network (PLAN.md sections 4 and 15). The quote, the payment window and, with several
+"""The payer's pick of a coin and network. The quote, the payment window and, with several
 networks offered, the deposit address are settled at that moment for the network picked. A pick never changes: a second
 tap gets an error."""
 

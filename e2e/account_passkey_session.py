@@ -1,4 +1,4 @@
-"""Account sign-up for the e2e scripts (PLAN.md sections 7 and 12): account routes take only the passkey session
+"""Account sign-up for the e2e scripts: account routes take only the passkey session
 cookie, so a run signs up the way a person does. It opens `/` in Chromium with a CDP virtual authenticator
 (https://chromedevtools.github.io/devtools-protocol/tot/WebAuthn/), opens the sign-up form under "New here?" in
 the account sheet, fills it (username and payout address), makes the passkey, waits for the top bar to show the

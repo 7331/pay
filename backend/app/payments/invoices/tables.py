@@ -1,4 +1,4 @@
-"""Invoices, their payments and the factory's sweep events (PLAN.md sections 4 and 11). Amounts are in the coin's base
+"""Invoices, their payments and the factory's sweep events. Amounts are in the coin's base
 units, and the running fiat total keeps 18 decimals so rounding never flips a status."""
 
 from datetime import datetime
@@ -28,7 +28,7 @@ from app.infrastructure.postgres.enum_type_builder import PostgresEnumTypeBuilde
 from app.payments.invoices.enums import InvoiceStatus, MoneroCrossCheckState
 
 ADDRESS_LENGTH = 42
-# The address columns an XMR invoice writes (its subaddress and its receiver's primary address; PLAN.md section 14). A
+# The address columns an XMR invoice writes (its subaddress and its receiver's primary address). A
 # standard address or a subaddress is 95 characters, an integrated address 106
 # (https://docs.getmonero.org/public-address/standard-address/): the column takes the longest Monero address.
 MONERO_ADDRESS_COLUMN_LENGTH = 106
@@ -62,7 +62,7 @@ class Invoice(Base):
             unique=True,
             postgresql_where=text("invoice_schedule_id IS NOT NULL"),
         ),
-        # The per-IP open-invoice cap counts these (PLAN.md section 9).
+        # The per-IP open-invoice cap counts these.
         Index("ix_invoices_client_ip_hash_open", "client_ip_hash", postgresql_where=text("closed_at IS NULL")),
         # And the same cap over a whole IPv6 /48 (migration 0035).
         Index(
@@ -76,7 +76,7 @@ class Invoice(Base):
             "chain_key",
             postgresql_where=text("automatic_refund_deferred_since IS NOT NULL"),
         ),
-        # A subaddress is never reused (PLAN.md section 14); the gap guard reads the highest paid minor over this.
+        # A subaddress is never reused; the gap guard reads the highest paid minor over this.
         Index(
             "ux_invoices_monero_wallet_id_subaddress_minor",
             "monero_wallet_id",
@@ -89,8 +89,7 @@ class Invoice(Base):
             "(monero_wallet_id IS NULL) = (subaddress_minor IS NULL)",
             name="ck_invoices_monero_wallet_id_subaddress_minor_together",
         ),
-        # The watcher reads a deposit only once its invoice has a coin; the pick sets both in one write (PLAN.md
-        # section 15).
+        # The watcher reads a deposit only once its invoice has a coin; the pick sets both in one write.
         CheckConstraint(
             "asset_symbol IS NULL OR deposit_address IS NOT NULL",
             name="ck_invoices_asset_symbol_requires_deposit_address",
@@ -116,7 +115,7 @@ class Invoice(Base):
     sweep_blocked: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     # The coins of ``chain_key``: the first offered chain's until the payer picks, then the chosen chain's.
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
-    # Every offered chain and the coins it accepts, in the maker's order (PLAN.md section 15); fixed at creation, so
+    # Every offered chain and the coins it accepts, in the maker's order; fixed at creation, so
     # the pick is checked against it. ``{}`` on a row the release before migration 0027 wrote: read it through
     # ``InvoiceFactsService.get_offered_assets_by_chain``.
     offered_assets_by_chain: Mapped[dict[str, list[str]]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
@@ -124,7 +123,7 @@ class Invoice(Base):
     asset_symbol: Mapped[str | None] = mapped_column(String(16))
     invoice_salt: Mapped[bytes] = mapped_column(LargeBinary(32))
     # None until the payer picks a (chain, asset) pair on an invoice offering several chains: the deposit is that
-    # chain's factory's clone for the salt and destination (PLAN.md section 15). Never set to a placeholder, never shown
+    # chain's factory's clone for the salt and destination. Never set to a placeholder, never shown
     # or scanned while None; read it through ``InvoiceFactsService.require_deposit_address`` wherever a coin is picked.
     deposit_address: Mapped[str | None] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH), unique=True)
     destination_address: Mapped[str] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH))
@@ -144,7 +143,7 @@ class Invoice(Base):
     crypto_amount_base_units: Mapped[int | None] = mapped_column(BaseUnits)
     # What the current quote (or the crypto amount) asks in total: received plus remaining.
     amount_due_base_units: Mapped[int | None] = mapped_column(BaseUnits)
-    # Finalized gross received that has been credited (PLAN.md section 4).
+    # Finalized gross received that has been credited.
     received_base_units: Mapped[int] = mapped_column(BaseUnits, server_default=text("0"))
     credited_fiat_amount: Mapped[Decimal] = mapped_column(Numeric(38, 18), server_default=text("0"))
     # The part of received that came after the amount due was filled.
@@ -184,7 +183,7 @@ class Invoice(Base):
     callback_url: Mapped[str | None] = mapped_column(String(2048))
     # A refresh (``replace_expired`` on ``POST /invoices``) makes a new invoice for an expired, unpaid order: the new
     # one names the old, the old names the new. The old keeps its deposit, its order id and every rule it had, so late
-    # money on it is handled as on any closed invoice (PLAN.md section 4; migration 0032, 2026-10-21).
+    # money on it is handled as on any closed invoice (migration 0032, 2026-10-21).
     refreshed_from_invoice_id: Mapped[str | None] = mapped_column(String(26), ForeignKey("invoices.id"))
     refreshed_into_invoice_id: Mapped[str | None] = mapped_column(String(26))
     # The payment window and the accepted shortfall in force: the chain's, resolved when the invoice was made (the
@@ -284,8 +283,8 @@ class DepositSweepEvent(Base):
 
 
 class MoneroPayment(Base):
-    """One output that paid an XMR invoice, written by the scanner and credited from block data only (PLAN.md section
-    14). The output public key is unique, because of two outputs with the same key only one can ever be spent (the
+    """One output that paid an XMR invoice, written by the scanner and credited from block data only.
+    The output public key is unique, because of two outputs with the same key only one can ever be spent (the
     burning bug)."""
 
     __tablename__ = "monero_payments"
@@ -318,7 +317,7 @@ class MoneroPayment(Base):
     in_pool: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     double_spend_seen: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     credited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The second operator's check before crediting, and again at the final confirmation (PLAN.md section 14).
+    # The second operator's check before crediting, and again at the final confirmation.
     cross_check_state: Mapped[MoneroCrossCheckState] = mapped_column(
         PostgresEnumTypeBuilder().build(MoneroCrossCheckState, name="monero_cross_check_state"),
         server_default=MoneroCrossCheckState.PENDING.value,
@@ -331,7 +330,7 @@ class MoneroPayment(Base):
 
 
 class MoneroScanCursor(Base):
-    """The last block the scanner read on a Monero chain, so a restart reads the blocks it missed (PLAN.md section 14).
+    """The last block the scanner read on a Monero chain, so a restart reads the blocks it missed.
     Only the scanner writes it."""
 
     __tablename__ = "monero_scan_cursors"

@@ -1,4 +1,4 @@
-"""The webhook and Discord webhook routes of ``/settings`` (PLAN.md sections 7, 8.3 and 8.4). They take a signed-in
+"""The webhook and Discord webhook routes of ``/settings``. They take a signed-in
 session only, since an API token must not move where payment news goes. Setting either URL and rotating the secret also
 need a fresh passkey check."""
 

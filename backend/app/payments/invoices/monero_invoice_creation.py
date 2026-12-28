@@ -1,4 +1,4 @@
-"""Gives a new XMR invoice its own subaddress of the account's wallet (PLAN.md section 14). The account's invoice lock
+"""Gives a new XMR invoice its own subaddress of the account's wallet. The account's invoice lock
 comes first, then the wallet row. If the scanner does not answer, the error rolls the subaddress number back too, so
 none is wasted."""
 

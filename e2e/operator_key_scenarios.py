@@ -1,4 +1,4 @@
-"""Fork e2e scenarios for the operator key pool and the treasury Safe (2026-10-13; PLAN.md sections 5 and 12), run by
+"""Fork e2e scenarios for the operator key pool and the treasury Safe (2026-10-13), run by
 ``polygon_fork_flow.py`` after its own:
 
 - Sweeps paid in one block go to different sweeper keys, each sent from its own key.

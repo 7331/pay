@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the backend image from this checkout and start the testnet sandbox (pay-sandbox.7331.org, PLAN.md section 16):
+# Build the backend image from this checkout and start the testnet sandbox (pay-sandbox.7331.org):
 # migrate, then api and watcher, as Compose project pay-7331-sandbox. Mirrors deploy/deploy.sh without the production
 # parts (no backups, no WAL archive, no Monero sidecar). It never touches the production project pay-7331.
 # Usage: deploy/deploy_sandbox.sh   (from any directory; settings in PAY_SANDBOX_ENVIRONMENT_FILE, deploy/host_paths.env)

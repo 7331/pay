@@ -1,4 +1,4 @@
-"""Prices from Chainlink and the quotes made from them (PLAN.md sections 4 and 15). A price that is too old on every
+"""Prices from Chainlink and the quotes made from them. A price that is too old on every
 node is rejected, and so is any price on a rollup while its sequencer is down or back for less than an hour. An invoice
 has one live quote at a time, with the amount rounded up."""
 

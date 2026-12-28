@@ -1,4 +1,4 @@
-"""An automatic refund that waits for a price is decided again every tick (2026-10-12; PLAN.md section 6).
+"""An automatic refund that waits for a price is decided again every tick (2026-10-12).
 
 - `invoices.automatic_refund_deferred_since`: set when the overpay excess or stray money could not be decided for
   want of a price, cleared once decided. Null for every existing invoice: no past decision is re-run, since the owner

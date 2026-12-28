@@ -37,7 +37,7 @@ class InvoiceReconciliationService:
         ]
 
     async def list_settlement_states(self, invoice_ids: list[str]) -> list[InvoiceSettlementState]:
-        # An invoice still waiting for its payer's pick of a chain has no deposit to settle (PLAN.md section 15).
+        # An invoice still waiting for its payer's pick of a chain has no deposit to settle.
         return [
             self.present_settlement_state(invoice)
             for invoice in await self.repository.list_invoices(invoice_ids)

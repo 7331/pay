@@ -1,4 +1,4 @@
-"""Each static deposit address's CREATE2 salt, an HMAC under ``PAY_INVOICE_SALT_SEED`` (PLAN.md section 17). The prefix
+"""Each static deposit address's CREATE2 salt, an HMAC under ``PAY_INVOICE_SALT_SEED``. The prefix
 keeps it apart from every invoice's salt, and the lengths keep two customers' messages from ever being the same. Keep it
 secret, like an invoice's salt."""
 

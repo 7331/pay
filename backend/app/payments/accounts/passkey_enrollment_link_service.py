@@ -1,5 +1,5 @@
-"""One-time links that add a passkey without signing in, the only way back for an account whose passkeys are gone
-(PLAN.md section 7). Only the operator can mint one, from the shell, and a new link replaces the account's unused ones.
+"""One-time links that add a passkey without signing in, the only way back for an account whose passkeys are gone.
+Only the operator can mint one, from the shell, and a new link replaces the account's unused ones.
 The token is in the URL's fragment, which browsers never send, so no access log has it."""
 
 from datetime import UTC, datetime, timedelta

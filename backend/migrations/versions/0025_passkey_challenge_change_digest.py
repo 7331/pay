@@ -1,4 +1,4 @@
-"""A Monero wallet change's passkey check names the wallet it approves (2026-10-14; PLAN.md section 14): expand only.
+"""A Monero wallet change's passkey check names the wallet it approves (2026-10-14): expand only.
 
 - `passkey_challenges.requested_change_digest`: SHA-256 hex of `chain_key|primary_address` for a `change_monero`
   challenge, so an assertion sets only the wallet it was asked for, as `requested_payout_address` does for the payout

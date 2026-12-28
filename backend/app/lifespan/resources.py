@@ -67,7 +67,7 @@ class WatcherResources(StoreResources):
     invoice_wiring: InvoiceWiring
     chain_watchers: list[ChainWatcherService]
     monero_chain_watchers: list[MoneroChainWatcherService]
-    # Makes each invoice schedule's due invoice (PLAN.md section 18, 2026-10-21).
+    # Makes each invoice schedule's due invoice (2026-10-21).
     scheduled_invoice_runner: ScheduledInvoiceRunner
 
 

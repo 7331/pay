@@ -1,4 +1,4 @@
-"""How many requests you may make (PLAN.md section 9). A valid API token is counted by its account, since a server sits
+"""How many requests you may make. A valid API token is counted by its account, since a server sits
 on one IP, and everyone else by network. When Redis is down everyone gets in, because this only stops abuse and must not
 take the API down."""
 
@@ -66,7 +66,7 @@ PUBLIC_WRITE_PATHS = frozenset(
         "/api/v1/passkey-enrollment-links/passkeys",
         ACCOUNT_INVOICES_PATH,
         ACCOUNT_PAYMENT_LINKS_PATH,
-        # A deposit address's creation checks its destination and asks the factory (PLAN.md section 17).
+        # A deposit address's creation checks its destination and asks the factory.
         DEPOSIT_ADDRESSES_PATH,
         ACCOUNT_SCHEDULES_PATH,
     }
@@ -92,7 +92,7 @@ ACCOUNT_INVOICE_ACTION_PATH_PATTERN = re.compile(r"/api/v1/invoices/[^/]+/(cance
 # GET /api/v1/payment-links/{id} and its /invoices, and POST /api/v1/payment-links/{id}/close.
 ACCOUNT_PAYMENT_LINK_READ_PATH_PATTERN = re.compile(r"/api/v1/payment-links/[^/]+(/invoices)?")
 ACCOUNT_PAYMENT_LINK_CLOSE_PATH_PATTERN = re.compile(r"/api/v1/payment-links/[^/]+/close")
-# GET /api/v1/deposit-addresses/{id} (PLAN.md section 17).
+# GET /api/v1/deposit-addresses/{id}.
 DEPOSIT_ADDRESS_PATH_PATTERN = re.compile(r"/api/v1/deposit-addresses/[^/]+")
 # GET /api/v1/schedules/{id} and its /invoices, and POST its /pause, /resume and /cancel (2026-10-21).
 ACCOUNT_SCHEDULE_READ_PATH_PATTERN = re.compile(r"/api/v1/schedules/[^/]+(/invoices)?")

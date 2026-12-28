@@ -1,5 +1,5 @@
 """An account's events: the live stream, the history, and the changes that record an event of their own (payout address,
-passkeys, enrollment links; PLAN.md sections 7 and 8.1). Those changes live here because this domain sits above
+passkeys, enrollment links). Those changes live here because this domain sits above
 accounts."""
 
 import asyncio

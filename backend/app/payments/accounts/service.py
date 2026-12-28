@@ -1,4 +1,4 @@
-"""Accounts, their passkeys and their sessions (PLAN.md section 7). An account exists only once its first passkey
+"""Accounts, their passkeys and their sessions. An account exists only once its first passkey
 verifies, and each challenge answers once. Changing where money goes or who can sign in needs a fresh passkey check, so
 a stolen session cannot do either."""
 

@@ -1,4 +1,4 @@
-"""Moves every sweep, refund and key operation one step per watcher tick (PLAN.md sections 5 and 5.1). An attempt is
+"""Moves every sweep, refund and key operation one step per watcher tick. An attempt is
 saved before it is sent and an unresolved operation never gets a new nonce, so a crash cannot pay twice. An operation's
 end is saved together with its effect on the invoice, always locking the operation before the invoice so the two cannot
 deadlock."""

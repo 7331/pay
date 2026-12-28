@@ -12,7 +12,7 @@ ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 class PayoutAddressChecker:
     """Checks a payout address at sign-up and on a payout address change: one money can be sent to, and never one of
-    this gateway's own deposit addresses (PLAN.md section 17)."""
+    this gateway's own deposit addresses."""
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session

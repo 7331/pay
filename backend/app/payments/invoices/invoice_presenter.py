@@ -27,7 +27,7 @@ from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 
 class InvoicePresenter:
-    """Invoice rows to the Invoice resource (PLAN.md section 7.1), as the payer and as the account see it; the API and
+    """Invoice rows to the Invoice resource, as the payer and as the account see it; the API and
     the account events both read it here."""
 
     def __init__(self) -> None:

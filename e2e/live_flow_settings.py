@@ -26,7 +26,7 @@ class LiveFlowSettings(BaseSettings):
 class PolygonLiveSettings(LiveFlowSettings):
     operator_private_key: SecretStr = Field(validation_alias="PAY_OPERATOR_PRIVATE_KEY_POLYGON")
     account_session_token: SecretStr = Field(default=SecretStr(""), validation_alias="PAY_LIVE_ACCOUNT_SESSION_TOKEN")
-    # The operator's own payout address: the only destination the float refunds for (PLAN.md section 6).
+    # The operator's own payout address: the only destination the float refunds for.
     refundable_destination: str = Field(validation_alias="PAY_DEFAULT_DESTINATION_ADDRESS")
     minimum_refund_usd: Decimal = Field(default=Decimal("1.00"), validation_alias="PAY_MINIMUM_REFUND_USD")
 

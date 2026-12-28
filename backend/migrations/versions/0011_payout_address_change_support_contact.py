@@ -1,5 +1,4 @@
-"""Payout address change behind a fresh passkey check, and the seller's support contact (PLAN.md
-section 7).
+"""Payout address change behind a fresh passkey check, and the seller's support contact.
 
 - `passkey_challenges.requested_payout_address`: a `change_payout` challenge carries the address it approves, so a
   passkey assertion changes the payout address only to the address it was asked for.

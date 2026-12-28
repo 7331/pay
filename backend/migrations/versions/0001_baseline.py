@@ -1,4 +1,4 @@
-"""Baseline: every table of PLAN.md section 11. Asset amounts are numeric(78,0) base units, fiat numeric(20,2).
+"""Baseline: every table. Asset amounts are numeric(78,0) base units, fiat numeric(20,2).
 
 Revision ID: 0001
 Revises: none

@@ -1,4 +1,4 @@
-"""Each account's events (PLAN.md section 8.1). An event is written in the transaction of the change it describes, so
+"""Each account's events. An event is written in the transaction of the change it describes, so
 you never get one without the other. An invoice made signed out has no account, so its events are kept and shown to
 nobody."""
 

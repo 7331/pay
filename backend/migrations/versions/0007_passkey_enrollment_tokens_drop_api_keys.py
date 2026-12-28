@@ -1,5 +1,5 @@
 """Add owner_passkey_enrollment_tokens (the CLI's one-time `/enroll#<token>` link) and drop api_keys: the owner signs
-in only with a passkey, no API keys at all (PLAN.md section 7).
+in only with a passkey, no API keys at all.
 
 Revision ID: 0007
 Revises: 0006

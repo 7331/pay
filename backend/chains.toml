@@ -1,4 +1,4 @@
-# Public chain facts (PLAN.md sections 1 and 14; checked 2026-10-09, assets 2026-10-11). `PAY_ENABLED_CHAINS` picks which run. Per deployment,
+# Public chain facts (checked 2026-10-09, assets 2026-10-11). `PAY_ENABLED_CHAINS` picks which run. Per deployment,
 # `PAY_RPC_URLS_<CHAIN>` (comma separated), `PAY_PRICE_RPC_URLS_<CHAIN>` and `PAY_FACTORY_ADDRESS_<CHAIN>` override
 # `rpc_urls`, `price_rpc_urls` and `factory_address`; nothing else here is environment-specific.
 #
@@ -7,12 +7,12 @@
 # (every recent deposit, all assets: one whose invoice is younger than `recent_deposit_window_seconds` or not closed
 # yet), `old_deposit_rescan_interval_seconds` (every other deposit ever made, all assets), the static deposit scan's
 # `static_deposit_hot_scan_interval_seconds`, `static_deposit_hot_window_seconds` and
-# `static_deposit_cold_scan_interval_seconds` (optional: 60, 86400 and 1200; PLAN.md section 17),
+# `static_deposit_cold_scan_interval_seconds` (optional: 60, 86400 and 1200),
 # `maximum_price_age_seconds` (no price is used from an older feed answer: quotes, credits, refunds, estimates),
 # `minimum_priority_fee_gwei`, `fee_bump_after_seconds` (an unmined attempt is replaced at the same nonce),
 # `maximum_fee_per_gas_gwei` (the fee cap no attempt or bump goes above; both fees are decimal strings in gwei, since
 # a rollup's fees are fractions of one), `seconds_per_block` (a decimal string: every block-count threshold of the
-# watcher is written in seconds and turned into blocks with it, PLAN.md section 15), `expected_finality_seconds` (how
+# watcher is written in seconds and turned into blocks with it), `expected_finality_seconds` (how
 # long `finalized` usually trails a payment: the payer's confirming screen says it, and the stuck-operation alert
 # waits that long longer; money moves on the `finalized` tag, never on this number), `sequencer_uptime_feed` (a
 # rollup's Chainlink L2 Sequencer Uptime Feed: no price is used while it answers 1 (down) or for an hour after it was
@@ -26,7 +26,7 @@
 # (about 0.05 USD: no invoice for less, no repeat sweep of a swept deposit for less, so dust cannot make the
 # operator pay gas)).
 #
-# Per chain, `kind` (2026-10-14): `"evm"` (the default, everything above) or `"monero"` (PLAN.md section 14). A Monero
+# Per chain, `kind` (2026-10-14): `"evm"` (the default, everything above) or `"monero"`. A Monero
 # chain has none of the EVM-only fields (`chain_id`, `rpc_urls`, `finality_tag`, the rescan and fee fields,
 # `factory_address`, the treasury table) and the loader refuses them there, as it refuses these on an EVM chain.
 # It has `name`, `explorer_url`, `poll_interval_seconds` (the scanner's poll), `network` ("mainnet" or "stagenet"),
@@ -40,7 +40,7 @@
 # chain's), `minimum_sweep_amount` "0": nothing is swept on this kind, so the 1 USD invoice minimum guards it instead,
 # for an XMR-priced amount too, valued at the live XMR/USD price when the invoice is made).
 #
-# Per chain, `[chains.<key>.treasury]` (PLAN.md section 5, treasury; 2026-10-13): `treasury_safe_address` (the Safe
+# Per chain, `[chains.<key>.treasury]` (2026-10-13): `treasury_safe_address` (the Safe
 # that funds the operator keys; empty turns the treasury off: no top-ups and no treasury returns; per deployment
 # `PAY_TREASURY_SAFE_ADDRESS_<CHAIN>` overrides it), `allowance_module_address` (Safe's Allowance Module v0.1.1; empty
 # where it is not deployed, and then no treasury can be set), the Safe v1.4.1 deployment the treasury CLI builds on
@@ -66,7 +66,7 @@
 [chains.polygon]
 name = "Polygon"
 chain_id = 137
-# Keyless eth_getLogs, measured 2026-10-12 (PLAN.md section 1 has the table). The watcher halves a range an endpoint
+# Keyless eth_getLogs, measured 2026-10-12. The watcher halves a range an endpoint
 # refuses down to 100 blocks and fails over on a history refusal, so the first two keep the tip-following order of
 # 2026-10-09 and the last three serve a catch-up:
 # - publicnode: logs at least 100,000 blocks back (2026-10-14; it was 98 blocks earlier), 5M back is "Archive requests
@@ -83,7 +83,7 @@ chain_id = 137
 # - QuickNode's public endpoint (listed at https://docs.polygon.technology/pos/reference/rpc-endpoints/): full history,
 #   "eth_getLogs is limited to a 10,000 range" (HTTP 413), slow on wide ranges (10,000 blocks in 3.7 s); 20 requests a
 #   second, batch entries included (-32007 "20/second request limit reached" for 30 of a batch of 50, 2026-10-13; the
-#   client sends 10, and sets the endpoint aside on a -32007, PLAN.md section 1). Its public endpoint's limits are not
+#   client sends 10, and sets the endpoint aside on a -32007). Its public endpoint's limits are not
 #   documented in the sources checked (https://www.quicknode.com/docs/ethereum/error-references lists the codes).
 # - Pocket's public portal: full history, 100,000 blocks passed; 2,000 requests a minute per IP
 #   (https://docs.pocket.network/developers/supported-chains/); once answered "historical state is not available"
@@ -135,7 +135,7 @@ assets = [
     { symbol = "POL", name = "Polygon Ecosystem Token", decimals = 18, quote_decimals = 4, token_address = "", usd_feed = "0xAB594600376Ec9fD91F8e885dADF0CE036862dE0", minimum_sweep_amount = "0.5" },
     { symbol = "USDC", name = "USD Coin", decimals = 6, quote_decimals = 2, token_address = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
     # On-chain name() is "USDT0" (checked 2026-10-09), which payers read as a typo: shown as "Tether USD" (2026-10-11); the
-    # API symbol stays USDT (PLAN.md section 7). `name` is display only.
+    # API symbol stays USDT. `name` is display only.
     { symbol = "USDT", name = "Tether USD", decimals = 6, quote_decimals = 2, token_address = "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", usd_feed = "0x0A6513e40db6EB1b165753AD52E80663aeA50545", usd_peg = true, minimum_sweep_amount = "0.05" },
     # Bridged USDC; on-chain symbol() is "USDC" (checked 2026-10-11), so the API symbol is USDC.e. The USDC/USD feed.
     { symbol = "USDC.e", name = "USD Coin (PoS)", decimals = 6, quote_decimals = 2, token_address = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
@@ -220,7 +220,7 @@ safe_fallback_handler_address = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99"
 safe_multi_send_call_only_address = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"
 top_ups = []
 
-# An anvil fork of Polygon mainnet (`anvil --fork-url ... --block-time 1 --slots-in-an-epoch 1`, PLAN.md section 12).
+# An anvil fork of Polygon mainnet (`anvil --fork-url ... --block-time 1 --slots-in-an-epoch 1`).
 # A fork keeps chain id 137, so only the key tells it from `polygon`. The factory is deployed per run.
 [chains.local_fork]
 name = "Polygon (local fork)"
@@ -281,7 +281,7 @@ top_ups = [
     { role = "refund", asset_symbol = "USDT", low_amount = "2", target_amount = "10", daily_allowance_amount = "20" },
 ]
 
-# Arbitrum One (PLAN.md section 15; checked 2026-10-14).
+# Arbitrum One (checked 2026-10-14).
 #
 # RPC, keyless, measured 2026-10-14 (limits not documented in the sources checked unless a URL is given):
 # - arb1.arbitrum.io/rpc (Arbitrum's official endpoint, https://docs.arbitrum.io/build-decentralized-apps/reference/
@@ -316,7 +316,7 @@ top_ups = [
 # `finalized`: the batch carrying the block was posted to Ethereum and reached Ethereum's `finalized` block, "approximate
 # hard-finality latency: time to post the batch, plus Ethereum finality" (https://docs.arbitrum.io/how-arbitrum-works/
 # reference/finality-and-reorgs); the three endpoints agreed on it and it trailed `latest` by 1003 s (about 4,000 blocks)
-# on 2026-10-14, hence 1020 s here. `safe` is not used (PLAN.md section 15).
+# on 2026-10-14, hence 1020 s here. `safe` is not used.
 # The L2 Sequencer Uptime Feed is Chainlink's address for Arbitrum One
 # (https://docs.chain.link/data-feeds/l2-sequencer-feeds): answer 0 up, 1 down, `startedAt` 0 while uninitialized,
 # one hour of grace after it is back.
@@ -371,7 +371,7 @@ safe_singleton_address = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762"
 safe_proxy_factory_address = "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67"
 safe_fallback_handler_address = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99"
 safe_multi_send_call_only_address = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"
-# PLAN.md section 15: the refund key keeps 0.003 ETH (about 7 USD, a few hundred refunds' gas) and 10 of each stablecoin;
+# The refund key keeps 0.003 ETH (about 7 USD, a few hundred refunds' gas) and 10 of each stablecoin;
 # its low marks cover a minimum refund (1 USD) in each coin with room for ETH to halve. A sweeper's gas is a fraction of
 # a cent.
 top_ups = [
@@ -381,7 +381,7 @@ top_ups = [
     { role = "refund", asset_symbol = "USDT", low_amount = "8", target_amount = "10", daily_allowance_amount = "10" },
 ]
 
-# Arbitrum Sepolia, the sandbox's second testnet (PLAN.md section 16; 2026-10-21). Chain id, the official endpoint and
+# Arbitrum Sepolia, the sandbox's second testnet (2026-10-21). Chain id, the official endpoint and
 # the explorer from https://docs.arbitrum.io/for-devs/dev-tools-and-resources/chain-info; publicnode and dRPC answered
 # the same `latest` and `finalized` blocks on 2026-10-21. `finalized` trailed `latest` by about 1,240 s that day
 # (batch posted to Ethereum Sepolia, then Sepolia finality), so the payer's screen says about 21 minutes.
@@ -434,7 +434,7 @@ safe_fallback_handler_address = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99"
 safe_multi_send_call_only_address = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"
 top_ups = []
 
-# An anvil fork of Arbitrum One for the end-to-end run (`PAY_E2E_FORK_CHAIN=arbitrum` or `mixed`, PLAN.md section 12):
+# An anvil fork of Arbitrum One for the end-to-end run (`PAY_E2E_FORK_CHAIN=arbitrum` or `mixed`):
 # chain id 42161 either way, only the key tells it from `arbitrum`. Read on its own the fork's feeds stop at the fork
 # block, so every age limit is huge (and the assets carry none of their own); `PAY_PRICE_RPC_URLS_LOCAL_ARBITRUM_FORK`
 # reads the live feeds over public endpoints instead (the mixed stack does). The factory is deployed per run. A fork
@@ -484,7 +484,7 @@ top_ups = [
     { role = "refund", asset_symbol = "USDT", low_amount = "2", target_amount = "10", daily_allowance_amount = "20" },
 ]
 
-# Monero mainnet (PLAN.md section 14). Nodes from https://monero.fail (its nodes.json, 2026-10-14): restricted RPC, https
+# Monero mainnet. Nodes from https://monero.fail (its nodes.json, 2026-10-14): restricted RPC, https
 # where offered, one per operator; each answered get_info as mainnet, synchronized and restricted on 2026-10-14. A
 # curated list may replace them. Free public nodes can lie or withhold (wallets do not verify proof of work), so a
 # credit waits for a second operator to agree.
@@ -525,7 +525,7 @@ assets = [
 ]
 
 # Monero stagenet, for the end-to-end run (coins from https://stagenet-faucet.xmr-tw.org/). Nodes that answered on
-# 2026-10-14 (PLAN.md section 14); node3.monerodevs.org answered over http only.
+# 2026-10-14; node3.monerodevs.org answered over http only.
 [chains.monero_stagenet]
 kind = "monero"
 name = "Monero (stagenet)"

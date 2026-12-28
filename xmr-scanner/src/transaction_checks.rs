@@ -1,4 +1,4 @@
-//! `POST /v1/transaction-checks` (PLAN.md section 14): the payer's "I paid" with a txid. The transaction is fetched
+//! `POST /v1/transaction-checks`: the payer's "I paid" with a txid. The transaction is fetched
 //! by hash, its outputs decoded with the invoice wallet's view key (opened as the scan loop opens it), and compared
 //! against the invoice's subaddress minor:
 //!

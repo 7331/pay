@@ -10,7 +10,7 @@ from playwright.async_api import Browser, BrowserContext, Page, ViewportSize, ex
 
 PAYER_PHONE_VIEWPORT: ViewportSize = {"width": 390, "height": 844}
 ACCOUNT_DESKTOP_VIEWPORT: ViewportSize = {"width": 1280, "height": 900}
-# The payer pages speak the browser's language (PLAN.md section 10); the e2e reads their English, so every context
+# The payer pages speak the browser's language; the e2e reads their English, so every context
 # pins it rather than inheriting the machine's locale.
 BROWSER_LOCALE = "en-US"
 

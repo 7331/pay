@@ -24,7 +24,7 @@ class InvoiceWiring(BaseModel):
     factory_clients: dict[str, DepositFactoryAPIClient]
     chainlink_clients: dict[str, ChainlinkAPIClient]
     ip_api_client: IPAPIClient | None
-    # The Monero scanner sidecar (PLAN.md section 14), one client for every port: wallet checks, subaddresses, the
+    # The Monero scanner sidecar, one client for every port: wallet checks, subaddresses, the
     # tip and txid checks. ``UnavailableMoneroSidecar`` with no Monero chain enabled or ``PAY_MONERO_SIDECAR_URL`` empty.
     monero_sidecar: MoneroSidecar
     # Whether ``PAY_MONERO_SIDECAR_URL`` is set: with none, Monero chains are left idle on purpose.

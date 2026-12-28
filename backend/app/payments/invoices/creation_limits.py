@@ -1,4 +1,4 @@
-"""Decides who may make one more invoice (PLAN.md section 9). Browser invoices count per network under a lock, so a
+"""Decides who may make one more invoice. Browser invoices count per network under a lock, so a
 burst cannot pass the cap, and the IPv6 /64's lock always comes before its /48's. The cap on a chain's public invoices
 has no lock, since every payer on that chain would have to wait in one line for it."""
 

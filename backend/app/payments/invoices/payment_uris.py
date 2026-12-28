@@ -10,7 +10,7 @@ from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 
 class PaymentURIBuilder:
-    """Payment URIs (PLAN.md sections 10 and 14): EIP-681 on an EVM chain, wallet2's ``monero:`` URI on a Monero
+    """Payment URIs: EIP-681 on an EVM chain, wallet2's ``monero:`` URI on a Monero
     chain."""
 
     def __init__(self) -> None:
@@ -19,7 +19,7 @@ class PaymentURIBuilder:
     def build_monero_payment_uri(
         self, *, subaddress: str, asset: AssetConfiguration, amount_piconero: int, note: str
     ) -> str:
-        """``monero:<subaddress>?tx_amount=<XMR>&tx_description=<note>`` (PLAN.md section 14): the amount in decimal XMR,
+        """``monero:<subaddress>?tx_amount=<XMR>&tx_description=<note>``: the amount in decimal XMR,
         trailing zeros trimmed, the note URL-encoded, each left out when empty, as wallet2's ``make_uri`` writes it
         (https://github.com/monero-project/monero/wiki/URI-Formatting; src/wallet/wallet2.cpp ``make_uri``)."""
         query_parameters: list[str] = []
@@ -34,7 +34,7 @@ class PaymentURIBuilder:
     def build_payment_uri(
         self, *, chain: ChainConfiguration, asset: AssetConfiguration, deposit_address: str, amount: int, note: str
     ) -> str:
-        """EIP-681 (PLAN.md section 10): a native ``value`` or a token ``transfer``; a Monero URI on a Monero chain."""
+        """EIP-681: a native ``value`` or a token ``transfer``; a Monero URI on a Monero chain."""
         match chain:
             case MoneroChainConfiguration():
                 return self.build_monero_payment_uri(

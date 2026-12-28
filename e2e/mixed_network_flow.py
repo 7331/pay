@@ -1,4 +1,4 @@
-"""Mixed-network end-to-end run on two anvil forks, Polygon and Arbitrum One (PLAN.md sections 12 and 15). Run by hand
+"""Mixed-network end-to-end run on two anvil forks, Polygon and Arbitrum One. Run by hand
 when the payer-picks-the-network flow changes:
 
     PAY_E2E_FORK_CHAIN=mixed uv run --project backend python e2e/mixed_network_flow.py \\

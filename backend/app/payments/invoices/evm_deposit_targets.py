@@ -1,8 +1,8 @@
-"""EVMDepositTargets: where a new EVM invoice is paid (PLAN.md section 3), split out of ``service.py``.
+"""EVMDepositTargets: where a new EVM invoice is paid, split out of ``service.py``.
 
 The destination is checked (not zero, not the factory, not one of the gateway's own deposits, no code unless allowed)
 on every chain the invoice offers, and the chosen chain's factory predicts the deposit clone for it under the invoice's
-salt (one ``eth_call``): at creation for one chain, at the payer's pick for several (PLAN.md section 15). A quantity
+salt (one ``eth_call``): at creation for one chain, at the payer's pick for several. A quantity
 link checks its destination here too when it is made.
 """
 
@@ -98,7 +98,7 @@ class EVMDepositTargets:
     async def check_destination(
         self, destination_address: str, *, chain: EVMChainConfiguration, allow_contract_destination: bool
     ) -> str:
-        """Refuse zero, the factory, a deposit address, and one with code unless allowed (PLAN.md section 3)."""
+        """Refuse zero, the factory, a deposit address, and one with code unless allowed."""
         if not destination_address or not is_address(destination_address):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.DESTINATION_REQUIRED)
         address = to_checksum_address(destination_address)

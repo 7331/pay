@@ -1,4 +1,4 @@
-"""Sign-up screening flags and the IP hash salt (env ``PAY_SCREENING_*``, ``PAY_IP_HASH_SALT``; PLAN.md section 9)."""
+"""Sign-up screening flags and the IP hash salt (env ``PAY_SCREENING_*``, ``PAY_IP_HASH_SALT``)."""
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict

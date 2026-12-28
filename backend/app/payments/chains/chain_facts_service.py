@@ -30,7 +30,7 @@ class ChainFactsService:
             case EVMChainConfiguration():
                 return chain.factory_address is not None
             case MoneroChainConfiguration():
-                # Always: an account with a Monero wallet on the chain makes XMR invoices and links (PLAN.md section 14);
+                # Always: an account with a Monero wallet on the chain makes XMR invoices and links;
                 # signed out, or with no wallet, creation refuses (`chain_kind_not_supported`, `monero_wallet_missing`).
                 return True
             case _:

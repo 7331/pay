@@ -1,5 +1,5 @@
 # pay-sandbox.7331.org: the testnet sandbox's override of the root docker-compose.yml, Compose project
-# `pay-7331-sandbox` (PLAN.md section 16). Run it through deploy/deploy_sandbox.sh, which passes --env-file
+# `pay-7331-sandbox`. Run it through deploy/deploy_sandbox.sh, which passes --env-file
 # "$PAY_SANDBOX_ENVIRONMENT_FILE" (never in git) for interpolation and exports the deploy/host_paths.env variables.
 # Its own containers, image tag, networks and Postgres volume (Compose prefixes them with the project name), so nothing
 # here touches the production project `pay-7331`. No WAL archive and no backups: testnet data, and the docs say so.

@@ -1,4 +1,4 @@
-"""The late pass finds credited Monero rows no longer creditable after a reorg (2026-10-14; PLAN.md section 14).
+"""The late pass finds credited Monero rows no longer creditable after a reorg (2026-10-14).
 
 `ix_monero_payments_chain_key_credited_uncreditable`: a partial index on `monero_payments (chain_key)` where
 `credited_at IS NOT NULL AND (block_height IS NULL OR cross_check_state != 'confirmed')`. It also finds a row

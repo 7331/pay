@@ -6,7 +6,7 @@ PRIVATE_VIEW_KEY_ENCRYPTION_KEY_INFO = b"pay-7331 account monero private view ke
 
 
 class MoneroViewKeyCipher:
-    """The private view key at rest (PLAN.md section 14): sealed like a webhook secret
+    """The private view key at rest: sealed like a webhook secret
     (``app.shared.sealed_bytes_cipher``) under its own ``info``, with ``account_id|chain_key|primary_address`` as
     associated data, so a sealed view key opens only on its own row: it cannot be moved to another account, chain or
     address."""

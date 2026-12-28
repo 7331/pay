@@ -1,5 +1,4 @@
-"""A webhook receiver's 410 Gone, and Discord webhooks of forum and media channels (2026-10-13; PLAN.md sections 8.3
-and 8.4).
+"""A webhook receiver's 410 Gone, and Discord webhooks of forum and media channels (2026-10-13).
 
 - `account_webhook_endpoints.disabled_at`: when the receiver answered 410 Gone. Standard Webhooks: "Sender should
   disable the webhook endpoint, and stop sending it messages"

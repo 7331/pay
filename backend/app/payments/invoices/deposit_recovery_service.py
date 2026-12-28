@@ -1,4 +1,4 @@
-"""Finds a deposit again when Postgres is lost (``recover-deposit``, PLAN.md section 3). It works out the salt from the
+"""Finds a deposit again when Postgres is lost (``recover-deposit``). It works out the salt from the
 invoice id and ``PAY_INVOICE_SALT_SEED``, asks the factory for the address and reads its balances. It sends nothing and
 needs no database."""
 

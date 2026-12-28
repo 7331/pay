@@ -1,5 +1,4 @@
-"""Static deposit addresses: one permanent deposit per (account, chain, customer reference)
-(PLAN.md section 17).
+"""Static deposit addresses: one permanent deposit per (account, chain, customer reference).
 
 - `static_deposit_addresses`: the address, its salt, destination and coins, `sweep_blocked`, the tokens its sweeps
   leave out (`skipped_sweep_token_symbols`, set by `sweep-static-deposit-address --skip-token`), the finalized block its

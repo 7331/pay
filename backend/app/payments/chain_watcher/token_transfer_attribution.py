@@ -5,8 +5,7 @@ from app.payments.invoices.models import AttributedPayment, AttributedStrayPayme
 
 
 class TokenTransferAttributionService:
-    """Token attribution: which invoice each Transfer log entry paid, and in its own token or another (PLAN.md section
-    5, step 3)."""
+    """Token attribution: which invoice each Transfer log entry paid, and in its own token or another."""
 
     def select_watched_token_transfer_entries(
         self,

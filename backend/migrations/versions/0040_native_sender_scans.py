@@ -1,4 +1,4 @@
-"""Blocks the watcher still has to read to find who sent native coin (PLAN.md section 5, step 5).
+"""Blocks the watcher still has to read to find who sent native coin.
 
 - `native_sender_scans`: one row per watched deposit whose native balance rose, with the blocks not read yet. Money is
   credited before its sender is known, a tick reads a limited number of blocks, and a restarted watcher goes on here.

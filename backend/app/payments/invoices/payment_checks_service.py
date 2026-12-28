@@ -1,4 +1,4 @@
-"""The payer's "I paid" (PLAN.md section 7.1). It says what the chain shows and never credits an invoice, which stays
+"""The payer's "I paid". It says what the chain shows and never credits an invoice, which stays
 the watcher's job. The one thing it writes is final money in another coin, proven by a transaction hash, so the
 automatic refund rules can send it back."""
 

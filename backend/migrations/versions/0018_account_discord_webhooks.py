@@ -1,4 +1,4 @@
-"""Account Discord webhooks (PLAN.md section 8.4).
+"""Account Discord webhooks.
 
 - `account_discord_webhooks`: at most one Discord channel webhook per account, its id in the clear (unique: Discord
   limits per webhook, so two accounts sharing one could not be kept to its limit) and its token AES-GCM sealed

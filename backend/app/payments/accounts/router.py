@@ -1,4 +1,4 @@
-"""Sign-up, sign-in, passkey, settings and API token routes (PLAN.md sections 7 and 7.1). Adding and deleting a passkey
+"""Sign-up, sign-in, passkey, settings and API token routes. Adding and deleting a passkey
 record an account event, so those routes live in account_events."""
 
 from typing import Annotated

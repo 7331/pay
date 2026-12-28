@@ -11,7 +11,7 @@ MAXIMUM_WIRE_AMOUNT = Decimal(10) ** 15
 
 
 class BaseUnitConverter:
-    """Decimal amounts from the wire to integer base units, exactly (PLAN.md section 4: never a float)."""
+    """Decimal amounts from the wire to integer base units, exactly (never a float)."""
 
     def parse_decimal_amount(self, text: str) -> Decimal:
         """A positive decimal from the wire; anything else (an exponent, NaN, a sign) is a 400."""

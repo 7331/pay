@@ -1,4 +1,4 @@
-"""Applies what the watcher read on static deposit addresses (PLAN.md section 17). New money is what an address received
+"""Applies what the watcher read on static deposit addresses. New money is what an address received
 minus what its rows already hold, worked out under the address's lock, so it is recorded once. When a coin has no price
 the whole address waits for the next pass, so nothing is credited at zero."""
 

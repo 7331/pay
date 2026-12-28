@@ -1,6 +1,6 @@
 """What the account service takes and returns.
 
-Wire bodies of the account, passkey and session routes (PLAN.md section 7.1).
+Wire bodies of the account, passkey and session routes.
 """
 
 from collections.abc import Callable
@@ -67,7 +67,7 @@ class AccountAccess(BaseModel):
 class AccountAPITokenAccess(BaseModel):
     """The account a bearer API token stands for. Only the routes an account's server calls take
     it: its invoices, its quantity links, its invoice and deposit address events (2026-10-21) and its static
-    deposit addresses (PLAN.md section 17); never a route that changes where money
+    deposit addresses; never a route that changes where money
     or notifications go."""
 
     model_config = ConfigDict(frozen=True)

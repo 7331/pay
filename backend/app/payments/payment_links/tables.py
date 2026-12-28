@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
 
-# A Monero receiver address column (PLAN.md section 14): a standard address or a subaddress is 95 characters, an
+# A Monero receiver address column: a standard address or a subaddress is 95 characters, an
 # integrated address 106 (https://docs.getmonero.org/public-address/standard-address/), so it takes the longest.
 MONERO_ADDRESS_COLUMN_LENGTH = 106
 
@@ -26,7 +26,7 @@ class PaymentLink(Base):
     id: Mapped[str] = mapped_column(String(26), primary_key=True)
     # None once its account is deleted: the link then takes no more payers.
     account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="SET NULL"))
-    # The first offered chain and its coins: what a client that knows one chain sees (PLAN.md section 15).
+    # The first offered chain and its coins: what a client that knows one chain sees.
     chain_key: Mapped[str] = mapped_column(String(32))
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
     # Every offered chain and the coins it accepts, in the maker's order; fixed when the link is made. ``{}`` on a row

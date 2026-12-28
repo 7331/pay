@@ -25,7 +25,7 @@ class MoneroSubaddressResult(BaseModel):
 
 
 class MoneroChainHealthEntry(BaseModel):
-    """One chain of the scanner's ``GET /healthz`` (``xmr-scanner/README.md``). ``confirmed_tip_height`` is the lower of
+    """One chain of the scanner's ``GET /healthz``. ``confirmed_tip_height`` is the lower of
     our node's tip and another operator's, so one node's tip never makes money final. Both tips are null before the
     first completed tick, and the confirmed one also when no other operator answered."""
 

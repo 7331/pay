@@ -1,4 +1,4 @@
-"""Static deposit addresses and the money each received (PLAN.md section 17). Amounts are in the coin's base units, USD
+"""Static deposit addresses and the money each received. Amounts are in the coin's base units, USD
 values have 2 decimals and prices 18."""
 
 from datetime import datetime

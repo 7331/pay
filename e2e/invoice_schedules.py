@@ -1,4 +1,4 @@
-"""Invoice schedules (PLAN.md section 18) through the API and the stack's database."""
+"""Invoice schedules through the API and the stack's database."""
 
 import asyncio
 import re

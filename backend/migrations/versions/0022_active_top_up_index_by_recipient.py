@@ -1,4 +1,4 @@
-"""At most one active top-up per key it fills, not per key that sends it (2026-10-14; PLAN.md section 5, "Treasury").
+"""At most one active top-up per key it fills, not per key that sends it (2026-10-14).
 
 A key with too little gas for its own top-up has it sent by another operator key carrying its delegate signature
 (settlements/operator_key_maintenance_service.py), so `operator_address` is the sender and `recipient_address` the key

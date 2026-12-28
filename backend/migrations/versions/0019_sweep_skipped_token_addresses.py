@@ -1,4 +1,4 @@
-"""Sweeps that leave tokens out (2026-10-13; PLAN.md section 5 step 6).
+"""Sweeps that leave tokens out (2026-10-13).
 
 - `outgoing_operations.skipped_token_addresses`: the tokens a hand sweep (`sweep-invoice --skip-token`) never lists,
   so a token whose transfer reverts (a frozen USDC deposit or destination, a paused token) does not hold up the

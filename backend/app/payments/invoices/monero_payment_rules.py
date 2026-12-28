@@ -1,4 +1,4 @@
-"""What a ``monero_payments`` row means for its invoice (PLAN.md section 14). Only money in a block that a second
+"""What a ``monero_payments`` row means for its invoice. Only money in a block that a second
 operator confirmed is credited, never money in the pool. A payment that just left the pool counts as on its way for
 ``MONERO_POOL_DEPARTURE_GRACE_SECONDS``, so no invoice expires in the gap before its block is scanned."""
 

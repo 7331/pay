@@ -1,6 +1,6 @@
 """Reads what a settlement pass's steps share, in one batch each, so the calls do not grow with the number of
 operations. A batch that fails is read again one request at a time, so one bad transaction or key never holds up the
-others (PLAN.md section 5)."""
+others."""
 
 from collections.abc import Awaitable, Callable
 

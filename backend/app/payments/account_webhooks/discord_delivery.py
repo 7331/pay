@@ -1,5 +1,5 @@
 """Sends one account's Discord messages in order and stops at the first that fails or spends the rate limit, so none
-overtakes an earlier one (PLAN.md section 8.4). A 404 or a wrong token means the webhook is gone and a 400 means Discord
+overtakes an earlier one. A 404 or a wrong token means the webhook is gone and a 400 means Discord
 rejects this text, so neither is sent again. The URL holds the token, so the URL and the body are never logged."""
 
 import asyncio

@@ -1,6 +1,6 @@
 from app.payments.monero_wallets.models import MoneroWalletValue
 
-# `set subaddress-lookahead 50:1000` (PLAN.md section 14), what a confirmation in the sheet records.
+# `set subaddress-lookahead 50:1000`, what a confirmation in the sheet records.
 WIDENED_LOOKAHEAD_MINOR_COUNT = 1000
 LOOKAHEAD_WARNING_MARGIN_MINOR_COUNT = 50
 

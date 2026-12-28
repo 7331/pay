@@ -50,4 +50,4 @@ uvx pre-commit run --hook-stage pre-push --all-files   # every check
 | `e2e/` | End-to-end tests |
 | `deploy/` | Production and sandbox |
 
-[PLAN.md](PLAN.md) has the full design. To report a security problem, see [SECURITY.md](SECURITY.md).
+To report a security problem, see [SECURITY.md](SECURITY.md).

@@ -5,7 +5,7 @@ from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.models import SettlementPassReadings
 from app.payments.settlements.tables import OutgoingAttempt
 
-# Replacement caps: geth and bor need at least 10% more on both; 12.5% clears PLAN.md's 12%.
+# Replacement caps: geth and bor need at least 10% more on both; 12.5% clears both.
 FEE_BUMP_NUMERATOR = 9
 FEE_BUMP_DENOMINATOR = 8
 
@@ -22,7 +22,7 @@ class OperationFeeService:
         return max(math.ceil(previous * FEE_BUMP_NUMERATOR / FEE_BUMP_DENOMINATOR), current)
 
     def compute_fee_caps(self, chain: EVMChainConfiguration, *, readings: SettlementPassReadings) -> tuple[int, int]:
-        """(max fee, tip) per PLAN.md section 5, neither above the chain's fee cap."""
+        """(max fee, tip), neither above the chain's fee cap."""
         if readings.suggested_max_priority_fee_per_gas is None:
             raise ValueError("the pass read no priority fee suggestion")
         fee_cap = self.chain_facts_service.get_maximum_fee_per_gas_wei(chain)

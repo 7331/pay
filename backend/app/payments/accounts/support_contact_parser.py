@@ -20,7 +20,7 @@ EMAIL_ADDRESS_PATTERN = re.compile(
 
 class SupportContactParser:
     """Parses the support contact an account shows its payers: an email address, a Telegram handle or an https
-    link, saved as typed and linked on payer pages (PLAN.md section 7)."""
+    link, saved as typed and linked on payer pages."""
 
     def parse_https_support_link(self, support_contact: str) -> SellerSupportContact | None:
         """An https link with a dotted host and no user info, spaces or control characters; else None."""

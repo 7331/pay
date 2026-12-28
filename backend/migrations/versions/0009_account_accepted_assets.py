@@ -1,5 +1,5 @@
 """Add accounts.accepted_asset_symbols_by_chain: the coins an account's invoices start with ticked, saved from the
-coins it ticks when it makes an invoice and editable on /settings (PLAN.md section 7).
+coins it ticks when it makes an invoice and editable on /settings.
 
 JSONB keyed by chain key (`{"polygon": ["POL", "USDC"]}`), not one list for the first chain: the enabled chains differ
 per deployment (polygon, polygon_amoy, local_fork) and a second chain must not reuse the first's symbols. Empty means

@@ -1,4 +1,4 @@
-"""Makes and sets up the treasury Safe that tops up the operator keys (PLAN.md section 5.1). Its owner can never be an
+"""Makes and sets up the treasury Safe that tops up the operator keys. Its owner can never be an
 operator key, since a key on the server must not own the money it is topped up from. ``execute_setup`` needs the owner's
 key in this process, so it is only for test Safes."""
 

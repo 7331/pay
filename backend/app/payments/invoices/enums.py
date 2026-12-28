@@ -1,10 +1,10 @@
-"""The invoice statuses of PLAN.md section 4, and the other closed sets of the invoices domain."""
+"""The invoice statuses and the other closed sets of the invoices domain."""
 
 from enum import StrEnum
 
 
 class InvoiceCreationChannel(StrEnum):
-    """Who asked for an invoice, which decides its limits (PLAN.md section 9)."""
+    """Who asked for an invoice, which decides its limits."""
 
     # A browser, signed in or not: the per-client-network open-invoice cap.
     WEB = "web"
@@ -28,13 +28,13 @@ class InvoiceStatus(StrEnum):
 
 
 class InvoiceEventType(StrEnum):
-    """Invoice and refund event types, kept as account events (PLAN.md section 8.1)."""
+    """Invoice and refund event types, kept as account events."""
 
     PAYMENT_DETECTED = "invoice.payment_detected"
-    # XMR only (PLAN.md section 14): a pool transaction pays the subaddress; not in a block, so nothing changes yet.
+    # XMR only: a pool transaction pays the subaddress; not in a block, so nothing changes yet.
     SEEN = "invoice.seen"
     # XMR only: a payment's check on a second node operator disagreed, so the invoice is held at `confirming`, nothing
-    # credits, and the operator was told (PLAN.md section 14).
+    # credits, and the operator was told.
     PAYMENT_HELD = "invoice.payment_held"
     UNDERPAID = "invoice.underpaid"
     PAID = "invoice.paid"
@@ -150,7 +150,7 @@ class PaymentCheckOutcome(StrEnum):
 
 
 class MoneroCrossCheckState(StrEnum):
-    """A Monero payment's check on a second node of another operator (PLAN.md section 14)."""
+    """A Monero payment's check on a second node of another operator."""
 
     PENDING = "pending"
     CONFIRMED = "confirmed"

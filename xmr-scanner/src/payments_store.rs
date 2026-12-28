@@ -125,7 +125,7 @@ impl PaymentsStore {
     }
 
     /// The wallets to scan for: every active wallet of the chain, plus every replaced one that still has an open
-    /// invoice (`closed_at IS NULL`), since invoices keep the wallet they were made with (PLAN.md section 14), or one
+    /// invoice (`closed_at IS NULL`), since invoices keep the wallet they were made with, or one
     /// closed within `recent_deposit_window_seconds`, so a late payment to it is still found.
     pub async fn read_watched_wallets(
         &mut self,

@@ -2,7 +2,7 @@
 
 - `invoices.refreshed_from_invoice_id` (a foreign key to `invoices.id`) and `invoices.refreshed_into_invoice_id`: a
   refresh (`refresh_expired` on `POST /invoices`) makes a new invoice for an expired, unpaid order; the two point at
-  each other and the old keeps its order id, deposit and rules (PLAN.md section 4).
+  each other and the old keeps its order id, deposit and rules.
 - `ux_invoices_account_id_order_id_current`, unique `(account_id, order_id)` over rows no refresh replaced, replaces
   `uq_invoices_account_id_order_id`: one current invoice per order. The running release never sets
   `refreshed_into_invoice_id`, so for it the two are the same rule.

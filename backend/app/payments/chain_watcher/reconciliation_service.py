@@ -41,7 +41,7 @@ from app.shared.durations import DurationDescriber
 
 # Past it the watcher is not keeping up (catching up after a stall, or failing): 5 minutes of Polygon blocks (150), or
 # twice the chain's expected finality where that is longer, since `finalized` moves in jumps (Arbitrum's, of minutes of
-# blocks, can land between a tick's read and this check; PLAN.md section 15).
+# blocks, can land between a tick's read and this check).
 WATCHER_BEHIND_MAXIMUM_SECONDS = 300
 # A sweep or refund normally goes final within a few minutes after its block is finalized; fee bumps and the 5-minute
 # unproven-end wait included.
@@ -80,7 +80,7 @@ class ReconciliationService:
 
     async def run_every_check(self, chain: ChainConfiguration) -> list[ReconciliationCheckResult]:
         """``reconcile``: every check, the deposit balance read over every deposit included. A Monero chain has the
-        price feeds and the database here; ``monero_reconciliation.py`` checks its scanner (PLAN.md section 14)."""
+        price feeds and the database here; ``monero_reconciliation.py`` checks its scanner."""
         match chain:
             case EVMChainConfiguration():
                 return await self.run_every_evm_check(chain)

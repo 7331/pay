@@ -1,4 +1,4 @@
-"""Makes an invoice (PLAN.md sections 3, 4, 14 and 15). With one chain it has its deposit address at once, and with
+"""Makes an invoice. With one chain it has its deposit address at once, and with
 several it gets one when the payer picks, but the destination is already checked on every chain here."""
 
 from decimal import Decimal

@@ -1,5 +1,4 @@
-"""Web Push: the browsers an account turned notifications on for, and which events went out (2026-10-12; PLAN.md
-section 8.2).
+"""Web Push: the browsers an account turned notifications on for, and which events went out (2026-10-12).
 
 - `web_push_subscriptions`: one row per browser subscription (`PushSubscription.endpoint`, unique, and its two keys),
   deleted with its account.

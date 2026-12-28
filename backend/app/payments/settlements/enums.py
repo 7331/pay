@@ -1,4 +1,4 @@
-"""Outgoing operation kinds and statuses (PLAN.md sections 5 and 11), and operator key roles and states."""
+"""Outgoing operation kinds and statuses, and operator key roles and states."""
 
 from enum import StrEnum
 
@@ -12,7 +12,7 @@ class OperationKind(StrEnum):
     TREASURY_RETURN = "treasury_return"
     # The refund key deploys the treasury Safe (``treasury create-safe``).
     TREASURY_SAFE_CREATION = "treasury_safe_creation"
-    # The factory's ``sweepToDestination`` for a static deposit address (PLAN.md section 17): no invoice, its address
+    # The factory's ``sweepToDestination`` for a static deposit address: no invoice, its address
     # in ``static_deposit_address_id``.
     STATIC_DEPOSIT_SWEEP = "static_deposit_sweep"
 

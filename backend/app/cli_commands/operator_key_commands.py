@@ -1,4 +1,4 @@
-"""The ``operator`` commands: a chain's refund and sweeper keys (PLAN.md section 5.1). They print addresses, never a
+"""The ``operator`` commands: a chain's refund and sweeper keys. They print addresses, never a
 key."""
 
 import asyncio

@@ -1,9 +1,9 @@
-"""SettlementService: the request-side half of settlements, on one session (PLAN.md sections 5 and 6).
+"""SettlementService: the request-side half of settlements, on one session.
 
 It records sweep and refund operations (the watcher's ``SettlementRunner`` sends them), lists them for the invoice
 resource, and owns refund offers: the exact ``personal_sign`` text, its one-time nonce, and the recovery of the signer
 with eth-account (EIP-191 version 0x45, https://eips.ethereum.org/EIPS/eip-191). The owner settles a ``needs_owner``
-refund here too, from the CLI (PLAN.md section 6).
+refund here too, from the CLI.
 """
 
 from collections.abc import Sequence
@@ -109,7 +109,7 @@ class SettlementService:
         destination_address: str,
         skipped_token_addresses: Sequence[str] = (),
     ) -> bool:
-        """Record a static deposit address's sweep (PLAN.md section 17) unless one is still active for it; True when
+        """Record a static deposit address's sweep unless one is still active for it; True when
         a new one was recorded. It is signed and sent exactly as an invoice's sweep."""
         if await self.repository.find_active_static_deposit_sweep(static_deposit_address_id) is not None:
             return False
@@ -247,7 +247,7 @@ class SettlementService:
         nonce: str,
         expires_at: datetime,
     ) -> str:
-        """The text the sender signs (PLAN.md section 6): origin, chain id, deposit, token, amount in base units and as
+        """The text the sender signs: origin, chain id, deposit, token, amount in base units and as
         a decimal, recipient, nonce and expiry. Signing it proves the sender holds the key of the sending address."""
         token_line = asset.token_address or f"{ZERO_ADDRESS} (native {asset.symbol})"
         return "\n".join(
@@ -284,7 +284,7 @@ class SettlementService:
         drafts: list[RefundOfferDraft],
     ) -> list[RefundOfferValue]:
         """The sender's live offer while it has time left and the amount still holds, else a new one; a live offer is
-        never deleted, so another caller cannot void the one a payer is signing (PLAN.md section 6). Two live offers
+        never deleted, so another caller cannot void the one a payer is signing. Two live offers
         cannot pay twice: the refund rechecks the sender's refundable amount under the invoice lock."""
         now = datetime.now(UTC)
         expires_at = (now + REFUND_OFFER_LIFETIME).replace(microsecond=0)
@@ -345,7 +345,7 @@ class SettlementService:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SettlementErrorCode.REFUND_OFFER_USED)
         return self.build_refund_offer_value(consumed)
 
-    # The owner's settling of an unproven refund end (PLAN.md section 6)
+    # The owner's settling of an unproven refund end
 
     async def list_refunds_needing_owner(self) -> list[RefundNeedingOwner]:
         refunds: list[RefundNeedingOwner] = []

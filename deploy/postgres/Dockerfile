@@ -1,5 +1,5 @@
 # Production Postgres: the root compose file's postgres:18-alpine plus WAL-G, which archives every WAL segment to R2
-# within about a minute (PLAN.md section 2; deploy/docker-compose.production.yml sets archive_command). Same base image
+# within about a minute (deploy/docker-compose.production.yml sets archive_command). Same base image
 # as local and e2e runs, so the existing data volume and its musl collation stay as they are.
 #
 # WAL-G is built here from its tagged source: its release binaries are Ubuntu glibc builds

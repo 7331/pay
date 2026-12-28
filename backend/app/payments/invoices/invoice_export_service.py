@@ -49,7 +49,7 @@ INVOICE_EXPORT_COLUMNS = [
 
 
 class InvoiceExportService:
-    """An account's invoices and their money movements as CSV for accounting (PLAN.md section 7.1). Each payment, sweep
+    """An account's invoices and their money movements as CSV for accounting. Each payment, sweep
     and refund is a row that repeats its invoice's columns, so a sheet filtered to one kind still makes sense. Invoices
     are read in batches, each from one snapshot, so a large account never holds one long transaction."""
 

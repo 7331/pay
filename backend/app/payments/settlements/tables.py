@@ -1,5 +1,4 @@
-"""Outgoing transactions as operations with attempts, the durable nonce allocator, and refund offers (PLAN.md
-sections 5, 6 and 11)."""
+"""Outgoing transactions as operations with attempts, the durable nonce allocator, and refund offers."""
 
 from datetime import datetime
 
@@ -65,7 +64,7 @@ class OutgoingOperation(Base):
     )
     # None for the key operations and static deposit sweeps (OperationFactsService.has_invoice).
     invoice_id: Mapped[str | None] = mapped_column(String(26), index=True)
-    # A static deposit sweep's address (PLAN.md section 17; migration 0033); None for every other operation. No ORM
+    # A static deposit sweep's address (migration 0033); None for every other operation. No ORM
     # foreign key: settlements sits below static_deposit_addresses.
     static_deposit_address_id: Mapped[str | None] = mapped_column(String(26))
     chain_key: Mapped[str] = mapped_column(String(32))
@@ -146,7 +145,7 @@ class OperatorKeyState(Base):
 
 
 class RefundOffer(Base):
-    """The text a sender signs to claim their refund; consumed once (PLAN.md section 6)."""
+    """The text a sender signs to claim their refund; consumed once."""
 
     __tablename__ = "refund_offers"
 

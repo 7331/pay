@@ -22,7 +22,7 @@ class RefundOfferPresenter:
         self.decimal_amount_formatter = DecimalAmountFormatter()
 
     def present_refund_offer(self, snapshot: InvoiceSnapshot) -> InvoiceRefundOffer:
-        """Available senders, or the reason none is (PLAN.md section 7.1)."""
+        """Available senders, or the reason none is."""
         asset = snapshot.asset
         if asset is None:
             return self.present_unavailable_offer(RefundUnavailableReason.NOT_OVERPAID)

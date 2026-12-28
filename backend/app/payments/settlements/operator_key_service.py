@@ -1,4 +1,4 @@
-"""Tracks each operator key as active, frozen or retired (PLAN.md section 5.1). A key whose nonce on chain is past what
+"""Tracks each operator key as active, frozen or retired. A key whose nonce on chain is past what
 we handed out was used somewhere else, so it is frozen and never signs again until the owner unfreezes it. What a key
 did before we first saw it is not a leak, so a new key starts at its current nonce."""
 

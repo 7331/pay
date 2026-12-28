@@ -1,4 +1,4 @@
-"""The ``treasury`` commands: the Safe that tops up the operator keys (PLAN.md section 5.1). An operator key can never
+"""The ``treasury`` commands: the Safe that tops up the operator keys. An operator key can never
 be its owner, and ``execute-setup`` is for fork and test Safes only."""
 
 from pydantic import SecretStr

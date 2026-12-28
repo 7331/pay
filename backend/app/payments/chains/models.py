@@ -49,7 +49,7 @@ class TopUpRule(BaseModel):
 
 
 class TreasuryConfiguration(BaseModel):
-    """The treasury Safe that funds the operator keys through Safe's Allowance Module (PLAN.md section 5, treasury).
+    """The treasury Safe that funds the operator keys through Safe's Allowance Module.
     The Safe v1.4.1 deployment addresses are what ``treasury create-safe`` and ``treasury setup-transactions`` use."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -66,8 +66,8 @@ class TreasuryConfiguration(BaseModel):
 
 
 class ChainConfiguration(BaseModel):
-    """What every chain kind has: its name, its assets and how they are priced (a Chainlink feed over an EVM RPC, as
-    PLAN.md section 14 prices XMR). ``EVMChainConfiguration`` and ``MoneroChainConfiguration`` add the rest."""
+    """What every chain kind has: its name, its assets and how they are priced (a Chainlink feed over an EVM RPC,
+    for XMR too). ``EVMChainConfiguration`` and ``MoneroChainConfiguration`` add the rest."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -105,7 +105,7 @@ class EVMChainConfiguration(ChainConfiguration):
     rescan_interval_seconds: float
     recent_deposit_window_seconds: float
     old_deposit_rescan_interval_seconds: float
-    # The static deposit scan's two tiers (chain_watcher/static_deposit_scan_service.py, PLAN.md section 17): addresses
+    # The static deposit scan's two tiers (chain_watcher/static_deposit_scan_service.py): addresses
     # made or paid within `static_deposit_hot_window_seconds` are read every `static_deposit_hot_scan_interval_seconds`,
     # every other one every `static_deposit_cold_scan_interval_seconds`. Only the forks set them, to see a cold pass.
     static_deposit_hot_scan_interval_seconds: float = 60
@@ -117,7 +117,7 @@ class EVMChainConfiguration(ChainConfiguration):
     # No attempt is signed above this fee cap; bumps stop below it.
     maximum_fee_per_gas_gwei: Decimal
     # The average time between blocks. Every "about N blocks" threshold of the watcher is written in seconds and turned
-    # into blocks with this (PLAN.md section 15): Polygon 2, Arbitrum One 0.25.
+    # into blocks with this: Polygon 2, Arbitrum One 0.25.
     seconds_per_block: Decimal
     # How long `finalized` usually trails the moment a payment is mined: Polygon 2 to 5 s, Arbitrum One about 15 minutes
     # (the batch's post plus Ethereum finality). Only the payer's confirming screen and the alert ages read it; money
@@ -129,7 +129,7 @@ class EVMChainConfiguration(ChainConfiguration):
 
 
 class MoneroNodeConfiguration(BaseModel):
-    """One restricted-RPC node. Two nodes of one ``operator`` count once toward the cross-check (PLAN.md section 14)."""
+    """One restricted-RPC node. Two nodes of one ``operator`` count once toward the cross-check."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -138,7 +138,7 @@ class MoneroNodeConfiguration(BaseModel):
 
 
 class MoneroChainConfiguration(ChainConfiguration):
-    """A Monero chain (PLAN.md section 14): the receiver's own wallet is the destination, so there is no factory, no
+    """A Monero chain: the receiver's own wallet is the destination, so there is no factory, no
     sweep, no operator key and no treasury, and the server holds view keys only."""
 
     kind: ChainKind = ChainKind.MONERO
@@ -150,7 +150,7 @@ class MoneroChainConfiguration(ChainConfiguration):
     price_chain_key: str
     # Confirmations at which money moves: mainnet 10 (the consensus spend lock), stagenet 2 for the end-to-end run.
     confirmations_final: int
-    # Late payments (PLAN.md section 14): the sidecar keeps watching a replaced wallet, and the watcher marks money that
+    # Late payments: the sidecar keeps watching a replaced wallet, and the watcher marks money that
     # reaches a closed invoice late, while the invoice closed less than this long ago.
     recent_deposit_window_seconds: float = 86400
 

@@ -1,4 +1,4 @@
-"""Invoice schedules (2026-10-21, PLAN.md section 18): an account's recurring invoice terms, from which the watcher
+"""Invoice schedules (2026-10-21): an account's recurring invoice terms, from which the watcher
 makes one ordinary invoice per period as it comes due. Push only: nothing stored here can take money.
 
 - `invoice_schedules`: the terms as `POST /invoices` takes them (resolved once), the interval, start and end, the next

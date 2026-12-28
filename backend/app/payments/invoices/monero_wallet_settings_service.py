@@ -1,4 +1,4 @@
-"""The Monero wallet in ``/settings`` (PLAN.md sections 7 and 14). A change needs a passkey check bound to that one
+"""The Monero wallet in ``/settings``. A change needs a passkey check bound to that one
 wallet, run after every check that needs no lock, since it is used up either way. It lives in this domain because the
 warning about unpaid subaddresses reads ``monero_payments``."""
 

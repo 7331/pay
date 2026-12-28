@@ -1,4 +1,4 @@
-# pay-7331's Monero scanner sidecar (PLAN.md section 14). Build context: xmr-scanner/.
+# pay-7331's Monero scanner sidecar. Build context: xmr-scanner/.
 # Build on Debian trixie and run on distroless cc-debian13 (glibc and libgcc only, no shell, no package manager),
 # the same Debian release on both sides so the binary's glibc matches.
 FROM rust:1-slim-trixie AS build

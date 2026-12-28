@@ -78,8 +78,8 @@ CONCURRENT_TRANSFER_LOG_READS = 4
 # A narrowed log range doubles back towards LOG_RANGE_BLOCKS after this many reads in a row pass, so one timeout (counted
 # as a range problem) does not keep a catch-up at 100 blocks for as long as ticks stay on the endpoint (2026-10-13).
 LOG_RANGE_WIDEN_AFTER_CLEAN_READS = 50
-# Every "about N blocks" of the watcher is a time, turned into the chain's blocks with its `seconds_per_block`
-# (PLAN.md section 15): 2 s Polygon blocks and 0.25 s Arbitrum blocks mean the same span.
+# Every "about N blocks" of the watcher is a time, turned into the chain's blocks with its `seconds_per_block`:
+# 2 s Polygon blocks and 0.25 s Arbitrum blocks mean the same span.
 # Both log streams read the last this many seconds of finalized blocks again every tick (2026-10-13). dRPC and Pocket
 # answered a read near the tip with fewer logs than were there and no error (and dRPC clamped a `toBlock` past its
 # head), which the spec forbids ("Clients MUST NOT clamp the range to the head block or return a partial result",
@@ -93,7 +93,7 @@ FINALIZED_REREAD_SECONDS = 64
 # `finalized` trails `latest` by 15 minutes (Arbitrum, about 4,000 blocks) that would reread them all every tick and,
 # on an endpoint that takes 100 blocks a read, never reach `latest`. The start is therefore at most this far behind the
 # transfer cursor (60 Polygon blocks, past its 2 to 5 s finality). A transfer a deeper reorg mines behind the cursor is
-# found by the rescan at the finalized block as money with no sender, never lost (PLAN.md section 15).
+# found by the rescan at the finalized block as money with no sender, never lost.
 UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS = 120
 
 type SessionFactory = Callable[[], AsyncSession]

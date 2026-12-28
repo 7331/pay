@@ -107,7 +107,7 @@ class PaymentLinkService:
 
     async def find_current_destination_address(self, payment_link: PaymentLink) -> str:
         """Where the link's next payer pays: on EVM the address it was made with; on Monero the account's active
-        wallet, which each payer's invoice takes at the tap (a link is not an invoice: PLAN.md section 14). The
+        wallet, which each payer's invoice takes at the tap (a link is not an invoice). The
         address stored at creation stands only if the account has no active wallet there any more."""
         if payment_link.account_id is None:
             return payment_link.destination_address

@@ -1,5 +1,5 @@
 """The operator keys per chain, never logged: ``PAY_OPERATOR_PRIVATE_KEY_<CHAIN>`` is the refund key and
-``PAY_SWEEPER_PRIVATE_KEYS_<CHAIN>`` the sweepers, with commas between them (PLAN.md section 5.1). A leaked key loses
+``PAY_SWEEPER_PRIVATE_KEYS_<CHAIN>`` the sweepers, with commas between them. A leaked key loses
 what it holds and at most a day's allowance from the treasury Safe, never a deposit."""
 
 from eth_account import Account

@@ -1,4 +1,4 @@
-"""Period arithmetic of an invoice schedule (PLAN.md section 18), pure and in UTC.
+"""Period arithmetic of an invoice schedule, pure and in UTC.
 
 Period n starts n intervals after the schedule's start, always counted from the start rather than from the period
 before, so a monthly schedule on the 31st bills on 28 February and on 31 March again, never drifting to the 28th. A

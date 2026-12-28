@@ -1,4 +1,4 @@
-"""An account's Discord channel webhook and the messages queued for it (PLAN.md section 8.4). Setting it needs a fresh
+"""An account's Discord channel webhook and the messages queued for it. Setting it needs a fresh
 passkey check, since it decides where payment news goes, and its URL is never shown or logged. One Discord webhook
 belongs to one account, because Discord's rate limits count per webhook."""
 
