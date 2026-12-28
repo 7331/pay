@@ -472,7 +472,7 @@ def capture_docs_requests(
         context, method="POST", url=f"{API_URL}/public/invoices/{minimal_invoice['id']}/payment-option",
         json={"chain_id": FORK_CHAIN_KEY, "asset_symbol": "USDC"},
     )  # fmt: skip
-    check(chosen_reply.status_code == 200, f"docs choose pair: {chosen_reply.status_code} {chosen_reply.text[:200]}")
+    check(chosen_reply.status_code == 200, f"docs choose option: {chosen_reply.status_code} {chosen_reply.text[:200]}")
     order_reply = context.http_client.get(
         f"{API_URL}/invoices", params={"order_id": paid_invoice["order_id"]}, headers=bearer_headers
     )
@@ -483,7 +483,7 @@ def capture_docs_requests(
           f"order_id_prefix found {[item['id'] for item in prefix_reply.json()['items']]}")  # fmt: skip
     return {
         "create_invoice": minimal_invoice,
-        "choose_payment_pair": chosen_reply.json(),
+        "choose_payment_option": chosen_reply.json(),
         "find_order": order_reply.json(),
         "list_customer_invoices": prefix_reply.json(),
         "list_chains": context.http_client.get(f"{API_URL}/chains").json(),
