@@ -185,11 +185,12 @@ class EvmRpcEndpoint:
         for chunk in batched(parameter_lists, self.json_rpc_batch_size, strict=False):
             self.raise_if_rate_limited(f"{method} batch")
             try:
-                reply = await self.transport.send_batch(method, parameter_lists=chunk)
-                replies = self.reply_parser.order_batch_replies(reply)
+                requests = self.transport.build_batch(method, parameter_lists=chunk)
+                reply = await self.transport.send_batch(requests)
+                replies = self.reply_parser.read_batch_replies(reply)
             except httpx.HTTPStatusError as error:
                 raise self.http_status_failure(f"{method} batch", error=error) from error
-            except Exception as error:  # httpx, the timeout, TLS, the JSON decoder and unsortable ids raise their own
+            except Exception as error:  # httpx, the timeout, TLS, the JSON decoder and odd entries raise their own
                 raise EvmRpcFailureBuilder().build(
                     EvmRpcFailureKind.UNAVAILABLE, message=f"{method} batch: {type(error).__name__}"
                 ) from error
@@ -203,7 +204,16 @@ class EvmRpcEndpoint:
                     EvmRpcFailureKind.UNAVAILABLE,
                     message=f"{method} batch: {len(replies)} replies for {len(chunk)} requests",
                 )
-            results.extend(self.result_or_set_aside(method, reply=entry) for entry in replies)
+            matched_replies = self.reply_parser.match_batch_replies(
+                replies, request_ids=[request["id"] for request in requests]
+            )
+            # Unmatched ones are still read in the order received: an error entry without an ``id`` says what is wrong.
+            chunk_results = [self.result_or_set_aside(method, reply=entry) for entry in matched_replies or replies]
+            if matched_replies is None:
+                raise EvmRpcFailureBuilder().build(
+                    EvmRpcFailureKind.UNAVAILABLE, message=f"{method} batch: the replies do not match the requests' ids"
+                )
+            results.extend(chunk_results)
         return results
 
     async def read_chain_id(self) -> int:

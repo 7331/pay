@@ -1,9 +1,9 @@
 """JSON-RPC results read into ``models.py`` models: every value's JSON type checked, never converted."""
 
-from operator import itemgetter
+from collections.abc import Sequence
 
 from eth_utils import to_checksum_address
-from pydantic import ConfigDict, TypeAdapter, ValidationError
+from pydantic import ConfigDict, JsonValue, TypeAdapter, ValidationError
 
 from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
 from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
@@ -66,18 +66,28 @@ class EvmReplyParser:
                 EvmRpcFailureKind.UNAVAILABLE, message=f"expected a list, got {type(value).__name__}"
             ) from None
 
-    def order_batch_replies(self, reply: object) -> list[dict[str, object]] | None:
-        """A batch's replies by their ``id``, since JSON-RPC 2.0 lets a server answer in any order
-        (https://www.jsonrpc.org/specification#batch). A batch with an entry that has no ``id`` stays in the order
-        received. None when the reply is not a list: an endpoint refuses a whole batch with one error object."""
+    def read_batch_replies(self, reply: object) -> list[dict[str, object]] | None:
+        """A batch's replies as received. None when the reply is not a list: an endpoint refuses a whole batch with one
+        error object."""
         try:
             entries = LIST_ADAPTER.validate_python(reply)
         except ValidationError:
             return None
-        replies = [OBJECT_ADAPTER.validate_python(entry) for entry in entries]
-        if any(entry.get("id") is None for entry in replies):
-            return replies
-        return sorted(replies, key=itemgetter("id"))
+        return [OBJECT_ADAPTER.validate_python(entry) for entry in entries]
+
+    def match_batch_replies(
+        self, replies: list[dict[str, object]], *, request_ids: Sequence[JsonValue]
+    ) -> list[dict[str, object]] | None:
+        """The replies in request order, matched by ``id``, since JSON-RPC 2.0 lets a server answer in any order
+        (https://www.jsonrpc.org/specification#batch). None unless every request has exactly one reply: a result must
+        never be read as another request's answer."""
+        matched: list[dict[str, object]] = []
+        for request_id in request_ids:
+            answers = [entry for entry in replies if entry.get("id") == request_id]
+            if len(answers) != 1:
+                return None
+            matched.extend(answers)
+        return matched
 
     def is_contract_code(self, code_hex: str) -> bool:
         """Non-empty code other than an EIP-7702 delegation designator, ``0xef0100`` then a 20-byte address

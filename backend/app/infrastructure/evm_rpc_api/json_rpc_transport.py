@@ -45,9 +45,13 @@ class JsonRpcTransport:
     async def send_request(self, method: str, *, parameters: list[JsonValue]) -> object:
         return await self.post(self.build_request(method, parameters=parameters))
 
-    async def send_batch(self, method: str, *, parameter_lists: Sequence[list[JsonValue]]) -> object:
-        """One batch of the same method; the reply comes back as the endpoint ordered it."""
-        return await self.post([self.build_request(method, parameters=parameters) for parameters in parameter_lists])
+    def build_batch(self, method: str, *, parameter_lists: Sequence[list[JsonValue]]) -> list[dict[str, JsonValue]]:
+        """One batch of the same method, each request with an ``id`` of its own to match its reply by."""
+        return [self.build_request(method, parameters=parameters) for parameters in parameter_lists]
+
+    async def send_batch(self, requests: Sequence[dict[str, JsonValue]]) -> object:
+        """The reply comes back as the endpoint ordered it."""
+        return await self.post(list(requests))
 
     def build_request(self, method: str, *, parameters: list[JsonValue]) -> dict[str, JsonValue]:
         return {"id": next(self.request_ids), "jsonrpc": "2.0", "method": method, "params": parameters}
