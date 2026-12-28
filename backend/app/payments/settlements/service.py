@@ -29,8 +29,7 @@ from app.payments.settlements.models import (
     OperationCount,
     OperationValue,
     RefundNeedingOwner,
-    RefundOfferValue,
-    UnresolvedStaticDepositSweep,
+    StaticDepositSweep,
 )
 from app.payments.settlements.moved_amount_reader import MovedAmountReader
 from app.payments.settlements.operation_value_builder import OperationValueBuilder
@@ -199,18 +198,12 @@ class SettlementService:
 
     async def list_unresolved_static_deposit_sweeps_created_before(
         self, chain_key: str, *, created_before: datetime
-    ) -> list[UnresolvedStaticDepositSweep]:
+    ) -> list[StaticDepositSweep]:
         return [
-            UnresolvedStaticDepositSweep(
-                operation_id=operation.id,
-                static_deposit_address_id=operation.static_deposit_address_id,
-                status=operation.status,
-                created_at=operation.created_at,
-            )
+            self.operation_value_builder.build_static_deposit_sweep(operation)
             for operation in await self.repository.list_unresolved_static_deposit_sweeps_created_before(
                 chain_key, created_before=created_before
             )
-            if operation.static_deposit_address_id is not None
         ]
 
     async def list_invoice_ids_with_active_sweep(self, invoice_ids: list[str]) -> set[str]:
@@ -225,17 +218,6 @@ class SettlementService:
                 chain_key, statuses=statuses
             )
         ]
-
-    def build_refund_offer_value(self, refund_offer: RefundOffer) -> RefundOfferValue:
-        return RefundOfferValue(
-            invoice_id=refund_offer.invoice_id,
-            nonce=refund_offer.nonce,
-            sender_address=refund_offer.sender_address,
-            asset_symbol=refund_offer.asset_symbol,
-            amount_base_units=refund_offer.amount_base_units,
-            message=refund_offer.message,
-            expires_at=refund_offer.expires_at,
-        )
 
     def build_refund_message(
         self,
@@ -285,13 +267,13 @@ class SettlementService:
         deposit_address: str,
         asset: AssetConfiguration,
         amount_by_sender: dict[str, int],
-    ) -> list[RefundOfferValue]:
+    ) -> list[RefundOffer]:
         """The sender's live offer while it has time left and the amount still holds, else a new one; a live offer is
         never deleted, so another caller cannot void the one a payer is signing. Two live offers
         cannot pay twice: the refund rechecks the sender's refundable amount under the invoice lock."""
         now = datetime.now(UTC)
         expires_at = (now + REFUND_OFFER_LIFETIME).replace(microsecond=0)
-        offers: list[RefundOfferValue] = []
+        offers: list[RefundOffer] = []
         for sender_address, amount_base_units in amount_by_sender.items():
             await self.repository.delete_expired_unconsumed_offers(invoice_id, sender_address=sender_address, now=now)
             live_offer = await self.repository.find_newest_live_offer(
@@ -303,7 +285,7 @@ class SettlementService:
                 and live_offer.asset_symbol == asset.symbol
                 and live_offer.expires_at - now >= REFUND_OFFER_REUSE_MINIMUM_REMAINING
             ):
-                offers.append(self.build_refund_offer_value(live_offer))
+                offers.append(live_offer)
                 continue
             nonce = secrets.token_hex(16)
             refund_offer = await self.repository.insert_refund_offer(
@@ -327,10 +309,10 @@ class SettlementService:
                     expires_at=expires_at,
                 )
             )
-            offers.append(self.build_refund_offer_value(refund_offer))
+            offers.append(refund_offer)
         return offers
 
-    async def consume_signed_refund_offer(self, invoice_id: str, *, nonce: str, signature: str) -> RefundOfferValue:
+    async def consume_signed_refund_offer(self, invoice_id: str, *, nonce: str, signature: str) -> RefundOffer:
         """Check the signature against the offer's text and sender, then consume the nonce on this session's
         transaction. The caller rechecks the refundable amount and records the refund in the same transaction."""
         if (refund_offer := await self.repository.find_refund_offer(nonce, invoice_id=invoice_id)) is None:
@@ -342,7 +324,7 @@ class SettlementService:
         )
         if consumed is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SettlementErrorCode.REFUND_OFFER_USED)
-        return self.build_refund_offer_value(consumed)
+        return consumed
 
     # The owner's settling of an unproven refund end
 

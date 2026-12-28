@@ -12,12 +12,11 @@ from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.settlements.models import OperatorKeyFinding
+from app.payments.settlements.models import ReconciliationFinding
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.runner_service import SettlementRunner
 
@@ -80,9 +79,7 @@ class OperatorAlertChecks:
         try:
             async with asyncio.timeout(OPERATOR_KEY_MAINTENANCE_TIMEOUT_SECONDS):
                 findings = await self.operator_key_maintenance_service.run_when_due(endpoint, block_heads=block_heads)
-                await self.operator_alert_recorder.record_new_findings(
-                    [self.build_reconciliation_finding(finding) for finding in findings], chain_key=self.chain.key
-                )
+                await self.operator_alert_recorder.record_new_findings(findings, chain_key=self.chain.key)
         except Exception:
             logger.exception("The operator key look (leak check, top-ups, returns) failed; the next one retries")
 
@@ -113,11 +110,3 @@ class OperatorAlertChecks:
                 self.chain.key, minimum_failures=REPEATED_STEP_FAILURE_ALERT_PASSES
             ).items()
         ]
-
-    def build_reconciliation_finding(self, finding: OperatorKeyFinding) -> ReconciliationFinding:
-        return ReconciliationFinding(
-            problem_key=finding.problem_key,
-            alert_kind=finding.alert_kind,
-            message=finding.message,
-            columns=finding.columns,
-        )

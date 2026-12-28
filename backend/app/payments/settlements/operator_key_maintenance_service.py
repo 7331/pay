@@ -20,13 +20,13 @@ from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
-from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
+from app.payments.settlements.enums import ACTIVE_STATUSES, OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.models import (
-    OperatorKeyFinding,
     OperatorKeyPlan,
     OperatorKeyReadings,
     OperatorKeyReport,
     OperatorKeyRow,
+    ReconciliationFinding,
 )
 from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.operator_key_maintenance_decisions import (
@@ -34,7 +34,7 @@ from app.payments.settlements.operator_key_maintenance_decisions import (
     OperatorKeyMaintenanceDecisions,
 )
 from app.payments.settlements.operator_key_service import OperatorKeyService
-from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
+from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
 logger = structlog.get_logger(__name__)
@@ -71,7 +71,7 @@ class OperatorKeyMaintenanceService:
             else [self.decisions.native_asset]
         )
 
-    async def run_when_due(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> list[OperatorKeyFinding]:
+    async def run_when_due(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> list[ReconciliationFinding]:
         """At most once per ``operator_check_interval_seconds``: read, decide, record; the findings to alert."""
         now = time.monotonic()
         if self.last_run_monotonic is not None and now - self.last_run_monotonic < self.chain.operator_check_interval_seconds:
@@ -131,7 +131,7 @@ class OperatorKeyMaintenanceService:
                 for state in key_states
                 if state.status == OperatorKeyStatus.RETIRED
                 and state.operator_address not in final_native_return_addresses
-                and (balances.get(state.operator_address, {}).get(self.decisions.native_asset.symbol) or 0) > 0
+                and balances.get(state.operator_address, {}).get(self.decisions.native_asset.symbol)
             ],
         )
         return OperatorKeyReadings(

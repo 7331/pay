@@ -23,6 +23,7 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.enums import (
+    ACTIVE_STATUSES,
     OperationKind,
     OperationStatus,
     OperatorKeyStatus,
@@ -31,7 +32,7 @@ from app.payments.settlements.enums import (
 from app.payments.settlements.models import OperatorKeyReport, SetupExecution, TreasurySafeCreation, TreasuryStatus
 from app.payments.settlements.operation_gas_service import GAS_LIMIT_MARGIN_FLAT, OperationGasService
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
-from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
+from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
 SALT_NONCE_DOMAIN = b"pay-7331 treasury"

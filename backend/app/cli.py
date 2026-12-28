@@ -23,18 +23,13 @@ from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
 from app.payments.accounts.service import AccountService
 from app.payments.chain_watcher.enums import HostOperatorAlertKind
-from app.payments.chain_watcher.host_operator_alerts import (
-    HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH,
-    HOST_OPERATOR_ALERT_DETAIL_PATTERN,
-    HOST_OPERATOR_ALERT_MESSAGES,
-)
-from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import (
     HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
 from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.models import DepositRecoveryRequest
+from app.payments.settlements.models import ReconciliationFinding
 from app.shared.logging_configurator import LoggingConfigurator
 
 cli_application = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -48,6 +43,20 @@ cli_application.add_typer(refunds_application, name="refunds")
 cli_application.add_typer(operator_keys_application, name="operator")
 cli_application.add_typer(treasury_application, name="treasury")
 TRANSACTION_HASH_PATTERN = r"^0x[0-9a-fA-F]{64}$"
+# systemd's $MONITOR_SERVICE_RESULT / $SERVICE_RESULT, $..._EXIT_CODE and $..._EXIT_STATUS words, e.g.
+# "result=exit-code code=exited status=1" (https://github.com/systemd/systemd/blob/main/man/systemd.exec.xml).
+HOST_OPERATOR_ALERT_DETAIL_PATTERN = r"^[A-Za-z0-9=._:-]+( [A-Za-z0-9=._:-]+)*$"
+HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH = 120
+
+# Fixed for each kind, so nothing secret from the host reaches the operator's activity page.
+HOST_OPERATOR_ALERT_MESSAGES: dict[HostOperatorAlertKind, str] = {
+    HostOperatorAlertKind.BACKUP_FAILED: "The hourly Postgres backup did not complete, so the newest dump or the WAL "
+    "archive check is not proven in R2. On the host: `journalctl -u pay-7331-backup` says why; "
+    "/var/lib/pay-7331/backup-failed stays until a backup succeeds.",
+    HostOperatorAlertKind.BACKUP_RESTORE_DRILL_FAILED: "The weekly backup restore drill did not pass: the newest "
+    "backup may not restore. On the host: `journalctl -u pay-7331-backup-verify` says why; "
+    "/var/lib/pay-7331/backup-verify-failed stays until a drill passes.",
+}
 
 
 @contextmanager
@@ -121,27 +130,31 @@ def recover_deposit_command(
 def sweep_invoice_command(
     invoice_id: Annotated[str, typer.Argument(help="inv_...")],
     skip_token: Annotated[
-        list[str] | None,
+        list[str],
         typer.Option(
-            help="A configured token to leave out, e.g. a frozen USDC (repeatable); the native coin always moves."
+            default_factory=list,
+            show_default=False,
+            help="A configured token to leave out, e.g. a frozen USDC (repeatable); the native coin always moves.",
         ),
-    ] = None,
+    ],
 ) -> None:
     """Clear ``sweep_blocked`` and record a sweep of the invoice's deposit, without the ``--skip-token`` ones."""
     with printed_errors():
-        uvloop.run(InvoiceCommands().sweep_invoice(invoice_id, skipped_asset_symbols=skip_token or []))
+        uvloop.run(InvoiceCommands().sweep_invoice(invoice_id, skipped_asset_symbols=skip_token))
 
 
 @cli_application.command("sweep-static-deposit-address")
 def sweep_static_deposit_address_command(
     static_deposit_address_id: Annotated[str, typer.Argument(help="sda_...")],
     skip_token: Annotated[
-        list[str] | None,
+        list[str],
         typer.Option(
+            default_factory=list,
+            show_default=False,
             help="A configured token to leave out, e.g. a frozen USDC (repeatable); kept for every later sweep of "
-            "the address. The native coin always moves."
+            "the address. The native coin always moves.",
         ),
-    ] = None,
+    ],
     clear_skipped_tokens: Annotated[
         bool, typer.Option(help="Forget the tokens earlier --skip-token runs left out, before adding these.")
     ] = False,
@@ -151,7 +164,7 @@ def sweep_static_deposit_address_command(
         uvloop.run(
             InvoiceCommands().sweep_static_deposit_address(
                 static_deposit_address_id,
-                skipped_asset_symbols=skip_token or [],
+                skipped_asset_symbols=skip_token,
                 clears_skipped_tokens=clear_skipped_tokens,
             )
         )
@@ -256,9 +269,8 @@ async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str
     finding = ReconciliationFinding(
         problem_key=kind.value,
         alert_kind=kind.value,
-        invoice_id=None,
         message=f"{message} ({detail})" if detail else message,
-        columns={"kind": kind.value, "detail": detail or ""},
+        columns={"kind": kind.value},
     )
     invoice_settings = InvoiceConfigurationReader().read_invoice_settings()
     async with CLIResourcesOpener().open_cli_database() as resources:
@@ -335,9 +347,9 @@ def unfreeze_key_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
 ) -> None:
     """Active again after a freeze, only when that use was the owner's own."""
-    CommandArgumentReader().require_chain_with_operator_keys(chain)
     if not reason.strip():
         raise typer.BadParameter("say why", param_hint="--reason")
+    CommandArgumentReader().require_chain_with_operator_keys(chain)
     with printed_errors():
         uvloop.run(
             OperatorKeyCommands().unfreeze_key(

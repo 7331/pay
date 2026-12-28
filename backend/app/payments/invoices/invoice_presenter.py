@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import quote as quote_url_text
 
-from app.payments.accounts.models import SellerSupportContact
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import (
@@ -26,7 +25,6 @@ from app.payments.invoices.models import (
     InvoicePublicStrayPayment,
     InvoiceQuote,
     InvoiceRefund,
-    InvoiceSellerSupportContact,
     InvoiceSnapshot,
     InvoiceSweep,
     PaymentOption,
@@ -34,9 +32,8 @@ from app.payments.invoices.models import (
 from app.payments.invoices.refund_rules import RefundRules
 from app.payments.price_quotes.models import ChainPrices
 from app.payments.price_quotes.quote_facts_service import QuoteFactsService
-from app.payments.settlements.enums import OperationKind, OperationStatus
+from app.payments.settlements.enums import ACTIVE_STATUSES, OperationFailureReason, OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
-from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
@@ -47,7 +44,6 @@ class InvoicePresenter:
     def __init__(self) -> None:
         self.chain_facts_service = ChainFactsService()
         self.chain_presenter = ChainPresenter()
-        self.operation_facts_service = OperationFactsService()
         self.invoice_accounting_service = InvoiceAccountingService()
         self.invoice_rules = InvoiceRules()
         self.refund_rules = RefundRules()
@@ -111,7 +107,7 @@ class InvoicePresenter:
             is_payment_seen=self.is_payment_on_its_way(snapshot),
             confirmations=confirmations,
             required_confirmations=required_confirmations,
-            seller_support_contact=self.present_seller_support_contact(snapshot.seller_support_contact),
+            seller_support_contact=snapshot.seller_support_contact,
             created_at=invoice.created_at,
             updated_at=invoice.updated_at,
             closed_at=invoice.closed_at,
@@ -190,13 +186,6 @@ class InvoicePresenter:
             return None
         return self.decimal_amount_formatter.format_base_units(base_units, decimals=asset.decimals)
 
-    def present_seller_support_contact(
-        self, contact: SellerSupportContact | None
-    ) -> InvoiceSellerSupportContact | None:
-        if contact is None:
-            return None
-        return InvoiceSellerSupportContact(kind=contact.kind, display_text=contact.display_text, href=contact.href)
-
     # What it asks
 
     def present_fiat_price(self, fiat_amount: Decimal, *, fiat_currency: str) -> InvoicePrice:
@@ -211,7 +200,7 @@ class InvoicePresenter:
         if invoice.fiat_currency is not None and invoice.fiat_amount is not None:
             return self.present_fiat_price(invoice.fiat_amount, fiat_currency=invoice.fiat_currency)
         if (asset := snapshot.asset) is None or invoice.crypto_amount_base_units is None:
-            return InvoicePrice(amount=None, currency=invoice.asset_symbol or "")
+            return InvoicePrice(amount=None, currency=invoice.assets[0])
         return InvoicePrice(
             amount=self.decimal_amount_formatter.format_base_units(
                 invoice.crypto_amount_base_units, decimals=asset.decimals
@@ -477,7 +466,7 @@ class InvoicePresenter:
                 status=InvoiceSweepStatus(operation.status.value),
             )
             for operation in snapshot.operations
-            if operation.kind == OperationKind.SWEEP and self.operation_facts_service.is_active(operation.status)
+            if operation.kind == OperationKind.SWEEP and operation.status in ACTIVE_STATUSES
         )
         views.extend(
             InvoiceSweep(
@@ -491,14 +480,14 @@ class InvoicePresenter:
             # see.
             if operation.kind == OperationKind.SWEEP
             and operation.status == OperationStatus.FAILED
-            and not self.operation_facts_service.is_sweep_for_another_key(operation)
+            and operation.failure_reason != OperationFailureReason.OPERATOR_KEY_FROZEN
         )
         return views
 
     def is_superseded_refund_failure(self, operation: OperationValue, *, later_refunds: list[OperationValue]) -> bool:
         """A failed refund followed by an attempt to the same sender in the same coin that was sent or is under way."""
         return operation.status == OperationStatus.FAILED and any(
-            later_refund.status == OperationStatus.FINAL or self.operation_facts_service.is_active(later_refund.status)
+            later_refund.status in ACTIVE_STATUSES | {OperationStatus.FINAL}
             for later_refund in later_refunds
             if later_refund.recipient_address is not None
             and operation.recipient_address is not None

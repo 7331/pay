@@ -34,7 +34,9 @@ class RequestReader:
     def read_bearer_api_token(self, request: Request) -> SecretStr | None:
         """The token of an ``Authorization: Bearer ...`` header, not checked yet (the scheme matches case-insensitively,
         RFC 6750 section 2.1 and RFC 9110 section 11.1); None for no header or another scheme."""
-        scheme, _, credentials = request.headers.get("authorization", "").strip().partition(" ")
+        if (authorization := request.headers.get("authorization")) is None:
+            return None
+        scheme, _, credentials = authorization.strip().partition(" ")
         return SecretStr(credentials.strip()) if scheme.lower() == "bearer" else None
 
     def route_template(self, request: Request) -> str:

@@ -310,8 +310,7 @@ class SettlementRunner:
         chain_nonce = await endpoint.read_transaction_count(account.address, block_tag="pending")
         async with self.session_factory() as session, session.begin():
             repository = SettlementRepository(session=session)
-            locked = await repository.get_operation(operation.id, lock=True)
-            if locked.status not in SIGNING_STATUSES:
+            if (locked := await repository.get_operation(operation.id, lock=True)).status not in SIGNING_STATUSES:
                 return
             nonce_row = await repository.lock_operator_nonce(chain.key, operator_address=account.address)
             if nonce_row is None:
@@ -739,7 +738,7 @@ class SettlementRunner:
                 )
             elif locked.kind == OperationKind.STATIC_DEPOSIT_SWEEP:
                 await self.apply_static_deposit_sweep_outcome(
-                    session, outcome=self.operation_value_builder.build_static_deposit_sweep_outcome(locked)
+                    session, outcome=self.operation_value_builder.build_static_deposit_sweep(locked)
                 )
         logger.info(
             "Outgoing operation resolved",

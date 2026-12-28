@@ -73,7 +73,7 @@ class APIProtocol:
         return response_model.model_validate_json(response.content)
 
     def require_csv(self, response: httpx.Response) -> None:
-        if not (content_type := response.headers.get("content-type", "")).startswith("text/csv"):
+        if (content_type := response.headers.get("content-type")) is None or not content_type.startswith("text/csv"):
             raise ValueError(f"the answer is {content_type or 'untyped'}, not CSV")
 
     def raise_for_status(self, response: httpx.Response) -> None:

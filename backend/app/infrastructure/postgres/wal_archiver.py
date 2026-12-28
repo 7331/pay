@@ -7,8 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.postgres.models import WALArchiverStatus
 
 WAL_ARCHIVER_STATUS_QUERY = text(
-    "SELECT current_setting('archive_mode') AS archive_mode, archived_count, last_archived_wal, last_archived_time, "
-    "failed_count, last_failed_wal, last_failed_time, "
+    "SELECT current_setting('archive_mode') AS archive_mode, archived_count, last_archived_time, "
+    "failed_count, last_failed_time, "
     "pg_size_bytes(current_setting('wal_segment_size')) AS wal_segment_size_bytes, "
     "pg_postmaster_start_time() AS server_started_time, clock_timestamp() AS database_time "
     "FROM pg_stat_archiver"
@@ -29,5 +29,5 @@ class WALArchiverStatusReader:
         row = (await self.session.execute(WAL_ARCHIVER_STATUS_QUERY)).mappings().one()
         ready_segment_count: int | None = None
         if await self.session.scalar(CAN_LIST_ARCHIVE_STATUS_QUERY):
-            ready_segment_count = int(await self.session.scalar(READY_SEGMENT_COUNT_QUERY) or 0)
+            ready_segment_count = (await self.session.scalars(READY_SEGMENT_COUNT_QUERY)).one()
         return WALArchiverStatus(**row, ready_segment_count=ready_segment_count)

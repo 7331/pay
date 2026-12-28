@@ -105,8 +105,7 @@ class EVMReplyParser:
         never be read as another request's answer."""
         matched: list[dict[str, object]] = []
         for request_id in request_ids:
-            answers = [entry for entry in replies if entry.get("id") == request_id]
-            if len(answers) != 1:
+            if len(answers := [entry for entry in replies if entry.get("id") == request_id]) != 1:
                 return None
             matched.extend(answers)
         return matched
@@ -120,12 +119,11 @@ class EVMReplyParser:
 
     def parse_block_head(self, value: object) -> BlockHead:
         block = self.read_object(value)
-        base_fee = block.get("baseFeePerGas")
         return BlockHead(
             number=self.hex_to_int(block.get("number")),
             hash=self.read_text(block.get("hash")),
             timestamp=self.hex_to_int(block.get("timestamp")),
-            base_fee_per_gas=self.hex_to_int(base_fee) if base_fee is not None else 0,
+            base_fee_per_gas=self.hex_to_int(block.get("baseFeePerGas")),
         )
 
     def parse_log_entry(self, value: object) -> LogEntry:

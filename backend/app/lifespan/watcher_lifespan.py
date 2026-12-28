@@ -28,7 +28,7 @@ from app.payments.invoice_schedules.runner_service import (
 )
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.settlements.models import OperationValue, StaticDepositSweepOutcome
+from app.payments.settlements.models import OperationValue, StaticDepositSweep
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.operator_keys import OperatorKeyRing
 from app.payments.settlements.runner_service import SettlementRunner
@@ -135,9 +135,7 @@ class WatcherLifespan:
                 readings_service = ChainReadingsService(session, redis=redis_client.client, wiring=invoice_wiring)
                 await readings_service.apply_settlement_outcomes([operation])
 
-            async def apply_static_deposit_sweep_outcome(
-                session: AsyncSession, *, outcome: StaticDepositSweepOutcome
-            ) -> None:
+            async def apply_static_deposit_sweep_outcome(session: AsyncSession, *, outcome: StaticDepositSweep) -> None:
                 readings_service = StaticDepositReadingsService(
                     session, redis=redis_client.client, wiring=invoice_wiring
                 )

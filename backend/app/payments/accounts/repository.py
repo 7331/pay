@@ -308,7 +308,7 @@ class AccountRepository:
         return account_api_token
 
     async def count_account_api_tokens(self, account_id: int) -> int:
-        return (await self.session.scalar(select(func.count()).where(AccountAPIToken.account_id == account_id))) or 0
+        return (await self.session.scalars(select(func.count()).where(AccountAPIToken.account_id == account_id))).one()
 
     async def list_account_api_tokens(self, account_id: int) -> list[AccountAPIToken]:
         return list(

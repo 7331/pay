@@ -35,5 +35,5 @@ class IPAPIFailure(BaseModel):
     kind: IPAPIFailureKind
     # The ``message`` of ip-api's ``fail`` record (fixed vendor text such as ``invalid/expired key, renew at
     # https://members.ip-api.com/order``), with the key and the looked-up address redacted, so it may be logged and
-    # shown to the operator; None when the body had none.
-    ip_api_message: str | None = None
+    # shown to the operator; empty when the body had none.
+    ip_api_message: str = ""

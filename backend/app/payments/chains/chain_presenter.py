@@ -49,15 +49,8 @@ class ChainPresenter:
         )
 
     def present_listed_chain(self, chain: ChainConfiguration) -> ListedChainResponse:
-        invoice_chain = self.present_chain(chain)
         return ListedChainResponse(
-            id=invoice_chain.id,
-            name=invoice_chain.name,
-            kind=invoice_chain.kind,
-            evm_chain_id=invoice_chain.evm_chain_id,
-            explorer_url=invoice_chain.explorer_url,
-            expected_finality_seconds=invoice_chain.expected_finality_seconds,
-            required_confirmations=invoice_chain.required_confirmations,
+            **dict(self.present_chain(chain)),
             assets=[self.present_asset(asset) for asset in chain.assets],
             default_accepted_assets=self.chain_facts_service.list_default_accepted_asset_symbols(chain),
             default_invoice_lifetime_seconds=DEFAULT_INVOICE_LIFETIME_SECONDS,

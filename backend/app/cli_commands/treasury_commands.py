@@ -1,17 +1,23 @@
 """The ``treasury`` commands: the Safe that tops up the operator keys. An operator key can never
 be its owner, and ``execute-setup`` is for fork and test Safes only."""
 
-from pydantic import SecretStr
+from datetime import UTC, datetime
+
+from eth_utils import keccak
+from pydantic import JsonValue, SecretStr
 from pydantic_core import to_json
 from pydantic_settings import BaseSettings, EnvSettingsSource
 import typer
 
 from app.cli_commands.operator_key_report import OperatorKeyReporter
+from app.infrastructure.safe_api.models import SafeCall
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.lifespan.resources import CLIInvoiceResources
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.configuration import OPERATOR_KEY_VARIABLE_PREFIXES
-from app.payments.settlements.safe_batch_file_builder import SafeBatchFileBuilder
 from app.payments.settlements.treasury_service import TreasuryService
+
+TRANSACTION_BUILDER_VERSION = "1.18.0"
 
 
 class TreasuryCommands:
@@ -41,7 +47,7 @@ class TreasuryCommands:
             return
         for call in calls:
             typer.echo(f"- {call.description}", err=True)
-        batch = SafeBatchFileBuilder().build_batch(calls, chain=chain, safe_address=safe_address)
+        batch = self.build_batch(calls, chain=chain, safe_address=safe_address)
         typer.echo(to_json(batch, indent=2, ensure_ascii=True).decode())
 
     def read_owner_private_key(self, variable_name: str) -> SecretStr:
@@ -95,3 +101,44 @@ class TreasuryCommands:
             rpc_client=wiring.rpc_clients[chain_key],
             session_factory=resources.database.session_factory,
         )
+
+    def build_batch(
+        self, calls: list[SafeCall], *, chain: EVMChainConfiguration, safe_address: str
+    ) -> dict[str, JsonValue]:
+        """The batch file the Safe app's Transaction Builder loads. Its ``meta.checksum`` is ``calculateChecksum``'s: the
+        keccak of the batch serialized with ``meta.name`` null."""
+        # Format and checksum checked 2026-10-13: ``src/lib/checksum.ts`` and ``src/typings/models.ts`` in
+        # https://github.com/safe-global/safe-react-apps/tree/development/apps/tx-builder.
+        meta: dict[str, JsonValue] = {
+            "name": f"pay-7331 treasury setup ({chain.name})",
+            "description": "; ".join(call.description for call in calls),
+            "txBuilderVersion": TRANSACTION_BUILDER_VERSION,
+            "createdFromSafeAddress": safe_address,
+            "createdFromOwnerAddress": "",
+        }
+        batch: dict[str, JsonValue] = {
+            "version": "1.0",
+            "chainId": str(chain.chain_id),
+            "createdAt": int(datetime.now(UTC).timestamp() * 1000),
+            "meta": meta,
+            "transactions": [{"to": call.to, "value": "0", "data": "0x" + call.data.hex()} for call in calls],
+        }
+        checksum = "0x" + keccak(text=self.serialize_for_checksum({**batch, "meta": {**meta, "name": None}})).hex()
+        return {**batch, "meta": {**meta, "checksum": checksum}}
+
+    def serialize_for_checksum(self, value: JsonValue) -> str:
+        """The Transaction Builder's ``serializeJSONObject``: an object as its sorted key list then each value followed
+        by a comma, an array element by element, anything else as ``JSON.stringify``."""
+        match value:
+            case list():
+                return "[" + ",".join(self.serialize_for_checksum(element) for element in value) + "]"
+            case dict():
+                keys = sorted(value)
+                return (
+                    "{"
+                    + to_json(keys).decode()
+                    + "".join(self.serialize_for_checksum(value[key]) + "," for key in keys)
+                    + "}"
+                )
+            case _:
+                return to_json(value).decode()

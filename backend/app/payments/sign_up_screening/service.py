@@ -81,7 +81,7 @@ class SignUpScreeningService:
                     ip_api_message=failure.ip_api_message,
                 )
                 if failure.kind is IPAPIFailureKind.KEY_REJECTED:
-                    await self.mark_ip_api_key_rejected(failure.ip_api_message or "")
+                    await self.mark_ip_api_key_rejected(failure.ip_api_message)
                 return None
             case IPAddressReputation() as reputation:
                 pass

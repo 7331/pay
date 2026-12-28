@@ -125,10 +125,12 @@ class OpenAPIContract:
             route = route_context.original_route
             path_format = route_context.path_format
             match route:
-                case APIRoute() if path_format is not None and RequestReader().dependant_calls(
-                    route.dependant, dependency_call=find_optional_account_access
+                case APIRoute() if (
+                    path_format is not None
+                    and route_context.methods
+                    and RequestReader().dependant_calls(route.dependant, dependency_call=find_optional_account_access)
                 ):
-                    operations.update((path_format, method.lower()) for method in route_context.methods or ())
+                    operations.update((path_format, method.lower()) for method in route_context.methods)
         return frozenset(operations)
 
     def document_operation_errors(
@@ -172,7 +174,7 @@ class OpenAPIContract:
     def replace_event_stream_item_schemas_with_text(self, operation: OpenAPIOperation) -> None:
         """Describes an event stream as plain text. FastAPI writes ``itemSchema``, which exists only since OpenAPI 3.2
         (https://spec.openapis.org/oas/v3.2.0.html#media-type-object), and this document says 3.1."""
-        for response in operation.get("responses", {}).values():
+        for response in operation["responses"].values():
             match response:
                 case {"content": {"text/event-stream": {"itemSchema": _} as event_stream_content}}:
                     del event_stream_content["itemSchema"]
@@ -196,7 +198,7 @@ class OpenAPIContract:
             components.setdefault("responses", {}).update(SHARED_ERROR_RESPONSES)
             components.setdefault("headers", {})[RETRY_AFTER_HEADER_NAME] = RETRY_AFTER_HEADER
             optional_session_operations = self.find_optional_session_operations(application)
-            for path, path_item in openapi_schema.get("paths", {}).items():
+            for path, path_item in openapi_schema["paths"].items():
                 for method, operation in path_item.items():
                     self.document_operation_errors(
                         operation, path=path, method=method, optional_session_operations=optional_session_operations

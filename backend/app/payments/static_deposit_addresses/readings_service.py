@@ -16,9 +16,8 @@ from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.price_quotes.models import ChainPrices
-from app.payments.settlements.enums import OperationStatus
-from app.payments.settlements.models import StaticDepositSweepOutcome
-from app.payments.settlements.operation_facts_service import OperationFactsService
+from app.payments.settlements.enums import OperationFailureReason, OperationStatus
+from app.payments.settlements.models import StaticDepositSweep
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType, UncreditedReason
 from app.payments.static_deposit_addresses.models import (
     DepositAddressSweep,
@@ -122,8 +121,7 @@ class StaticDepositReadingsService:
                     continue
                 token_key = asset.token_address.lower() if asset.token_address else None
                 gross = balance + swept_by_deposit_and_token.get((row.deposit_address.lower(), token_key), 0)
-                recorded = recorded_by_address_and_asset.get((row.id, asset.symbol), 0)
-                if gross < recorded:
+                if gross < (recorded := recorded_by_address_and_asset.get((row.id, asset.symbol), 0)):
                     gross_below_recorded_keys.add((row.id, asset.symbol))
                     continue
                 if gross > recorded:
@@ -197,8 +195,11 @@ class StaticDepositReadingsService:
                     prices=prices,
                     transfers=self.select_unrecorded_transfers(
                         row,
-                        transfers=transfers_by_deposit_and_token.get(
-                            (row.deposit_address.lower(), (rise.token_address or "").lower()), []
+                        # The native coin emits no Transfer.
+                        transfers=[]
+                        if rise.token_address is None
+                        else transfers_by_deposit_and_token.get(
+                            (row.deposit_address.lower(), rise.token_address.lower()), []
                         ),
                         recorded_transfer_keys=recorded_transfer_keys,
                     ),
@@ -338,15 +339,10 @@ class StaticDepositReadingsService:
         """A sweep when it holds at least a minimum sweep in a coin its sweeps move: the tokens the operator told it
         to skip stay out of the check and out of the sweep, so one unsweepable token does not block every later
         payment."""
-        if row.sweep_blocked:
-            return
-        skipped_symbols = set(row.skipped_sweep_token_symbols)
-        holds_sweepable_money = any(
-            reading.balances_by_symbol.get(asset.symbol, 0) >= AssetFactsService().get_minimum_sweep_base_units(asset)
-            for asset in chain.assets
-            if asset.symbol not in skipped_symbols
-        )
-        if holds_sweepable_money:
+        if not row.sweep_blocked and AssetFactsService().select_sweepable_balances(
+            reading.balances_by_symbol,
+            assets=[asset for asset in chain.assets if asset.symbol not in row.skipped_sweep_token_symbols],
+        ):
             await self.request_sweep(row, chain=chain)
 
     async def request_sweep(self, row: StaticDepositAddress, *, chain: EVMChainConfiguration) -> bool:
@@ -366,12 +362,12 @@ class StaticDepositReadingsService:
 
     # Sweeps
 
-    async def apply_sweep_outcome(self, outcome: StaticDepositSweepOutcome) -> None:
+    async def apply_sweep_outcome(self, outcome: StaticDepositSweep) -> None:
         """On the runner's resolving transaction: ``final`` tells the account it was swept;
         a failure that was not only a frozen key's blocks further sweeps and tells the account."""
         if (
             row := await self.repository.find_static_deposit_address(outcome.static_deposit_address_id, lock=True)
-        ) is None or OperationFactsService().is_static_deposit_sweep_for_another_key(outcome):
+        ) is None or outcome.failure_reason == OperationFailureReason.OPERATOR_KEY_FROZEN:
             return
         deposit_address_sweep = DepositAddressSweep(
             transaction_hash=outcome.transaction_hash, status=outcome.status.value

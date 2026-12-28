@@ -17,7 +17,7 @@ from app.payments.chain_watcher.heartbeat_service import (
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
-from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chains.chain_facts_service import ChainFactsService
@@ -28,9 +28,8 @@ from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
 from app.payments.invoices.models import InvoiceSettlementState
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.settlements.enums import OperationKind, OperationStatus
-from app.payments.settlements.models import OperationValue
-from app.payments.settlements.operation_facts_service import OperationFactsService
+from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus
+from app.payments.settlements.models import OperationValue, ReconciliationFinding
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -277,8 +276,7 @@ class ReconciliationService:
     # WAL archiving
 
     async def check_wal_archiving(self) -> ReconciliationCheckResult:
-        status = await WALArchiverStatusReader(self.session).read_status()
-        if status.archive_mode == "off":
+        if (status := await WALArchiverStatusReader(self.session).read_status()).archive_mode == "off":
             return ReconciliationCheckResult(
                 check_name="wal_archiving", summary="archive_mode off: WAL is not archived here", findings=[]
             )
@@ -696,7 +694,7 @@ class ReconciliationService:
                 for operation in operations
                 if operation.kind == OperationKind.SWEEP
                 and operation.status == OperationStatus.FAILED
-                and not OperationFactsService().is_sweep_for_another_key(operation)
+                and operation.failure_reason != OperationFailureReason.OPERATOR_KEY_FROZEN
             ),
             key=lambda operation: operation.operation_id,
         )
@@ -772,12 +770,12 @@ class ReconciliationService:
             amount_text = self.describe_amount(row.amount_base_units, chain=chain, symbol=row.asset_symbol)
             findings.append(
                 ReconciliationFinding(
-                    problem_key=f"stray_without_sender:{row.stray_payment_id}",
+                    problem_key=f"stray_without_sender:{row.id}",
                     invoice_id=row.invoice_id,
                     message=f"{amount_text} reached {row.invoice_id} with no sender (block {row.block_number}): "
                     "settle it with the payer, or prove its transaction with `record-stray-payment-from-transaction`.",
                     columns={
-                        "row": str(row.stray_payment_id),
+                        "row": str(row.id),
                         "invoice": row.invoice_id,
                         "amount": amount_text,
                         "block": str(row.block_number),

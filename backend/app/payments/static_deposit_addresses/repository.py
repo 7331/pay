@@ -3,7 +3,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, Numeric, and_, func, or_, select, tuple_, type_coerce
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.static_deposit_addresses.models import StaticDepositAddressTotals
@@ -51,13 +51,12 @@ class StaticDepositAddressRepository:
 
     async def count_account_static_deposit_addresses(self, account_id: int) -> int:
         return (
-            await self.session.scalar(
+            await self.session.scalars(
                 select(func.count())
                 .select_from(StaticDepositAddress)
                 .where(StaticDepositAddress.account_id == account_id)
             )
-            or 0
-        )
+        ).one()
 
     async def exists_deposit_address(self, address: str) -> bool:
         return (
@@ -153,7 +152,7 @@ class StaticDepositAddressRepository:
     async def count_chain_static_deposit_addresses(self, chain_key: str, *, hot: bool, hot_since: datetime) -> int:
         """One tier's size, read once when its pass starts to pace it."""
         return (
-            await self.session.scalar(
+            await self.session.scalars(
                 select(func.count())
                 .select_from(StaticDepositAddress)
                 .where(
@@ -161,8 +160,7 @@ class StaticDepositAddressRepository:
                     self.build_scan_tier_condition(hot=hot, hot_since=hot_since),
                 )
             )
-            or 0
-        )
+        ).one()
 
     async def list_sweep_blocked_static_deposit_addresses(self, chain_key: str) -> list[StaticDepositAddress]:
         """For the operator's alerts: the ones whose sweep failed, until ``sweep-static-deposit-address`` clears it."""
@@ -254,8 +252,11 @@ class StaticDepositAddressRepository:
         rows = await self.session.execute(
             select(
                 StaticDepositPayment.static_deposit_address_id,
-                func.coalesce(
-                    func.sum(StaticDepositPayment.amount_usd).filter(StaticDepositPayment.credited.is_(True)), 0
+                type_coerce(
+                    func.coalesce(
+                        func.sum(StaticDepositPayment.amount_usd).filter(StaticDepositPayment.credited.is_(True)), 0
+                    ),
+                    Numeric,
                 ),
                 func.count(),
                 func.max(StaticDepositPayment.created_at),
@@ -265,7 +266,7 @@ class StaticDepositAddressRepository:
         )
         return {
             static_deposit_address_id: StaticDepositAddressTotals(
-                received_usd=Decimal(received_usd or 0).quantize(Decimal("0.01")),
+                received_usd=received_usd.quantize(Decimal("0.01")),
                 payment_count=payment_count,
                 last_payment_at=last_payment_at,
             )

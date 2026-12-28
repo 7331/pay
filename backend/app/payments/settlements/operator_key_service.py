@@ -111,12 +111,10 @@ class OperatorKeyService:
         """Nonces the key was given but never used, which hold up every later one. ``latest_transaction_count`` must be
         read before this, so a nonce handed out between the two reads is in the rows read."""
         next_nonces = await self.repository.read_next_nonces(chain_key, operator_addresses=[operator_address])
+        if (next_nonce := next_nonces.get(operator_address)) is None:
+            return []
         held_nonces = await self.repository.list_active_operation_nonces(chain_key, operator_address=operator_address)
-        return [
-            nonce
-            for nonce in range(latest_transaction_count, next_nonces.get(operator_address, 0))
-            if nonce not in held_nonces
-        ]
+        return [nonce for nonce in range(latest_transaction_count, next_nonce) if nonce not in held_nonces]
 
     async def raise_if_nonces_are_abandoned(
         self, chain_key: str, *, operator_address: str, latest_transaction_count: int

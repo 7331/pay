@@ -10,12 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
-from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.models import ReconciliationFinding
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -49,17 +50,6 @@ class DepositBalanceReconciliationService:
 
         block_heads, balances = await self.wiring.rpc_clients[chain.key].call_with_failover(read_on)
         return block_heads.finalized.number, balances
-
-    def select_sweepable_balances(
-        self, chain: EVMChainConfiguration, *, balances_by_symbol: dict[str, int | None]
-    ) -> dict[str, int]:
-        return {
-            asset.symbol: balance
-            for asset in chain.assets
-            if (balance := balances_by_symbol[asset.symbol]) is not None
-            and balance > 0
-            and balance >= AssetFactsService().get_minimum_sweep_base_units(asset)
-        }
 
     def describe_holdings(self, chain: EVMChainConfiguration, *, held_by_symbol: dict[str, int]) -> str:
         """Coin by coin in the chain's order ("1.5 USDC, 2 POL")."""
@@ -99,7 +89,7 @@ class DepositBalanceReconciliationService:
         held_by_invoice = {
             invoice_id: held
             for invoice_id, balances in sorted(balances_by_invoice.items())
-            if (held := self.select_sweepable_balances(chain, balances_by_symbol=balances))
+            if (held := AssetFactsService().select_sweepable_balances(balances, assets=chain.assets))
         }
         states = await self.invoice_reconciliation_service.list_settlement_states(list(held_by_invoice))
         swept_invoice_ids = await self.settlement_service.list_invoice_ids_with_active_sweep(list(held_by_invoice))
@@ -168,11 +158,12 @@ class DepositBalanceReconciliationService:
         for static_deposit, balances in zip(static_deposits, balances_per_address, strict=True):
             if None in balances.values():
                 unreadable_address_ids.append(static_deposit.static_deposit_address_id)
-            if held := {
-                symbol: balance
-                for symbol, balance in self.select_sweepable_balances(chain, balances_by_symbol=balances).items()
-                if symbol not in static_deposit.skipped_sweep_token_symbols
-            }:
+            if held := AssetFactsService().select_sweepable_balances(
+                balances,
+                assets=[
+                    asset for asset in chain.assets if asset.symbol not in static_deposit.skipped_sweep_token_symbols
+                ],
+            ):
                 held_by_address_id[static_deposit.static_deposit_address_id] = held
         swept_address_ids = await self.settlement_service.list_static_deposit_address_ids_with_active_sweep(
             sorted(held_by_address_id)

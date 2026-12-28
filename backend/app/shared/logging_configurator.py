@@ -54,9 +54,8 @@ class LoggingConfigurator:
 
     def configure_logging(self, log_level: str) -> None:
         """JSON on stderr, or a readable console renderer when stderr is a terminal."""
-        interactive = sys.stderr.isatty()
         processors = self.build_shared_processors()
-        if not interactive:
+        if not (interactive := sys.stderr.isatty()):
             processors.append(structlog.processors.format_exc_info)
         renderer = (
             structlog.dev.ConsoleRenderer(event_key="message") if interactive else structlog.processors.JSONRenderer()
