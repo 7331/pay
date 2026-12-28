@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoices.repository import InvoiceRepository
@@ -88,7 +88,9 @@ class EvmDepositTargets:
             deposit_address, latest_block_number = await self.wiring.rpc_clients[chain.key].call_with_failover(
                 predict_deposit_on
             )
-        except (EvmRpcUnavailableError, EvmExecutionRevertedError) as error:
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
+                raise
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.SERVICE_UNAVAILABLE, message="the chain could not be reached; try again shortly"
             ) from error
@@ -121,7 +123,9 @@ class EvmDepositTargets:
                 with_code = await self.wiring.rpc_clients[chain.key].call_with_failover(
                     lambda endpoint: endpoint.read_addresses_with_code([address])
                 )
-            except EvmRpcUnavailableError as error:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 raise ApiRefusalBuilder().build(
                     ApiErrorCode.SERVICE_UNAVAILABLE, message="the chain could not be reached; try again shortly"
                 ) from error

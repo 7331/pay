@@ -11,12 +11,11 @@ failing tip suggestion falls back to the chain's minimum tip, which every fee al
 from collections.abc import Awaitable, Callable
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationStatus, OperatorKeyStatus
-from app.payments.settlements.errors import PassReadUnavailableError
 from app.payments.settlements.models import PassBatchReadFailed, PassSingleReadFailed, SettlementPassReadings
 from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 from app.shared.logging import EventLogger
@@ -85,7 +84,9 @@ class SettlementPassReader:
         if addresses_without_receipt or any(operation.status in SIGNING_STATUSES for operation in operations):
             try:
                 suggested_max_priority_fee_per_gas = await endpoint.read_max_priority_fee_per_gas()
-            except EvmRpcUnavailableError:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 logger.emit(PassBatchReadFailed(read_name="priority_fee"))
                 suggested_max_priority_fee_per_gas = ChainFactsService().get_minimum_priority_fee_per_gas_wei(chain)
         return SettlementPassReadings(
@@ -108,13 +109,17 @@ class SettlementPassReader:
             return {}
         try:
             return dict(zip(keys, await read_batch(keys), strict=True))
-        except EvmRpcUnavailableError:
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable(error):
+                raise
             logger.emit(PassBatchReadFailed(read_name=read_name))
         values: dict[str, Value] = {}
         for key in keys:
             try:
                 (values[key],) = await read_batch([key])
-            except EvmRpcUnavailableError:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 logger.emit(PassSingleReadFailed(read_name=read_name))
         return values
 
@@ -127,6 +132,7 @@ class SettlementPassReader:
         return readings.key_status_by_address.get(address) == OperatorKeyStatus.ACTIVE
 
     def get_receipt(self, readings: SettlementPassReadings, *, transaction_hash: str) -> TransactionReceipt | None:
+        """Raises when the pass could not read it: the step that needs it fails alone and runs next pass."""
         if transaction_hash not in readings.receipts_by_transaction_hash:
-            raise PassReadUnavailableError(f"the pass could not read the receipt of {transaction_hash}")
+            raise RuntimeError(f"the pass could not read the receipt of {transaction_hash}")
         return readings.receipts_by_transaction_hash[transaction_hash]

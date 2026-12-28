@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
+from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
@@ -249,14 +249,14 @@ class PaymentLinkService:
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.MONERO_WALLET_MISSING, message="monero_wallet: set a Monero wallet in settings first"
             )
-        try:
-            await self.invoice_service.wiring.monero_sidecar.read_chain_health(chain_key)
-        except (MoneroSidecarError, MoneroSidecarInputRefusedError) as sidecar_failure:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
-                message="the Monero scanner is not available right now; try again later",
-            ) from sidecar_failure
-        return monero_wallet.primary_address
+        match await self.invoice_service.wiring.monero_sidecar.read_chain_health(chain_key):
+            case MoneroSidecarFailureKind():
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
+                    message="the Monero scanner is not available right now; try again later",
+                )
+            case _:
+                return monero_wallet.primary_address
 
     async def list_account_payment_links(self, account_id: int) -> PaymentLinkListResponse:
         payment_links = await self.repository.list_account_payment_links(

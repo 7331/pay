@@ -18,7 +18,7 @@ class SignUpScreeningLookupFailed(LogEvent):
     fail_closed: bool
     # An ``IpApiFailureKind`` value, or ``no_ip_api_key`` when PAY_IP_API_KEY is empty.
     reason: str
-    # ip-api's own fixed text of a ``fail`` record, key and address redacted (``IpApiError``); never the IP.
+    # ip-api's own fixed text of a ``fail`` record, key and address redacted (``IpApiFailure``); never the IP.
     ip_api_message: str | None = None
 
 

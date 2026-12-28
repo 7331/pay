@@ -20,7 +20,6 @@ from urllib.parse import SplitResult, urlsplit
 
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason
 from app.payments.account_webhooks.models import CheckedReceiverAddress
-from app.payments.account_webhooks.receiver_addresses import ReceiverAddressRefusedError
 from app.payments.account_webhooks.tables import WEBHOOK_URL_MAXIMUM_LENGTH
 from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.enums import ApiErrorCode
@@ -83,8 +82,9 @@ class ReceiverAddressResolver:
             )
         return parts
 
-    async def resolve_receiver_address(self, webhook_url: str) -> CheckedReceiverAddress:
-        """Resolves the URL's host now and checks every address; refuses with the reason a delivery records."""
+    async def resolve_receiver_address(self, webhook_url: str) -> CheckedReceiverAddress | AccountWebhookFailureReason:
+        """Resolves the URL's host now and checks every address; when it may not be sent to, the reason a delivery
+        records."""
         parts = self.split_webhook_url(webhook_url)
         hostname = parts.hostname or ""
         port = parts.port or DEFAULT_PORTS[parts.scheme]
@@ -93,17 +93,17 @@ class ReceiverAddressResolver:
                 address_infos = await asyncio.get_running_loop().getaddrinfo(
                     hostname, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
                 )
-        except (OSError, TimeoutError) as resolve_error:
-            raise ReceiverAddressRefusedError(AccountWebhookFailureReason.UNRESOLVABLE_HOST) from resolve_error
+        except (OSError, TimeoutError):
+            return AccountWebhookFailureReason.UNRESOLVABLE_HOST
         addresses = list(
             dict.fromkeys(
                 ipaddress.ip_address(str(address_info[4][0]).split("%", 1)[0]) for address_info in address_infos
             )
         )
         if not addresses:
-            raise ReceiverAddressRefusedError(AccountWebhookFailureReason.UNRESOLVABLE_HOST)
+            return AccountWebhookFailureReason.UNRESOLVABLE_HOST
         if not self.allow_private_hosts and not all(self.is_global_address(address) for address in addresses):
-            raise ReceiverAddressRefusedError(AccountWebhookFailureReason.REFUSED_ADDRESS)
+            return AccountWebhookFailureReason.REFUSED_ADDRESS
         checked_address = addresses[0]
         address_text = f"[{checked_address}]" if checked_address.version == 6 else str(checked_address)
         path_and_query = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")

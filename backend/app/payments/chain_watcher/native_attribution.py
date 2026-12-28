@@ -1,5 +1,6 @@
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
 from app.infrastructure.evm_rpc_api.models import BlockHeads, BlockTransactions
 from app.payments.chain_watcher.models import NativeAttribution, NativeRiseSelection
 from app.payments.chains.chain_facts_service import ChainFactsService
@@ -210,7 +211,9 @@ class NativeAttributionService:
         # (it would claim another sender's refundable share, 2026-10-09).
         receipts = await endpoint.read_transaction_receipts([transfer.transaction_hash for transfer in transfers])
         if any(receipt is None for receipt in receipts):
-            raise EvmRpcUnavailableError("a fetched block's transaction has no receipt at this endpoint")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message="a fetched block's transaction has no receipt at this endpoint"
+            )
         return [
             transfer
             for transfer, receipt in zip(transfers, receipts, strict=True)

@@ -1,5 +1,6 @@
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmInsufficientFundsError
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.operation_facts_service import OperationFactsService
@@ -66,8 +67,12 @@ class OperationGasService:
                     call_data=b"",
                     value=0,
                 )
-            except (EvmExecutionRevertedError, EvmInsufficientFundsError):
-                estimates[key_address] = None
+            except ConnectionError as error:
+                match EvmRpcFailureReader().find_kind(error):
+                    case EvmRpcFailureKind.EXECUTION_REVERTED | EvmRpcFailureKind.INSUFFICIENT_FUNDS:
+                        estimates[key_address] = None
+                    case _:
+                        raise
         return estimates
 
     async def key_covers_value_and_gas(

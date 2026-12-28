@@ -53,10 +53,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import (
-    EvmLogBeyondHeadRefusedError,
-    EvmLogRangeRefusedError,
-)
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
     BlockHeads,
@@ -324,7 +322,9 @@ class ChainWatcherService:
                 events = await self.factory_client.read_deposit_swept_events(
                     endpoint, from_block=from_block, to_block=to_block
                 )
-            except EvmLogRangeRefusedError as refusal:
+            except ConnectionError as refusal:
+                if EvmRpcFailureReader().find_kind(refusal) is not EvmRpcFailureKind.LOG_RANGE_REFUSED:
+                    raise
                 self.narrow_log_range_after_refusal(
                     refusal, stream_name=CursorStream.DEPOSIT_SWEPT_LOGS, from_block=from_block, to_block=to_block
                 )
@@ -399,31 +399,38 @@ class ChainWatcherService:
                     from_block=from_block,
                     to_block=to_block,
                 )
-            except EvmLogRangeRefusedError as refusal:
-                self.narrow_log_range_after_refusal(
-                    refusal, stream_name=CursorStream.TOKEN_TRANSFER_LOGS, from_block=from_block, to_block=to_block
-                )
-                # Only trim blocks already scanned. Reserve one remaining range for new blocks even when the
-                # endpoint narrows to 100; the combined finalized/unfinal reread must not consume every tick.
-                from_block = max(
-                    from_block,
-                    scan_cursor_block_number
-                    + 1
-                    - max(LOG_RANGES_PER_TICK - ranges_read - 1, 0) * self.log_range_blocks,
-                )
-                continue
-            except EvmLogBeyondHeadRefusedError:
-                if to_block <= finalized_block_number:
-                    raise
-                logger.emit(
-                    TransferLogsStoppedAtFinalized(
-                        chain_key=self.chain.key,
-                        refused_to_block_number=to_block,
-                        finalized_block_number=finalized_block_number,
-                    ),
-                )
-                target_block_number = finalized_block_number
-                continue
+            except ConnectionError as refusal:
+                match EvmRpcFailureReader().find_kind(refusal):
+                    case EvmRpcFailureKind.LOG_RANGE_REFUSED:
+                        self.narrow_log_range_after_refusal(
+                            refusal,
+                            stream_name=CursorStream.TOKEN_TRANSFER_LOGS,
+                            from_block=from_block,
+                            to_block=to_block,
+                        )
+                        # Only trim blocks already scanned. Reserve one remaining range for new blocks even when the
+                        # endpoint narrows to 100; the combined finalized/unfinal reread must not consume every tick.
+                        from_block = max(
+                            from_block,
+                            scan_cursor_block_number
+                            + 1
+                            - max(LOG_RANGES_PER_TICK - ranges_read - 1, 0) * self.log_range_blocks,
+                        )
+                        continue
+                    case EvmRpcFailureKind.LOG_BEYOND_HEAD_REFUSED:
+                        if to_block <= finalized_block_number:
+                            raise
+                        logger.emit(
+                            TransferLogsStoppedAtFinalized(
+                                chain_key=self.chain.key,
+                                refused_to_block_number=to_block,
+                                finalized_block_number=finalized_block_number,
+                            ),
+                        )
+                        target_block_number = finalized_block_number
+                        continue
+                    case _:
+                        raise
             self.widen_log_range_after_clean_read()
             transfer_entries = self.token_transfer_attribution_service.select_watched_token_transfer_entries(
                 log_entries_per_chunk,
@@ -506,10 +513,10 @@ class ChainWatcherService:
             range_refusals: list[Exception] = []
             beyond_head_refusals: list[Exception] = []
             for failure in failed_reads.exceptions:
-                match failure:
-                    case EvmLogRangeRefusedError():
+                match EvmRpcFailureReader().find_kind(failure):
+                    case EvmRpcFailureKind.LOG_RANGE_REFUSED:
                         range_refusals.append(failure)
-                    case EvmLogBeyondHeadRefusedError():
+                    case EvmRpcFailureKind.LOG_BEYOND_HEAD_REFUSED:
                         beyond_head_refusals.append(failure)
                     case _:
                         pass
@@ -517,7 +524,7 @@ class ChainWatcherService:
         return [chunk_read.result() for chunk_read in chunk_reads]
 
     def narrow_log_range_after_refusal(
-        self, refusal: EvmLogRangeRefusedError, *, stream_name: CursorStream, from_block: int, to_block: int
+        self, refusal: ConnectionError, *, stream_name: CursorStream, from_block: int, to_block: int
     ) -> None:
         """Halve the refused range, not below ``MINIMUM_LOG_RANGE_BLOCKS``, while ticks stay on this endpoint and
         until enough clean reads widen it again (``widen_log_range_after_clean_read``); a refused range at or under it

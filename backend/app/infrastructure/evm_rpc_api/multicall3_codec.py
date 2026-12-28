@@ -3,7 +3,8 @@
 from eth_abi import encode
 from eth_utils import function_signature_to_4byte_selector, to_checksum_address
 
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
 from app.infrastructure.evm_rpc_api.models import Multicall3Call
 
 # Deployed at this address on Polygon and Amoy (checked 2026-10-09, PLAN.md section 1); a fork of Polygon has it.
@@ -36,5 +37,7 @@ class Multicall3Codec:
 
     def decode_uint256(self, return_data: bytes) -> int:
         if len(return_data) < 32:
-            raise EvmRpcUnavailableError("a uint256 return is shorter than 32 bytes")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message="a uint256 return is shorter than 32 bytes"
+            )
         return int.from_bytes(return_data[:32], "big")

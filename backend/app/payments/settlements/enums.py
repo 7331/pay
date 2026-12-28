@@ -43,3 +43,13 @@ class OperatorKeyStatus(StrEnum):
     FROZEN = "frozen"
     # The owner's ``operator retire-key``: no new work; what it holds goes back to the treasury Safe.
     RETIRED = "retired"
+
+
+class ReplacementRefusal(StrEnum):
+    """Why a replacement attempt cannot be signed now; the newest stored attempt is rebroadcast instead. The value is
+    the log event's reason."""
+
+    # Its call no longer estimates.
+    ESTIMATE_REVERTS = "estimate_reverts"
+    # The key cannot pay its gas.
+    OPERATOR_GAS_SHORT = "operator_gas_short"

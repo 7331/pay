@@ -8,7 +8,7 @@ to a block use EIP-1898's ``{"blockHash": ..., "requireCanonical": true}`` (http
 
 An endpoint that rate limits us (HTTP 429, or a rate-limit JSON-RPC error, ``RATE_LIMIT_ERROR_CODES``) is set aside
 for its ``Retry-After`` or ``DEFAULT_RATE_LIMIT_PAUSE_SECONDS`` (2026-10-14): until then a call to it raises
-``EvmRpcRateLimitedError`` without sending anything, and ``fail_over`` passes over it while another endpoint is free.
+a ``rate_limited`` failure without sending anything, and ``fail_over`` passes over it while another endpoint is free.
 """
 
 from collections.abc import Sequence
@@ -23,7 +23,9 @@ from eth_utils import function_signature_to_4byte_selector
 import httpx
 from pydantic import JsonValue
 
-from app.infrastructure.evm_rpc_api.errors import EvmRpcRateLimitedError, EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.json_rpc_error_classifier import (
     DEFAULT_RATE_LIMIT_PAUSE_SECONDS,
     HTTP_STATUS_PAYLOAD_TOO_LARGE,
@@ -106,7 +108,9 @@ class EvmRpcEndpoint:
 
     def raise_if_rate_limited(self, method: str) -> None:
         if self.is_rate_limited():
-            raise EvmRpcRateLimitedError(f"{method}: endpoint set aside after a rate limit")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.RATE_LIMITED, message=f"{method}: endpoint set aside after a rate limit"
+            )
 
     def rate_limit_pause_seconds_of(self, retry_after: str | None, *, default_pause_seconds: int | None = None) -> int:
         """How long to set an endpoint aside: its ``Retry-After`` (delay seconds or an HTTP-date) within
@@ -133,7 +137,7 @@ class EvmRpcEndpoint:
             EvmRpcEndpointRateLimited(endpoint_host=urlsplit(self.rpc_url).hostname or "", pause_seconds=pause_seconds),
         )
 
-    def http_status_failure(self, description: str, *, error: httpx.HTTPStatusError) -> EvmRpcUnavailableError:
+    def http_status_failure(self, description: str, *, error: httpx.HTTPStatusError) -> ConnectionError:
         """An HTTP error status as the error to raise; a 429, or a 503 with Retry-After, sets the endpoint aside
         first."""
         status_code = error.response.status_code
@@ -143,14 +147,20 @@ class EvmRpcEndpoint:
             status_code == HTTP_STATUS_SERVICE_UNAVAILABLE and retry_after is not None
         ):
             self.set_aside_for_rate_limit(retry_after=retry_after)
-            return EvmRpcRateLimitedError(f"{description}: HTTP {status_code}")
-        return EvmRpcUnavailableError(f"{description}: {type(error).__name__}")
+            return EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.RATE_LIMITED, message=f"{description}: HTTP {status_code}"
+            )
+        return EvmRpcFailureBuilder().build(
+            EvmRpcFailureKind.UNAVAILABLE, message=f"{description}: {type(error).__name__}"
+        )
 
     def result_or_set_aside(self, method: str, *, reply: object) -> object:
         try:
             return self.error_classifier.result_of(method, reply=reply)
-        except EvmRpcRateLimitedError as error:
-            self.set_aside_for_rate_limit(retry_after=None, default_pause_seconds=error.pause_seconds)
+        except ConnectionError as error:
+            failure = EvmRpcFailureReader().find_failure(error)
+            if failure is not None and failure.kind is EvmRpcFailureKind.RATE_LIMITED:
+                self.set_aside_for_rate_limit(retry_after=None, default_pause_seconds=failure.pause_seconds)
             raise
 
     async def call_method(self, method: str, *, parameters: list[JsonValue]) -> object:
@@ -160,7 +170,9 @@ class EvmRpcEndpoint:
         except httpx.HTTPStatusError as error:
             raise self.http_status_failure(method, error=error) from error
         except Exception as error:  # httpx, the timeout, TLS and the JSON decoder raise their own
-            raise EvmRpcUnavailableError(f"{method}: {type(error).__name__}") from error
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"{method}: {type(error).__name__}"
+            ) from error
         return self.result_or_set_aside(method, reply=reply)
 
     async def call_method_batch(self, method: str, *, parameter_lists: Sequence[list[JsonValue]]) -> list[object]:
@@ -178,12 +190,19 @@ class EvmRpcEndpoint:
             except httpx.HTTPStatusError as error:
                 raise self.http_status_failure(f"{method} batch", error=error) from error
             except Exception as error:  # httpx, the timeout, TLS, the JSON decoder and unsortable ids raise their own
-                raise EvmRpcUnavailableError(f"{method} batch: {type(error).__name__}") from error
+                raise EvmRpcFailureBuilder().build(
+                    EvmRpcFailureKind.UNAVAILABLE, message=f"{method} batch: {type(error).__name__}"
+                ) from error
             if replies is None:
                 self.result_or_set_aside(method, reply=reply)
-                raise EvmRpcUnavailableError(f"{method} batch: reply is not a list")
+                raise EvmRpcFailureBuilder().build(
+                    EvmRpcFailureKind.UNAVAILABLE, message=f"{method} batch: reply is not a list"
+                )
             if len(replies) != len(chunk):
-                raise EvmRpcUnavailableError(f"{method} batch: {len(replies)} replies for {len(chunk)} requests")
+                raise EvmRpcFailureBuilder().build(
+                    EvmRpcFailureKind.UNAVAILABLE,
+                    message=f"{method} batch: {len(replies)} replies for {len(chunk)} requests",
+                )
             results.extend(self.result_or_set_aside(method, reply=entry) for entry in replies)
         return results
 
@@ -235,17 +254,21 @@ class EvmRpcEndpoint:
             try:
                 (decoded,) = decode(["(bool,bytes)[]"], return_data)
             except Exception as error:  # eth_abi raises several decoding errors
-                raise EvmRpcUnavailableError("aggregate3: undecodable return") from error
+                raise EvmRpcFailureBuilder().build(
+                    EvmRpcFailureKind.UNAVAILABLE, message="aggregate3: undecodable return"
+                ) from error
             if len(decoded) != len(chunk):
-                raise EvmRpcUnavailableError("aggregate3: result count differs from call count")
+                raise EvmRpcFailureBuilder().build(
+                    EvmRpcFailureKind.UNAVAILABLE, message="aggregate3: result count differs from call count"
+                )
             results.extend(Multicall3Result(succeeded=succeeded, return_data=data) for succeeded, data in decoded)
         return results
 
     async def read_logs(
         self, *, addresses: Sequence[str], topics: list[JsonValue], from_block: int, to_block: int
     ) -> list[LogEntry]:
-        """``eth_getLogs``. A refusal raises ``EvmLogRangeRefusedError`` (a narrower range may pass) or
-        ``EvmLogHistoryRefusedError`` (this endpoint serves no logs that far back); see ``raise_log_query_refusal``."""
+        """``eth_getLogs``. A refusal raises as ``log_range_refused`` (a narrower range may pass) or
+        ``log_history_refused`` (this endpoint serves no logs that far back); see ``raise_log_query_refusal``."""
         self.raise_if_rate_limited("eth_getLogs")
         log_filter: JsonValue = {
             "address": list(addresses),
@@ -258,27 +281,37 @@ class EvmRpcEndpoint:
                 self.rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [log_filter]}
             )
         except httpx.HTTPError as error:
-            raise EvmRpcUnavailableError(f"eth_getLogs: {type(error).__name__}") from error
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"eth_getLogs: {type(error).__name__}"
+            ) from error
         if response.status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
             response.status_code == HTTP_STATUS_SERVICE_UNAVAILABLE and "retry-after" in response.headers
         ):
             self.set_aside_for_rate_limit(retry_after=response.headers.get("retry-after"))
-            raise EvmRpcRateLimitedError(f"eth_getLogs: HTTP {response.status_code}")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.RATE_LIMITED, message=f"eth_getLogs: HTTP {response.status_code}"
+            )
         try:
             reply: object = response.json()
         except ValueError:
             reply = None
         if reply is None and response.status_code != HTTP_STATUS_PAYLOAD_TOO_LARGE:
-            raise EvmRpcUnavailableError(f"eth_getLogs: HTTP {response.status_code}, no JSON-RPC reply")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"eth_getLogs: HTTP {response.status_code}, no JSON-RPC reply"
+            )
         try:
             self.error_classifier.raise_log_query_refusal(reply, http_status_code=response.status_code)
-        except EvmRpcRateLimitedError as error:
-            self.set_aside_for_rate_limit(
-                retry_after=response.headers.get("retry-after"), default_pause_seconds=error.pause_seconds
-            )
+        except ConnectionError as error:
+            failure = EvmRpcFailureReader().find_failure(error)
+            if failure is not None and failure.kind is EvmRpcFailureKind.RATE_LIMITED:
+                self.set_aside_for_rate_limit(
+                    retry_after=response.headers.get("retry-after"), default_pause_seconds=failure.pause_seconds
+                )
             raise
         if not response.is_success:
-            raise EvmRpcUnavailableError(f"eth_getLogs: HTTP {response.status_code}")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"eth_getLogs: HTTP {response.status_code}"
+            )
         return [
             self.reply_parser.parse_log_entry(entry)
             for entry in self.reply_parser.list_of(self.result_or_set_aside("eth_getLogs", reply=reply))
@@ -348,7 +381,7 @@ class EvmRpcEndpoint:
         return self.reply_parser.hex_to_int(await self.call_method("eth_maxPriorityFeePerGas", parameters=[]))
 
     async def estimate_gas(self, *, sender_address: str, target_address: str, call_data: bytes, value: int) -> int:
-        """Raises ``EvmExecutionRevertedError`` when the node says the transaction would revert."""
+        """Raises ``execution_reverted`` when the node says the transaction would revert."""
         return self.reply_parser.hex_to_int(
             await self.call_method(
                 "eth_estimateGas",
@@ -362,8 +395,9 @@ class EvmRpcEndpoint:
         """Broadcast; an answer meaning the transaction (or its nonce) is already in is not an error."""
         try:
             await self.call_method("eth_sendRawTransaction", parameters=["0x" + raw_transaction.hex()])
-        except EvmRpcUnavailableError as error:
-            if any(marker in str(error).lower() for marker in ALREADY_SUBMITTED_MARKERS):
+        except ConnectionError as error:
+            failure = EvmRpcFailureReader().find_unavailable_failure(error)
+            if failure is not None and any(marker in failure.message.lower() for marker in ALREADY_SUBMITTED_MARKERS):
                 return
             raise
 

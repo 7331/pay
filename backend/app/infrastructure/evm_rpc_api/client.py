@@ -8,7 +8,9 @@ tick uses the next endpoint (PLAN.md section 5: failover switches between ticks,
 from collections.abc import Awaitable, Callable, Sequence
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmChainMismatchError, EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 
 
 class EvmRpcClient:
@@ -43,9 +45,13 @@ class EvmRpcClient:
         for _ in self.endpoints:
             try:
                 return await call(self.endpoint_for_tick())
-            except EvmRpcUnavailableError:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 self.fail_over()
-        raise EvmRpcUnavailableError("no RPC endpoint of the chain answered")
+        raise EvmRpcFailureBuilder().build(
+            EvmRpcFailureKind.UNAVAILABLE, message="no RPC endpoint of the chain answered"
+        )
 
     async def call_on_each_endpoint_until_found[T](
         self, call: Callable[[EvmRpcEndpoint], Awaitable[T | None]]
@@ -57,13 +63,17 @@ class EvmRpcClient:
         for endpoint in self.endpoints:
             try:
                 found = await call(endpoint)
-            except EvmRpcUnavailableError:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 continue
             any_endpoint_answered = True
             if found is not None:
                 return found
         if not any_endpoint_answered:
-            raise EvmRpcUnavailableError("no RPC endpoint of the chain answered")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message="no RPC endpoint of the chain answered"
+            )
         return None
 
     async def read_highest_transaction_counts(self, addresses: Sequence[str], *, block_tag: str) -> list[int]:
@@ -74,7 +84,9 @@ class EvmRpcClient:
         for endpoint in self.endpoints:
             try:
                 counts = await endpoint.read_transaction_counts(addresses, block_tag=block_tag)
-            except EvmRpcUnavailableError:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 continue
             highest_counts = (
                 counts
@@ -82,7 +94,9 @@ class EvmRpcClient:
                 else [max(highest, count) for highest, count in zip(highest_counts, counts, strict=True)]
             )
         if highest_counts is None:
-            raise EvmRpcUnavailableError("no RPC endpoint of the chain answered eth_getTransactionCount")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message="no RPC endpoint of the chain answered eth_getTransactionCount"
+            )
         return highest_counts
 
     async def verify_chain_id(self) -> None:
@@ -92,16 +106,21 @@ class EvmRpcClient:
         for endpoint_index, endpoint in enumerate(self.endpoints):
             try:
                 served_chain_id = await endpoint.read_chain_id()
-            except EvmRpcUnavailableError:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 continue
             if served_chain_id != self.chain_id:
-                raise EvmChainMismatchError(
-                    f"{endpoint.rpc_url} serves chain {served_chain_id}, configured {self.chain_id}"
+                raise EvmRpcFailureBuilder().build(
+                    EvmRpcFailureKind.CHAIN_MISMATCH,
+                    message=f"{endpoint.rpc_url} serves chain {served_chain_id}, configured {self.chain_id}",
                 )
             if first_answering_index is None:
                 first_answering_index = endpoint_index
         if first_answering_index is None:
-            raise EvmRpcUnavailableError("no RPC endpoint of the chain answered eth_chainId")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message="no RPC endpoint of the chain answered eth_chainId"
+            )
         self.current_endpoint_index = first_answering_index
 
     async def close(self) -> None:

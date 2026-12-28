@@ -11,7 +11,8 @@ summary, a warning with no finding, and reads neither the sidecar nor the heartb
 
 from redis.exceptions import RedisError
 
-from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
+from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
+from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chain_watcher.monero_scanner_health import MoneroScannerHealthService
@@ -46,45 +47,43 @@ class MoneroReconciliationService:
             )
         findings: list[ReconciliationFinding] = []
         summary_parts: list[str] = []
-        try:
-            chain_health = await self.scanner_reader.read_chain_health(chain.key)
-        except (MoneroSidecarError, MoneroSidecarInputRefusedError):
-            chain_health = None
-            summary_parts.append("the scanner sidecar did not answer")
-            findings.append(
-                ReconciliationFinding(
-                    problem_key=f"monero_scanner_unreadable:{chain.key}",
-                    alert_kind=None,
-                    invoice_id=None,
-                    message=f"The {chain.name} scanner sidecar did not answer: no XMR invoice can be made and nothing "
-                    "is credited until it does.",
-                    columns={"chain": chain.key, "problem": "sidecar_unreadable"},
-                )
-            )
-        if chain_health is not None:
-            summary_parts.append(
-                f"tip {chain_health.tip_height} (confirmed {chain_health.confirmed_tip_height}), scanned to "
-                f"{chain_health.scanned_height}, {chain_health.healthy_operator_count} healthy node operators"
-            )
-            findings.extend(
-                self.monero_scanner_health_service.find_scanner_loop_problems(chain, chain_health=chain_health)
-            )
-            if chain_health.healthy_operator_count < MINIMUM_HEALTHY_MONERO_OPERATORS:
+        match await self.scanner_reader.read_chain_health(chain.key):
+            case MoneroSidecarFailureKind():
+                summary_parts.append("the scanner sidecar did not answer")
                 findings.append(
                     ReconciliationFinding(
-                        problem_key=f"monero_operators_too_few:{chain.key}",
+                        problem_key=f"monero_scanner_unreadable:{chain.key}",
                         alert_kind=None,
                         invoice_id=None,
-                        message=f"The {chain.name} scanner has {chain_health.healthy_operator_count} healthy node "
-                        f"operators, under {MINIMUM_HEALTHY_MONERO_OPERATORS}: payments cannot be cross-checked, so "
-                        "credits wait. Fix or replace nodes in chains.toml or `PAY_MONERO_NODES_<CHAIN>`.",
-                        columns={
-                            "chain": chain.key,
-                            "problem": "operators_too_few",
-                            "healthy_operators": str(chain_health.healthy_operator_count),
-                        },
+                        message=f"The {chain.name} scanner sidecar did not answer: no XMR invoice can be made and "
+                        "nothing is credited until it does.",
+                        columns={"chain": chain.key, "problem": "sidecar_unreadable"},
                     )
                 )
+            case MoneroChainHealth() as chain_health:
+                summary_parts.append(
+                    f"tip {chain_health.tip_height} (confirmed {chain_health.confirmed_tip_height}), scanned to "
+                    f"{chain_health.scanned_height}, {chain_health.healthy_operator_count} healthy node operators"
+                )
+                findings.extend(
+                    self.monero_scanner_health_service.find_scanner_loop_problems(chain, chain_health=chain_health)
+                )
+                if chain_health.healthy_operator_count < MINIMUM_HEALTHY_MONERO_OPERATORS:
+                    findings.append(
+                        ReconciliationFinding(
+                            problem_key=f"monero_operators_too_few:{chain.key}",
+                            alert_kind=None,
+                            invoice_id=None,
+                            message=f"The {chain.name} scanner has {chain_health.healthy_operator_count} healthy node "
+                            f"operators, under {MINIMUM_HEALTHY_MONERO_OPERATORS}: payments cannot be cross-checked, "
+                            "so credits wait. Fix or replace nodes in chains.toml or `PAY_MONERO_NODES_<CHAIN>`.",
+                            columns={
+                                "chain": chain.key,
+                                "problem": "operators_too_few",
+                                "healthy_operators": str(chain_health.healthy_operator_count),
+                            },
+                        )
+                    )
         maximum_age_seconds = MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS * chain.poll_interval_seconds
         try:
             seconds_since_tick = await self.heartbeat_service.find_seconds_since_last_tick(chain.key)

@@ -61,22 +61,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
 from app.infrastructure.evm_rpc_api.client import EvmRpcClient
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import (
-    EvmExecutionRevertedError,
-    EvmInsufficientFundsError,
-    EvmRpcUnavailableError,
-)
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.settlements.attempt_replacement import AttemptReplacementService
 from app.payments.settlements.configuration import SettlementConfigurationReader
-from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
-from app.payments.settlements.errors import (
-    E2eInjectedResolveFailureError,
-    PassReadUnavailableError,
-    ReplacementRefusedError,
+from app.payments.settlements.enums import (
+    OperationKind,
+    OperationStatus,
+    OperatorKeyRole,
+    OperatorKeyStatus,
+    ReplacementRefusal,
 )
 from app.payments.settlements.models import (
     OPERATOR_GAS_SHORT_FAILURE_REASON,
@@ -337,34 +335,16 @@ class SettlementRunner:
         ):
             await self.mark_waiting_for_float(operation)
             return
-        try:
-            estimated_gas = await endpoint.estimate_gas(
-                sender_address=operator.address, target_address=target_address, call_data=call_data, value=value
-            )
-        except EvmInsufficientFundsError:
-            if operation.kind == OperationKind.REFUND:
-                await self.mark_waiting_for_float(operation)
-                return
-            if operation.kind in {OperationKind.TOP_UP, OperationKind.TREASURY_RETURN}:
-                # The key decides again next minute (and alerts when it cannot pay a top-up's gas).
-                await self.resolve(
-                    operation, status=OperationStatus.FAILED, failure_reason=OPERATOR_GAS_SHORT_FAILURE_REASON
-                )
-                return
-            # The key cannot pay a sweep's gas: it waits, it does not fail (the money is safe in the deposit).
-            logger.emit(
-                OperatorGasShort(operation_id=operation.id, chain_key=chain.key, operator_address=operator.address),
-            )
-            return
-        except EvmExecutionRevertedError:
-            if operation.kind == OperationKind.REFUND:
-                # A refund reverts in estimation when the float is short (a token transfer beyond the balance).
-                await self.mark_waiting_for_float(operation)
-                return
-            # A sweep that cannot go through, a top-up beyond the allowance or the Safe's balance: no nonce spent.
-            await self.resolve(
-                operation, status=OperationStatus.FAILED, failure_reason=f"{operation.kind.value}_reverts"
-            )
+        estimated_gas = await self.estimate_first_attempt_gas(
+            operation,
+            chain=chain,
+            endpoint=endpoint,
+            operator_address=operator.address,
+            target_address=target_address,
+            call_data=call_data,
+            value=value,
+        )
+        if estimated_gas is None:
             return
         gas_limit = self.operation_gas_service.compute_gas_limit(
             operation, chain=chain, call_data=call_data, estimated_gas=estimated_gas
@@ -450,6 +430,56 @@ class SettlementRunner:
         )
         await self.broadcast_attempt(attempt, operation=operation, endpoint=endpoint)
 
+    async def estimate_first_attempt_gas(
+        self,
+        operation: OutgoingOperation,
+        *,
+        chain: EvmChainConfiguration,
+        endpoint: EvmRpcEndpoint,
+        operator_address: str,
+        target_address: str,
+        call_data: bytes,
+        value: int,
+    ) -> int | None:
+        """The node's estimate. None when the key cannot pay or the call reverts: the operation then waits or has just
+        failed, and this step is over."""
+        try:
+            return await endpoint.estimate_gas(
+                sender_address=operator_address, target_address=target_address, call_data=call_data, value=value
+            )
+        except ConnectionError as error:
+            match EvmRpcFailureReader().find_kind(error):
+                case EvmRpcFailureKind.INSUFFICIENT_FUNDS:
+                    if operation.kind == OperationKind.REFUND:
+                        await self.mark_waiting_for_float(operation)
+                        return None
+                    if operation.kind in {OperationKind.TOP_UP, OperationKind.TREASURY_RETURN}:
+                        # The key decides again next minute (and alerts when it cannot pay a top-up's gas).
+                        await self.resolve(
+                            operation, status=OperationStatus.FAILED, failure_reason=OPERATOR_GAS_SHORT_FAILURE_REASON
+                        )
+                        return None
+                    # The key cannot pay a sweep's gas: it waits, it does not fail (the money is safe in the deposit).
+                    logger.emit(
+                        OperatorGasShort(
+                            operation_id=operation.id, chain_key=chain.key, operator_address=operator_address
+                        ),
+                    )
+                    return None
+                case EvmRpcFailureKind.EXECUTION_REVERTED:
+                    if operation.kind == OperationKind.REFUND:
+                        # A refund reverts in estimation when the float is short (a token transfer beyond the balance).
+                        await self.mark_waiting_for_float(operation)
+                        return None
+                    # A sweep that cannot go through, a top-up beyond the allowance or the Safe's balance: no nonce
+                    # spent.
+                    await self.resolve(
+                        operation, status=OperationStatus.FAILED, failure_reason=f"{operation.kind.value}_reverts"
+                    )
+                    return None
+                case _:
+                    raise
+
     async def freeze_key_used_elsewhere(
         self,
         session: AsyncSession,
@@ -482,18 +512,18 @@ class SettlementRunner:
         """Send a stored attempt. A failure is logged, not raised: the attempt is stored and rebroadcast next pass."""
         try:
             await endpoint.send_raw_transaction(attempt.raw_transaction)
-        except EvmInsufficientFundsError:
-            # A node's estimate does not check the balance for gas, so a short key is found here; one line a pass,
-            # no traceback, until the key has gas (2026-10-09, fork).
-            logger.emit(
-                OperatorGasShort(
-                    operation_id=operation.id,
-                    chain_key=operation.chain_key,
-                    operator_address=operation.operator_address,
-                ),
-            )
-            return
-        except Exception:  # a refused or lost send leaves the stored attempt for the next pass
+        except Exception as error:  # a refused or lost send leaves the stored attempt for the next pass
+            if EvmRpcFailureReader().find_kind(error) is EvmRpcFailureKind.INSUFFICIENT_FUNDS:
+                # A node's estimate does not check the balance for gas, so a short key is found here; one line a pass,
+                # no traceback, until the key has gas (2026-10-09, fork).
+                logger.emit(
+                    OperatorGasShort(
+                        operation_id=operation.id,
+                        chain_key=operation.chain_key,
+                        operator_address=operation.operator_address,
+                    ),
+                )
+                return
             logger.exception(
                 OperationBroadcastFailed(operation_id=operation.id, transaction_hash=attempt.transaction_hash),
             )
@@ -522,7 +552,7 @@ class SettlementRunner:
         newest_attempt = attempts[-1]
         latest_nonce = readings.latest_nonce_by_address.get(operation.operator_address)
         if latest_nonce is None:
-            raise PassReadUnavailableError(f"the pass read no nonce of the key of broadcast operation {operation.id}")
+            raise RuntimeError(f"the pass read no nonce of the key of broadcast operation {operation.id}")
         newest_attempt_aged = newest_attempt.created_at < datetime.now(UTC) - NONCE_TAKEN_ELSEWHERE_AFTER
         key_frozen = (
             self.pass_reader.get_key_status(readings, address=operation.operator_address) == OperatorKeyStatus.FROZEN
@@ -579,7 +609,9 @@ class SettlementRunner:
                 endpoint_receipts = await chain_endpoint.read_transaction_receipts(
                     [attempt.transaction_hash for attempt in attempts]
                 )
-            except EvmRpcUnavailableError:
+            except ConnectionError as error:
+                if not EvmRpcFailureReader().is_unavailable(error):
+                    raise
                 logger.emit(ReceiptEndpointSkipped(operation_id=operation.id))
                 continue
             for attempt, receipt in zip(attempts, endpoint_receipts, strict=True):
@@ -631,24 +663,27 @@ class SettlementRunner:
             )
             return
         target_address, call_data, value = transaction_call
-        try:
-            gas_limit = await self.attempt_replacement_service.estimate_gas_limit(
-                operation,
-                newest_attempt=newest_attempt,
-                chain=chain,
-                endpoint=endpoint,
-                target_address=target_address,
-                call_data=call_data,
-                value=value,
-                max_fee_per_gas=max_fee,
-            )
-        except ReplacementRefusedError as refusal:
-            # Read after the estimate: a call that now reverts is likely the first attempt mined since the pass's reads.
-            if await endpoint.read_transaction_count(operation.operator_address, block_tag="latest") <= operation.nonce:
-                await self.rebroadcast_instead_of_bump(
-                    newest_attempt, operation=operation, endpoint=endpoint, reason=refusal.reason
-                )
-            return
+        match await self.attempt_replacement_service.estimate_gas_limit(
+            operation,
+            newest_attempt=newest_attempt,
+            chain=chain,
+            endpoint=endpoint,
+            target_address=target_address,
+            call_data=call_data,
+            value=value,
+            max_fee_per_gas=max_fee,
+        ):
+            case ReplacementRefusal() as refusal:
+                # Read after the estimate: a call that now reverts is likely the first attempt mined since the pass's
+                # reads.
+                latest_nonce = await endpoint.read_transaction_count(operation.operator_address, block_tag="latest")
+                if latest_nonce <= operation.nonce:
+                    await self.rebroadcast_instead_of_bump(
+                        newest_attempt, operation=operation, endpoint=endpoint, reason=refusal.value
+                    )
+                return
+            case int() as gas_limit:
+                pass
         # The pass's ``latest`` nonce is older than this step: a replacement at a nonce used since cannot mine.
         if await endpoint.read_transaction_count(operation.operator_address, block_tag="latest") > operation.nonce:
             return
@@ -770,7 +805,8 @@ class SettlementRunner:
             if self.operation_facts_service.has_invoice(locked.kind):
                 outcome = SettlementOutcome(operation=self.operation_value_builder.build_operation_value(locked))
                 if (locked.kind.value, status.value) in self.e2e_failing_resolutions[locked.chain_key]:
-                    raise E2eInjectedResolveFailureError(
+                    # Only the fork e2e sets this hook (configuration.py).
+                    raise RuntimeError(
                         f"PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE: {locked.kind.value} {operation.id} -> {status.value}"
                     )
                 await self.apply_settlement_outcome(session, outcome=outcome)

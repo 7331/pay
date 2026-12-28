@@ -31,7 +31,8 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarInputRefusedError
+from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
+from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import (
     MoneroScannerBehind,
@@ -84,11 +85,12 @@ class MoneroChainWatcherService:
     async def run_tick(self) -> bool:
         """One pass; True: no more work is waiting."""
         with logger.bound_log_context(LogContext(chain_key=self.chain.key)):
-            try:
-                chain_health = await self.wiring.monero_sidecar.read_chain_health(self.chain.key)
-            except (MoneroSidecarError, MoneroSidecarInputRefusedError):
-                logger.emit(MoneroScannerUnreadable(chain_key=self.chain.key))
-                return True
+            match await self.wiring.monero_sidecar.read_chain_health(self.chain.key):
+                case MoneroSidecarFailureKind():
+                    logger.emit(MoneroScannerUnreadable(chain_key=self.chain.key))
+                    return True
+                case MoneroChainHealth() as chain_health:
+                    pass
             assessment = self.monero_scanner_health_service.assess_monero_scanner_health(chain_health, chain=self.chain)
             if self.monero_scanner_health_service.is_tick_stale(assessment):
                 logger.emit(

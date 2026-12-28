@@ -5,7 +5,8 @@ from operator import itemgetter
 from eth_utils import to_checksum_address
 from pydantic import ConfigDict, TypeAdapter, ValidationError
 
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
+from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
     BlockTransactions,
@@ -26,34 +27,44 @@ LIST_ADAPTER = TypeAdapter(list[object], config=ConfigDict(strict=True))
 
 class EvmReplyParser:
     """Reads blocks, transactions, receipts and logs out of decoded JSON; a value of another JSON type than the method
-    returns raises ``EvmRpcUnavailableError``."""
+    returns fails as an ``unavailable`` endpoint."""
 
     def hex_to_int(self, value: object) -> int:
         try:
             text = TEXT_ADAPTER.validate_python(value)
         except ValidationError:
-            raise EvmRpcUnavailableError(f"expected a hex quantity, got {type(value).__name__}") from None
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"expected a hex quantity, got {type(value).__name__}"
+            ) from None
         if not text.startswith("0x"):
-            raise EvmRpcUnavailableError(f"expected a hex quantity, got {type(value).__name__}")
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"expected a hex quantity, got {type(value).__name__}"
+            )
         return int(text, 16)
 
     def text_of(self, value: object) -> str:
         try:
             return TEXT_ADAPTER.validate_python(value)
         except ValidationError:
-            raise EvmRpcUnavailableError(f"expected a string, got {type(value).__name__}") from None
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"expected a string, got {type(value).__name__}"
+            ) from None
 
     def object_of(self, value: object) -> dict[str, object]:
         try:
             return OBJECT_ADAPTER.validate_python(value)
         except ValidationError:
-            raise EvmRpcUnavailableError(f"expected an object, got {type(value).__name__}") from None
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"expected an object, got {type(value).__name__}"
+            ) from None
 
     def list_of(self, value: object) -> list[object]:
         try:
             return LIST_ADAPTER.validate_python(value)
         except ValidationError:
-            raise EvmRpcUnavailableError(f"expected a list, got {type(value).__name__}") from None
+            raise EvmRpcFailureBuilder().build(
+                EvmRpcFailureKind.UNAVAILABLE, message=f"expected a list, got {type(value).__name__}"
+            ) from None
 
     def order_batch_replies(self, reply: object) -> list[dict[str, object]] | None:
         """A batch's replies by their ``id``, since JSON-RPC 2.0 lets a server answer in any order

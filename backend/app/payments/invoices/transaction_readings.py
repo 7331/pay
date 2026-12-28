@@ -126,7 +126,7 @@ class ChainTransactionReader:
     async def read_chain_transaction(
         self, transaction_hash: str, *, rpc_client: EvmRpcClient, chain: EvmChainConfiguration
     ) -> ChainTransactionReading:
-        """The hash on the first endpoint that knows it; ``unknown`` when none does. Raises ``EvmRpcUnavailableError``
+        """The hash on the first endpoint that knows it; ``unknown`` when none does. Raises (``unavailable``)
         only when no endpoint answered at all."""
         reading = await rpc_client.call_on_each_endpoint_until_found(
             lambda endpoint: self.read_transaction_on_endpoint(endpoint, transaction_hash=transaction_hash, chain=chain)

@@ -37,7 +37,6 @@ from app.infrastructure.safe_api.client import SafeApiClient
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperatorKeyStatus
-from app.payments.settlements.errors import PassReadUnavailableError
 from app.payments.settlements.models import (
     OPERATOR_KEY_RETIRED_FAILURE_REASON,
     OPERATOR_KEY_UNUSABLE_FAILURE_REASON,
@@ -164,7 +163,8 @@ class OperationTransactionBuilder:
             )
             allowance = self.safe_api_client.decode_token_allowance(allowance_result)
             if allowance is None:
-                raise PassReadUnavailableError(f"top-up {operation.id}: the delegate's allowance nonce is unreadable")
+                # The step fails alone and runs next pass.
+                raise RuntimeError(f"top-up {operation.id}: the delegate's allowance nonce is unreadable")
             transfer_hash = self.safe_api_client.allowance_transfer_hash_of(
                 chain_id=chain.chain_id,
                 allowance_module_address=treasury.allowance_module_address,

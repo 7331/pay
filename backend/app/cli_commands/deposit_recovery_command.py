@@ -1,7 +1,7 @@
 from starlette.exceptions import HTTPException
 import typer
 
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.lifespan.cli_resources_opener import CliResourcesOpener
 from app.payments.invoices.deposit_recovery_service import DepositRecoveryService
 from app.payments.invoices.models import DepositRecoveryRequest, RecoveredDeposit
@@ -33,8 +33,11 @@ class DepositRecoveryCommand:
                     )
                     all_recovered = False
                     continue
-                except EvmRpcUnavailableError as error:
-                    typer.echo(f"{recovery_request.invoice_id}\tthe chain did not answer ({error})", err=True)
+                except ConnectionError as error:
+                    failure = EvmRpcFailureReader().find_unavailable_failure(error)
+                    if failure is None:
+                        raise
+                    typer.echo(f"{recovery_request.invoice_id}\tthe chain did not answer ({failure.message})", err=True)
                     all_recovered = False
                     continue
                 all_recovered = self.print_recovered_deposit(recovered_deposit) and all_recovered

@@ -12,7 +12,7 @@ other waits in ``awaiting_asset`` until the payer picks.
 from decimal import Decimal
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
+from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.accounts.preferences_service import AccountPreferencesService
@@ -273,7 +273,9 @@ class InvoiceCreation:
 
         try:
             results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_latest_balances)
-        except EvmRpcUnavailableError as error:
+        except ConnectionError as error:
+            if not EvmRpcFailureReader().is_unavailable(error):
+                raise
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.SERVICE_UNAVAILABLE, message="the chain could not be reached; try again shortly"
             ) from error

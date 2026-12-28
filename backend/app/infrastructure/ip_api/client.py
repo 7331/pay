@@ -14,8 +14,8 @@ import re
 import httpx
 from pydantic import SecretStr, TypeAdapter, ValidationError
 
-from app.infrastructure.ip_api.errors import IpApiError, IpApiFailureKind
-from app.infrastructure.ip_api.models import IpAddressReputation, IpApiRecord
+from app.infrastructure.ip_api.enums import IpApiFailureKind
+from app.infrastructure.ip_api.models import IpAddressReputation, IpApiFailure, IpApiRecord
 
 # ``message`` is "included only when status is fail" (https://ip-api.com/docs/api:json).
 REPUTATION_FIELDS = "status,message,countryCode,proxy,hosting"
@@ -56,20 +56,20 @@ class IpApiClient:
         message = re.sub(r"[\x00-\x1f\x7f]", " ", message).strip()
         return message[:IP_API_MESSAGE_MAXIMUM_LENGTH]
 
-    async def read_ip_address_reputation(self, ip_address: str) -> IpAddressReputation:
+    async def read_ip_address_reputation(self, ip_address: str) -> IpAddressReputation | IpApiFailure:
         """``ip_address``'s proxy and hosting flags and country.
 
-        ``ip_address`` is interpolated into the URL, so the caller passes only an address it has parsed. Raises
-        ``IpApiError`` on a transport failure, a rejected key, another non-2xx status, a non-``success`` record or an
-        unreadable body; its text never holds the key or the address (the request URL, which has both, is not in it)."""
+        ``ip_address`` is interpolated into the URL, so the caller passes only an address it has parsed. Answers
+        an ``IpApiFailure`` on a transport failure, a rejected key, another non-2xx status, a non-``success`` record or
+        an unreadable body; it never holds the key or the address."""
         try:
             response = await self.http_client.get(
                 f"https://pro.ip-api.com/json/{ip_address}",
                 params={"key": self.api_key.get_secret_value(), "fields": REPUTATION_FIELDS},
                 timeout=LOOKUP_TIMEOUT,
             )
-        except httpx.HTTPError as error:
-            raise IpApiError("ip-api is unreachable", failure_kind=IpApiFailureKind.UNREACHABLE) from error
+        except httpx.HTTPError:
+            return IpApiFailure(kind=IpApiFailureKind.UNREACHABLE)
         try:
             body: object = response.json()
         except ValueError:
@@ -82,24 +82,14 @@ class IpApiClient:
         if response.status_code in KEY_REJECTION_HTTP_STATUSES or (
             ip_api_message is not None and ip_api_message.startswith(KEY_REJECTION_MESSAGE_PREFIXES)
         ):
-            raise IpApiError(
-                "ip-api rejected the key", failure_kind=IpApiFailureKind.KEY_REJECTED, ip_api_message=ip_api_message
-            )
+            return IpApiFailure(kind=IpApiFailureKind.KEY_REJECTED, ip_api_message=ip_api_message)
         if not response.is_success:
-            raise IpApiError(
-                f"ip-api answered HTTP {response.status_code}",
-                failure_kind=IpApiFailureKind.HTTP_STATUS,
-                ip_api_message=ip_api_message,
-            )
+            return IpApiFailure(kind=IpApiFailureKind.HTTP_STATUS, ip_api_message=ip_api_message)
         if record is None:
-            raise IpApiError("ip-api sent an unreadable body", failure_kind=IpApiFailureKind.UNREADABLE)
+            return IpApiFailure(kind=IpApiFailureKind.UNREADABLE)
         if record.status != "success":
-            raise IpApiError(
-                "ip-api has no record for the address",
-                failure_kind=IpApiFailureKind.NO_RECORD,
-                ip_api_message=ip_api_message,
-            )
+            return IpApiFailure(kind=IpApiFailureKind.NO_RECORD, ip_api_message=ip_api_message)
         try:
             return IpAddressReputation.model_validate(body)
-        except ValidationError as error:
-            raise IpApiError("ip-api record is unreadable", failure_kind=IpApiFailureKind.UNREADABLE) from error
+        except ValidationError:
+            return IpApiFailure(kind=IpApiFailureKind.UNREADABLE)

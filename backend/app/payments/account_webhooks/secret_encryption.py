@@ -50,10 +50,9 @@ class AccountWebhookSecretCipher:
             encryption_key=encryption_key,
         )
 
-    def open_webhook_secret(self, sealed_secret: bytes, *, account_id: int, encryption_key: bytes) -> SecretStr:
-        """Raises ``SealedBytesUnreadableError`` when the secret does not open under this seed."""
-        return SecretStr(
-            self.sealed_bytes_cipher.open_sealed_bytes(
-                sealed_secret, associated_data=str(account_id).encode(), encryption_key=encryption_key
-            ).decode()
+    def open_webhook_secret(self, sealed_secret: bytes, *, account_id: int, encryption_key: bytes) -> SecretStr | None:
+        """None when the secret does not open under this seed."""
+        opened_secret = self.sealed_bytes_cipher.open_sealed_bytes(
+            sealed_secret, associated_data=str(account_id).encode(), encryption_key=encryption_key
         )
+        return SecretStr(opened_secret.decode()) if opened_secret is not None else None

@@ -1,23 +1,24 @@
 """Read types of the Monero wallet domain, and the ports the scanner sidecar fills in (PLAN.md section 14).
 
 One client fills every port: ``app.infrastructure.monero_sidecar_api.client.MoneroSidecarApiClient`` when a Monero
-chain is enabled and ``PAY_MONERO_SIDECAR_URL`` is set, else ``UnavailableMoneroSidecar``. Every port raises the
-client's ``MoneroSidecarError`` when the sidecar is not set up, does not answer or answers nonsense, and
-``MoneroSidecarInputRefusedError`` on a 400; callers turn both into a ``monero_sidecar_unavailable`` refusal (503) or a
-refusal of their own. No port logs a key or a body.
+chain is enabled and ``PAY_MONERO_SIDECAR_URL`` is set, else ``UnavailableMoneroSidecar``. Every port answers the
+client's ``MoneroSidecarFailureKind`` when the sidecar is not set up, does not answer, answers nonsense or refuses the
+input (a 400); callers turn it into a ``monero_sidecar_unavailable`` refusal (503) or a refusal of their own. No port logs a key
+or a body.
 
 Typed log records of the Monero wallet domain. Ids and counts only: never an address, a key or a username.
 """
 
 from datetime import datetime
 import logging
-from typing import NoReturn, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, MoneroSidecarFailureKind
+from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import (
     MoneroChainHealth,
+    MoneroSubaddressResult,
     MoneroTransactionCheck,
     MoneroWalletCheckResult,
 )
@@ -31,7 +32,7 @@ class MoneroKeyChecks(Protocol):
 
     async def check_wallet(
         self, primary_address: str, *, private_view_key: SecretStr, network: MoneroNetwork
-    ) -> MoneroWalletCheckResult:
+    ) -> MoneroWalletCheckResult | MoneroSidecarFailureKind:
         """``address_valid``: checksum, 95 characters and the network's prefix (mainnet 4, stagenet 5).
         ``view_key_matches``: ``a*G == A`` against the public view key inside the address."""
         ...
@@ -49,17 +50,19 @@ class MoneroSubaddressDeriver(Protocol):
         network: MoneroNetwork,
         major_index: int,
         minor_index: int,
-    ) -> str: ...
+    ) -> MoneroSubaddressResult | MoneroSidecarFailureKind: ...
 
 
 class MoneroScannerReader(Protocol):
     """What the watcher, ``reconcile`` and the payer's "I paid" ask the sidecar."""
 
-    async def read_chain_health(self, chain_key: str) -> MoneroChainHealth:
+    async def read_chain_health(self, chain_key: str) -> MoneroChainHealth | MoneroSidecarFailureKind:
         """``GET /healthz``: the chain's ``tip_height`` and its healthy operator count."""
         ...
 
-    async def check_transaction(self, chain_key: str, *, txid: str, invoice_id: str) -> MoneroTransactionCheck:
+    async def check_transaction(
+        self, chain_key: str, *, txid: str, invoice_id: str
+    ) -> MoneroTransactionCheck | MoneroSidecarFailureKind:
         """``POST /v1/transaction-checks``: the txid decoded with the invoice wallet's view key and cross-checked."""
         ...
 
@@ -75,14 +78,9 @@ class MoneroSidecar(MoneroWalletSidecar, MoneroScannerReader, Protocol):
 
 
 class UnavailableMoneroSidecar:
-    """Stands in for the sidecar client while none is set up: every call raises ``MoneroSidecarError``
-    (``not_configured``), so XMR invoices and wallet changes are ``monero_sidecar_unavailable`` and Monero ticks credit
+    """Stands in for the sidecar client while none is set up: every call answers
+    ``not_configured``, so XMR invoices and wallet changes are ``monero_sidecar_unavailable`` and Monero ticks credit
     nothing."""
-
-    def refuse(self) -> NoReturn:
-        raise MoneroSidecarError(
-            "the Monero scanner is not set up on this deployment", failure_kind=MoneroSidecarFailureKind.NOT_CONFIGURED
-        )
 
     async def check_wallet(
         self,
@@ -90,8 +88,8 @@ class UnavailableMoneroSidecar:
         *,
         private_view_key: SecretStr,  # noqa: ARG002  # the protocol's signature
         network: MoneroNetwork,  # noqa: ARG002  # the protocol's signature
-    ) -> MoneroWalletCheckResult:
-        self.refuse()
+    ) -> MoneroSidecarFailureKind:
+        return MoneroSidecarFailureKind.NOT_CONFIGURED
 
     async def derive_subaddress(
         self,
@@ -101,11 +99,14 @@ class UnavailableMoneroSidecar:
         network: MoneroNetwork,  # noqa: ARG002  # the protocol's signature
         major_index: int,  # noqa: ARG002  # the protocol's signature
         minor_index: int,  # noqa: ARG002  # the protocol's signature
-    ) -> str:
-        self.refuse()
+    ) -> MoneroSidecarFailureKind:
+        return MoneroSidecarFailureKind.NOT_CONFIGURED
 
-    async def read_chain_health(self, chain_key: str) -> MoneroChainHealth:  # noqa: ARG002  # the protocol's signature
-        self.refuse()
+    async def read_chain_health(
+        self,
+        chain_key: str,  # noqa: ARG002  # the protocol's signature
+    ) -> MoneroSidecarFailureKind:
+        return MoneroSidecarFailureKind.NOT_CONFIGURED
 
     async def check_transaction(
         self,
@@ -113,8 +114,8 @@ class UnavailableMoneroSidecar:
         *,
         txid: str,  # noqa: ARG002  # the protocol's signature
         invoice_id: str,  # noqa: ARG002  # the protocol's signature
-    ) -> MoneroTransactionCheck:
-        self.refuse()
+    ) -> MoneroSidecarFailureKind:
+        return MoneroSidecarFailureKind.NOT_CONFIGURED
 
 
 class MoneroWalletValue(BaseModel):

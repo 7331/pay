@@ -11,18 +11,15 @@
 Each of them answers 400 ``{"error"}`` on input it cannot parse. Short timeouts (5 s) for the key routes and the health
 read: a wallet check runs inside a request that holds the account's row. A transaction check asks up to two node
 operators, so it gets ``TRANSACTION_CHECK_TIMEOUT``. Request and response bodies are never logged and never put in an
-exception (they carry a private view key); a failure logs its route and kind.
+exception (they carry a private view key); a failure logs its route and kind and is answered as its
+``MoneroSidecarFailureKind``, never raised.
 """
 
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from app.infrastructure.monero_sidecar_api import models
-from app.infrastructure.monero_sidecar_api.errors import (
-    MoneroSidecarError,
-    MoneroSidecarFailureKind,
-    MoneroSidecarInputRefusedError,
-)
+from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import (
     MoneroChainHealth,
     MoneroHealthResult,
@@ -53,14 +50,14 @@ class MoneroSidecarApiClient:
         self.http_client = http_client
         self.base_url = base_url.rstrip("/")
 
-    def build_sidecar_failure(
-        self, description: str, *, route: str, failure_kind: MoneroSidecarFailureKind, http_status: int | None = None
-    ) -> MoneroSidecarError:
-        """Logs the failure (route and kind only) and returns the error to raise."""
+    def report_sidecar_failure(
+        self, failure_kind: MoneroSidecarFailureKind, *, route: str, http_status: int | None = None
+    ) -> MoneroSidecarFailureKind:
+        """Logs the failure (route and kind only) and returns its kind."""
         logger.emit(
             models.MoneroSidecarRequestFailed(route=route, failure_kind=failure_kind.value, http_status=http_status),
         )
-        return MoneroSidecarError(description, failure_kind=failure_kind)
+        return failure_kind
 
     async def request_sidecar[ResultModel: BaseModel](
         self,
@@ -70,38 +67,28 @@ class MoneroSidecarApiClient:
         result_model: type[ResultModel],
         json_body: dict[str, str | int] | None = None,
         request_timeout: httpx.Timeout = SIDECAR_REQUEST_TIMEOUT,
-    ) -> ResultModel:
-        """Raises ``MoneroSidecarInputRefusedError`` on a 400 and ``MoneroSidecarError`` on any other failure."""
+    ) -> ResultModel | MoneroSidecarFailureKind:
+        """The parsed answer, or why there is none: ``input_refused`` on a 400, which is not logged."""
         try:
             response = await self.http_client.request(
                 method, f"{self.base_url}{route}", json=json_body, timeout=request_timeout
             )
-        except httpx.HTTPError as transport_error:
-            raise self.build_sidecar_failure(
-                "the Monero sidecar is unreachable", route=route, failure_kind=MoneroSidecarFailureKind.UNREACHABLE
-            ) from transport_error
+        except httpx.HTTPError:
+            return self.report_sidecar_failure(MoneroSidecarFailureKind.UNREACHABLE, route=route)
         if response.status_code == HTTP_STATUS_BAD_REQUEST:
-            raise MoneroSidecarInputRefusedError("the Monero sidecar could not parse the request")
+            return MoneroSidecarFailureKind.INPUT_REFUSED
         if not response.is_success:
-            raise self.build_sidecar_failure(
-                f"the Monero sidecar answered HTTP {response.status_code}",
-                route=route,
-                failure_kind=MoneroSidecarFailureKind.HTTP_STATUS,
-                http_status=response.status_code,
+            return self.report_sidecar_failure(
+                MoneroSidecarFailureKind.HTTP_STATUS, route=route, http_status=response.status_code
             )
         try:
             return result_model.model_validate_json(response.content)
         except ValidationError:
-            # Not chained: a validation error's text quotes the body it read.
-            raise self.build_sidecar_failure(
-                "the Monero sidecar sent an unreadable answer",
-                route=route,
-                failure_kind=MoneroSidecarFailureKind.UNREADABLE,
-            ) from None
+            return self.report_sidecar_failure(MoneroSidecarFailureKind.UNREADABLE, route=route)
 
     async def check_wallet(
         self, primary_address: str, *, private_view_key: SecretStr, network: str
-    ) -> MoneroWalletCheckResult:
+    ) -> MoneroWalletCheckResult | MoneroSidecarFailureKind:
         return await self.request_sidecar(
             WALLET_CHECKS_ROUTE,
             method="POST",
@@ -121,8 +108,8 @@ class MoneroSidecarApiClient:
         network: str,
         major_index: int,
         minor_index: int,
-    ) -> str:
-        subaddress_result = await self.request_sidecar(
+    ) -> MoneroSubaddressResult | MoneroSidecarFailureKind:
+        return await self.request_sidecar(
             SUBADDRESSES_ROUTE,
             method="POST",
             result_model=MoneroSubaddressResult,
@@ -134,13 +121,16 @@ class MoneroSidecarApiClient:
                 "minor_index": minor_index,
             },
         )
-        return subaddress_result.subaddress
 
-    async def read_chain_health(self, chain_key: str) -> MoneroChainHealth:
+    async def read_chain_health(self, chain_key: str) -> MoneroChainHealth | MoneroSidecarFailureKind:
         """The chain's entry of ``/healthz``; ``chain_not_followed`` when the sidecar does not scan the chain or has not
         completed a tick of it yet. Whether the scan is stale is the caller's call (``monero_scanner_health.py``)."""
-        health_result = await self.request_sidecar(HEALTH_ROUTE, method="GET", result_model=MoneroHealthResult)
-        for chain_entry in health_result.chains:
+        match await self.request_sidecar(HEALTH_ROUTE, method="GET", result_model=MoneroHealthResult):
+            case MoneroSidecarFailureKind() as failure_kind:
+                return failure_kind
+            case MoneroHealthResult(chains=chain_entries):
+                pass
+        for chain_entry in chain_entries:
             if (
                 chain_entry.chain_key == chain_key
                 and chain_entry.tip_height is not None
@@ -156,13 +146,11 @@ class MoneroSidecarApiClient:
                     healthy_operator_count=chain_entry.healthy_operator_count,
                     confirmed_tip_lagging_since=chain_entry.confirmed_tip_lagging_since,
                 )
-        raise self.build_sidecar_failure(
-            "the Monero sidecar has no tip for this chain",
-            route=HEALTH_ROUTE,
-            failure_kind=MoneroSidecarFailureKind.CHAIN_NOT_FOLLOWED,
-        )
+        return self.report_sidecar_failure(MoneroSidecarFailureKind.CHAIN_NOT_FOLLOWED, route=HEALTH_ROUTE)
 
-    async def check_transaction(self, chain_key: str, *, txid: str, invoice_id: str) -> MoneroTransactionCheck:
+    async def check_transaction(
+        self, chain_key: str, *, txid: str, invoice_id: str
+    ) -> MoneroTransactionCheck | MoneroSidecarFailureKind:
         return await self.request_sidecar(
             TRANSACTION_CHECKS_ROUTE,
             method="POST",
