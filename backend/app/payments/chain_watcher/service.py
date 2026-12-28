@@ -708,6 +708,15 @@ class ChainWatcherService:
             if all(is_at_canonical_block(row) for row in rows):
                 for row in rows:
                     confirm_in_place(row)
+            elif not rows[0].asset_is_listed:
+                # Its token is unknown, so its receipt cannot be read: the rows stay not final until the coin is back.
+                logger.warning(
+                    "A payment moved to another block, but its coin is no longer in chains.toml; it stays not final",
+                    chain_key=self.chain.key,
+                    invoice_id=rows[0].invoice_id,
+                    asset_symbol=rows[0].asset_symbol,
+                    transaction_hash=rows[0].transaction_hash,
+                )
             else:
                 moved_transactions.append(key)
         receipts = (

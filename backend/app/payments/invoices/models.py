@@ -223,8 +223,9 @@ class UnfinalPayment(BaseModel):
     block_number: int
     block_hash: str
     deposit_address: str
-    # None for the native coin.
+    # None for the native coin, and for a coin no longer in chains.toml (``asset_is_listed`` tells them apart).
     token_address: str | None
+    asset_is_listed: bool
 
 
 class CanonicalTransactionPayments(BaseModel):

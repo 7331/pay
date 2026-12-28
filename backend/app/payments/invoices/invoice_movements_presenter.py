@@ -68,9 +68,9 @@ class InvoiceMovementsPresenter:
         )
 
     def present_refunds(self, snapshot: InvoiceSnapshot, *, hide_superseded_failures: bool) -> list[InvoiceRefund]:
-        """Every refund attempt, oldest first; none on a chain that is switched off, whose decimals are unknown. With
-        ``hide_superseded_failures`` (the payer's view) a failed attempt is left out once a later one to the same sender
-        in the same coin replaced it."""
+        """Every refund attempt, oldest first; none on a chain that is switched off or in a coin no longer listed, whose
+        decimals are unknown. With ``hide_superseded_failures`` (the payer's view) a failed attempt is left out once a
+        later one to the same sender in the same coin replaced it."""
         if snapshot.chain is None:
             return []
         refund_operations = [operation for operation in snapshot.operations if operation.kind == OperationKind.REFUND]
@@ -81,13 +81,16 @@ class InvoiceMovementsPresenter:
             ):
                 continue
             asset = self.chain_facts_service.find_asset(snapshot.chain, symbol=operation.asset_symbol or "")
+            if asset is None:
+                # A coin no longer in chains.toml: without its decimals any amount shown would be wrong.
+                continue
             views.append(
                 InvoiceRefund(
                     transaction_hash=operation.transaction_hash,
                     to_address=operation.recipient_address,
-                    asset_symbol=asset.symbol if asset is not None else operation.asset_symbol,
+                    asset_symbol=asset.symbol,
                     amount=self.decimal_amount_formatter.format_base_units(
-                        operation.amount_base_units or 0, decimals=asset.decimals if asset else 18
+                        operation.amount_base_units or 0, decimals=asset.decimals
                     ),
                     status=operation.status,
                 )

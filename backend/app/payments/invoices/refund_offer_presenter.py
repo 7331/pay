@@ -101,4 +101,7 @@ class RefundOfferPresenter:
             return RefundUnavailableReason.ALREADY_REFUNDED
         if split.unknown_sender_base_units > 0:
             return RefundUnavailableReason.UNKNOWN_SENDER
+        if any(operation.status == OperationStatus.NEEDS_OWNER for operation in refunds):
+            # The owner is still to settle it, and its amount stays reserved until then.
+            return RefundUnavailableReason.REFUND_IN_PROGRESS
         return RefundUnavailableReason.NOT_OVERPAID

@@ -145,6 +145,7 @@ class ChainReadingsService:
                     block_hash=payment.block_hash,
                     deposit_address=self.invoice_facts_service.require_deposit_address(invoice),
                     token_address=asset.token_address if asset is not None else None,
+                    asset_is_listed=asset is not None,
                 )
             )
         return unfinal
@@ -346,6 +347,7 @@ class ChainReadingsService:
                     block_hash=stray_payment.block_hash,
                     deposit_address=deposit_address,
                     token_address=asset.token_address if asset is not None else None,
+                    asset_is_listed=asset is not None,
                 )
             )
         return unfinal
