@@ -5,24 +5,28 @@ uses the real API, Multicall3, Redis and Postgres. No transaction goes to mainne
 """
 
 import argparse
+import asyncio
+from functools import partial
 from pathlib import Path
 import time
 
 from eth_abi import encode
-from fork_stack import (
-    API_URL,
-    FORK_CHAIN_KEY,
-    FlowContext,
-    call_anvil,
-    check,
-    compose_arguments,
-    compose_environment,
-    create_invoice,
-    run_command,
-    run_scenarios_on_fork_stack,
-)
+from flow_checks import FlowChecks
+from flow_command import Scenarios
+from fork_chains import ForkChains
+from fork_stack import ForkStack
+from fork_stack_settings import ForkStackSettings
 import httpx
-from operator_key_scenarios import set_environment_setting
+from stack_addresses import StackAddresses
+import uvloop
+
+SETTINGS = ForkStackSettings()
+CHAINS = ForkChains(SETTINGS)
+NETWORK = CHAINS.primary
+ADDRESSES = StackAddresses(SETTINGS)
+CHECKS = FlowChecks()
+API_URL = ADDRESSES.api_url
+FORK_CHAIN_KEY = NETWORK.chain_key
 
 # Standalone runner, like the other manually invoked fork flows.
 # ruff: noqa: INP001
@@ -30,29 +34,24 @@ from operator_key_scenarios import set_environment_setting
 UPTIME_FEED_ADDRESS = "0xFdB631F5EE196F0ed6FAa767959853A9F217697D"
 
 
-def scenario_sequencer_refusal_blocks_a_healthy_fallback(context: FlowContext) -> dict[str, object]:
-    invoice = create_invoice(context, amount="1", currency="USD", asset_symbols=["ETH", "USDC"])
+async def scenario_sequencer_refusal_blocks_a_healthy_fallback(context: ForkStack) -> dict[str, object]:
+    invoice = await context.api.create_invoice(amount="1", currency="USD", asset_symbols=["ETH", "USDC"])
     # The second endpoint really reports up on mainnet. Before the fix its answer could override the fork's down.
-    set_environment_setting(
-        context,
+    context.environment.write_setting(
         "PAY_PRICE_RPC_URLS_LOCAL_ARBITRUM_FORK",
-        "http://anvil:8545,https://arbitrum-one-rpc.publicnode.com",
+        value="http://anvil:8545,https://arbitrum-one-rpc.publicnode.com",
     )
-    run_command(
-        compose_arguments(context.environment_file, "up", "-d", "--no-deps", "--force-recreate", "api"),
-        environment=compose_environment(context.environment_file),
-        log_path=context.scratch_folder / "commands.log",
-    )
+    await context.compose.run("up", "-d", "--no-deps", "--force-recreate", "api")
     deadline = time.monotonic() + 30
     while True:
         try:
-            if context.http_client.get(f"{API_URL}/health").status_code == 200:
+            if (await context.http_client.get(f"{API_URL}/health")).status_code == 200:
                 break
         except httpx.TransportError:
-            context.write_log("waiting_for_api_restart")
-        check(time.monotonic() < deadline, "API did not restart")
-        time.sleep(1)
-    original_code = call_anvil(context.http_client, "eth_getCode", UPTIME_FEED_ADDRESS, "latest")
+            context.log.write("waiting_for_api_restart")
+        CHECKS.require(time.monotonic() < deadline, message="API did not restart")
+        await asyncio.sleep(1)
+    original_code = await context.chain.call("eth_getCode", UPTIME_FEED_ADDRESS, "latest")
     refusals = []
     try:
         for label, answer, started_at in (
@@ -65,46 +64,48 @@ def scenario_sequencer_refusal_blocks_a_healthy_fallback(context: FlowContext) -
                 ["uint80", "int256", "uint256", "uint256", "uint80"], [1, answer, started_at, int(time.time()), 1]
             )
             # Runtime copies and returns the five ABI words, exactly as latestRoundData does.
-            call_anvil(
-                context.http_client,
+            await context.chain.call(
                 "anvil_setCode",
                 UPTIME_FEED_ADDRESS,
                 "0x60a0600c60003960a06000f3" + round_data.hex(),
             )
-            run_command(
-                compose_arguments(context.environment_file, "exec", "-T", "redis", "redis-cli", "FLUSHDB"),
-                environment=compose_environment(context.environment_file),
-                log_path=context.scratch_folder / "commands.log",
-            )
-            reply = context.http_client.post(
+            await context.compose.run("exec", "-T", "redis", "redis-cli", "FLUSHDB")
+            reply = await context.http_client.post(
                 f"{API_URL}/public/invoices/{invoice['id']}/payment-option",
                 json={"chain_id": FORK_CHAIN_KEY, "asset_symbol": "ETH"},
-                headers=context.account_headers,
+                headers=context.api.account_headers,
             )
             expected_status = 200 if label == "healthy" else 503
-            check(reply.status_code == expected_status, f"{label}: got {reply.status_code}, expected {expected_status}")
+            CHECKS.require(
+                reply.status_code == expected_status,
+                message=f"{label}: got {reply.status_code}, expected {expected_status}",
+            )
             if label != "healthy":
-                check(reply.json().get("code") == "price_unavailable", f"{label}: wrong refusal")
+                CHECKS.require(reply.json().get("code") == "price_unavailable", message=f"{label}: wrong refusal")
                 refusals.append(label)
     finally:
-        call_anvil(context.http_client, "anvil_setCode", UPTIME_FEED_ADDRESS, original_code)
+        await context.chain.call("anvil_setCode", UPTIME_FEED_ADDRESS, original_code)
     return {"invoice_id": invoice["id"], "refused": refusals, "healthy_quote_accepted": True}
+
+
+class ArbitrumSequencerScenarios:
+    """The one scenario of this flow."""
+
+    def __init__(self, stack: ForkStack) -> None:
+        self.stack = stack
+
+    def scenarios(self) -> Scenarios:
+        return {
+            "scenario_sequencer_refusal_blocks_a_healthy_fallback": partial(
+                scenario_sequencer_refusal_blocks_a_healthy_fallback, self.stack
+            ),
+        }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scratch-folder", type=Path, required=True)
     options = parser.parse_args()
-    check(FORK_CHAIN_KEY == "local_arbitrum_fork", "this flow requires the Arbitrum fork")
-    raise SystemExit(
-        run_scenarios_on_fork_stack(
-            scratch_folder=options.scratch_folder,
-            keep_stack=False,
-            scenarios=[
-                (
-                    "scenario_sequencer_refusal_blocks_a_healthy_fallback",
-                    scenario_sequencer_refusal_blocks_a_healthy_fallback,
-                )
-            ],
-        )
-    )
+    CHECKS.require(FORK_CHAIN_KEY == "local_arbitrum_fork", message="this flow requires the Arbitrum fork")
+    stack = ForkStack(options.scratch_folder, keep_stack=False)
+    raise SystemExit(uvloop.run(stack.run_scenarios(ArbitrumSequencerScenarios(stack).scenarios())))

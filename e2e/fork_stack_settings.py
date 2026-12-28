@@ -1,0 +1,20 @@
+"""The environment variables of an e2e run on the fork stack."""
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ForkStackSettings(BaseSettings):
+    """``PAY_E2E_...``. The stack name and the ports let parallel runs each have their own stack (2026-10-11); the
+    defaults are the one stack a person runs."""
+
+    model_config = SettingsConfigDict(env_prefix="PAY_E2E_")
+
+    stack_name: str = "e2e"
+    api_port: int = 18081
+    anvil_port: int = 18546
+    # The mixed stack's second anvil.
+    anvil_arbitrum_port: int = 18547
+    # polygon, arbitrum or mixed (fork_stack.py); ForkChains refuses anything else.
+    fork_chain: str = "polygon"
+    # "1": the docs' example responses are written over the committed file instead of compared with it.
+    write_docs_responses: str = ""
