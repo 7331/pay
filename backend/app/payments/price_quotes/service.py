@@ -16,13 +16,13 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException
 
 from app.infrastructure.chainlink_api.client import ChainlinkApiClient
 from app.infrastructure.chainlink_api.errors import ChainlinkFeedError
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.price_quotes.errors import PriceUnavailableError
 from app.payments.price_quotes.models import (
     AssetRateResponse,
     ChainPrices,
@@ -36,8 +36,11 @@ from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.price_quotes.repository import PriceQuoteRepository
 from app.payments.price_quotes.store import PriceStore
 from app.payments.price_quotes.tables import PriceQuote
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.api_refusal_reader import ApiRefusalReader
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -104,10 +107,14 @@ class PriceQuoteService:
         if cached is not None and all(asset.symbol in cached.asset_prices_usd for asset in chain.assets):
             return cached
         if marked_unavailable:
-            raise PriceUnavailableError("prices are unavailable right now; try again shortly")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.PRICE_UNAVAILABLE, message="prices are unavailable right now; try again shortly"
+            )
         try:
             prices = await self.read_feeds(chain)
-        except PriceUnavailableError:
+        except HTTPException as refusal:
+            if ApiRefusalReader().read_api_refusal(refusal).code is not ApiErrorCode.PRICE_UNAVAILABLE:
+                raise
             try:
                 await self.store.mark_unavailable(chain_key)
             except RedisError:
@@ -135,7 +142,9 @@ class PriceQuoteService:
             )
         except ChainlinkFeedError as feed_error:
             logger.emit(PriceFeedUnreadable(chain_key=chain.key))
-            raise PriceUnavailableError("prices are unavailable right now; try again shortly") from feed_error
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.PRICE_UNAVAILABLE, message="prices are unavailable right now; try again shortly"
+            ) from feed_error
         now_timestamp = int(datetime.now(UTC).timestamp())
         for reading, maximum_age_seconds in zip(readings, maximum_age_seconds_by_feed, strict=True):
             age_seconds = now_timestamp - reading.updated_at_timestamp
@@ -143,7 +152,9 @@ class PriceQuoteService:
                 logger.emit(
                     PriceFeedStale(chain_key=chain.key, feed_address=reading.feed_address, age_seconds=age_seconds),
                 )
-                raise PriceUnavailableError("a price feed is stale; try again later")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.PRICE_UNAVAILABLE, message="a price feed is stale; try again later"
+                )
         return ChainPrices(
             chain_key=chain.key,
             asset_prices_usd={
@@ -162,7 +173,9 @@ class PriceQuoteService:
                 continue
             try:
                 prices: ChainPrices | None = await self.read_chain_prices(chain.key)
-            except PriceUnavailableError:
+            except HTTPException as refusal:
+                if ApiRefusalReader().read_api_refusal(refusal).code is not ApiErrorCode.PRICE_UNAVAILABLE:
+                    raise
                 prices = None
             for asset in chain.assets:
                 price_usd = prices.asset_prices_usd.get(asset.symbol) if prices is not None else None

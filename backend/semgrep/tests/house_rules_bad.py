@@ -54,8 +54,18 @@ def bad_error() -> None:
     raise HTTPException(status_code=404)
 
 
+def bad_built_error() -> Exception:
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    return StarletteHTTPException(404, "not found")
+
+
 def bad_exception_translation(exc: Exception) -> None:
     raise ValueError(str(exc))
+
+
+def bad_refusal_translation(exc: Exception) -> None:
+    raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=str(exc))
 
 
 def bad_app_state(request) -> None:

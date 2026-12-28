@@ -20,12 +20,13 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.settlements.enums import OperatorKeyRole, OperatorKeyStatus
-from app.payments.settlements.errors import OperatorKeyNotFoundError, OperatorKeyStatusConflictError
 from app.payments.settlements.models import OperatorKeyStatusChanged
 from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyStateValue
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OperatorKeyState, OperatorNonce
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -134,7 +135,9 @@ class OperatorKeyService:
     async def retire_key(self, chain_key: str, *, operator_address: str) -> OperatorKeyStateValue:
         key_state = await self.lock_key_state(chain_key, operator_address=operator_address)
         if key_state.status == OperatorKeyStatus.RETIRED:
-            raise OperatorKeyStatusConflictError("that key is already retired")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.OPERATOR_KEY_STATUS_CONFLICT, message="that key is already retired"
+            )
         await self.change_status(key_state, status=OperatorKeyStatus.RETIRED, reason="retired by the owner")
         return self.build_key_state_value(key_state)
 
@@ -144,7 +147,9 @@ class OperatorKeyService:
         """``active`` again, its allocator row moved up to the chain's pending count (the nonces used elsewhere)."""
         key_state = await self.lock_key_state(chain_key, operator_address=operator_address)
         if key_state.status != OperatorKeyStatus.FROZEN:
-            raise OperatorKeyStatusConflictError(f"that key is {key_state.status.value}, not frozen")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.OPERATOR_KEY_STATUS_CONFLICT, message=f"that key is {key_state.status.value}, not frozen"
+            )
         nonce_row = await self.repository.lock_operator_nonce(chain_key, operator_address=operator_address)
         if nonce_row is None:
             await self.repository.insert_operator_nonce(
@@ -162,7 +167,9 @@ class OperatorKeyService:
             chain_key, operator_address=operator_address, lock=True
         )
         if key_state is None:
-            raise OperatorKeyNotFoundError(f"no operator key {operator_address} on {chain_key}")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.OPERATOR_KEY_NOT_FOUND, message=f"no operator key {operator_address} on {chain_key}"
+            )
         return key_state
 
     async def change_status(self, key_state: OperatorKeyState, *, status: OperatorKeyStatus, reason: str) -> None:

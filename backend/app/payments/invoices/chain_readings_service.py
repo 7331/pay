@@ -18,7 +18,6 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.accounting_service import CreditPrices, InvoiceAccountingService
 from app.payments.invoices.enums import ChainTransactionState, InvoiceEventType, InvoiceStatus
-from app.payments.invoices.errors import StrayTransactionRefusedError
 from app.payments.invoices.invoice_accounting_reader import InvoiceAccountingReader
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
@@ -51,6 +50,8 @@ from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue, SettlementOutcome
 from app.payments.settlements.operation_facts_service import OperationFactsService
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -217,18 +218,28 @@ class ChainReadingsService:
             transaction_hash, rpc_client=self.invoice_service.wiring.rpc_clients[chain_key], chain=chain
         )
         if reading.state in {ChainTransactionState.UNKNOWN, ChainTransactionState.NOT_MINED}:
-            raise StrayTransactionRefusedError("the chain does not show that transaction as mined")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.STRAY_TRANSACTION_REFUSED, message="the chain does not show that transaction as mined"
+            )
         if reading.state == ChainTransactionState.FAILED:
-            raise StrayTransactionRefusedError("that transaction reverted; it moved nothing")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.STRAY_TRANSACTION_REFUSED, message="that transaction reverted; it moved nothing"
+            )
         if not reading.final:
-            raise StrayTransactionRefusedError("that transaction is not final yet; try again in a minute")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.STRAY_TRANSACTION_REFUSED,
+                message="that transaction is not final yet; try again in a minute",
+            )
         invoice_ids = await self.list_invoice_ids_paid_by_transaction(reading, chain_key=chain_key)
         if not invoice_ids:
-            raise StrayTransactionRefusedError("that transaction moved nothing into a deposit address")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.STRAY_TRANSACTION_REFUSED, message="that transaction moved nothing into a deposit address"
+            )
         recorded_invoice_ids = await self.record_stray_transfers(reading, chain_key=chain_key, invoice_ids=invoice_ids)
         if not recorded_invoice_ids:
-            raise StrayTransactionRefusedError(
-                "that transaction is already recorded, or paid the invoice's own coin (the watcher credits that)"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.STRAY_TRANSACTION_REFUSED,
+                message="that transaction is already recorded, or paid the invoice's own coin (the watcher credits that)",
             )
         return recorded_invoice_ids
 

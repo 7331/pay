@@ -44,7 +44,6 @@ from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration, TopUpRule
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
-from app.payments.settlements.errors import TreasuryNotConfiguredError, TreasuryOwnerIsOperatorKeyError
 from app.payments.settlements.models import OperatorKeyReport
 from app.payments.settlements.operation_gas_service import GAS_LIMIT_MARGIN_FLAT
 from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
@@ -53,6 +52,8 @@ from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 type SessionFactory = Callable[[], AsyncSession]
 
@@ -111,9 +112,10 @@ class TreasuryService:
     def configured_safe_and_module(self) -> tuple[str, str]:
         treasury = self.chain.treasury
         if treasury.treasury_safe_address is None or treasury.allowance_module_address is None:
-            raise TreasuryNotConfiguredError(
-                f"no treasury Safe or Allowance Module for {self.chain.key} "
-                f"(PAY_TREASURY_SAFE_ADDRESS_{self.chain.key.upper()}, chains.toml)"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.TREASURY_NOT_CONFIGURED,
+                message=f"no treasury Safe or Allowance Module for {self.chain.key} "
+                f"(PAY_TREASURY_SAFE_ADDRESS_{self.chain.key.upper()}, chains.toml)",
             )
         return treasury.treasury_safe_address, treasury.allowance_module_address
 
@@ -129,8 +131,9 @@ class TreasuryService:
             *(state.operator_address for state in key_states),
         }
         if to_checksum_address(owner_address) in operator_addresses:
-            raise TreasuryOwnerIsOperatorKeyError(
-                "that address is an operator key: the treasury Safe's owner must be the owner's own wallet"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.TREASURY_OWNER_IS_OPERATOR_KEY,
+                message="that address is an operator key: the treasury Safe's owner must be the owner's own wallet",
             )
 
     # create-safe

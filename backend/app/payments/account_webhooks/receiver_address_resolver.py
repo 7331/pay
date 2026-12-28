@@ -22,7 +22,8 @@ from app.payments.account_webhooks.enums import AccountWebhookFailureReason
 from app.payments.account_webhooks.models import CheckedReceiverAddress
 from app.payments.account_webhooks.receiver_addresses import ReceiverAddressRefusedError
 from app.payments.account_webhooks.tables import WEBHOOK_URL_MAXIMUM_LENGTH
-from app.shared.errors import InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 RESOLVE_TIMEOUT_SECONDS = 5.0
 DEFAULT_PORTS = {"https": 443, "http": 80}
@@ -42,31 +43,44 @@ class ReceiverAddressResolver:
                 checked_address = address
         return checked_address.is_global and not checked_address.is_multicast
 
-    def split_webhook_url(self, webhook_url: str) -> SplitResult:
-        """The URL's parts, or 400 naming what is wrong with it."""
+    def split_webhook_url(self, webhook_url: str, *, field_name: str = "url") -> SplitResult:
+        """The URL's parts, or 400 naming the request's field and what is wrong with it."""
         allowed_schemes = {"https", "http"} if self.allow_private_hosts else {"https"}
         if len(webhook_url) > WEBHOOK_URL_MAXIMUM_LENGTH or any(
             character.isspace() or ord(character) < 0x20 or ord(character) == 0x7F for character in webhook_url
         ):
-            raise InvalidInputError("url: an https:// URL of at most 2048 characters, no spaces")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR,
+                message=f"{field_name}: an https:// URL of at most 2048 characters, no spaces",
+            )
         try:
             parts = urlsplit(webhook_url)
             hostname = parts.hostname
             _port = parts.port
         except ValueError as parse_error:
-            raise InvalidInputError("url: not a URL") from parse_error
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"{field_name}: not a URL"
+            ) from parse_error
         if parts.scheme not in allowed_schemes or not hostname:
-            raise InvalidInputError("url: an https:// URL with a host is required")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"{field_name}: an https:// URL with a host is required"
+            )
         if parts.username is not None or parts.password is not None or parts.fragment:
-            raise InvalidInputError("url: no user name, password or #fragment")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"{field_name}: no user name, password or #fragment"
+            )
         try:
             literal_address = ipaddress.ip_address(hostname)
         except ValueError:
             literal_address = None
         if literal_address is not None and not self.allow_private_hosts and not self.is_global_address(literal_address):
-            raise InvalidInputError("url: that address is not on the public internet")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"{field_name}: that address is not on the public internet"
+            )
         if not self.allow_private_hosts and (hostname == "localhost" or hostname.endswith(".localhost")):
-            raise InvalidInputError("url: that address is not on the public internet")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"{field_name}: that address is not on the public internet"
+            )
         return parts
 
     async def resolve_receiver_address(self, webhook_url: str) -> CheckedReceiverAddress:

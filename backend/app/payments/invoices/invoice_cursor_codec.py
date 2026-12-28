@@ -3,8 +3,9 @@ import binascii
 from datetime import datetime
 
 from app.payments.invoices.tables import Invoice
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.cursors import UrlSafeBase64CursorDecoder
-from app.shared.errors import InvalidInputError
+from app.shared.enums import ApiErrorCode
 
 
 class InvoiceCursorCodec:
@@ -21,4 +22,6 @@ class InvoiceCursorCodec:
             )
             return datetime.fromisoformat(created_at_text), invoice_id
         except (ValueError, binascii.Error) as error:
-            raise InvalidInputError("cursor: not a cursor this API returned") from error
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message="cursor: not a cursor this API returned"
+            ) from error

@@ -1,9 +1,9 @@
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.errors import AssetNotSupportedError
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.enums import FiatCurrency
-from app.shared.errors import InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 FIAT_CURRENCIES = frozenset(fiat_currency.value for fiat_currency in FiatCurrency)
 
@@ -34,7 +34,7 @@ class OfferedChainsResolver:
         least one); any other takes the coins of ``asset_symbols`` it lists (case-insensitive, a repeat dropped, first
         mention kept)."""
         if not asset_symbols and not assets_by_chain:
-            raise InvalidInputError("assets: tick at least one coin")
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message="assets: tick at least one coin")
         chains = [self.chains_service.get_chain(chain_key) for chain_key in dict.fromkeys(chain_keys)]
         explicit_by_chain = assets_by_chain or {}
         self.check_offered_chains_combination(chains, explicit_by_chain=explicit_by_chain, asset_symbols=asset_symbols)
@@ -49,9 +49,11 @@ class OfferedChainsResolver:
             if chain_assets:
                 offered[chain.key] = list(chain_assets.values())
             elif not defaulted_chains:
-                raise InvalidInputError(f"assets: none of these coins is accepted on {chain.key}")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR, message=f"assets: none of these coins is accepted on {chain.key}"
+                )
         if not offered:
-            raise InvalidInputError("assets: tick at least one coin")
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message="assets: tick at least one coin")
         return offered
 
     def check_offered_chains_combination(
@@ -60,11 +62,17 @@ class OfferedChainsResolver:
         """Refuses Monero beside another chain, an ``assets_by_chain`` key that is not an offered chain, and (with several
         chains) a shared coin that none of the chains without their own list has."""
         if len(chains) > 1 and any(self.is_monero_chain(chain) for chain in chains):
-            raise InvalidInputError("chains: a Monero invoice is made on its own, not beside other chains")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR,
+                message="chains: a Monero invoice is made on its own, not beside other chains",
+            )
         offered_chain_keys = {chain.key for chain in chains}
         for explicit_chain_key in explicit_by_chain:
             if explicit_chain_key not in offered_chain_keys:
-                raise InvalidInputError(f"assets_by_chain: {explicit_chain_key} is not one of the offered chains")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR,
+                    message=f"assets_by_chain: {explicit_chain_key} is not one of the offered chains",
+                )
         shared_chains = [chain for chain in chains if chain.key not in explicit_by_chain]
         for symbol in asset_symbols:
             if (
@@ -72,7 +80,10 @@ class OfferedChainsResolver:
                 and shared_chains
                 and not any(self.chain_facts_service.find_asset(chain, symbol=symbol) for chain in shared_chains)
             ):
-                raise AssetNotSupportedError(f"asset {symbol!r} is not configured on any of the offered chains")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.ASSET_NOT_SUPPORTED,
+                    message=f"asset {symbol!r} is not configured on any of the offered chains",
+                )
 
     def select_offered_chain_assets(
         self,
@@ -92,7 +103,9 @@ class OfferedChainsResolver:
                 )
             }
             if not chain_assets:
-                raise InvalidInputError(f"assets_by_chain.{chain.key}: tick at least one coin")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR, message=f"assets_by_chain.{chain.key}: tick at least one coin"
+                )
             return chain_assets
         if is_only_chain:
             return {

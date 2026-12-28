@@ -1,3 +1,4 @@
+from starlette.exceptions import HTTPException
 import typer
 
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
@@ -5,8 +6,8 @@ from app.lifespan.cli_resources_opener import CliResourcesOpener
 from app.payments.invoices.deposit_recovery_service import DepositRecoveryService
 from app.payments.invoices.models import DepositRecoveryRequest, RecoveredDeposit
 from app.payments.invoices.recovered_deposit_facts_service import RecoveredDepositFactsService
+from app.shared.api_refusal_reader import ApiRefusalReader
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.errors import AppError
 
 
 class DepositRecoveryCommand:
@@ -25,8 +26,11 @@ class DepositRecoveryCommand:
                         chain_key=recovery_request.chain_key,
                         logged_deposit_address=recovery_request.deposit_address,
                     )
-                except AppError as error:
-                    typer.echo(f"{recovery_request.invoice_id}\trefused: {error.message}", err=True)
+                except HTTPException as error:
+                    typer.echo(
+                        f"{recovery_request.invoice_id}\trefused: {ApiRefusalReader().read_api_refusal(error).message}",
+                        err=True,
+                    )
                     all_recovered = False
                     continue
                 except EvmRpcUnavailableError as error:

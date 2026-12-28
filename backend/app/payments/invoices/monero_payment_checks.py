@@ -23,8 +23,9 @@ from app.payments.invoices.models import PaymentCheckResult
 from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
-from app.payments.monero_wallets.errors import MoneroSidecarUnavailableError
 from app.payments.monero_wallets.models import MoneroScannerReader
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 MONERO_TXID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 SIDECAR_OUTCOMES = {
@@ -95,11 +96,14 @@ class MoneroPaymentChecks:
         try:
             transaction_check = await self.scanner_reader.check_transaction(chain.key, txid=txid, invoice_id=invoice.id)
         except (MoneroSidecarError, MoneroSidecarInputRefusedError) as sidecar_failure:
-            raise MoneroSidecarUnavailableError(
-                "the Monero scanner is not available right now; try again later"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
+                message="the Monero scanner is not available right now; try again later",
             ) from sidecar_failure
         if transaction_check.outcome == MoneroTransactionCheckOutcome.UNAVAILABLE:
-            raise MoneroSidecarUnavailableError("no Monero node answered; try again in a minute")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE, message="no Monero node answered; try again in a minute"
+            )
         return transaction_check
 
     def decide_transaction_outcome(

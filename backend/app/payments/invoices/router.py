@@ -13,9 +13,7 @@ from app.payments.accounts.dependencies import (
     AccountPreferencesServiceDependency,
     OptionalAccountAccessDependency,
 )
-from app.payments.accounts.errors import OriginMismatchError
 from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
-from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
 from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
 from app.payments.invoices.csv_streaming_response import CsvStreamingResponse
 from app.payments.invoices.dependencies import (
@@ -24,17 +22,6 @@ from app.payments.invoices.dependencies import (
     PaymentChecksServiceDependency,
 )
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceStatus, QrKind
-from app.payments.invoices.errors import (
-    DestinationRefusedError,
-    DestinationRequiredError,
-    FactoryNotDeployedError,
-    InvoiceNotFoundError,
-    InvoiceNotRefreshableError,
-    InvoiceStateError,
-    PublicInvoiceCapacityReachedError,
-    RefundNotAllowedError,
-    TooManyOpenInvoicesError,
-)
 from app.payments.invoices.models import (
     AccountRefundRequest,
     ChooseAssetRequest,
@@ -51,16 +38,9 @@ from app.payments.invoices.models import (
 )
 from app.payments.invoices.offered_chains import OfferedChainsResolver
 from app.payments.invoices.svg_image_response import SvgImageResponse
-from app.payments.monero_wallets.errors import (
-    MoneroLookaheadExhaustedError,
-    MoneroSidecarUnavailableError,
-    MoneroWalletChangeConflictError,
-    MoneroWalletMissingError,
-)
-from app.payments.price_quotes.errors import PriceUnavailableError
-from app.payments.settlements.errors import RefundOfferNotFoundError, RefundOfferUsedError, RefundSignatureInvalidError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.base_unit_converter import BaseUnitConverter
-from app.shared.errors import InvalidInputError, ServiceUnavailableError
+from app.shared.enums import ApiErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX, InvoiceIdPath
 
@@ -70,25 +50,25 @@ NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 
 # Every refusal of making an invoice that the request alone can cause, with or without an account.
 INVOICE_CREATION_ERRORS = (
-    InvalidInputError,
-    DestinationRefusedError,
-    ChainNotEnabledError,
-    AssetNotSupportedError,
-    ChainKindNotSupportedError,
-    TooManyOpenInvoicesError,
-    FactoryNotDeployedError,
-    PriceUnavailableError,
-    ServiceUnavailableError,
+    ApiErrorCode.VALIDATION_ERROR,
+    ApiErrorCode.DESTINATION_REFUSED,
+    ApiErrorCode.CHAIN_NOT_ENABLED,
+    ApiErrorCode.ASSET_NOT_SUPPORTED,
+    ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+    ApiErrorCode.TOO_MANY_OPEN_INVOICES,
+    ApiErrorCode.FACTORY_NOT_DEPLOYED,
+    ApiErrorCode.PRICE_UNAVAILABLE,
+    ApiErrorCode.SERVICE_UNAVAILABLE,
 )
 # The payer's routes on an invoice another party made.
-PUBLIC_INVOICE_ERRORS = (InvalidInputError, InvoiceNotFoundError)
+PUBLIC_INVOICE_ERRORS = (ApiErrorCode.VALIDATION_ERROR, ApiErrorCode.INVOICE_NOT_FOUND)
 
 
 @invoices_router.post(
     "/public/invoices",
     status_code=201,
     responses=ErrorResponseDescriber().describe_error_responses(
-        DestinationRequiredError, *INVOICE_CREATION_ERRORS, PublicInvoiceCapacityReachedError
+        ApiErrorCode.DESTINATION_REQUIRED, *INVOICE_CREATION_ERRORS, ApiErrorCode.PUBLIC_INVOICE_CAPACITY_REACHED
     ),
 )
 async def create_public_invoice(
@@ -108,7 +88,9 @@ async def create_public_invoice(
         account_access.payout_address if account_access is not None else None
     )
     if destination_address is None:
-        raise DestinationRequiredError("destination_address: paste the receiver's 0x address")
+        raise ApiRefusalBuilder().build(
+            ApiErrorCode.DESTINATION_REQUIRED, message="destination_address: paste the receiver's 0x address"
+        )
     defaulted_chains = invoice_request.chains is None and invoice_request.assets_by_chain is None
     chain_keys = (
         invoice_service.list_invoiceable_evm_chain_keys()
@@ -152,12 +134,12 @@ async def create_public_invoice(
     status_code=201,
     responses=ErrorResponseDescriber().describe_error_responses(
         *INVOICE_CREATION_ERRORS,
-        OriginMismatchError,
-        InvoiceNotRefreshableError,
-        MoneroWalletMissingError,
-        MoneroWalletChangeConflictError,
-        MoneroLookaheadExhaustedError,
-        MoneroSidecarUnavailableError,
+        ApiErrorCode.ORIGIN_MISMATCH,
+        ApiErrorCode.INVOICE_NOT_REFRESHABLE,
+        ApiErrorCode.MONERO_WALLET_MISSING,
+        ApiErrorCode.MONERO_WALLET_CHANGE_CONFLICT,
+        ApiErrorCode.MONERO_LOOKAHEAD_EXHAUSTED,
+        ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
     ),
 )
 async def create_account_invoice(
@@ -225,7 +207,9 @@ async def create_account_invoice(
     return await invoice_service.read_account_invoice(invoice.id, account_id=account_access.account_id)
 
 
-@invoices_router.get("/invoices", responses=ErrorResponseDescriber().describe_error_responses(InvalidInputError))
+@invoices_router.get(
+    "/invoices", responses=ErrorResponseDescriber().describe_error_responses(ApiErrorCode.VALIDATION_ERROR)
+)
 async def list_account_invoices(
     *,
     response: Response,
@@ -247,7 +231,7 @@ async def list_account_invoices(
 @invoices_router.get(
     "/invoices/export.csv",
     response_class=CsvStreamingResponse,
-    responses=ErrorResponseDescriber().describe_error_responses(InvalidInputError),
+    responses=ErrorResponseDescriber().describe_error_responses(ApiErrorCode.VALIDATION_ERROR),
 )
 async def export_account_invoices_csv(
     *,
@@ -266,7 +250,9 @@ async def export_account_invoices_csv(
     if created_before is not None and created_before.tzinfo is None:
         created_before = created_before.replace(tzinfo=UTC)
     if created_from is not None and created_before is not None and created_from >= created_before:
-        raise InvalidInputError("created_before: must be after created_from")
+        raise ApiRefusalBuilder().build(
+            ApiErrorCode.VALIDATION_ERROR, message="created_before: must be after created_from"
+        )
     file_name = f"pay-7331-invoices-{datetime.now(UTC):%Y%m%d}.csv"
     return CsvStreamingResponse(
         invoice_export_service.stream_account_invoices_csv(
@@ -294,7 +280,7 @@ async def read_account_invoice(
 @invoices_router.post(
     "/invoices/{invoice_id}/cancel",
     responses=ErrorResponseDescriber().describe_error_responses(
-        *PUBLIC_INVOICE_ERRORS, OriginMismatchError, InvoiceStateError
+        *PUBLIC_INVOICE_ERRORS, ApiErrorCode.ORIGIN_MISMATCH, ApiErrorCode.INVOICE_STATE_CONFLICT
     ),
 )
 async def cancel_invoice(
@@ -310,7 +296,7 @@ async def cancel_invoice(
 @invoices_router.post(
     "/invoices/{invoice_id}/accept-partial",
     responses=ErrorResponseDescriber().describe_error_responses(
-        *PUBLIC_INVOICE_ERRORS, OriginMismatchError, InvoiceStateError
+        *PUBLIC_INVOICE_ERRORS, ApiErrorCode.ORIGIN_MISMATCH, ApiErrorCode.INVOICE_STATE_CONFLICT
     ),
 )
 async def accept_partial_payment(
@@ -326,7 +312,7 @@ async def accept_partial_payment(
 @invoices_router.post(
     "/invoices/{invoice_id}/refunds",
     responses=ErrorResponseDescriber().describe_error_responses(
-        *PUBLIC_INVOICE_ERRORS, OriginMismatchError, RefundNotAllowedError
+        *PUBLIC_INVOICE_ERRORS, ApiErrorCode.ORIGIN_MISMATCH, ApiErrorCode.REFUND_NOT_ALLOWED
     ),
 )
 async def create_account_refund(
@@ -357,7 +343,9 @@ async def read_public_invoice(
 @invoices_router.get(
     "/public/invoices/{invoice_id}/qr.svg",
     response_class=SvgImageResponse,
-    responses=ErrorResponseDescriber().describe_error_responses(*PUBLIC_INVOICE_ERRORS, InvoiceStateError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *PUBLIC_INVOICE_ERRORS, ApiErrorCode.INVOICE_STATE_CONFLICT
+    ),
 )
 async def read_invoice_qr_code(
     invoice_id: InvoiceIdPath, *, invoice_service: InvoiceServiceDependency, kind: QrKind = QrKind.PAYMENT
@@ -371,11 +359,11 @@ async def read_invoice_qr_code(
     "/public/invoices/{invoice_id}/asset",
     responses=ErrorResponseDescriber().describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
-        ChainKindNotSupportedError,
-        InvoiceStateError,
-        FactoryNotDeployedError,
-        PriceUnavailableError,
-        ServiceUnavailableError,
+        ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+        ApiErrorCode.INVOICE_STATE_CONFLICT,
+        ApiErrorCode.FACTORY_NOT_DEPLOYED,
+        ApiErrorCode.PRICE_UNAVAILABLE,
+        ApiErrorCode.SERVICE_UNAVAILABLE,
     ),
 )
 async def choose_invoice_asset(
@@ -393,7 +381,7 @@ async def choose_invoice_asset(
 @invoices_router.post(
     "/public/invoices/{invoice_id}/quote",
     responses=ErrorResponseDescriber().describe_error_responses(
-        *PUBLIC_INVOICE_ERRORS, InvoiceStateError, PriceUnavailableError
+        *PUBLIC_INVOICE_ERRORS, ApiErrorCode.INVOICE_STATE_CONFLICT, ApiErrorCode.PRICE_UNAVAILABLE
     ),
 )
 async def refresh_invoice_quote(
@@ -406,7 +394,7 @@ async def refresh_invoice_quote(
 @invoices_router.post(
     "/public/invoices/{invoice_id}/payment-checks",
     responses=ErrorResponseDescriber().describe_error_responses(
-        *PUBLIC_INVOICE_ERRORS, InvoiceStateError, ServiceUnavailableError
+        *PUBLIC_INVOICE_ERRORS, ApiErrorCode.INVOICE_STATE_CONFLICT, ApiErrorCode.SERVICE_UNAVAILABLE
     ),
 )
 async def check_invoice_payment(
@@ -425,7 +413,7 @@ async def check_invoice_payment(
 @invoices_router.post(
     "/public/invoices/{invoice_id}/refund-offer",
     responses=ErrorResponseDescriber().describe_error_responses(
-        *PUBLIC_INVOICE_ERRORS, RefundNotAllowedError, PriceUnavailableError
+        *PUBLIC_INVOICE_ERRORS, ApiErrorCode.REFUND_NOT_ALLOWED, ApiErrorCode.PRICE_UNAVAILABLE
     ),
 )
 async def create_refund_offer(
@@ -439,10 +427,10 @@ async def create_refund_offer(
     "/public/invoices/{invoice_id}/refund-requests",
     responses=ErrorResponseDescriber().describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
-        RefundSignatureInvalidError,
-        RefundOfferNotFoundError,
-        RefundOfferUsedError,
-        RefundNotAllowedError,
+        ApiErrorCode.REFUND_SIGNATURE_INVALID,
+        ApiErrorCode.REFUND_OFFER_NOT_FOUND,
+        ApiErrorCode.REFUND_OFFER_USED,
+        ApiErrorCode.REFUND_NOT_ALLOWED,
     ),
 )
 async def request_refund(

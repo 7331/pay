@@ -17,15 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
-from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
 from app.payments.invoices.service import InvoiceService
 from app.payments.static_deposit_addresses.deposit_salts import StaticDepositSaltDeriver
 from app.payments.static_deposit_addresses.enums import UncreditedReason
-from app.payments.static_deposit_addresses.errors import (
-    StaticDepositAddressLimitReachedError,
-    StaticDepositAddressNotFoundError,
-)
 from app.payments.static_deposit_addresses.models import (
     CreateStaticDepositAddressRequest,
     StaticDepositAddressCreated,
@@ -36,8 +31,9 @@ from app.payments.static_deposit_addresses.models import (
 )
 from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.errors import InvalidInputError
+from app.shared.enums import ApiErrorCode
 from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
 
@@ -133,7 +129,9 @@ class StaticDepositAddressService:
         chain_key = creation_request.chain or self.invoice_service.list_invoiceable_evm_chain_keys()[0]
         chain = self.chains_service.get_evm_chain(chain_key)
         if chain.key not in self.invoice_service.wiring.factory_clients:
-            raise FactoryNotDeployedError(f"no deposit factory is configured on {chain.name} yet")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.FACTORY_NOT_DEPLOYED, message=f"no deposit factory is configured on {chain.name} yet"
+            )
         account_id = account_access.account_id
         await self.repository.lock_account_creations(account_id)
         existing = await self.repository.find_by_customer_reference(
@@ -142,8 +140,9 @@ class StaticDepositAddressService:
         if existing is not None:
             return await self.present_with_totals(existing, with_payments=False)
         if await self.repository.count_account_static_deposit_addresses(account_id) >= maximum_addresses:
-            raise StaticDepositAddressLimitReachedError(
-                f"this account has {maximum_addresses} static deposit addresses, the most it may have"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.STATIC_DEPOSIT_ADDRESS_LIMIT_REACHED,
+                message=f"this account has {maximum_addresses} static deposit addresses, the most it may have",
             )
         if creation_request.assets is not None:
             for symbol in creation_request.assets:
@@ -197,7 +196,9 @@ class StaticDepositAddressService:
     ) -> StaticDepositAddress:
         static_deposit_address = await self.repository.get_static_deposit_address(static_deposit_address_id)
         if static_deposit_address is None or static_deposit_address.account_id != account_id:
-            raise StaticDepositAddressNotFoundError("No static deposit address with that id.")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.STATIC_DEPOSIT_ADDRESS_NOT_FOUND, message="No static deposit address with that id."
+            )
         return static_deposit_address
 
     async def read_static_deposit_address(
@@ -218,7 +219,10 @@ class StaticDepositAddressService:
         cursor: str | None,
     ) -> StaticDepositAddressListResponse:
         if customer_reference is not None and customer_reference_prefix is not None:
-            raise InvalidInputError("customer_reference and customer_reference_prefix: give one, not both")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR,
+                message="customer_reference and customer_reference_prefix: give one, not both",
+            )
         if chain_key is not None:
             self.chains_service.get_chain(chain_key)
         static_deposit_addresses = await self.repository.list_account_static_deposit_addresses(

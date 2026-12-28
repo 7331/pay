@@ -175,11 +175,17 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      Domain code raises AppError subclasses, which carry a stable client `code` the exception handlers
-      (app/shared/exception_handlers.py) map. HTTPException bypasses them and produces an unversioned shape.
+      A refusal is `ApiRefusalBuilder().build(ApiErrorCode..., message=...)` (app/shared/api_refusal_builder.py), which
+      alone makes an HTTPException: it carries a stable client `code` and its one status. A hand-made one answers an
+      unversioned shape, and code that reads a caught refusal fails on it.
+    paths:
+      exclude:
+        - app/shared/api_refusal_builder.py
     pattern-either:
-      - pattern: raise HTTPException(...)
-      - pattern: raise fastapi.HTTPException(...)
+      - pattern: HTTPException(...)
+      - pattern: fastapi.HTTPException(...)
+      - pattern: fastapi.exceptions.HTTPException(...)
+      - pattern: starlette.exceptions.HTTPException(...)
 
   - id: no-model-dump-of-an-orm-row
     languages: [python]
@@ -198,7 +204,9 @@ rules:
       Never copy an exception's string representation into another raised error. Validation and
       dependency exceptions may contain submitted values, schema internals, SQL, or library details.
       Raise an explicit client-safe message and keep the original exception only as the cause.
-    pattern: raise $ERROR(str($EXCEPTION))
+    pattern-either:
+      - pattern: raise $ERROR(str($EXCEPTION))
+      - pattern: raise $BUILDER.build(..., message=str($EXCEPTION), ...)
 
   - id: app-state-through-resources
     languages: [python]

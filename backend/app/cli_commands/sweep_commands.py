@@ -1,9 +1,10 @@
+from starlette.exceptions import HTTPException
 import typer
 
 from app.lifespan.cli_resources_opener import CliResourcesOpener
 from app.payments.invoices.service import InvoiceService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.errors import AppError
+from app.shared.api_refusal_reader import ApiRefusalReader
 
 
 class SweepCommands:
@@ -22,8 +23,8 @@ class SweepCommands:
                 recorded = await invoice_service.sweep_invoice_by_hand(
                     invoice_id, skipped_asset_symbols=skipped_asset_symbols
                 )
-        except AppError as error:
-            typer.echo(f"refused: {error.message}", err=True)
+        except HTTPException as error:
+            typer.echo(f"refused: {ApiRefusalReader().read_api_refusal(error).message}", err=True)
             raise typer.Exit(1) from error
         self.print_outcome(invoice_id, recorded=recorded, skipped_asset_symbols=skipped_asset_symbols)
 
@@ -44,8 +45,8 @@ class SweepCommands:
                     skipped_asset_symbols=skipped_asset_symbols,
                     clears_skipped_tokens=clears_skipped_tokens,
                 )
-        except AppError as error:
-            typer.echo(f"refused: {error.message}", err=True)
+        except HTTPException as error:
+            typer.echo(f"refused: {ApiRefusalReader().read_api_refusal(error).message}", err=True)
             raise typer.Exit(1) from error
         self.print_outcome(static_deposit_address_id, recorded=recorded, skipped_asset_symbols=skipped_asset_symbols)
 

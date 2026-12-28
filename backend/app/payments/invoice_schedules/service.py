@@ -16,16 +16,8 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
-from app.payments.chains.errors import ChainKindNotSupportedError
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.invoice_schedules.enums import InvoiceScheduleStatus
-from app.payments.invoice_schedules.errors import (
-    InvoiceScheduleNotFoundError,
-    InvoiceScheduleStateError,
-    OrderIdPrefixTakenError,
-    ScheduledOrderIdTakenError,
-    TooManyInvoiceSchedulesError,
-)
 from app.payments.invoice_schedules.models import (
     DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS,
     CreateInvoiceScheduleRequest,
@@ -45,13 +37,14 @@ from app.payments.invoice_schedules.schedule_request_checker import InvoiceSched
 from app.payments.invoice_schedules.tables import InvoiceSchedule
 from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceEventType
-from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.models import NewInvoice
 from app.payments.invoices.offered_chains import (
     OfferedChainsResolver,
 )
 from app.payments.invoices.service import InvoiceService
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.base_unit_converter import BaseUnitConverter
+from app.shared.enums import ApiErrorCode
 from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
 
@@ -79,7 +72,9 @@ class InvoiceScheduleService:
         """The account's own schedule; another's is not found, as if it did not exist."""
         invoice_schedule = await self.repository.find_invoice_schedule(invoice_schedule_id, lock=lock)
         if invoice_schedule is None or invoice_schedule.account_id != account_id:
-            raise InvoiceScheduleNotFoundError("No invoice schedule with that id.")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.INVOICE_SCHEDULE_NOT_FOUND, message="No invoice schedule with that id."
+            )
         return invoice_schedule
 
     # The account
@@ -130,8 +125,9 @@ class InvoiceScheduleService:
             )
         await self.repository.lock_account_invoice_schedule_creation(account_id)
         if await self.repository.count_live_account_invoice_schedules(account_id) >= maximum_schedules:
-            raise TooManyInvoiceSchedulesError(
-                f"this account already has {maximum_schedules} active or paused invoice schedules; cancel one first"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.TOO_MANY_INVOICE_SCHEDULES,
+                message=f"this account already has {maximum_schedules} active or paused invoice schedules; cancel one first",
             )
         await self.refuse_taken_order_id_prefix(schedule_request, account_id=account_id, starts_at=starts_at)
         invoice_schedule = await self.repository.insert_invoice_schedule(
@@ -180,10 +176,16 @@ class InvoiceScheduleService:
             match chain:
                 case EvmChainConfiguration():
                     if chain_key not in self.invoice_service.wiring.factory_clients:
-                        raise FactoryNotDeployedError(f"no deposit factory is configured on {chain_key} yet")
+                        raise ApiRefusalBuilder().build(
+                            ApiErrorCode.FACTORY_NOT_DEPLOYED,
+                            message=f"no deposit factory is configured on {chain_key} yet",
+                        )
                     offered_chains.append(chain)
                 case _:
-                    raise ChainKindNotSupportedError(f"{chain.name}: invoice schedules are made on EVM chains only")
+                    raise ApiRefusalBuilder().build(
+                        ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+                        message=f"{chain.name}: invoice schedules are made on EVM chains only",
+                    )
         return offered_chains
 
     async def refuse_taken_order_id_prefix(
@@ -196,8 +198,9 @@ class InvoiceScheduleService:
                 account_id, order_id_prefix=schedule_request.order_id_prefix
             )
         ):
-            raise OrderIdPrefixTakenError(
-                "order_id_prefix: another active or paused schedule of this account uses it; pick another"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.ORDER_ID_PREFIX_TAKEN,
+                message="order_id_prefix: another active or paused schedule of this account uses it; pick another",
             )
         if schedule_request.order_id_prefix is not None:
             # A cancelled schedule's (or the account's own) invoice may already hold the first period's order id; the
@@ -215,8 +218,9 @@ class InvoiceScheduleService:
                 f"{schedule_request.order_id_prefix}-{self.period_calendar.format_period_day(first_period_start)}"
             )
             if await self.invoice_service.account_order_id_is_used(first_order_id, account_id=account_id):
-                raise OrderIdPrefixTakenError(
-                    f"order_id_prefix: invoice order id {first_order_id} is already used; pick another prefix"
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.ORDER_ID_PREFIX_TAKEN,
+                    message=f"order_id_prefix: invoice order id {first_order_id} is already used; pick another prefix",
                 )
 
     async def list_account_invoice_schedules(self, account_id: int) -> InvoiceScheduleListResponse:
@@ -266,7 +270,10 @@ class InvoiceScheduleService:
             invoice_schedule.paused_at = datetime.now(UTC)
             await self.repository.save_invoice_schedule(invoice_schedule)
         elif status is not InvoiceScheduleStatus.PAUSED:
-            raise InvoiceScheduleStateError(f"this schedule is {status.value}; only an active one can be paused")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.INVOICE_SCHEDULE_STATE_CONFLICT,
+                message=f"this schedule is {status.value}; only an active one can be paused",
+            )
         return self.schedule_presenter.present_invoice_schedule(invoice_schedule)
 
     async def resume_invoice_schedule(self, invoice_schedule_id: str, *, account_id: int) -> InvoiceScheduleResponse:
@@ -279,7 +286,10 @@ class InvoiceScheduleService:
         if status is InvoiceScheduleStatus.ACTIVE:
             return self.schedule_presenter.present_invoice_schedule(invoice_schedule)
         if status is not InvoiceScheduleStatus.PAUSED:
-            raise InvoiceScheduleStateError(f"this schedule is {status.value}; only a paused one can be resumed")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.INVOICE_SCHEDULE_STATE_CONFLICT,
+                message=f"this schedule is {status.value}; only a paused one can be resumed",
+            )
         now = datetime.now(UTC)
         next_period_index = max(
             invoice_schedule.next_period_index,
@@ -325,7 +335,7 @@ class InvoiceScheduleService:
         turn is left alone) the invoice is made, ``schedule.invoice_created`` recorded and the schedule advanced, all
         in the caller's transaction. Older periods nobody billed in time are skipped (logged), so a watcher that was
         down for days makes one invoice, not a backlog. Answers the invoice id, or None when there was nothing to do.
-        Raises the creation's refusal (``AppError``) for the caller to record; the transaction then rolls back."""
+        Raises the creation's refusal (``ApiRefusalBuilder``) for the caller to record; the transaction then rolls back."""
         invoice_schedule = await self.repository.lock_due_invoice_schedule(invoice_schedule_id, now=now)
         if invoice_schedule is None:
             return None
@@ -382,11 +392,15 @@ class InvoiceScheduleService:
         # A repeated order id answers the invoice made with it before instead of a new one.
         if invoice.invoice_schedule_id != invoice_schedule.id:
             # One the account made itself.
-            raise ScheduledOrderIdTakenError(
-                f"order id {invoice.order_id} is already used by another invoice of this account"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.ORDER_ID_TAKEN,
+                message=f"order id {invoice.order_id} is already used by another invoice of this account",
             )
         if invoice.invoice_schedule_period_start != period_start:
-            raise ScheduledOrderIdTakenError(f"order id {invoice.order_id} already names another period's invoice")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.ORDER_ID_TAKEN,
+                message=f"order id {invoice.order_id} already names another period's invoice",
+            )
         await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.SCHEDULED_INVOICE_CREATED)
         invoice_schedule.created_invoice_count += 1
         invoice_schedule.last_invoice_created_at = now

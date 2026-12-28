@@ -6,21 +6,14 @@ from fastapi import APIRouter, Path, Query, Response
 
 from app.lifespan.dependencies import ResourcesDependency
 from app.payments.accounts.dependencies import AccountOrApiTokenAccessDependency
-from app.payments.accounts.errors import OriginMismatchError
-from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
-from app.payments.invoices.errors import DestinationRefusedError, FactoryNotDeployedError
 from app.payments.static_deposit_addresses.dependencies import StaticDepositAddressServiceDependency
-from app.payments.static_deposit_addresses.errors import (
-    StaticDepositAddressLimitReachedError,
-    StaticDepositAddressNotFoundError,
-)
 from app.payments.static_deposit_addresses.models import (
     CUSTOMER_REFERENCE_MAXIMUM_LENGTH,
     CreateStaticDepositAddressRequest,
     StaticDepositAddressListResponse,
     StaticDepositAddressResponse,
 )
-from app.shared.errors import InvalidInputError, ServiceUnavailableError
+from app.shared.enums import ApiErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX
 
@@ -35,15 +28,15 @@ StaticDepositAddressIdPath = Annotated[str, Path(pattern=r"^sda_[1-9A-HJ-NP-Za-k
     "/static-deposit-addresses",
     status_code=201,
     responses=ErrorResponseDescriber().describe_error_responses(
-        InvalidInputError,
-        DestinationRefusedError,
-        ChainNotEnabledError,
-        AssetNotSupportedError,
-        ChainKindNotSupportedError,
-        OriginMismatchError,
-        StaticDepositAddressLimitReachedError,
-        FactoryNotDeployedError,
-        ServiceUnavailableError,
+        ApiErrorCode.VALIDATION_ERROR,
+        ApiErrorCode.DESTINATION_REFUSED,
+        ApiErrorCode.CHAIN_NOT_ENABLED,
+        ApiErrorCode.ASSET_NOT_SUPPORTED,
+        ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+        ApiErrorCode.ORIGIN_MISMATCH,
+        ApiErrorCode.STATIC_DEPOSIT_ADDRESS_LIMIT_REACHED,
+        ApiErrorCode.FACTORY_NOT_DEPLOYED,
+        ApiErrorCode.SERVICE_UNAVAILABLE,
     ),
 )
 async def create_static_deposit_address(
@@ -63,7 +56,9 @@ async def create_static_deposit_address(
 
 @static_deposit_addresses_router.get(
     "/static-deposit-addresses",
-    responses=ErrorResponseDescriber().describe_error_responses(InvalidInputError, ChainNotEnabledError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        ApiErrorCode.VALIDATION_ERROR, ApiErrorCode.CHAIN_NOT_ENABLED
+    ),
 )
 async def list_static_deposit_addresses(
     *,
@@ -91,7 +86,9 @@ async def list_static_deposit_addresses(
 
 @static_deposit_addresses_router.get(
     "/static-deposit-addresses/{static_deposit_address_id}",
-    responses=ErrorResponseDescriber().describe_error_responses(InvalidInputError, StaticDepositAddressNotFoundError),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        ApiErrorCode.VALIDATION_ERROR, ApiErrorCode.STATIC_DEPOSIT_ADDRESS_NOT_FOUND
+    ),
 )
 async def read_static_deposit_address(
     static_deposit_address_id: StaticDepositAddressIdPath,

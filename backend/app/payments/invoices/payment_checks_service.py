@@ -31,7 +31,6 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import ChainTransactionState, PaymentCheckOutcome
-from app.payments.invoices.errors import InvoiceStateError
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.models import (
     ChainTransactionReading,
@@ -44,8 +43,9 @@ from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice
 from app.payments.invoices.transaction_readings import ChainTransactionReader
 from app.payments.invoices.wiring import InvoiceWiring
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.errors import ServiceUnavailableError
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -74,7 +74,9 @@ class PaymentChecksService:
     ) -> PaymentCheckResponse:
         invoice = await self.invoice_service.get_invoice(invoice_id)
         if invoice.asset_symbol is None:
-            raise InvoiceStateError("the invoice has no payment address yet; pick a coin first")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.INVOICE_STATE_CONFLICT, message="the invoice has no payment address yet; pick a coin first"
+            )
         chain = self.invoice_service.chains_service.get_chain(invoice.chain_key)
         match chain:
             case MoneroChainConfiguration():
@@ -116,7 +118,9 @@ class PaymentChecksService:
                 return await self.reread_deposit(invoice, chain=chain)
             return await self.check_transaction(invoice, chain=chain, transaction_hash_text=transaction_hash_text)
         except EvmRpcUnavailableError as error:
-            raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.SERVICE_UNAVAILABLE, message="the chain could not be reached; try again shortly"
+            ) from error
 
     # The deposit, reread at once
 

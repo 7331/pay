@@ -1,6 +1,7 @@
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 
-from app.shared.errors import InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 # Above every real amount and inside every amount column: fiat numeric(20,2), link amounts numeric(38,18). A wire amount
 # past it was a 500 from the database (2026-10-09).
@@ -15,18 +16,26 @@ class BaseUnitConverter:
         try:
             amount = Decimal(text)
         except InvalidOperation as error:
-            raise InvalidInputError(f"{field_name}: not a decimal number") from error
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"{field_name}: not a decimal number"
+            ) from error
         if not amount.is_finite() or amount <= 0 or "e" in text.lower():
-            raise InvalidInputError(f"{field_name}: must be a positive decimal number")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"{field_name}: must be a positive decimal number"
+            )
         if amount >= MAXIMUM_WIRE_AMOUNT:
-            raise InvalidInputError(f"{field_name}: must be below {MAXIMUM_WIRE_AMOUNT:f}")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"{field_name}: must be below {MAXIMUM_WIRE_AMOUNT:f}"
+            )
         return amount
 
     def to_base_units(self, amount: Decimal, *, decimals: int, field_name: str) -> int:
         """A decimal amount of an asset in its base units; more decimals than the asset has is a 400."""
         scaled = amount.scaleb(decimals)
         if scaled != scaled.to_integral_value():
-            raise InvalidInputError(f"{field_name}: more than {decimals} decimals")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"{field_name}: more than {decimals} decimals"
+            )
         return int(scaled)
 
     def ceil_to_base_units(self, amount: Decimal, *, decimals: int, quote_decimals: int) -> int:

@@ -32,11 +32,12 @@ from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
-from app.payments.settlements.errors import OperatorKeyHasAbandonedNoncesError
 from app.payments.settlements.models import AbandonedNonceFillBroadcast
 from app.payments.settlements.operation_fee_service import OperationFeeService
 from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.repository import SettlementRepository
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -85,15 +86,16 @@ class AbandonedNonceService:
         return [nonce for nonce in range(latest_transaction_count, next_nonce) if nonce not in held_nonces]
 
     async def refuse_when_abandoned_nonces(self, operator_address: str) -> None:
-        """Raises ``OperatorKeyHasAbandonedNoncesError`` naming the nonces and the command that fills them."""
+        """Refuses with ``operator_key_has_abandoned_nonces``, naming the nonces and the command that fills them."""
         abandoned_nonces = await self.find_abandoned_nonces(operator_address)
         if not abandoned_nonces:
             return
-        raise OperatorKeyHasAbandonedNoncesError(
-            f"nonces {', '.join(str(nonce) for nonce in abandoned_nonces)} of {operator_address} were handed out but "
+        raise ApiRefusalBuilder().build(
+            ApiErrorCode.OPERATOR_KEY_HAS_ABANDONED_NONCES,
+            message=f"nonces {', '.join(str(nonce) for nonce in abandoned_nonces)} of {operator_address} were handed out but "
             "never used (its sweeps or top-ups ended while it was frozen); every later transaction would wait behind "
             f"them. Fill them first: `operator fill-abandoned-nonces --chain {self.chain.key} --address "
-            f"{operator_address}`, then run this again"
+            f"{operator_address}`, then run this again",
         )
 
     async def fill_abandoned_nonces(self, account: LocalAccount) -> list[AbandonedNonceFill]:

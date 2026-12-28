@@ -29,17 +29,13 @@ from datetime import UTC, datetime
 
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException
 
 from app.payments.account_events.models import ClaimedAccountEvent
 from app.payments.account_events.webhook_event_scope import WebhookEventScope
 from app.payments.account_webhooks import models
 from app.payments.account_webhooks.delivery_presenter import AccountWebhookDeliveryPresenter
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason, AccountWebhookReceiverKind
-from app.payments.account_webhooks.errors import (
-    AccountWebhookDeliveryNotFoundError,
-    AccountWebhookDisabledError,
-    AccountWebhookNotSetError,
-)
 from app.payments.account_webhooks.models import (
     AccountWebhookDeliveryResponse,
     AccountWebhookResponse,
@@ -55,7 +51,9 @@ from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
-from app.shared.errors import AppError, InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.api_refusal_reader import ApiRefusalReader
+from app.shared.enums import ApiErrorCode
 from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
 
@@ -123,9 +121,11 @@ class AccountWebhookService:
             await self.account_service.verify_fresh_passkey_check(
                 account_access, purpose=ChallengePurpose.CHANGE_WEBHOOK, credential_json=credential_json
             )
-        except AppError as refusal:
+        except HTTPException as refusal:
             logger.emit(
-                account_models.PasskeyCeremonyRefused(ceremony="change_webhook", reason=refusal.code),
+                account_models.PasskeyCeremonyRefused(
+                    ceremony="change_webhook", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                ),
             )
             raise
 
@@ -162,7 +162,7 @@ class AccountWebhookService:
         await self.verify_change(account_access, credential_json=credential_json)
         account_id = account_access.account_id
         if await self.repository.find_endpoint(account_id) is None:
-            raise AccountWebhookNotSetError("set a webhook URL first")
+            raise ApiRefusalBuilder().build(ApiErrorCode.WEBHOOK_NOT_SET, message="set a webhook URL first")
         new_secret = self.webhook_secret_cipher.generate_webhook_secret()
         await self.repository.update_endpoint(
             account_id,
@@ -203,22 +203,23 @@ class AccountWebhookService:
         """An invoice's ``callback_url``: the webhook URL's rules (https, no user info or fragment, no address off the
         public internet), and an account webhook whose secret signs it. The invoices domain's
         ``InvoiceCallbackUrlChecker``, wired by app/lifespan (this domain sits above invoices)."""
-        try:
-            self.receiver_address_resolver.split_webhook_url(callback_url)
-        except InvalidInputError as refusal:
-            raise InvalidInputError(refusal.message.replace("url:", "callback_url:", 1)) from refusal
+        self.receiver_address_resolver.split_webhook_url(callback_url, field_name="callback_url")
         if await self.repository.find_endpoint(account_id) is None:
-            raise AccountWebhookNotSetError(
-                "callback_url: set the account webhook first; its secret signs the invoice's callbacks"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.WEBHOOK_NOT_SET,
+                message="callback_url: set the account webhook first; its secret signs the invoice's callbacks",
             )
 
     async def refuse_unless_webhook_sendable(self, account_id: int) -> None:
         """A test event or resend needs a webhook that a 410 has not disabled."""
         endpoint = await self.repository.find_endpoint(account_id)
         if endpoint is None:
-            raise AccountWebhookNotSetError("set a webhook URL first")
+            raise ApiRefusalBuilder().build(ApiErrorCode.WEBHOOK_NOT_SET, message="set a webhook URL first")
         if endpoint.disabled_at is not None:
-            raise AccountWebhookDisabledError("the receiver answered 410 Gone; set the URL again to turn it back on")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.WEBHOOK_DISABLED,
+                message="the receiver answered 410 Gone; set the URL again to turn it back on",
+            )
 
     async def queue_test_delivery(
         self,
@@ -268,7 +269,10 @@ class AccountWebhookService:
             due_at=datetime.now(UTC),
         )
         if delivery is None:
-            raise AccountWebhookDeliveryNotFoundError(f"no webhook delivery {delivery_public_id} on this account")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.WEBHOOK_DELIVERY_NOT_FOUND,
+                message=f"no webhook delivery {delivery_public_id} on this account",
+            )
         logger.emit(
             models.AccountWebhookDeliveryQueued(
                 account_id=account_access.account_id,

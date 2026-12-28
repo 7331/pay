@@ -6,8 +6,9 @@ from app.payments.invoice_schedules.models import CreateInvoiceScheduleRequest
 from app.payments.invoices.invoice_amount_rules import InvoiceAmountRules
 from app.payments.invoices.invoice_creation import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.offered_chains import FIAT_CURRENCIES
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.base_unit_converter import BaseUnitConverter
-from app.shared.errors import InvalidInputError
+from app.shared.enums import ApiErrorCode
 
 
 class InvoiceScheduleRequestChecker:
@@ -24,9 +25,14 @@ class InvoiceScheduleRequestChecker:
         chain and that one asset, and is at least its minimum sweep."""
         if currency in FIAT_CURRENCIES:
             if amount != amount.quantize(Decimal("0.01")):
-                raise InvalidInputError("amount: at most 2 decimals for a fiat currency")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR, message="amount: at most 2 decimals for a fiat currency"
+                )
             if amount < MINIMUM_FIAT_INVOICE_AMOUNT:
-                raise InvalidInputError(f"amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR,
+                    message=f"amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}",
+                )
         else:
             only_chain_assets = next(iter(offered.values()))
             if (
@@ -34,7 +40,10 @@ class InvoiceScheduleRequestChecker:
                 or len(only_chain_assets) != 1
                 or only_chain_assets[0].symbol.casefold() != currency.casefold()
             ):
-                raise InvalidInputError("currency: a crypto amount needs exactly one chain and that one asset")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR,
+                    message="currency: a crypto amount needs exactly one chain and that one asset",
+                )
             asset = only_chain_assets[0]
             InvoiceAmountRules().refuse_below_minimum_sweep(
                 BaseUnitConverter().to_base_units(amount, decimals=asset.decimals, field_name="amount"), asset=asset
@@ -48,7 +57,10 @@ class InvoiceScheduleRequestChecker:
         starts_at = self.convert_to_utc(schedule_request.starts_at) if schedule_request.starts_at else datetime.now(UTC)
         ends_at = self.convert_to_utc(schedule_request.ends_at) if schedule_request.ends_at else None
         if ends_at is not None and schedule_request.ends_after_invoice_count is not None:
-            raise InvalidInputError("ends_at: send either ends_at or ends_after_invoice_count, not both")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR,
+                message="ends_at: send either ends_at or ends_after_invoice_count, not both",
+            )
         if ends_at is not None and ends_at <= starts_at:
-            raise InvalidInputError("ends_at: must be after starts_at")
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message="ends_at: must be after starts_at")
         return starts_at, ends_at

@@ -51,7 +51,8 @@ from app.payments.account_webhooks.models import (
 from app.payments.account_webhooks.service import AccountWebhookService
 from app.payments.accounts.dependencies import AccountAccessDependency
 from app.payments.accounts.router import NO_STORE_HEADERS
-from app.shared.errors import RateLimitedError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.path_params import API_PREFIX
 
 account_webhooks_router = APIRouter(prefix=API_PREFIX)
@@ -225,7 +226,11 @@ async def set_account_discord_webhook(
         window_seconds=SECONDS_PER_DAY,
     )
     if retry_after_seconds > 0:
-        raise RateLimitedError("too many Discord webhook changes today", retry_after_seconds=retry_after_seconds)
+        raise ApiRefusalBuilder().build(
+            ApiErrorCode.RATE_LIMITED,
+            message="too many Discord webhook changes today",
+            retry_after_seconds=retry_after_seconds,
+        )
     return await account_discord_webhook_service.store_account_discord_webhook(
         account_access, discord_webhook_address=discord_webhook_address
     )

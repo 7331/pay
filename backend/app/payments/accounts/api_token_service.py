@@ -19,14 +19,10 @@ import secrets
 
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException
 
 from app.payments.accounts import models
 from app.payments.accounts.enums import ChallengePurpose
-from app.payments.accounts.errors import (
-    AccountApiTokenNotFoundError,
-    ApiTokenInvalidError,
-    TooManyApiTokensError,
-)
 from app.payments.accounts.models import (
     AccountAccess,
     AccountApiTokenAccess,
@@ -38,7 +34,9 @@ from app.payments.accounts.secret_token_hasher import SecretTokenHasher
 from app.payments.accounts.service import AccountService
 from app.payments.accounts.tables import AccountApiToken
 from app.payments.chains.service import ChainsService
-from app.shared.errors import AppError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.api_refusal_reader import ApiRefusalReader
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -75,8 +73,9 @@ class AccountApiTokenService:
 
     async def refuse_past_token_limit(self, account_id: int) -> None:
         if await self.repository.count_account_api_tokens(account_id) >= MAXIMUM_API_TOKENS_PER_ACCOUNT:
-            raise TooManyApiTokensError(
-                f"an account has at most {MAXIMUM_API_TOKENS_PER_ACCOUNT} API tokens; revoke one first"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.TOO_MANY_API_TOKENS,
+                message=f"an account has at most {MAXIMUM_API_TOKENS_PER_ACCOUNT} API tokens; revoke one first",
             )
 
     async def create_api_token(
@@ -91,8 +90,12 @@ class AccountApiTokenService:
             )
             # Under the account row lock the check took, so two creations cannot both pass the limit.
             await self.refuse_past_token_limit(account.id)
-        except AppError as refusal:
-            logger.emit(models.PasskeyCeremonyRefused(ceremony="create_api_token", reason=refusal.code))
+        except HTTPException as refusal:
+            logger.emit(
+                models.PasskeyCeremonyRefused(
+                    ceremony="create_api_token", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                )
+            )
             raise
         token = API_TOKEN_PREFIX + secrets.token_urlsafe(API_TOKEN_RANDOM_BYTES)
         account_api_token = await self.repository.insert_api_token(
@@ -120,7 +123,9 @@ class AccountApiTokenService:
             account_api_token_public_id, account_id=account_access.account_id
         )
         if account_api_token_id is None:
-            raise AccountApiTokenNotFoundError(f"no API token {account_api_token_public_id} on this account")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.API_TOKEN_NOT_FOUND, message=f"no API token {account_api_token_public_id} on this account"
+            )
         logger.emit(
             models.AccountApiTokenRevoked(
                 account_id=account_access.account_id, account_api_token_id=account_api_token_id
@@ -132,13 +137,17 @@ class AccountApiTokenService:
         token_text = api_token.get_secret_value()
         if not API_TOKEN_PATTERN.fullmatch(token_text):
             logger.emit(models.AccountApiTokenRefused(reason="malformed"))
-            raise ApiTokenInvalidError("the API token is malformed; it starts with pay_tok_")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.API_TOKEN_INVALID, message="the API token is malformed; it starts with pay_tok_"
+            )
         found = await self.repository.find_api_token_with_account(
             self.secret_token_hasher.hash_secret_token(token_text)
         )
         if found is None:
             logger.emit(models.AccountApiTokenRefused(reason="unknown"))
-            raise ApiTokenInvalidError("the API token is unknown or was revoked")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.API_TOKEN_INVALID, message="the API token is unknown or was revoked"
+            )
         account_api_token, account = found
         account_preferences_service = self.account_preferences_service
         now = datetime.now(UTC)

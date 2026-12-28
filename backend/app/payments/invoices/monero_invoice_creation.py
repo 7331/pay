@@ -9,8 +9,9 @@ it does not answer, the raised error rolls the minor back with the rest of the t
 
 from app.payments.invoices.new_invoice_rows import InvoicePaymentTarget
 from app.payments.invoices.repository import InvoiceRepository
-from app.payments.monero_wallets.errors import MoneroWalletChangeConflictError, MoneroWalletMissingError
 from app.payments.monero_wallets.service import MoneroWalletService
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 
 class MoneroPaymentTargetAllocator:
@@ -34,15 +35,18 @@ class MoneroPaymentTargetAllocator:
         await self.repository.lock_account_invoice_creation(account_id)
         wallet = await self.monero_wallet_service.find_active_wallet(account_id, chain_key=chain_key)
         if wallet is None:
-            raise MoneroWalletMissingError("monero_wallet: set a Monero wallet in settings first")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_WALLET_MISSING, message="monero_wallet: set a Monero wallet in settings first"
+            )
         last_received_minor = await self.repository.find_last_received_subaddress_minor(wallet.id)
         allocation = await self.monero_wallet_service.allocate_invoice_subaddress_minor(
             account_id, chain_key=chain_key, last_received_minor=last_received_minor
         )
         if allocation.monero_wallet_id != wallet.id:
             # The wallet changed between the read and the row lock: the gap was counted on the old one.
-            raise MoneroWalletChangeConflictError(
-                "monero_wallet: the Monero wallet changed while this invoice was made; try again"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_WALLET_CHANGE_CONFLICT,
+                message="monero_wallet: the Monero wallet changed while this invoice was made; try again",
             )
         subaddress = await self.monero_wallet_service.derive_invoice_subaddress(allocation)
         return InvoicePaymentTarget(

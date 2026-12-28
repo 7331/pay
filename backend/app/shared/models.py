@@ -10,6 +10,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.shared.control_character_refusal import ControlCharacterRefusal
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import LogEvent
 from app.shared.web_page_url_requirement import WebPageUrlRequirement
 
@@ -28,6 +29,15 @@ class ErrorResponse(ApiResponse):
     """The body of every error answer: a stable ``code`` to branch on and a message that is safe to show."""
 
     code: str
+    message: str
+
+
+class ApiRefusal(BaseModel):
+    """Why the API refuses a request: what ``ErrorResponse`` answers, and what a command shows the operator."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: ApiErrorCode
     message: str
 
 

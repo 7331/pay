@@ -17,13 +17,13 @@ from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.invoices.deposit_salts import InvoiceSaltDeriver
-from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.models import (
     RecoveredDeposit,
     RecoveredDepositBalance,
 )
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.errors import InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 INVOICE_ID_PATTERN = r"inv_[0-9A-Za-z]+"
 
@@ -39,14 +39,20 @@ class DepositRecoveryService:
         self, invoice_id: str, *, destination_address: str, chain_key: str, logged_deposit_address: str | None = None
     ) -> RecoveredDeposit:
         if not re.fullmatch(INVOICE_ID_PATTERN, invoice_id):
-            raise InvalidInputError("invoice id: inv_ followed by letters and digits")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message="invoice id: inv_ followed by letters and digits"
+            )
         if not is_address(destination_address):
-            raise InvalidInputError("destination: a 0x address is required")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message="destination: a 0x address is required"
+            )
         destination_address = to_checksum_address(destination_address)
         chain = self.wiring.chains_service.get_evm_chain(chain_key)
         factory_client = self.wiring.factory_clients.get(chain.key)
         if factory_client is None:
-            raise FactoryNotDeployedError(f"no deposit factory is configured on {chain.key}")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.FACTORY_NOT_DEPLOYED, message=f"no deposit factory is configured on {chain.key}"
+            )
         invoice_salt = InvoiceSaltDeriver().derive_invoice_salt(
             invoice_id, invoice_salt_seed=self.wiring.invoice_settings.invoice_salt_seed
         )

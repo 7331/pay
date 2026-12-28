@@ -36,9 +36,10 @@ from app.lifespan.dependencies import resources_of
 from app.lifespan.resources import ApiResources
 from app.payments.accounts.api_token_service import AccountApiTokenService
 from app.payments.accounts.bearer_api_token_reader import BearerApiTokenReader
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.client_network import ClientNetworkHasher
+from app.shared.enums import ApiErrorCode
 from app.shared.error_responder import ErrorResponder
-from app.shared.errors import RateLimitedError
 from app.shared.request import RequestReader
 
 REQUESTS_PER_WINDOW_PER_IP = 120
@@ -178,8 +179,12 @@ class RateLimitRequestsMiddleware:
                     f"invoice_export:{client_hash}", limit=INVOICE_EXPORTS_PER_WINDOW, window_seconds=WINDOW_SECONDS
                 )
         if retry_after_seconds > 0:
-            refusal = ErrorResponder().app_error_response(
-                RateLimitedError("too many requests; slow down", retry_after_seconds=retry_after_seconds)
+            refusal = ErrorResponder().api_refusal_response(
+                ApiRefusalBuilder().build(
+                    ApiErrorCode.RATE_LIMITED,
+                    message="too many requests; slow down",
+                    retry_after_seconds=retry_after_seconds,
+                )
             )
             await refusal(scope, receive, send)
             return

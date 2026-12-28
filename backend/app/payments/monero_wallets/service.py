@@ -24,16 +24,6 @@ from app.infrastructure.monero_sidecar_api.errors import MoneroSidecarError, Mon
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets import models
-from app.payments.monero_wallets.errors import (
-    MoneroAddressInvalidError,
-    MoneroAddressTakenError,
-    MoneroLookaheadExhaustedError,
-    MoneroSidecarUnavailableError,
-    MoneroViewKeyMismatchError,
-    MoneroWalletChangeConflictError,
-    MoneroWalletMissingError,
-    MoneroWalletUnchangedError,
-)
 from app.payments.monero_wallets.lookahead_service import (
     WIDENED_LOOKAHEAD_MINOR_COUNT,
     MoneroLookaheadService,
@@ -46,6 +36,8 @@ from app.payments.monero_wallets.models import (
 from app.payments.monero_wallets.repository import MoneroWalletRepository
 from app.payments.monero_wallets.tables import PRIMARY_ADDRESS_LENGTH, AccountMoneroWallet
 from app.payments.monero_wallets.view_key_cipher import MoneroViewKeyCipher
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -112,10 +104,14 @@ class MoneroWalletService:
         await self.check_wallet_keys(primary_address, private_view_key=private_view_key, network=network)
         active_wallet = await self.repository.find_active_wallet(account_id, chain_key=chain_key)
         if active_wallet is not None and active_wallet.primary_address == primary_address:
-            raise MoneroWalletUnchangedError("primary_address: already the account's Monero wallet")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_WALLET_UNCHANGED, message="primary_address: already the account's Monero wallet"
+            )
         earlier_wallet_of_address = await self.repository.find_wallet_by_address(primary_address, chain_key=chain_key)
         if earlier_wallet_of_address is not None and earlier_wallet_of_address.account_id != account_id:
-            raise MoneroAddressTakenError("primary_address: another account uses this Monero wallet")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_ADDRESS_TAKEN, message="primary_address: another account uses this Monero wallet"
+            )
 
     async def save_checked_wallet(
         self, account_id: int, *, chain_key: str, primary_address: str, private_view_key: SecretStr
@@ -125,12 +121,16 @@ class MoneroWalletService:
         network = MoneroNetwork(self.chains_service.get_monero_chain(chain_key).network)
         active_wallet = await self.repository.find_active_wallet(account_id, chain_key=chain_key, lock=True)
         if active_wallet is not None and active_wallet.primary_address == primary_address:
-            raise MoneroWalletUnchangedError("primary_address: already the account's Monero wallet")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_WALLET_UNCHANGED, message="primary_address: already the account's Monero wallet"
+            )
         # Read without a lock: another account's row is only refused, never written, and locking it could deadlock two
         # accounts swapping addresses. The account's own rows are serialized by the active row's lock above.
         earlier_wallet_of_address = await self.repository.find_wallet_by_address(primary_address, chain_key=chain_key)
         if earlier_wallet_of_address is not None and earlier_wallet_of_address.account_id != account_id:
-            raise MoneroAddressTakenError("primary_address: another account uses this Monero wallet")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_ADDRESS_TAKEN, message="primary_address: another account uses this Monero wallet"
+            )
         # One savepoint around the replace and the insert or reactivation: a unique violation (two first wallets of one
         # account, or one address set by two accounts at once, since the lock above holds only rows that exist) rolls
         # the replace back too, so a caller that keeps the transaction never sees an account without an active wallet.
@@ -176,24 +176,34 @@ class MoneroWalletService:
         """The sidecar's checks; refuses an invalid address, a view key of another address, or no answer."""
         if len(primary_address) != PRIMARY_ADDRESS_LENGTH:
             # An integrated address or a subaddress is never a wallet's primary address; the column holds 95.
-            raise MoneroAddressInvalidError("primary_address: not a valid Monero primary address of this network")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_ADDRESS_INVALID,
+                message="primary_address: not a valid Monero primary address of this network",
+            )
         try:
             wallet_check = await self.monero_sidecar.check_wallet(
                 primary_address, private_view_key=private_view_key, network=network
             )
         except MoneroSidecarInputRefusedError as input_refusal:
             # The view key's format is checked at the edge (64 hex), so what the checker cannot parse is the address.
-            raise MoneroAddressInvalidError(
-                "primary_address: not a valid Monero primary address of this network"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_ADDRESS_INVALID,
+                message="primary_address: not a valid Monero primary address of this network",
             ) from input_refusal
         except MoneroSidecarError as sidecar_failure:
-            raise MoneroSidecarUnavailableError(
-                "monero_wallet: Monero wallet checks are not available right now"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
+                message="monero_wallet: Monero wallet checks are not available right now",
             ) from sidecar_failure
         if not wallet_check.address_valid:
-            raise MoneroAddressInvalidError("primary_address: not a valid Monero primary address of this network")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_ADDRESS_INVALID,
+                message="primary_address: not a valid Monero primary address of this network",
+            )
         if not wallet_check.view_key_matches:
-            raise MoneroViewKeyMismatchError("private_view_key: does not belong to this address")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_VIEW_KEY_MISMATCH, message="private_view_key: does not belong to this address"
+            )
 
     async def confirm_lookahead(self, account_id: int, *, chain_key: str) -> MoneroWalletValue:
         """The receiver widened its wallet's lookahead to ``WIDENED_LOOKAHEAD_MINOR_COUNT`` minors; the active wallet
@@ -201,7 +211,9 @@ class MoneroWalletService:
         self.chains_service.get_monero_chain(chain_key)
         wallet = await self.repository.find_active_wallet(account_id, chain_key=chain_key, lock=True)
         if wallet is None:
-            raise MoneroWalletMissingError("monero_wallet: set a Monero wallet in settings first")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_WALLET_MISSING, message="monero_wallet: set a Monero wallet in settings first"
+            )
         confirmed_lookahead_minor_count = WIDENED_LOOKAHEAD_MINOR_COUNT
         if wallet.confirmed_lookahead_minor_count != confirmed_lookahead_minor_count:
             await self.repository.confirm_lookahead(
@@ -224,18 +236,19 @@ class MoneroWalletService:
         conflict."""
         concurrent_active_wallet = await self.repository.find_active_wallet(account_id, chain_key=chain_key)
         if concurrent_active_wallet is not None and concurrent_active_wallet.primary_address == primary_address:
-            raise MoneroWalletUnchangedError(
-                "primary_address: already the account's Monero wallet"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_WALLET_UNCHANGED, message="primary_address: already the account's Monero wallet"
             ) from unique_violation
         concurrent_wallet_of_address = await self.repository.find_wallet_by_address(
             primary_address, chain_key=chain_key
         )
         if concurrent_wallet_of_address is not None and concurrent_wallet_of_address.account_id != account_id:
-            raise MoneroAddressTakenError(
-                "primary_address: another account uses this Monero wallet"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_ADDRESS_TAKEN, message="primary_address: another account uses this Monero wallet"
             ) from unique_violation
-        raise MoneroWalletChangeConflictError(
-            "monero_wallet: another change of this Monero wallet landed at the same time; reload and try again"
+        raise ApiRefusalBuilder().build(
+            ApiErrorCode.MONERO_WALLET_CHANGE_CONFLICT,
+            message="monero_wallet: another change of this Monero wallet landed at the same time; reload and try again",
         ) from unique_violation
 
     async def allocate_invoice_subaddress_minor(
@@ -244,14 +257,16 @@ class MoneroWalletService:
         """``last_received_minor``: the highest minor of this wallet with an output seen in a block (0 when none),
         which the invoices domain knows from ``monero_payments``. That is a received output, not an invoice in status
         ``paid``: an underpaid invoice's output moves the receiver's wallet lookahead too. Raises
-        ``MoneroLookaheadExhaustedError`` at the refusal gap."""
+        a ``monero_lookahead_exhausted`` refusal at the refusal gap."""
         wallet = await self.repository.find_active_wallet(account_id, chain_key=chain_key, lock=True)
         if wallet is None:
             # A `FOR UPDATE` that waited on a wallet change sees the old row replaced and not the new one (that
             # statement's snapshot predates the commit); one more read sees it.
             wallet = await self.repository.find_active_wallet(account_id, chain_key=chain_key, lock=True)
         if wallet is None:
-            raise MoneroWalletMissingError("monero_wallet: set a Monero wallet in settings first")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_WALLET_MISSING, message="monero_wallet: set a Monero wallet in settings first"
+            )
         wallet_value = self.present_wallet_value(wallet)
         unreceived_minor_gap = self.lookahead_service.count_unreceived_minors(
             wallet_value, last_received_minor=last_received_minor
@@ -264,8 +279,9 @@ class MoneroWalletService:
                     confirmed_lookahead_minor_count=wallet_value.confirmed_lookahead_minor_count,
                 ),
             )
-            raise MoneroLookaheadExhaustedError(
-                "monero_wallet: too many unpaid subaddresses; widen the wallet lookahead"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_LOOKAHEAD_EXHAUSTED,
+                message="monero_wallet: too many unpaid subaddresses; widen the wallet lookahead",
             )
         subaddress_minor = await self.repository.take_next_minor(wallet.id)
         logger.emit(models.MoneroSubaddressAllocated(wallet_id=wallet.id, subaddress_minor=subaddress_minor))
@@ -310,12 +326,16 @@ class MoneroWalletService:
             )
         except (MoneroSidecarError, MoneroSidecarInputRefusedError) as sidecar_failure:
             # A 400 here means a saved wallet the sidecar no longer accepts: unavailable, never an unchecked address.
-            raise MoneroSidecarUnavailableError(
-                "the Monero scanner is not available right now; try again later"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
+                message="the Monero scanner is not available right now; try again later",
             ) from sidecar_failure
         if len(subaddress) != SUBADDRESS_LENGTH or not subaddress.startswith(
             SUBADDRESS_FIRST_CHARACTER_BY_NETWORK[wallet.network]
         ):
             logger.emit(models.MoneroSubaddressRefused(wallet_id=wallet.id))
-            raise MoneroSidecarUnavailableError("the Monero scanner answered something that is not a subaddress")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
+                message="the Monero scanner answered something that is not a subaddress",
+            )
         return subaddress

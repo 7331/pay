@@ -116,8 +116,8 @@ function describeWaitTime(retryAfterSeconds: number | null): string {
   return `${waitTime.count} ${waitTime.unit}`
 }
 
-// Plain sentences for every `code` the API answers the pages with (backend/app/shared/errors.py and each domain's
-// errors.py). A few codes cover several cases, told apart by the server's message; a code or case not listed shows
+// Plain sentences for every `code` the API answers the pages with (`ApiErrorCode` in
+// backend/app/shared/enums.py). A few codes cover several cases, told apart by the server's message; a code or case not listed shows
 // the server's own message as a sentence, which the API writes to be safe to show. Operator-only codes (the
 // settlement CLI's refund_payment_not_proven and the like) never reach a page and are left out. The payer's pages show
 // these in the payer's language through lib/payer_errors.ts: a code a payer can meet gets its sentence there too.
