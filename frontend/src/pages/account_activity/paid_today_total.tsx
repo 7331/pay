@@ -25,9 +25,9 @@ async function readPaidUsdSince(paidFrom: Date): Promise<string> {
 }
 
 // What was paid since midnight here, whenever the invoices were made. Read again with `reloadCount` and when a new day
-// starts; a failed read keeps the last total.
+// starts; a failed read keeps the last total, and says so when there is none.
 export function PaidTodayTotal({ reloadCount }: { reloadCount: number }) {
-  const [paidTodayText, setPaidTodayText] = useState<string | null>(null)
+  const [paidTodayText, setPaidTodayText] = useState("…")
   const midnightMilliseconds = new Date(useCurrentTimeEverySecond()).setHours(0, 0, 0, 0)
   useEffect(() => {
     let isCurrent = true
@@ -35,7 +35,10 @@ export function PaidTodayTotal({ reloadCount }: { reloadCount: number }) {
       (nextPaidTodayText) => {
         if (isCurrent) setPaidTodayText(nextPaidTodayText)
       },
-      (readError: unknown) => console.warn("Today's total could not be read.", readError),
+      (readError: unknown) => {
+        console.warn("Today's total could not be read.", readError)
+        if (isCurrent) setPaidTodayText((currentText) => (currentText === "…" ? "can't load" : currentText))
+      },
     )
     return () => {
       isCurrent = false
@@ -45,7 +48,7 @@ export function PaidTodayTotal({ reloadCount }: { reloadCount: number }) {
     <p className="text-[15px] text-muted-foreground">
       Paid today{" "}
       <span data-testid="paid_today_total" className="font-semibold text-foreground tabular-nums">
-        {paidTodayText ?? "…"}
+        {paidTodayText}
       </span>
     </p>
   )

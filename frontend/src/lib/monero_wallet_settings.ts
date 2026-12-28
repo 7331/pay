@@ -27,15 +27,14 @@ export function describePrivateViewKeyProblem(privateViewKeyText: string): strin
   return ""
 }
 
-export function readMoneroWalletSettings(chainId?: string): Promise<AccountMoneroWalletSettings> {
-  const query = chainId ? `?chain_id=${encodeURIComponent(chainId)}` : ""
-  return fetchApiJson<AccountMoneroWalletSettings>(`/api/v1/account/monero-wallet${query}`)
+export function buildMoneroWalletSettingsPath(chainId: string): string {
+  return `/api/v1/account/monero-wallet?chain_id=${encodeURIComponent(chainId)}`
 }
 
 // Every enabled Monero chain's wallet (most deployments enable one), with the chains.
 export async function readEveryMoneroWallet(): Promise<{ moneroChains: MoneroChainSummary[]; moneroWallets: AccountMoneroWallet[] }> {
-  const firstChainSettings = await readMoneroWalletSettings()
-  const otherChainSettings = await Promise.all(firstChainSettings.monero_chains.slice(1).map((moneroChain) => readMoneroWalletSettings(moneroChain.id)))
+  const firstChainSettings = await fetchApiJson<AccountMoneroWalletSettings>("/api/v1/account/monero-wallet")
+  const otherChainSettings = await Promise.all(firstChainSettings.monero_chains.slice(1).map((moneroChain) => fetchApiJson<AccountMoneroWalletSettings>(buildMoneroWalletSettingsPath(moneroChain.id))))
   return {
     moneroChains: firstChainSettings.monero_chains,
     moneroWallets: [firstChainSettings, ...otherChainSettings].flatMap((chainSettings) => (chainSettings.wallet ? [chainSettings.wallet] : [])),

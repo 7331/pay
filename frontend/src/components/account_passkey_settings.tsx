@@ -3,10 +3,11 @@
 // ask one of the account's passkeys first (a fresh passkey check), so a stolen session can't swap the owner's passkeys
 // for its own; the sheet stays open while that prompt is up.
 import { ArrowLeft, Fingerprint, KeyRound, Pencil, Plus, Trash2 } from "lucide-react"
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
+import { LoadProblem } from "@/components/load_problem"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import {
   AlertDialog,
@@ -19,7 +20,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
@@ -27,16 +27,16 @@ import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { describeError, sessionHasEnded } from "@/lib/api_client"
-import type { AccountPasskey } from "@/lib/api_types"
+import type { AccountPasskey, AccountPasskeyList } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
   addAccountPasskeyWithPasskey,
   defaultPasskeyLabel,
   deleteAccountPasskeyWithPasskey,
   describePasskeyError,
-  listAccountPasskeys,
   passkeysAreSupported,
   renameAccountPasskey,
 } from "@/lib/passkey_access"
@@ -45,8 +45,8 @@ import { cn } from "@/lib/class_names"
 
 export function AccountPasskeySettings() {
   const { refreshAccountSession } = useAccountSession()
-  const [accountPasskeys, setAccountPasskeys] = useState<AccountPasskey[] | null>(null)
-  const [passkeyListError, setPasskeyListError] = useState("")
+  const passkeyList = useAccountResource<AccountPasskeyList>("/api/v1/account/passkeys")
+  const accountPasskeys = passkeyList.resource?.items
   const [sheetIsOpen, setSheetIsOpen] = useState(false)
   const [isAddingPasskey, setIsAddingPasskey] = useState(false)
   // The passkey whose deletion waits for the passkey check, if any.
@@ -55,29 +55,12 @@ export function AccountPasskeySettings() {
   // The passkey being renamed: the sheet shows its name field instead of the list.
   const [renamedPasskey, setRenamedPasskey] = useState<AccountPasskey | null>(null)
 
-  // The state changes in the promise callbacks, once the API answers, never synchronously in the effect below.
-  const reloadAccountPasskeys = useCallback(
-    () =>
-      listAccountPasskeys().then(
-        (loadedPasskeys) => {
-          setAccountPasskeys(loadedPasskeys)
-          setPasskeyListError("")
-        },
-        (listFailure: unknown) => setPasskeyListError(describeError(listFailure)),
-      ),
-    [],
-  )
-
-  useEffect(() => {
-    void reloadAccountPasskeys()
-  }, [reloadAccountPasskeys])
-
   async function addPasskey() {
     setIsAddingPasskey(true)
     try {
       const addedPasskey = await addAccountPasskeyWithPasskey(defaultPasskeyLabel())
       toast.success(`Passkey "${addedPasskey.label}" added.`)
-      await reloadAccountPasskeys()
+      await passkeyList.reload()
     } catch (addFailure) {
       if (sessionHasEnded(addFailure)) await refreshAccountSession()
       else toast.error(describePasskeyError(addFailure))
@@ -93,7 +76,7 @@ export function AccountPasskeySettings() {
       toast.success(`Passkey "${accountPasskey.label}" deleted.`)
       // Deleting the passkey this session came from signs it out.
       await refreshAccountSession()
-      await reloadAccountPasskeys()
+      await passkeyList.reload()
     } catch (deleteFailure) {
       if (sessionHasEnded(deleteFailure)) await refreshAccountSession()
       else toast.error(describePasskeyError(deleteFailure))
@@ -108,8 +91,8 @@ export function AccountPasskeySettings() {
       <AccountSettingsRow
         id="settings_passkeys_row"
         title="Passkeys"
-        valueText={passkeyListError ? "Can't load" : accountPasskeys === null ? "…" : accountPasskeys.length}
-        valueTone={passkeyListError ? "problem" : "default"}
+        valueText={accountPasskeys?.length ?? (passkeyList.loadError ? "Can't load" : "…")}
+        valueTone={passkeyList.loadError && !accountPasskeys ? "problem" : "default"}
         onOpen={() => setSheetIsOpen(true)}
       />
       <ResponsiveSheet
@@ -128,17 +111,14 @@ export function AccountPasskeySettings() {
             renamedPasskey={renamedPasskey}
             onDone={(passkeyWasRenamed) => {
               setRenamedPasskey(null)
-              if (passkeyWasRenamed) void reloadAccountPasskeys()
+              if (passkeyWasRenamed) void passkeyList.reload()
             }}
           />
         ) : (
           <div className="flex flex-col gap-3">
-            {passkeyListError ? (
-              <Alert variant="destructive">
-                <AlertDescription>Can't load your passkeys: {passkeyListError}</AlertDescription>
-              </Alert>
-            ) : accountPasskeys === null ? (
-              <Skeleton className="h-16 w-full rounded-2xl" />
+            <LoadProblem name="your passkeys" loadError={passkeyList.loadError} neverLoaded={!accountPasskeys} onRetry={() => void passkeyList.reload()} />
+            {!accountPasskeys ? (
+              passkeyList.loadError ? null : <Skeleton className="h-16 w-full rounded-2xl" />
             ) : (
               <ItemGroup className="gap-2">
                 {accountPasskeys.map((accountPasskey) => (
@@ -234,6 +214,7 @@ export function AccountPasskeySettings() {
 const maximumPasskeyNameLength = 100
 
 function PasskeyRenameForm({ renamedPasskey, onDone }: { renamedPasskey: AccountPasskey; onDone(passkeyWasRenamed: boolean): void }) {
+  const { refreshAccountSession } = useAccountSession()
   const [labelText, setLabelText] = useState(renamedPasskey.label)
   const [renameError, setRenameError] = useState("")
   const [isRenaming, setIsRenaming] = useState(false)
@@ -255,8 +236,9 @@ function PasskeyRenameForm({ renamedPasskey, onDone }: { renamedPasskey: Account
       toast.success(`Renamed to "${updatedPasskey.label}".`)
       onDone(true)
     } catch (renameFailure) {
-      setRenameError(describeError(renameFailure))
       setIsRenaming(false)
+      if (sessionHasEnded(renameFailure)) await refreshAccountSession()
+      else setRenameError(describeError(renameFailure))
     }
   }
 

@@ -3,6 +3,7 @@
 import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 
+import { LoadProblem } from "@/components/load_problem"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -10,7 +11,6 @@ import { formatFiatAmount, shortenHexString } from "@/lib/amount_formatting"
 import type { PagedList } from "@/hooks/use_paged_list"
 import type { DepositAddress } from "@/lib/api_types"
 import { formatShortTime } from "@/lib/time_formatting"
-import { ListLoadProblem } from "@/pages/account_activity/list_load_problem"
 import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
 import { DepositAddressDrawer } from "@/pages/account_activity/deposit_address_drawer"
 import { DepositAddressHeldUpBadge } from "@/pages/account_activity/deposit_address_held_up_badge"
@@ -22,7 +22,7 @@ export function AccountDepositAddressList({ depositAddressList, liveReloadCount 
 
   return (
     <>
-      <ListLoadProblem listName="customer addresses" list={depositAddressList} />
+      <LoadProblem name="customer addresses" loadError={depositAddressList.loadError} neverLoaded={depositAddressList.rows === null} onRetry={depositAddressList.reloadShownRows} />
       {depositAddresses === null && !depositAddressList.loadError ? (
         <div className="flex flex-col gap-2">
           {[0, 1].map((placeholderIndex) => (

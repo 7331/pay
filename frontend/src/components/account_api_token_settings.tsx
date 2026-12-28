@@ -3,10 +3,11 @@
 // an API token" turns it into a name field and a fresh passkey check, then shows the token once until "Done". Each acts
 // at once.
 import { KeyRound, Plus, Trash2 } from "lucide-react"
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
+import { LoadProblem } from "@/components/load_problem"
 import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
@@ -28,6 +29,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { describeError, fetchApiJson, sessionHasEnded } from "@/lib/api_client"
 import type { AccountAPIToken, AccountAPITokenList, CreatedAccountAPIToken } from "@/lib/api_types"
@@ -41,29 +43,12 @@ type APITokenSheetStep = "list" | "naming" | "created"
 
 export function AccountApiTokenSettings() {
   const { refreshAccountSession } = useAccountSession()
-  const [apiTokens, setApiTokens] = useState<AccountAPIToken[] | null>(null)
-  const [apiTokenListError, setApiTokenListError] = useState("")
+  const apiTokenList = useAccountResource<AccountAPITokenList>("/api/v1/account/api-tokens")
+  const apiTokens = apiTokenList.resource?.items
   const [sheetIsOpen, setSheetIsOpen] = useState(false)
   const [sheetStep, setSheetStep] = useState<APITokenSheetStep>("list")
   const [createdApiToken, setCreatedApiToken] = useState<CreatedAccountAPIToken | null>(null)
   const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
-
-  // The state changes in the promise callbacks, once the API answers, never synchronously in the effect below.
-  const reloadApiTokens = useCallback(
-    () =>
-      fetchApiJson<AccountAPITokenList>("/api/v1/account/api-tokens").then(
-        (apiTokenList) => {
-          setApiTokens(apiTokenList.items)
-          setApiTokenListError("")
-        },
-        (listFailure: unknown) => setApiTokenListError(describeError(listFailure)),
-      ),
-    [],
-  )
-
-  useEffect(() => {
-    void reloadApiTokens()
-  }, [reloadApiTokens])
 
   function changeSheetOpenState(nextIsOpen: boolean) {
     if (passkeyPromptIsOpen) return
@@ -79,7 +64,7 @@ export function AccountApiTokenSettings() {
     try {
       await fetchApiJson<unknown>(`/api/v1/account/api-tokens/${apiToken.id}`, { method: "DELETE" })
       toast.success(`Token "${apiToken.name}" revoked.`)
-      await reloadApiTokens()
+      await apiTokenList.reload()
     } catch (revokeFailure) {
       if (sessionHasEnded(revokeFailure)) await refreshAccountSession()
       else toast.error(describeError(revokeFailure))
@@ -92,8 +77,8 @@ export function AccountApiTokenSettings() {
       <AccountSettingsRow
         id="settings_api_tokens_row"
         title="API tokens"
-        valueText={apiTokenListError ? "Can't load" : apiTokens === null ? "…" : apiTokens.length || "None"}
-        valueTone={apiTokenListError ? "problem" : "default"}
+        valueText={apiTokens ? apiTokens.length || "None" : apiTokenList.loadError ? "Can't load" : "…"}
+        valueTone={apiTokenList.loadError && !apiTokens ? "problem" : "default"}
         onOpen={() => setSheetIsOpen(true)}
       />
       <ResponsiveSheet
@@ -132,18 +117,15 @@ export function AccountApiTokenSettings() {
             onCreated={(nextCreatedApiToken) => {
               setCreatedApiToken(nextCreatedApiToken)
               setSheetStep("created")
-              void reloadApiTokens()
+              void apiTokenList.reload()
             }}
             onBack={() => setSheetStep("list")}
           />
         ) : (
           <div className="flex flex-col gap-3">
-            {apiTokenListError ? (
-              <Alert variant="destructive">
-                <AlertDescription>Can't load your API tokens: {apiTokenListError}</AlertDescription>
-              </Alert>
-            ) : apiTokens === null ? (
-              <Skeleton className="h-16 w-full rounded-2xl" />
+            <LoadProblem name="your API tokens" loadError={apiTokenList.loadError} neverLoaded={!apiTokens} onRetry={() => void apiTokenList.reload()} />
+            {!apiTokens ? (
+              apiTokenList.loadError ? null : <Skeleton className="h-16 w-full rounded-2xl" />
             ) : apiTokens.length ? (
               <ItemGroup className="gap-2">
                 {apiTokens.map((apiToken) => (

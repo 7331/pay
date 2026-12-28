@@ -6,14 +6,13 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { BrandMark } from "@/components/brand_mark"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { formatDecimalForDisplay, shortenHexString } from "@/lib/amount_formatting"
+import { buildExplorerTransactionUrl, formatDecimalForDisplay, shortenHexString } from "@/lib/amount_formatting"
 import type { PublicInvoice } from "@/lib/api_types"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { readPayerStrings } from "@/lib/payer_language"
 import { cn } from "@/lib/class_names"
 import { useInvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
 import {
-  buildExplorerTransactionUrl,
   describeRefundStatus,
   describeStrayPaymentLine,
   type OutcomeSentence,

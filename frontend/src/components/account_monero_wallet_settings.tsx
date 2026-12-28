@@ -1,10 +1,11 @@
 // One Monero chain's "Wallet" row and its sheet, inside the "Coins and networks" sheet: the receiver's own wallet, which
 // XMR links pay at a fresh subaddress each. Setting it asks for a fresh passkey check bound to that wallet. The private
 // view key lives only in the open form's state and goes to the API once; the API never sends it back.
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
+import { LoadProblem } from "@/components/load_problem"
 import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
@@ -14,17 +15,18 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { shortenMoneroAddress } from "@/lib/amount_formatting"
 import { describeError, findApiError, sessionHasEnded } from "@/lib/api_client"
 import type { AccountMoneroWalletSettings as AccountMoneroWalletSettingsResponse, MoneroChainSummary } from "@/lib/api_types"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
+  buildMoneroWalletSettingsPath,
   confirmMoneroLookahead,
   describeMoneroAddressProblem,
   describePrivateViewKeyProblem,
   moneroLookaheadCommand,
-  readMoneroWalletSettings,
   widenedMoneroLookaheadMinorCount,
 } from "@/lib/monero_wallet_settings"
 import { describePasskeyError, passkeysAreSupported, setAccountMoneroWalletWithPasskey } from "@/lib/passkey_access"
@@ -33,37 +35,25 @@ import { cn } from "@/lib/class_names"
 // The wallet of one Monero chain: its row, then its sheet once tapped.
 export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: string }) {
   const { refreshAccountSession } = useAccountSession()
-  const [walletSettings, setWalletSettings] = useState<AccountMoneroWalletSettingsResponse | null>(null)
-  const [loadError, setLoadError] = useState("")
+  const {
+    resource: walletSettings,
+    loadError,
+    reload: reloadWalletSettings,
+    setResource: setWalletSettings,
+  } = useAccountResource<AccountMoneroWalletSettingsResponse>(buildMoneroWalletSettingsPath(moneroChainId))
   const [sheetIsOpen, setSheetIsOpen] = useState(false)
   const [showsWalletForm, setShowsWalletForm] = useState(false)
   const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
   const [isConfirmingLookahead, setIsConfirmingLookahead] = useState(false)
 
-  // The state changes in the promise callbacks, once the API answers, never synchronously in the effect below.
-  const reloadWalletSettings = useCallback(
-    () =>
-      readMoneroWalletSettings(moneroChainId).then(
-        (loadedWalletSettings) => {
-          setWalletSettings(loadedWalletSettings)
-          setLoadError("")
-        },
-        (loadFailure: unknown) => setLoadError(describeError(loadFailure)),
-      ),
-    [moneroChainId],
-  )
-
-  useEffect(() => {
-    void reloadWalletSettings()
-  }, [reloadWalletSettings])
-
   const wallet = walletSettings?.wallet?.chain_id === moneroChainId ? walletSettings.wallet : null
   const currentChain = walletSettings?.monero_chains.find((moneroChain) => moneroChain.id === moneroChainId)
   const lookaheadIsWidened = (wallet?.confirmed_lookahead_minor_count ?? 0) >= widenedMoneroLookaheadMinorCount
+  const loadProblem = <LoadProblem name="your Monero wallet" loadError={loadError} neverLoaded={walletSettings === null} onRetry={() => void reloadWalletSettings()} />
   let rowValueText = "…"
-  if (loadError) rowValueText = "Can't load"
-  else if (wallet) rowValueText = shortenMoneroAddress(wallet.primary_address)
+  if (wallet) rowValueText = shortenMoneroAddress(wallet.primary_address)
   else if (walletSettings) rowValueText = "Off"
+  else if (loadError) rowValueText = "Can't load"
 
   async function confirmWidenedLookahead() {
     if (!wallet) return
@@ -86,8 +76,8 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
           id={`settings_monero_wallet_row_${moneroChainId}`}
           title="Wallet"
           valueText={rowValueText}
-          valueIsMonospace={Boolean(wallet) && !loadError}
-          valueTone={loadError ? "problem" : "default"}
+          valueIsMonospace={Boolean(wallet)}
+          valueTone={loadError && !walletSettings ? "problem" : "default"}
           onOpen={() => setSheetIsOpen(true)}
         />
       </div>
@@ -116,14 +106,11 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
               toast.success("Monero wallet set. New XMR links pay it.")
             }}
           />
-        ) : loadError ? (
-          <Alert id="settings_monero_wallet_message" variant="destructive">
-            <AlertDescription>Can't load your Monero wallet: {loadError}</AlertDescription>
-          </Alert>
         ) : walletSettings === null ? (
-          <Skeleton className="h-16 w-full rounded-2xl" />
+          loadError ? loadProblem : <Skeleton className="h-16 w-full rounded-2xl" />
         ) : (
           <div className="flex flex-col gap-3">
+            {loadProblem}
             {wallet ? (
               <TapToCopyButton
                 id="settings_monero_wallet_address"

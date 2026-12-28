@@ -34,14 +34,14 @@ import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/
 const wideScreenMediaQuery = "(min-width: 768px)"
 
 export function AccountSheetTrigger() {
-  const { accountSession, sessionIsLoading, accountSheetIsOpen, setAccountSheetIsOpen } = useAccountSession()
+  const { accountSession, sessionReadState, accountSheetIsOpen, setAccountSheetIsOpen } = useAccountSession()
   const isWideScreen = useMediaQuery(wideScreenMediaQuery)
   const triggerButton = (
     <Button
       id="account_sheet_trigger"
       data-testid="account_sheet_trigger"
       variant={accountSession ? "secondary" : "ghost"}
-      disabled={sessionIsLoading}
+      disabled={sessionReadState === "loading"}
       className={cn(touchTargetButtonClassName, "max-w-[11rem] truncate", !accountSession && "-mr-2")}
     >
       {accountSession ? `@${accountSession.username}` : "Sign in"}

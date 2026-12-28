@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useCopyFeedback } from "@/hooks/use_copy_feedback"
 import { useMediaQuery } from "@/hooks/use_media_query"
-import { formatAmountToSendForDisplay, formatDecimalForDisplay, shortenHexString, shortenMoneroAddress } from "@/lib/amount_formatting"
+import { buildExplorerTransactionUrl, formatAmountToSendForDisplay, formatDecimalForDisplay, shortenHexString, shortenMoneroAddress } from "@/lib/amount_formatting"
 import type { PublicInvoice } from "@/lib/api_types"
 import { hasBrowserWallet } from "@/lib/browser_wallet"
 import { invoiceIsPricedInMoney } from "@/lib/invoice_price"
@@ -39,7 +39,6 @@ import {
 import { sentPaymentLockMilliseconds, type InvoicePageActions } from "@/pages/invoice_payment/invoice_page_actions"
 import { RefundMessageLine, RefundRequestButton } from "@/pages/invoice_payment/refund_request_button"
 import {
-  buildExplorerTransactionUrl,
   describeFiatEquivalents,
   describeInvoiceStatusTitle,
   formatEstimatedUsdValue,

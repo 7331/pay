@@ -245,6 +245,11 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
             onPay={() => void payWithSelectedCoin()}
             onBack={() => setSelectedOptionKey(null)}
           />
+        ) : loadError ? (
+          // The slot was gone and the reread failed too: the rows may be out of date, so say so.
+          <p id="payment_link_reload_error" role="alert" className="text-center text-sm text-destructive">
+            {loadError.message}
+          </p>
         ) : null
       }
     >

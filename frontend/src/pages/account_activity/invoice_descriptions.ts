@@ -176,7 +176,11 @@ export function describeAccountEventLine(accountEvent: AccountEvent): string {
     if (accountEvent.type === "account.passkey_enrolled_by_link") return "The operator's one-time link added a passkey. Not you? Delete it in Settings."
     if (accountEvent.type === "account.passkey_added") return "One of your passkeys approved it. Not you? Delete it in Settings."
     if (accountEvent.type === "account.passkey_deleted") return "It can't sign in anymore, and its sign-ins ended."
-    return `${shortenHexString(accountEvent.data.previous_payout_address)} → ${shortenHexString(accountEvent.data.payout_address)}`
+    if (accountEvent.type === "account.payout_address_changed") {
+      return `${shortenHexString(accountEvent.data.previous_payout_address)} → ${shortenHexString(accountEvent.data.payout_address)}`
+    }
+    // An event newer than this tab.
+    return "Reload this page to read more."
   }
   const strayHandlingText = accountEvent.type === "invoice.stray_payment" ? describeStrayHandlingForAccount(accountEvent.data.invoice) : ""
   return [strayHandlingText, describeInvoiceAmount(accountEvent.data.invoice), describeInvoiceLine(accountEvent.data.invoice)].filter(Boolean).join(" · ")

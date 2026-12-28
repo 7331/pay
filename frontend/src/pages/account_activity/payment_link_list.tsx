@@ -3,12 +3,12 @@
 import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 
+import { LoadProblem } from "@/components/load_problem"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { PagedList } from "@/hooks/use_paged_list"
 import type { AccountPaymentLink } from "@/lib/api_types"
-import { ListLoadProblem } from "@/pages/account_activity/list_load_problem"
 import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
 import { describePaymentLinkAmount, describePaymentLinkSales } from "@/pages/account_activity/payment_link_descriptions"
 import { PaymentLinkDrawer } from "@/pages/account_activity/payment_link_drawer"
@@ -21,7 +21,7 @@ export function AccountPaymentLinkList({ paymentLinkList, liveReloadCount }: { p
 
   return (
     <>
-      <ListLoadProblem listName="links" list={paymentLinkList} />
+      <LoadProblem name="links" loadError={paymentLinkList.loadError} neverLoaded={paymentLinkList.rows === null} onRetry={paymentLinkList.reloadShownRows} />
       {paymentLinks === null && !paymentLinkList.loadError ? (
         <div className="flex flex-col gap-2">
           {[0, 1].map((placeholderIndex) => (

@@ -7,7 +7,6 @@ import type {
   AccountDiscordWebhook,
   AccountMoneroWalletSettings,
   AccountPasskey,
-  AccountPasskeyList,
   AccountSession,
   ChangedAccountWebhook,
   CreatedAccountAPIToken,
@@ -169,10 +168,6 @@ export async function enrollPasskeyWithLink(
     method: "POST",
     body: { token: enrollmentToken, label: passkeyLabel, credential },
   })
-}
-
-export async function listAccountPasskeys(): Promise<AccountPasskey[]> {
-  return (await fetchApiJson<AccountPasskeyList>("/api/v1/account/passkeys")).items
 }
 
 export async function renameAccountPasskey(accountPasskeyId: string, passkeyLabel: string): Promise<AccountPasskey> {

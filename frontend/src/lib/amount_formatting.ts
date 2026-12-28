@@ -81,3 +81,7 @@ export function shortenMoneroAddress(moneroAddress: string | null | undefined): 
 }
 
 export const addressPattern = /^0x[0-9a-fA-F]{40}$/
+
+export function buildExplorerTransactionUrl(explorerUrl: string, transactionHash: string): string {
+  return `${explorerUrl.replace(/\/+$/, "")}/tx/${transactionHash}`
+}

@@ -3,11 +3,11 @@
 import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 
+import { LoadProblem } from "@/components/load_problem"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { PagedList } from "@/hooks/use_paged_list"
 import type { AccountSchedule } from "@/lib/api_types"
-import { ListLoadProblem } from "@/pages/account_activity/list_load_problem"
 import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
 import { describeScheduleAmount, describeScheduleTiming } from "@/pages/account_activity/schedule_descriptions"
 import { ScheduleDrawer } from "@/pages/account_activity/schedule_drawer"
@@ -20,7 +20,7 @@ export function AccountScheduleList({ scheduleList, liveReloadCount }: { schedul
 
   return (
     <>
-      <ListLoadProblem listName="schedules" list={scheduleList} />
+      <LoadProblem name="schedules" loadError={scheduleList.loadError} neverLoaded={scheduleList.rows === null} onRetry={scheduleList.reloadShownRows} />
       {schedules === null && !scheduleList.loadError ? (
         <div className="flex flex-col gap-2">
           {[0, 1].map((placeholderIndex) => (

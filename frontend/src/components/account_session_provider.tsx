@@ -2,13 +2,13 @@
 // GET /api/v1/sessions/current once at start and after every sign-in, sign-up or sign-out.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
-import { AccountSessionContext } from "@/hooks/use_account_session"
+import { AccountSessionContext, type AccountSessionReadState } from "@/hooks/use_account_session"
 import type { AccountSession } from "@/lib/api_types"
 import { readCurrentAccountSession } from "@/lib/passkey_access"
 
 export function AccountSessionProvider({ children }: { children: ReactNode }) {
   const [accountSession, setAccountSession] = useState<AccountSession | null>(null)
-  const [sessionIsLoading, setSessionIsLoading] = useState(true)
+  const [sessionReadState, setSessionReadState] = useState<AccountSessionReadState>("loading")
   const [accountSheetIsOpen, setAccountSheetIsOpen] = useState(false)
   const [accountSheetStartsOnSignUp, setAccountSheetStartsOnSignUp] = useState(false)
   const [signUpPayoutAddressSuggestion, setSignUpPayoutAddressSuggestion] = useState("")
@@ -20,6 +20,7 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
 
   const applyAccountSession = useCallback((nextAccountSession: AccountSession | null) => {
     setAccountSession(nextAccountSession)
+    setSessionReadState("known")
     // The address typed before signing in is this account's now, never the next sign-up's.
     if (nextAccountSession) setSignUpPayoutAddressSuggestion("")
   }, [])
@@ -36,35 +37,35 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
   const refreshAccountSession = useCallback(() => {
     newestReadNumber.current += 1
     const readNumber = newestReadNumber.current
-    return readCurrentAccountSession()
-      .then(
-        (currentAccountSession) => {
-          if (readNumber <= newestKnownReadNumber.current) return
-          newestKnownReadNumber.current = readNumber
-          applyAccountSession(currentAccountSession)
-        },
-        (readFailure: unknown) => {
-          // Only the API's own "signed out" signs the page out; without an answer it keeps the session it has.
-          console.warn("Couldn't read the current session.", readFailure)
-        },
-      )
-      .finally(() => setSessionIsLoading(false))
+    return readCurrentAccountSession().then(
+      (currentAccountSession) => {
+        if (readNumber <= newestKnownReadNumber.current) return
+        newestKnownReadNumber.current = readNumber
+        applyAccountSession(currentAccountSession)
+      },
+      (readFailure: unknown) => {
+        // Only the API's own "signed out" signs the page out; without an answer it keeps the session it has.
+        console.warn("Couldn't read the current session.", readFailure)
+        setSessionReadState((readState) => (readState === "known" ? "known" : "unanswered"))
+      },
+    )
   }, [applyAccountSession])
 
   useEffect(() => {
     void refreshAccountSession()
   }, [refreshAccountSession])
 
-  // Another tab may have signed in as someone else: the cookie is shared, so this page would act for that account.
-  const isSignedIn = accountSession !== null
+  // Another tab may have signed in as someone else: the cookie is shared, so this page would act for that account. A
+  // session never answered is asked for again the same way.
+  const rereadsWhenShown = accountSession !== null || sessionReadState === "unanswered"
   useEffect(() => {
-    if (!isSignedIn) return
+    if (!rereadsWhenShown) return
     function refreshWhenShown() {
       if (document.visibilityState === "visible") void refreshAccountSession()
     }
     document.addEventListener("visibilitychange", refreshWhenShown)
     return () => document.removeEventListener("visibilitychange", refreshWhenShown)
-  }, [isSignedIn, refreshAccountSession])
+  }, [rereadsWhenShown, refreshAccountSession])
 
   const changeAccountSheetIsOpen = useCallback((isOpen: boolean) => {
     setAccountSheetIsOpen(isOpen)
@@ -78,7 +79,7 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
   const contextValue = useMemo(
     () => ({
       accountSession,
-      sessionIsLoading,
+      sessionReadState,
       setAccountSession: changeAccountSession,
       refreshAccountSession,
       accountSheetIsOpen,
@@ -90,7 +91,7 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
     }),
     [
       accountSession,
-      sessionIsLoading,
+      sessionReadState,
       changeAccountSession,
       refreshAccountSession,
       accountSheetIsOpen,

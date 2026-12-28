@@ -1,4 +1,5 @@
 // `/activity`'s "Invoices" tab: the account's invoices by day, newest first, older pages on "Load older".
+import { LoadProblem } from "@/components/load_problem"
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -9,7 +10,6 @@ import { listOfferedSymbols } from "@/lib/payment_options"
 import { formatClockTime, formatDayHeading } from "@/lib/time_formatting"
 import { describeInvoiceAmount } from "@/pages/account_activity/invoice_descriptions"
 import { InvoiceStatusBadge } from "@/pages/account_activity/invoice_status_badge"
-import { ListLoadProblem } from "@/pages/account_activity/list_load_problem"
 import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
 
 // An invoice the payer has not picked a coin for names its accepted coins up to this many, else how many.
@@ -50,7 +50,7 @@ export function AccountInvoiceList({
   paymentLinks: AccountPaymentLink[]
   onOpenInvoice(invoiceId: string): void
 }) {
-  const loadProblem = <ListLoadProblem listName="invoices" list={invoiceList} />
+  const loadProblem = <LoadProblem name="invoices" loadError={invoiceList.loadError} neverLoaded={invoiceList.rows === null} onRetry={invoiceList.reloadShownRows} />
   if (invoiceList.rows === null) {
     if (invoiceList.loadError) return loadProblem
     return (

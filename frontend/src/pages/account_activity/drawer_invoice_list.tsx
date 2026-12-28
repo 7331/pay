@@ -2,12 +2,12 @@
 // its payer page in a new tab.
 import { ChevronRight } from "lucide-react"
 
+import { LoadProblem } from "@/components/load_problem"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { usePagedList } from "@/hooks/use_paged_list"
 import type { AccountInvoice } from "@/lib/api_types"
 import { InvoiceStatusBadge } from "@/pages/account_activity/invoice_status_badge"
-import { ListLoadProblem } from "@/pages/account_activity/list_load_problem"
 import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
 
 // Keyed by the link or schedule: another one's drawer starts from an empty list.
@@ -29,7 +29,7 @@ export function DrawerInvoiceList({
   describeRow(invoice: AccountInvoice): { title: string; line: string }
 }) {
   const invoiceList = usePagedList<AccountInvoice>(invoicesPath, reloadCount)
-  const loadProblem = <ListLoadProblem listName={listName} list={invoiceList} />
+  const loadProblem = <LoadProblem name={listName} loadError={invoiceList.loadError} neverLoaded={invoiceList.rows === null} onRetry={invoiceList.reloadShownRows} />
   if (invoiceList.rows === null) return invoiceList.loadError ? loadProblem : <Skeleton className="h-14 w-full rounded-2xl" />
   if (invoiceList.rows.length === 0) {
     return (

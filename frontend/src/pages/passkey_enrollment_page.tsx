@@ -8,11 +8,12 @@ import { useLocation, useNavigate } from "react-router"
 import { toast } from "sonner"
 
 import { BrandMark } from "@/components/brand_mark"
+import { LoadProblem } from "@/components/load_problem"
 import { PageColumn } from "@/components/page_column"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { describeError } from "@/lib/api_client"
+import { describeError, findApiError } from "@/lib/api_client"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import {
   defaultPasskeyLabel,
@@ -27,6 +28,8 @@ type EnrollmentLinkState =
   | { kind: "loading" }
   | { kind: "ready"; optionsJson: unknown; username: string }
   | { kind: "unusable"; message: string }
+  // Nobody said the link is bad: the network or the server failed.
+  | { kind: "unanswered"; message: string }
 
 function readOptionsUsername(optionsJson: unknown): string {
   const userName = (optionsJson as { user?: { name?: unknown } } | null)?.user?.name
@@ -57,7 +60,11 @@ function PasskeyEnrollment({ enrollmentToken }: { enrollmentToken: string }) {
     if (linkState.kind !== "loading") return
     readPasskeyEnrollmentOptions(enrollmentToken).then(
       (optionsJson) => setLinkState({ kind: "ready", optionsJson, username: readOptionsUsername(optionsJson) }),
-      (optionsError) => setLinkState({ kind: "unusable", message: describeError(optionsError) }),
+      (optionsError: unknown) => {
+        const apiError = findApiError(optionsError)
+        const linkIsDead = apiError !== null && apiError.httpStatus >= 400 && apiError.httpStatus < 500 && apiError.httpStatus !== 429
+        setLinkState({ kind: linkIsDead ? "unusable" : "unanswered", message: describeError(optionsError) })
+      },
     )
   }, [enrollmentToken, linkState.kind])
 
@@ -125,6 +132,7 @@ function PasskeyEnrollment({ enrollmentToken }: { enrollmentToken: string }) {
             </p>
           </>
         ) : null}
+        <LoadProblem name="this link" loadError={linkState.kind === "unanswered" ? linkState.message : ""} neverLoaded onRetry={() => setLinkState({ kind: "loading" })} />
       </section>
     </PageColumn>
   )

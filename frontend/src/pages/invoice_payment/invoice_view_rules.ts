@@ -1,5 +1,6 @@
 // Which screen an invoice shows, and the words for its states.
 import {
+  buildExplorerTransactionUrl,
   convertBaseUnitsToDecimal,
   convertDecimalToBaseUnits,
   formatAmountToSendForDisplay,
@@ -341,10 +342,6 @@ export function describeRefundStatus(refundStatus: OperationStatus): string {
   }
   // A status newer than this tab shows as it is.
   return refundStatusLabels[refundStatus] ?? refundStatus
-}
-
-export function buildExplorerTransactionUrl(explorerUrl: string, transactionHash: string): string {
-  return `${explorerUrl.replace(/\/+$/, "")}/tx/${transactionHash}`
 }
 
 export function describeFiatEquivalents(invoice: PublicInvoice): string {

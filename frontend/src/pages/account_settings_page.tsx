@@ -23,7 +23,6 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ItemGroup } from "@/components/ui/item"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
@@ -71,11 +70,11 @@ function SettingsGroupHeading({ children }: { children: string }) {
 type AccountSettingsSheet = "payout_address" | "accepted_coins" | "support_contact" | null
 
 export function AccountSettingsPage() {
-  const { accountSession, sessionIsLoading } = useAccountSession()
+  const { accountSession } = useAccountSession()
   if (!accountSession) {
     return (
       <PageColumn topBar={<SiteTopBar />}>
-        {sessionIsLoading ? <Skeleton className="mt-12 h-10 w-56" /> : <SignInGate title="Settings" />}
+        <SignInGate title="Settings" />
       </PageColumn>
     )
   }

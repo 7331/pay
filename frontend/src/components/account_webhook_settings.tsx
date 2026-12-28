@@ -2,12 +2,13 @@
 // Standard Webhooks. Changing the URL or rotating the secret asks for a fresh passkey check; the `whsec_` secret shows
 // once. "Send test event" queues a sample of the picked type, signed like a real one and marked `"is_test": true`.
 import { RotateCw, Send } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
 import { AccountWebhookDeliveryList } from "@/components/account_webhook_delivery_list"
 import { AccountWebhookUrlForm } from "@/components/account_webhook_url_form"
+import { LoadProblem } from "@/components/load_problem"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
 import {
@@ -26,8 +27,9 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { describeError, fetchApiJson, sessionHasEnded } from "@/lib/api_client"
+import { fetchApiJson, sessionHasEnded } from "@/lib/api_client"
 import type { AccountWebhook, AccountWebhookDelivery, WebhookTestEventType } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
@@ -76,8 +78,7 @@ function describeWebhookHost(webhookUrl: string): string {
 
 export function AccountWebhookSettings() {
   const { refreshAccountSession } = useAccountSession()
-  const [accountWebhook, setAccountWebhook] = useState<AccountWebhook | null>(null)
-  const [webhookLoadError, setWebhookLoadError] = useState("")
+  const { resource: accountWebhook, loadError, reload: reloadAccountWebhook, setResource: setAccountWebhook } = useAccountResource<AccountWebhook>("/api/v1/account/webhook")
   const [sheetIsOpen, setSheetIsOpen] = useState(false)
   const [sheetStep, setSheetStep] = useState<WebhookSheetStep>("overview")
   // A secret the API just answered (first set or rotation): shown once, as the sheet's "secret" step.
@@ -85,23 +86,6 @@ export function AccountWebhookSettings() {
   const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
   const [isSendingTest, setIsSendingTest] = useState(false)
   const [testEventType, setTestEventType] = useState<WebhookTestEventType>("webhook.test")
-
-  // The state changes in the promise callbacks, once the API answers, never synchronously in the effects below.
-  const reloadAccountWebhook = useCallback(
-    () =>
-      fetchApiJson<AccountWebhook>("/api/v1/account/webhook").then(
-        (loadedWebhook) => {
-          setAccountWebhook(loadedWebhook)
-          setWebhookLoadError("")
-        },
-        (loadFailure: unknown) => setWebhookLoadError(describeError(loadFailure)),
-      ),
-    [],
-  )
-
-  useEffect(() => {
-    void reloadAccountWebhook()
-  }, [reloadAccountWebhook])
 
   const hasPendingDelivery = accountWebhook?.latest_deliveries.some((delivery) => delivery.status === "pending") ?? false
   useEffect(() => {
@@ -190,14 +174,19 @@ export function AccountWebhookSettings() {
     url: webhookUrl ? "Events go to the new URL, signed with the same secret." : "The signing secret shows once, right after.",
     secret: "This is the only time it shows. Your server checks each webhook's signature with it.",
   }
+  const loadProblem = <LoadProblem name="your webhook" loadError={loadError} neverLoaded={accountWebhook === null} onRetry={() => void reloadAccountWebhook()} />
+  let rowValueText = "…"
+  if (webhookDisabledAt) rowValueText = "Stopped"
+  else if (accountWebhook) rowValueText = webhookUrl ? describeWebhookHost(webhookUrl) : "Off"
+  else if (loadError) rowValueText = "Can't load"
   return (
     <>
       <AccountSettingsRow
         id="settings_webhook_row"
         title="Webhook"
-        valueText={webhookLoadError ? "Can't load" : accountWebhook === null ? "…" : webhookDisabledAt ? "Stopped" : webhookUrl ? describeWebhookHost(webhookUrl) : "Off"}
-        valueIsMonospace={Boolean(webhookUrl) && !webhookDisabledAt && !webhookLoadError}
-        valueTone={webhookLoadError || webhookDisabledAt ? "problem" : "default"}
+        valueText={rowValueText}
+        valueIsMonospace={Boolean(webhookUrl) && !webhookDisabledAt}
+        valueTone={webhookDisabledAt || (loadError && !accountWebhook) ? "problem" : "default"}
         onOpen={() => setSheetIsOpen(true)}
       />
       <ResponsiveSheet
@@ -245,14 +234,11 @@ export function AccountWebhookSettings() {
               }
             }}
           />
-        ) : webhookLoadError ? (
-          <Alert id="settings_webhook_message" variant="destructive">
-            <AlertDescription>Can't load your webhook: {webhookLoadError}</AlertDescription>
-          </Alert>
         ) : accountWebhook === null ? (
-          <Skeleton className="h-16 w-full rounded-2xl" />
+          loadError ? loadProblem : <Skeleton className="h-16 w-full rounded-2xl" />
         ) : (
           <div className="flex flex-col gap-3">
+            {loadProblem}
             <p id="settings_webhook_url" className={cn("rounded-xl border px-3.5 py-3 font-mono text-[15px] break-all", !webhookUrl && "text-muted-foreground")}>
               {webhookUrl ?? "No webhook yet"}
             </p>

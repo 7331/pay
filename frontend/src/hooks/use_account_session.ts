@@ -4,9 +4,12 @@ import { createContext, useContext } from "react"
 
 import type { AccountSession } from "@/lib/api_types"
 
+// "unanswered": the first read got no answer, so nobody knows yet whether this browser is signed in.
+export type AccountSessionReadState = "loading" | "unanswered" | "known"
+
 export interface AccountSessionContextValue {
   accountSession: AccountSession | null
-  sessionIsLoading: boolean
+  sessionReadState: AccountSessionReadState
   setAccountSession(accountSession: AccountSession | null): void
   refreshAccountSession(): Promise<void>
   accountSheetIsOpen: boolean

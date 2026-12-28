@@ -10,7 +10,6 @@ import { PageColumn } from "@/components/page_column"
 import { SignInGate } from "@/components/sign_in_gate"
 import { SiteTopBar } from "@/components/site_top_bar"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { usePagedList } from "@/hooks/use_paged_list"
@@ -41,15 +40,11 @@ const connectionLabels: Record<EventStreamConnectionState, string> = {
 }
 
 export function AccountActivityPage() {
-  const { accountSession, sessionIsLoading } = useAccountSession()
+  const { accountSession } = useAccountSession()
   if (!accountSession) {
     return (
       <PageColumn topBar={<SiteTopBar />}>
-        {sessionIsLoading ? (
-          <Skeleton className="mt-12 h-10 w-56" />
-        ) : (
-          <SignInGate title="Your activity" />
-        )}
+        <SignInGate title="Your activity" />
       </PageColumn>
     )
   }

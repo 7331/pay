@@ -2,11 +2,12 @@
 // never sends its URL back, since the token in it posts to the channel, so the page shows the webhook's id. Once
 // Discord says the webhook was deleted, sending stops and this says so.
 import { Send } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
 import { DiscordWebhookUrlForm } from "@/components/discord_webhook_url_form"
+import { LoadProblem } from "@/components/load_problem"
 import { OperatorAlertRepeatField } from "@/components/operator_alert_repeat_field"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import {
@@ -24,8 +25,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { describeError, fetchApiJson, sessionHasEnded } from "@/lib/api_client"
+import { fetchApiJson, sessionHasEnded } from "@/lib/api_client"
 import type { AccountDiscordWebhook, AccountWebhookDelivery, AccountWebhookFailureReason } from "@/lib/api_types"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { describePasskeyError, passkeysAreSupported } from "@/lib/passkey_access"
@@ -64,30 +66,12 @@ function describeLatestMessage(latestMessage: AccountWebhookDelivery): string {
 
 export function AccountDiscordWebhookSettings() {
   const { refreshAccountSession } = useAccountSession()
-  const [discordWebhook, setDiscordWebhook] = useState<AccountDiscordWebhook | null>(null)
-  const [loadError, setLoadError] = useState("")
+  const { resource: discordWebhook, loadError, reload: reloadDiscordWebhook, setResource: setDiscordWebhook } = useAccountResource<AccountDiscordWebhook>("/api/v1/account/discord-webhook")
   const [sheetIsOpen, setSheetIsOpen] = useState(false)
   // The sheet shows the URL field instead of the webhook.
   const [showsUrlForm, setShowsUrlForm] = useState(false)
   const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
   const [isSendingTest, setIsSendingTest] = useState(false)
-
-  // The state changes in the promise callbacks, once the API answers, never synchronously in the effects below.
-  const reloadDiscordWebhook = useCallback(
-    () =>
-      fetchApiJson<AccountDiscordWebhook>("/api/v1/account/discord-webhook").then(
-        (loadedDiscordWebhook) => {
-          setDiscordWebhook(loadedDiscordWebhook)
-          setLoadError("")
-        },
-        (loadFailure: unknown) => setLoadError(describeError(loadFailure)),
-      ),
-    [],
-  )
-
-  useEffect(() => {
-    void reloadDiscordWebhook()
-  }, [reloadDiscordWebhook])
 
   const latestMessageIsPending = discordWebhook?.latest_message?.status === "pending"
   useEffect(() => {
@@ -128,14 +112,19 @@ export function AccountDiscordWebhookSettings() {
 
   const discordWebhookId = discordWebhook?.discord_webhook_id ?? null
   const isDeletedInDiscord = discordWebhook?.status === "deleted_in_discord"
+  const loadProblem = <LoadProblem name="your Discord webhook" loadError={loadError} neverLoaded={discordWebhook === null} onRetry={() => void reloadDiscordWebhook()} />
+  let rowValueText = "…"
+  if (isDeletedInDiscord) rowValueText = "Gone in Discord"
+  else if (discordWebhook) rowValueText = discordWebhookId ?? "Off"
+  else if (loadError) rowValueText = "Can't load"
   return (
     <>
       <AccountSettingsRow
         id="settings_discord_row"
         title="Discord"
-        valueText={loadError ? "Can't load" : discordWebhook === null ? "…" : isDeletedInDiscord ? "Gone in Discord" : (discordWebhookId ?? "Off")}
-        valueIsMonospace={Boolean(discordWebhookId) && !isDeletedInDiscord && !loadError}
-        valueTone={loadError || isDeletedInDiscord ? "problem" : "default"}
+        valueText={rowValueText}
+        valueIsMonospace={Boolean(discordWebhookId) && !isDeletedInDiscord}
+        valueTone={isDeletedInDiscord || (loadError && !discordWebhook) ? "problem" : "default"}
         onOpen={() => setSheetIsOpen(true)}
       />
       <ResponsiveSheet
@@ -159,14 +148,11 @@ export function AccountDiscordWebhookSettings() {
               toast.success("Discord webhook set. Send a test message to check it.")
             }}
           />
-        ) : loadError ? (
-          <Alert id="settings_discord_webhook_message" variant="destructive">
-            <AlertDescription>Can't load your Discord webhook: {loadError}</AlertDescription>
-          </Alert>
         ) : discordWebhook === null ? (
-          <Skeleton className="h-16 w-full rounded-2xl" />
+          loadError ? loadProblem : <Skeleton className="h-16 w-full rounded-2xl" />
         ) : (
           <div className="flex flex-col gap-3">
+            {loadProblem}
             <div>
               <p
                 id="settings_discord_webhook_state"
