@@ -14,7 +14,6 @@ from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.models import AbandonedNonceFill
-from app.payments.settlements.operation_fee_service import OperationFeeService
 from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.repository import SettlementRepository
@@ -29,8 +28,7 @@ class AbandonedNonceService:
         self.chain = chain
         self.session_factory = session_factory
         self.rpc_client = rpc_client
-        self.operation_fee_service = OperationFeeService()
-        self.operation_gas_service = OperationGasService()
+        self.operation_gas_service = OperationGasService(session_factory=session_factory)
 
     async def read_latest_transaction_count(self, operator_address: str) -> int:
         (latest_transaction_count,) = await self.rpc_client.read_highest_transaction_counts(
@@ -48,8 +46,7 @@ class AbandonedNonceService:
     async def fill_abandoned_nonces(self, account: LocalAccount) -> list[AbandonedNonceFill]:
         """Sends a 0-value transfer to itself at each abandoned nonce and does not wait for it. One that gets lost is
         sent again by the next run."""
-        abandoned_nonces = await self.find_abandoned_nonces(account.address)
-        if not abandoned_nonces:
+        if not (abandoned_nonces := await self.find_abandoned_nonces(account.address)):
             return []
 
         async def read_fee_inputs(endpoint: EVMRPCEndpoint) -> tuple[int, int, int]:
@@ -69,10 +66,9 @@ class AbandonedNonceService:
 
         base_fee_per_gas, suggested_priority_fee, gas_limit = await self.rpc_client.call_with_failover(read_fee_inputs)
         fee_cap = ChainFactsService().get_maximum_fee_per_gas_wei(self.chain)
-        current_priority_fee = min(
-            max(suggested_priority_fee, ChainFactsService().get_minimum_priority_fee_per_gas_wei(self.chain)), fee_cap
+        current_max_fee, current_priority_fee = self.operation_gas_service.compute_fee_caps(
+            self.chain, base_fee_per_gas=base_fee_per_gas, suggested_priority_fee=suggested_priority_fee
         )
-        current_max_fee = min(2 * base_fee_per_gas + current_priority_fee, fee_cap)
         fills: list[AbandonedNonceFill] = []
         for nonce in abandoned_nonces:
             async with self.session_factory() as session:
@@ -83,10 +79,10 @@ class AbandonedNonceService:
             if previous_fees is not None:
                 previous_max_fee, previous_priority_fee = previous_fees
                 priority_fee = min(
-                    self.operation_fee_service.raise_fee(previous_priority_fee, current=current_priority_fee), fee_cap
+                    self.operation_gas_service.raise_fee(previous_priority_fee, current=current_priority_fee), fee_cap
                 )
                 max_fee = min(
-                    max(self.operation_fee_service.raise_fee(previous_max_fee, current=current_max_fee), priority_fee),
+                    max(self.operation_gas_service.raise_fee(previous_max_fee, current=current_max_fee), priority_fee),
                     fee_cap,
                 )
             signed = account.sign_transaction(

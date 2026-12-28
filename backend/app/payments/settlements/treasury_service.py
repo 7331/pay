@@ -29,7 +29,7 @@ from app.payments.settlements.enums import (
     TreasurySafeCreationState,
 )
 from app.payments.settlements.models import OperatorKeyReport, SetupExecution, TreasurySafeCreation, TreasuryStatus
-from app.payments.settlements.operation_gas_service import GAS_LIMIT_MARGIN_FLAT
+from app.payments.settlements.operation_gas_service import GAS_LIMIT_MARGIN_FLAT, OperationGasService
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
@@ -54,6 +54,7 @@ class TreasuryService:
         self.session_factory = session_factory
         self.multicall3_codec = Multicall3Codec()
         self.safe_api_client = SafeAPIClient()
+        self.operation_gas_service = OperationGasService(session_factory=session_factory)
 
     def configured_safe_and_module(self) -> tuple[str, str]:
         treasury = self.chain.treasury
@@ -254,11 +255,11 @@ class TreasuryService:
 
         async def sign(endpoint: EVMRPCEndpoint) -> SignedTransaction:
             block_heads = await endpoint.read_block_heads()
-            priority_fee = max(
-                await endpoint.read_max_priority_fee_per_gas(),
-                ChainFactsService().get_minimum_priority_fee_per_gas_wei(chain),
+            max_fee, priority_fee = self.operation_gas_service.compute_fee_caps(
+                chain,
+                base_fee_per_gas=block_heads.latest.base_fee_per_gas,
+                suggested_priority_fee=await endpoint.read_max_priority_fee_per_gas(),
             )
-            fee_cap = ChainFactsService().get_maximum_fee_per_gas_wei(chain)
             estimated_gas = await endpoint.estimate_gas(
                 sender_address=owner_account.address, target_address=safe_address, call_data=call_data, value=0
             )
@@ -274,8 +275,8 @@ class TreasuryService:
                     "value": 0,
                     "data": call_data,
                     "gas": estimated_gas * 3 // 2 + GAS_LIMIT_MARGIN_FLAT,
-                    "maxFeePerGas": min(2 * block_heads.latest.base_fee_per_gas + priority_fee, fee_cap),
-                    "maxPriorityFeePerGas": min(priority_fee, fee_cap),
+                    "maxFeePerGas": max_fee,
+                    "maxPriorityFeePerGas": priority_fee,
                 }
             )
 

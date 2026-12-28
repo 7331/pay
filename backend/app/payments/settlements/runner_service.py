@@ -20,7 +20,6 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.settlements.attempt_replacement import AttemptReplacementService
 from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.settlements.enums import (
     DEPOSIT_SWEEP_KINDS,
@@ -33,14 +32,12 @@ from app.payments.settlements.models import (
     SettlementOutcomeApplier,
     SettlementPassReadings,
     StaticDepositSweepOutcomeApplier,
+    TransactionCall,
 )
 from app.payments.settlements.moved_amount_reader import MovedAmountReader
-from app.payments.settlements.operation_attempt_signer import OperationAttemptSigner
-from app.payments.settlements.operation_fee_service import OperationFeeService
 from app.payments.settlements.operation_gas_service import NATIVE_TRANSFER_GAS, OperationGasService
 from app.payments.settlements.operation_transactions import OperationTransactionBuilder
 from app.payments.settlements.operation_value_builder import OperationValueBuilder
-from app.payments.settlements.operator_funds_service import OperatorFundsService
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyRing
 from app.payments.settlements.pass_readings import SIGNING_STATUSES, SettlementPassReader
@@ -79,12 +76,8 @@ class SettlementRunner:
         )
         self.pass_reader = SettlementPassReader()
         self.operation_value_builder = OperationValueBuilder()
-        self.operation_fee_service = OperationFeeService()
-        self.operation_gas_service = OperationGasService()
-        self.operation_attempt_signer = OperationAttemptSigner()
+        self.operation_gas_service = OperationGasService(session_factory=session_factory)
         self.moved_amount_reader = MovedAmountReader()
-        self.operator_funds_service = OperatorFundsService(session_factory=session_factory)
-        self.attempt_replacement_service = AttemptReplacementService(session_factory=session_factory)
         # Every endpoint per chain: an unproven end is decided only after each one is asked for the receipts.
         self.rpc_clients = rpc_clients
         # Passes in a row whose step failed, per active operation (in memory: a restart starts the count again). Since
@@ -250,8 +243,7 @@ class SettlementRunner:
         endpoint: EVMRPCEndpoint,
         readings: SettlementPassReadings,
     ) -> None:
-        operator = await self.choose_signing_account(operation, chain=chain, readings=readings)
-        if operator is None:
+        if (account := await self.choose_signing_account(operation, chain=chain, readings=readings)) is None:
             return
         if await self.is_own_top_up_behind_unmined_nonce(operation, endpoint=endpoint):
             # It would mine only after a transaction that may be stuck, and while it is active no other key can send
@@ -262,98 +254,102 @@ class SettlementRunner:
                 failure_reason=OperationFailureReason.TOP_UP_BEHIND_UNMINED_NONCE,
             )
             return
-        transaction_call = await self.transaction_builder.transaction_call_of(operation, chain=chain, endpoint=endpoint)
+        transaction_call = await self.transaction_builder.build_transaction_call(
+            operation, chain=chain, endpoint=endpoint
+        )
         if transaction_call is None:
             await self.resolve(
                 operation, status=OperationStatus.FAILED, failure_reason=OperationFailureReason.TREASURY_NOT_CONFIGURED
             )
             return
-        target_address, call_data, value = transaction_call
-        max_fee_per_gas, max_priority_fee_per_gas = self.operation_fee_service.compute_fee_caps(
-            chain, readings=readings
+        max_fee_per_gas, max_priority_fee_per_gas = self.operation_gas_service.compute_fee_caps(
+            chain,
+            base_fee_per_gas=readings.block_heads.latest.base_fee_per_gas,
+            suggested_priority_fee=self.pass_reader.get_suggested_priority_fee(readings),
         )
         # Before the estimate: a node estimates a native transfer beyond the balance as an error, not a revert.
-        if operation.kind == OperationKind.REFUND and not await self.operator_funds_service.covers_refund(
+        if operation.kind == OperationKind.REFUND and not await self.operation_gas_service.can_pay(
             operation,
             endpoint=endpoint,
-            operator_address=operator.address,
+            operator_address=account.address,
+            value=transaction_call.value,
             gas_cost=NATIVE_TRANSFER_GAS * max_fee_per_gas,
         ):
             await self.mark_waiting_for_float(operation)
             return
         estimated_gas = await self.estimate_first_attempt_gas(
-            operation,
-            endpoint=endpoint,
-            operator_address=operator.address,
-            target_address=target_address,
-            call_data=call_data,
-            value=value,
+            operation, endpoint=endpoint, operator_address=account.address, transaction_call=transaction_call
         )
         if estimated_gas is None:
             return
         gas_limit = self.operation_gas_service.compute_gas_limit(
-            operation, chain=chain, call_data=call_data, estimated_gas=estimated_gas
+            operation, chain=chain, call_data=transaction_call.call_data, estimated_gas=estimated_gas
         )
-        if not await self.key_can_pay_first_attempt(
+        # A native return left a reserve for this gas limit at the fee cap.
+        is_native_return = operation.kind == OperationKind.TREASURY_RETURN and operation.token_address is None
+        gas_price = ChainFactsService().get_maximum_fee_per_gas_wei(chain) if is_native_return else max_fee_per_gas
+        if not await self.operation_gas_service.can_pay(
             operation,
-            chain=chain,
             endpoint=endpoint,
-            operator_address=operator.address,
-            value=value,
-            gas_limit=gas_limit,
-            max_fee_per_gas=max_fee_per_gas,
+            operator_address=account.address,
+            value=transaction_call.value,
+            gas_cost=gas_limit * gas_price,
         ):
+            if is_native_return:
+                # The parent chain's posting fee rose since the amount was decided: no nonce is spent, and the next look
+                # decides the amount anew.
+                await self.resolve(
+                    operation,
+                    status=OperationStatus.FAILED,
+                    failure_reason=OperationFailureReason.TREASURY_RETURN_GAS_ABOVE_RESERVE,
+                )
+            else:
+                await self.wait_or_fail_without_gas(operation, operator_address=account.address)
             return
         # Read here, not once a pass: a nonce the key used elsewhere since the pass began must not be taken.
-        chain_nonce = await endpoint.read_transaction_count(operator.address, block_tag="pending")
+        chain_nonce = await endpoint.read_transaction_count(account.address, block_tag="pending")
         async with self.session_factory() as session, session.begin():
             repository = SettlementRepository(session=session)
             locked = await repository.get_operation(operation.id, lock=True)
             if locked.status not in SIGNING_STATUSES:
                 return
-            nonce_row = await repository.lock_operator_nonce(chain.key, operator_address=operator.address)
+            nonce_row = await repository.lock_operator_nonce(chain.key, operator_address=account.address)
             if nonce_row is None:
                 nonce_row = await repository.insert_operator_nonce(
-                    OperatorNonce(chain_key=chain.key, operator_address=operator.address, next_nonce=chain_nonce)
+                    OperatorNonce(chain_key=chain.key, operator_address=account.address, next_nonce=chain_nonce)
                 )
-            if chain_nonce > nonce_row.next_nonce and (
-                self.pass_reader.get_key_status(readings, address=operator.address) == OperatorKeyStatus.RETIRED
-            ):
+            if chain_nonce > nonce_row.next_nonce:
+                if self.pass_reader.get_key_status(readings, address=account.address) != OperatorKeyStatus.RETIRED:
+                    # The key signed nonces this allocator never handed out: used outside this system (2026-10-13).
+                    await self.freeze_key_used_elsewhere(
+                        session,
+                        chain=chain,
+                        operator_address=account.address,
+                        chain_nonce=chain_nonce,
+                        allocator_next_nonce=nonce_row.next_nonce,
+                    )
+                    return
                 # A retired key the owner emptied by hand: adopted, since all it still signs is a return to the Safe.
                 nonce_row.next_nonce = chain_nonce
-            if chain_nonce > nonce_row.next_nonce:
-                # The key signed nonces this allocator never handed out: used outside this system (2026-10-13).
-                await self.freeze_key_used_elsewhere(
-                    session,
-                    chain=chain,
-                    operator_address=operator.address,
-                    chain_nonce=chain_nonce,
-                    allocator_next_nonce=nonce_row.next_nonce,
-                )
-                return
-            nonce = nonce_row.next_nonce
-            nonce_row.next_nonce = nonce + 1
-            attempt = self.operation_attempt_signer.sign_attempt(
+            locked.nonce = nonce_row.next_nonce
+            nonce_row.next_nonce += 1
+            attempt = self.transaction_builder.sign_attempt(
                 locked,
-                account=operator,
+                account=account,
                 chain=chain,
-                nonce=nonce,
-                target_address=target_address,
-                call_data=call_data,
-                value=value,
+                transaction_call=transaction_call,
                 gas_limit=gas_limit,
                 max_fee_per_gas=max_fee_per_gas,
                 max_priority_fee_per_gas=max_priority_fee_per_gas,
             )
             await repository.insert_attempt(attempt)
-            locked.nonce = nonce
             locked.status = OperationStatus.BROADCAST
-            locked.operator_address = operator.address
+            locked.operator_address = account.address
         logger.info(
             "Outgoing transaction signed, stored and broadcast",
             operation_id=operation.id,
             kind=operation.kind.value,
-            nonce=nonce,
+            nonce=locked.nonce,
             transaction_hash=attempt.transaction_hash,
             max_fee_per_gas=max_fee_per_gas,
             max_priority_fee_per_gas=max_priority_fee_per_gas,
@@ -372,54 +368,6 @@ class SettlementRunner:
                 operation.chain_key, operator_addresses=[operation.operator_address]
             )
         return next_nonces.get(operation.operator_address, latest_nonce) > latest_nonce
-
-    async def key_can_pay_first_attempt(
-        self,
-        operation: OutgoingOperation,
-        *,
-        chain: EVMChainConfiguration,
-        endpoint: EVMRPCEndpoint,
-        operator_address: str,
-        value: int,
-        gas_limit: int,
-        max_fee_per_gas: int,
-    ) -> bool:
-        """Checked before a nonce is taken: a transaction its key cannot pay for never mines and blocks everything the
-        key signs after it. When it cannot, the operation waits or has just failed, and this step is over."""
-        if operation.kind == OperationKind.REFUND:
-            if await self.operator_funds_service.covers_refund(
-                operation, endpoint=endpoint, operator_address=operator_address, gas_cost=gas_limit * max_fee_per_gas
-            ):
-                return True
-            await self.mark_waiting_for_float(operation)
-            return False
-        if operation.kind == OperationKind.TREASURY_RETURN and operation.token_address is None:
-            if await self.operator_funds_service.covers_value_and_gas(
-                operation,
-                endpoint=endpoint,
-                operator_address=operator_address,
-                value=value,
-                gas_cost=gas_limit * ChainFactsService().get_maximum_fee_per_gas_wei(chain),
-            ):
-                return True
-            # The reserve its amount left no longer pays this gas limit at the fee cap (the parent chain's posting fee
-            # rose since it was decided): no nonce is spent, and the next look decides the amount anew.
-            await self.resolve(
-                operation,
-                status=OperationStatus.FAILED,
-                failure_reason=OperationFailureReason.TREASURY_RETURN_GAS_ABOVE_RESERVE,
-            )
-            return False
-        if await self.operator_funds_service.covers_value_and_gas(
-            operation,
-            endpoint=endpoint,
-            operator_address=operator_address,
-            value=value,
-            gas_cost=gas_limit * max_fee_per_gas,
-        ):
-            return True
-        await self.wait_or_fail_without_gas(operation, operator_address=operator_address)
-        return False
 
     async def wait_or_fail_without_gas(self, operation: OutgoingOperation, *, operator_address: str) -> None:
         """The key cannot pay the operation's gas. A sweep waits, it does not fail: the money is safe in the deposit."""
@@ -445,14 +393,15 @@ class SettlementRunner:
         *,
         endpoint: EVMRPCEndpoint,
         operator_address: str,
-        target_address: str,
-        call_data: bytes,
-        value: int,
+        transaction_call: TransactionCall,
     ) -> int | None:
         """The node's estimate. None when the key cannot pay or the call reverts: the operation then waits or has just
         failed, and this step is over."""
         estimate = await endpoint.estimate_gas(
-            sender_address=operator_address, target_address=target_address, call_data=call_data, value=value
+            sender_address=operator_address,
+            target_address=transaction_call.target_address,
+            call_data=transaction_call.call_data,
+            value=transaction_call.value,
         )
         match estimate:
             case GasEstimateProblem.INSUFFICIENT_FUNDS:
@@ -619,14 +568,16 @@ class SettlementRunner:
     ) -> None:
         if operation.nonce is None:
             return
-        account = self.operator_key_rings[chain.key].find_account(operation.operator_address)
-        if account is None:
+        if (account := self.operator_key_rings[chain.key].find_account(operation.operator_address)) is None:
             await self.rebroadcast_instead_of_bump(
                 newest_attempt, operation=operation, endpoint=endpoint, reason="operator_key_not_configured"
             )
             return
-        replacement_fee_caps = self.operation_fee_service.compute_replacement_fee_caps(
-            chain, newest_attempt=newest_attempt, readings=readings
+        replacement_fee_caps = self.operation_gas_service.compute_replacement_fee_caps(
+            chain,
+            newest_attempt=newest_attempt,
+            base_fee_per_gas=readings.block_heads.latest.base_fee_per_gas,
+            suggested_priority_fee=self.pass_reader.get_suggested_priority_fee(readings),
         )
         if replacement_fee_caps is None:
             await self.broadcast_attempt(newest_attempt, operation=operation, endpoint=endpoint)
@@ -634,24 +585,22 @@ class SettlementRunner:
         max_fee, priority_fee = replacement_fee_caps
         # A top-up sent for another key resends its first call, never a new signature (operation_transactions.py).
         transaction_call = (
-            self.operation_attempt_signer.read_stored_call(newest_attempt)
+            self.transaction_builder.read_stored_call(newest_attempt)
             if operation.kind == OperationKind.TOP_UP and operation.recipient_address != operation.operator_address
-            else await self.transaction_builder.transaction_call_of(operation, chain=chain, endpoint=endpoint)
+            else await self.transaction_builder.build_transaction_call(operation, chain=chain, endpoint=endpoint)
         )
         if transaction_call is None:
             await self.rebroadcast_instead_of_bump(
                 newest_attempt, operation=operation, endpoint=endpoint, reason="treasury_not_configured"
             )
             return
-        target_address, call_data, value = transaction_call
-        gas_limit = await self.attempt_replacement_service.estimate_gas_limit(
+        gas_limit = await self.operation_gas_service.estimate_replacement_gas_limit(
             operation,
             newest_attempt=newest_attempt,
             chain=chain,
             endpoint=endpoint,
-            target_address=target_address,
-            call_data=call_data,
-            value=value,
+            operator_address=account.address,
+            transaction_call=transaction_call,
             max_fee_per_gas=max_fee,
         )
         if gas_limit is None:
@@ -665,14 +614,11 @@ class SettlementRunner:
         # The pass's ``latest`` nonce is older than this step: a replacement at a nonce used since cannot mine.
         if await endpoint.read_transaction_count(operation.operator_address, block_tag="latest") > operation.nonce:
             return
-        attempt = self.operation_attempt_signer.sign_attempt(
+        attempt = self.transaction_builder.sign_attempt(
             operation,
             account=account,
             chain=chain,
-            nonce=operation.nonce,
-            target_address=target_address,
-            call_data=call_data,
-            value=value,
+            transaction_call=transaction_call,
             gas_limit=gas_limit,
             max_fee_per_gas=max_fee,
             max_priority_fee_per_gas=priority_fee,

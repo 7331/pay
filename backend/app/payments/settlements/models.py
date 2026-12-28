@@ -163,6 +163,17 @@ class OperationCount(BaseModel):
     count: int
 
 
+class TransactionCall(BaseModel):
+    """What an operation's transaction does, before gas, fees and nonce."""
+
+    model_config = ConfigDict(frozen=True)
+
+    target_address: str
+    call_data: bytes
+    # Wei.
+    value: int
+
+
 class SettlementPassReadings(BaseModel):
     """What a pass's steps share, read once before the first step."""
 

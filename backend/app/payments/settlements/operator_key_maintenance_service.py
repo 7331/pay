@@ -61,7 +61,7 @@ class OperatorKeyMaintenanceService:
         self.multicall3_codec = Multicall3Codec()
         self.safe_api_client = SafeAPIClient()
         self.chain_facts_service = ChainFactsService()
-        self.operation_gas_service = OperationGasService()
+        self.operation_gas_service = OperationGasService(session_factory=session_factory)
         self.decisions = OperatorKeyMaintenanceDecisions(
             chain=chain, key_addresses=key_addresses, operation_gas_service=self.operation_gas_service
         )
@@ -120,10 +120,8 @@ class OperatorKeyMaintenanceService:
                 if operation.kind == OperationKind.TOP_UP
             ]
             final_native_return_addresses = await repository.list_final_native_treasury_return_addresses(chain.key)
-        gas_price = min(
-            2 * block_heads.latest.base_fee_per_gas
-            + self.chain_facts_service.get_minimum_priority_fee_per_gas_wei(chain),
-            self.chain_facts_service.get_maximum_fee_per_gas_wei(chain),
+        gas_price, _ = self.operation_gas_service.compute_fee_caps(
+            chain, base_fee_per_gas=block_heads.latest.base_fee_per_gas, suggested_priority_fee=0
         )
         balances_block_number, balances, treasury_balances, allowances = await self.read_treasury_balances(endpoint)
         native_return_estimated_gas_by_address = await self.operation_gas_service.read_native_return_gas_estimates(
