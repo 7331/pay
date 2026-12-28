@@ -56,7 +56,7 @@ class InvoiceRefunds:
 
     async def abandon_automatic_attempt(self, *, payer: LocalAccount, note: str) -> AbandonedRefund:
         """An overpaid invoice whose automatic refund's only attempt loses its nonce to another operator transaction.
-        The watcher ends it as ``needs_owner`` ``NONCE_TAKEN_ELSEWHERE_AFTER`` (5 min) after the attempt."""
+        The watcher ends it as ``needs_owner`` ``NONCE_TAKEN_ELSEWHERE_AFTER`` (5 min) after the attempt; ``SettlementRecords.age_attempts`` skips that wait."""
         operator = Account.from_key(DEV_PRIVATE_KEYS[0])
         operator_balance = await self.chain.read_native_balance(operator.address)
         # A float too small for the refund holds it as waiting_for_float until the race is set up.

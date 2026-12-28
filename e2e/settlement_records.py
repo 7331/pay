@@ -20,6 +20,13 @@ class SettlementRecords:
     async def read_operation_status(self, operation_id: str) -> str:
         return await self.database.run_sql(f"SELECT status FROM outgoing_operations WHERE id = {int(operation_id)}")  # noqa: S608
 
+    async def age_attempts(self, operation_id: str) -> None:
+        """Move the operation's attempts past NONCE_TAKEN_ELSEWHERE_AFTER (5 min), which the watcher otherwise waits out
+        from the newest one before it decides that another transaction took the nonce."""
+        await self.database.run_sql(
+            f"UPDATE outgoing_attempts SET created_at = created_at - interval '6 minutes' WHERE operation_id = {int(operation_id)}"  # noqa: S608
+        )
+
     async def wait_for_operation_id(self, invoice_id: str, *, kind: str) -> str:
         deadline = time.monotonic() + 120
         while not (

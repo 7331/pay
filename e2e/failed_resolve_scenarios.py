@@ -108,8 +108,8 @@ class FailedResolveScenarios:
                 payer=payer, note="e2e needs_owner after a failed resolve"
             )
             invoice_id, operation_id = abandoned.invoice_id, abandoned.operation_id
-            # The watcher decides NONCE_TAKEN_ELSEWHERE_AFTER (5 min) after its newest attempt.
-            failures = await self.watcher.wait_for_injected_resolve_failure(operation_id, timeout_seconds=420)
+            await self.records.age_attempts(operation_id)
+            failures = await self.watcher.wait_for_injected_resolve_failure(operation_id, timeout_seconds=60)
             await asyncio.sleep(4)
             status_while_failing = await self.records.read_operation_status(operation_id)
             self.checks.require(

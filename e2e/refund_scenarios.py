@@ -7,6 +7,7 @@ from eth_account.messages import encode_defunct
 from fork_stack import ForkStack
 from invoice_refunds import InvoiceRefunds
 from json_documents import JsonDocuments
+from settlement_records import SettlementRecords
 from stack_accounts import DEV_ADDRESSES
 
 
@@ -14,6 +15,7 @@ class RefundScenarios:
     """Refunds that are abandoned, wait for the float, reach an account with code or wait for the payment window."""
 
     def __init__(self, stack: ForkStack) -> None:
+        self.records = SettlementRecords(stack)
         self.stack = stack
         self.checks = stack.checks
         self.chain = stack.chain
@@ -37,12 +39,14 @@ class RefundScenarios:
         payer = self.abandoned_refund_payer
         abandoned = await self.refunds.abandon_automatic_attempt(payer=payer, note="e2e abandoned refund attempt")
         invoice_id, operation_id = abandoned.invoice_id, abandoned.operation_id
-        # The watcher waits NONCE_TAKEN_ELSEWHERE_AFTER (5 min) from its newest attempt before it decides.
+        # Past two of the chain's fee bumps (20 s): the count below shows that a used nonce gets none.
+        await asyncio.sleep(45)
+        await self.records.age_attempts(operation_id)
         invoice = await self.api.wait_for_invoice(
             invoice_id,
             description="needs_owner",
             condition=lambda current: self.documents.read_value(current, "refunds", -1, "status") == "needs_owner",
-            timeout_seconds=420,
+            timeout_seconds=60,
         )
         self.checks.require(
             not self.documents.read_value(invoice, "refund_offer", "is_available"),

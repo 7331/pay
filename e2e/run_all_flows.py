@@ -1,11 +1,11 @@
 """Every flow on the fork stack at once, run by hand before a release:
 
-    uv run --project backend --with-editable sdk/python python e2e/run_all_flows.py [--groups 6] [--scratch-folder DIR]
+    uv run --project backend --with-editable sdk/python python e2e/run_all_flows.py [--groups 8] [--scratch-folder DIR]
 
 The scenarios of ``polygon_fork_flow.py`` are dealt out over ``--groups`` stacks, the longest first, beside one stack for
-``browser_flow.py`` and one for ``python_sdk_flow.py``. Most of a run is waiting (the longest scenarios sit out the
-watcher's five minutes), so side by side it lasts about as long as its longest scenarios. ``mixed_network_flow.py`` comes
-last and alone: it reads live prices, so it cannot run in the quiet network of the others (``quiet_network.py``).
+``browser_flow.py`` and one for ``python_sdk_flow.py``. Most of a run is waiting (for a maintenance look, an alert, a
+health check), so side by side it lasts about as long as its longest scenario. ``mixed_network_flow.py`` comes last and
+alone: it reads live prices, so it cannot run in the quiet network of the others (``quiet_network.py``).
 
 The Polygon anvils fork one block through one cache (``fork_state_cache.py``), so all of them cost the public endpoint what
 one does. The mixed flow's Arbitrum fork and live prices go to the public endpoints as before.
@@ -36,8 +36,8 @@ CACHE_NAME = "pay-7331-e2e-fork-state-cache"
 LANE_START_INTERVAL_SECONDS = 3
 # How long the longer scenarios took on 2026-12-28; any other is short. Only the dealing depends on it.
 LONG_SCENARIO_SECONDS = {
-    "scenario_refund_attempt_abandoned": 355,
-    "scenario_refund_needs_owner_applied_once_after_a_failed_resolve": 340,
+    "scenario_refund_attempt_abandoned": 110,
+    "scenario_refund_needs_owner_applied_once_after_a_failed_resolve": 80,
     "scenario_reconcile_alerts_and_watcher_health": 275,
     "scenario_invoice_schedules": 170,
     "scenario_discord_messages_for_invoice_events": 155,
@@ -175,7 +175,7 @@ class AllFlowsRun:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("--groups", type=int, default=6, help="how many stacks share the Polygon fork flow's scenarios")
+    parser.add_argument("--groups", type=int, default=8, help="how many stacks share the Polygon fork flow's scenarios")
     parser.add_argument(
         "--scratch-folder", type=Path, default=Path(tempfile.gettempdir()) / "pay-7331-e2e" / "run_all_flows"
     )

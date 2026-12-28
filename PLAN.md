@@ -1477,6 +1477,12 @@ their invoices get refunds),
   import-linter, deptry, `forge fmt --check`, `forge build` and `forge test`, the frontend's `tsc -b`, oxlint and knip,
   the frontend's generated API types (`pnpm generate:api-types`) checked against the backend's OpenAPI document,
   zizmor for the workflows, and a check that the docs use plain ASCII dashes and dots.
+- `e2e/run_all_flows.py`, run by hand before a release: every flow below that needs only the fork stack, side by side.
+  Most of a run is waiting, so the Polygon fork flow's scenarios are dealt out over several stacks beside the browser and
+  the Python SDK flow, and the mixed-network flow follows alone (it reads live prices). The Polygon anvils fork one block
+  through one cache (`e2e/fork_state_cache.py`), so the free endpoint sees about what one stack asks, not eight times
+  that. Each flow has its own network namespace (`e2e/quiet_network.py`: Chromium drops its requests whenever an interface
+  of the machine comes or goes) and each stack its own subnets (Docker's default pools hold about 30 networks).
 - `e2e/polygon_fork_flow.py`, run by hand when a change needs it: starts anvil in a container (`--fork-url
   https://polygon.drpc.org --block-time 1 --slots-in-an-epoch 1`, pinned 20 blocks behind the head; drpc because a fork
   needs archive state and publicnode is pruned; anvil's `finalized` then trails `latest` by 2 blocks, like Polygon;
