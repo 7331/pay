@@ -21,13 +21,14 @@ environment_file="${PAY_DEPLOY_ENVIRONMENT_FILE:?set PAY_DEPLOY_ENVIRONMENT_FILE
 public_base_url="$(sed -n 's/^PAY_PUBLIC_BASE_URL=//p' "${environment_file}")"
 payout_address="$(sed -n 's/^PAY_DEFAULT_DESTINATION_ADDRESS=//p' "${environment_file}")"
 live_account_username="live_e2e_$(openssl rand -hex 4)"
-# The image's user must read the script; a strict umask leaves the checkout unreadable to it.
+# The image's user must read the scripts; a strict umask leaves the checkout unreadable to it.
 readable_copy="$(mktemp -d)"
 # The account session token, never in the readable copy the container mounts.
 session_folder="$(mktemp -d)"
 trap 'rm -rf "${readable_copy}" "${session_folder}"' EXIT
 chmod 755 "${readable_copy}"
-install -m 644 "${repository_root}/e2e/polygon_live_flow.py" "${readable_copy}/polygon_live_flow.py"
+# The flow and every module it imports: a new one is copied by its name or must be added here.
+install -m 644 "${repository_root}"/e2e/{polygon_live_*,live_*,flow_checks,json_documents}.py "${readable_copy}/"
 # Only from the file: a token inherited from the caller's environment is dropped.
 unset PAY_LIVE_OPERATOR_API_TOKEN
 operator_token_options=()
