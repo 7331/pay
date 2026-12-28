@@ -11,13 +11,16 @@ class StackCompose:
     """``docker compose`` on the stack: its containers and its operator CLI."""
 
     def __init__(
-        self, project: str, *, environment_path: Path, has_second_chain: bool, runner: CommandRunner, log: FlowLog
-    ) -> None:
+        self, project: str, *, environment_path: Path, has_second_chain: bool, uses_fork_state_cache: bool,
+        runner: CommandRunner, log: FlowLog,
+    ) -> None:  # fmt: skip
         self.runner = runner
         self.log = log
         self.added_environment = {"PAY_ENV_FILE": str(environment_path)}
         self.base_arguments = [
-            "docker", "compose", "-p", project, "--env-file", str(environment_path), "--profile", "local-chain",
+            "docker", "compose", "-p", project, "--env-file", str(environment_path),
+            *(["-f", "docker-compose.yml", "-f", "e2e/docker-compose.fork-state-cache.yml"] if uses_fork_state_cache else []),
+            "--profile", "local-chain",
             *(["--profile", "local-arbitrum-chain"] if has_second_chain else []),
         ]  # fmt: skip
 

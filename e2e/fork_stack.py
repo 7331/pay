@@ -91,6 +91,7 @@ class ForkStack:
             self.addresses.compose_project,
             environment_path=self.environment.path,
             has_second_chain=self.chains.second is not None,
+            uses_fork_state_cache=self.settings.fork_state_network != "",
             runner=self.runner,
             log=self.log,
         )

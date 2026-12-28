@@ -31,11 +31,12 @@ class ForkChain(BaseModel):
     anvil_service: str
     anvil_port: int
     anvil_container_url: str
-    # drpc serves Polygon's archive state on its free tier (publicnode is pruned, PLAN.md section 12); Arbitrum's own
+    # Polygon: ForkStackSettings.polygon_fork_url. Arbitrum's own
     # endpoint keeps the state of about the last 80 minutes (2026-10-14: 4,000 blocks back answered, 20,000 did not),
     # which is the longest a run on the Arbitrum fork can last (the fork reads remote state lazily, at its fork block).
     fork_url: str
-    # How far behind its head the network is forked (StackEnvironmentFile.read_fork_block_number).
+    # The block to fork; none: this far behind the head (StackEnvironmentFile.read_fork_block_number).
+    fork_block_number: int | None
     fork_block_distance: int
     # Public endpoints for live prices (the mixed stack, ``PAY_PRICE_RPC_URLS_*``).
     live_price_rpc_urls: tuple[str, ...]
@@ -61,7 +62,8 @@ class ForkChains:
         self.polygon = self.build_chain(
             name="polygon", chain_key="local_fork", environment_suffix="LOCAL_FORK",
             usdc_holder_address="0xA4D94019934D8333Ef880ABFFbF2FDd611C762BD", anvil_service="anvil",
-            anvil_port=settings.anvil_port, fork_url="https://polygon.drpc.org", fork_block_distance=20,
+            anvil_port=settings.anvil_port, fork_url=settings.polygon_fork_url,
+            fork_block_number=settings.polygon_fork_block_number, fork_block_distance=20,
             live_price_rpc_urls=("https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org"),
         )  # fmt: skip
         is_mixed = self.selection == "mixed"
@@ -70,7 +72,7 @@ class ForkChains:
             usdc_holder_address="0x724dc807b04555b71ed48a6896b6F41593b8C637",
             anvil_service="anvil-arbitrum" if is_mixed else "anvil",
             anvil_port=settings.anvil_arbitrum_port if is_mixed else settings.anvil_port,
-            fork_url="https://arb1.arbitrum.io/rpc", fork_block_distance=80,
+            fork_url="https://arb1.arbitrum.io/rpc", fork_block_number=None, fork_block_distance=80,
             live_price_rpc_urls=("https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"),
         )  # fmt: skip
         self.primary = self.arbitrum if self.selection == "arbitrum" else self.polygon
@@ -79,7 +81,8 @@ class ForkChains:
 
     def build_chain(
         self, *, name: str, chain_key: str, environment_suffix: str, usdc_holder_address: str, anvil_service: str,
-        anvil_port: int, fork_url: str, fork_block_distance: int, live_price_rpc_urls: tuple[str, ...],
+        anvil_port: int, fork_url: str, fork_block_number: int | None, fork_block_distance: int,
+        live_price_rpc_urls: tuple[str, ...],
     ) -> ForkChain:  # fmt: skip
         table = self.tables[chain_key]
         native_asset = next(asset for asset in table["assets"] if not asset["token_address"])
@@ -90,6 +93,7 @@ class ForkChains:
             native_usd_feed_address=native_asset["usd_feed"], usdc_address=usdc_asset["token_address"],
             usdc_holder_address=usdc_holder_address, anvil_url=f"http://127.0.0.1:{anvil_port}",
             anvil_service=anvil_service, anvil_port=anvil_port, anvil_container_url=f"http://{anvil_service}:8545",
-            fork_url=fork_url, fork_block_distance=fork_block_distance, live_price_rpc_urls=live_price_rpc_urls,
+            fork_url=fork_url, fork_block_number=fork_block_number, fork_block_distance=fork_block_distance,
+            live_price_rpc_urls=live_price_rpc_urls,
             native_attribution_window_blocks=math.ceil(400 / float(table["seconds_per_block"])),
         )  # fmt: skip

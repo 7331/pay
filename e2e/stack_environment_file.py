@@ -84,8 +84,10 @@ class StackEnvironmentFile:
         self.write_lines([f"{name}={value}" for name, value in settings.items()])
 
     async def read_fork_block_number(self, chain: ForkChain) -> int:
-        """A head a few seconds back: every backend behind the load-balanced RPC serves its header (one did not at the
+        """The block set for the run, else a head a few seconds back: every backend behind the load-balanced RPC serves its header (one did not at the
         head, 2026-10-09: "header for hash not found"): 20 Polygon blocks, 80 Arbitrum blocks (0.25 s each)."""
+        if chain.fork_block_number is not None:
+            return chain.fork_block_number
         reply = await self.http_client.post(
             chain.fork_url, json={"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []}, timeout=10
         )
