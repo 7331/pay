@@ -12,24 +12,17 @@ import type {
   CreatedAccountApiToken,
 } from "@/lib/api_types"
 
-interface PublicKeyCredentialJsonHelpers {
-  parseCreationOptionsFromJSON(options: unknown): PublicKeyCredentialCreationOptions
-  parseRequestOptionsFromJSON(options: unknown): PublicKeyCredentialRequestOptions
-}
-
 interface CredentialWithJson extends Credential {
   toJSON(): unknown
 }
-
-const credentialHelpers = () => window.PublicKeyCredential as unknown as PublicKeyCredentialJsonHelpers
 
 export const usernamePattern = /^[A-Za-z0-9_]{3,20}$/
 
 export function passkeysAreSupported(): boolean {
   return (
     typeof window.PublicKeyCredential === "function" &&
-    typeof credentialHelpers().parseCreationOptionsFromJSON === "function" &&
-    typeof credentialHelpers().parseRequestOptionsFromJSON === "function" &&
+    typeof PublicKeyCredential.parseCreationOptionsFromJSON === "function" &&
+    typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function" &&
     window.isSecureContext
   )
 }
@@ -46,7 +39,7 @@ export async function readCurrentAccountSession(): Promise<AccountSession | null
 
 async function createPasskeyCredential(optionsJson: unknown): Promise<unknown> {
   const credential = (await navigator.credentials.create({
-    publicKey: credentialHelpers().parseCreationOptionsFromJSON(optionsJson),
+    publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(optionsJson as PublicKeyCredentialCreationOptionsJSON),
   })) as CredentialWithJson | null
   if (!credential) throw new Error("The browser made no passkey.")
   return credential.toJSON()
@@ -54,7 +47,7 @@ async function createPasskeyCredential(optionsJson: unknown): Promise<unknown> {
 
 async function getPasskeyAssertion(optionsJson: unknown): Promise<unknown> {
   const credential = (await navigator.credentials.get({
-    publicKey: credentialHelpers().parseRequestOptionsFromJSON(optionsJson),
+    publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(optionsJson as PublicKeyCredentialRequestOptionsJSON),
   })) as CredentialWithJson | null
   if (!credential) throw new Error("The browser gave no passkey.")
   return credential.toJSON()

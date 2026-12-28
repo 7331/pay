@@ -119,9 +119,13 @@ function CreatorShareContents({
         if ((shareError as Error).name === "AbortError") return
       }
     }
-    await copyTextToClipboard(linkUrl).catch(() => undefined)
     window.clearTimeout(shareFeedbackTimer.current)
-    setShareFeedback("Link copied")
+    try {
+      await copyTextToClipboard(linkUrl)
+      setShareFeedback("Link copied")
+    } catch {
+      setShareFeedback("Couldn't copy")
+    }
     shareFeedbackTimer.current = window.setTimeout(() => setShareFeedback(""), 1600)
   }
 
