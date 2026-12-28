@@ -6,9 +6,8 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Response
 
 from app.lifespan.dependencies import ResourcesDependency
-from app.payments.accounts.dependencies import AccountOrAPITokenAccessDependency, AccountPreferencesServiceDependency
+from app.payments.accounts.dependencies import AccountOrAPITokenAccessDependency
 from app.payments.accounts.enums import AccountErrorCode
-from app.payments.accounts.models import AccountAccess
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.invoice_schedules.dependencies import InvoiceScheduleServiceDependency
 from app.payments.invoice_schedules.enums import InvoiceScheduleErrorCode
@@ -19,16 +18,20 @@ from app.payments.invoice_schedules.models import (
 )
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import InvoicePageResponse
-from app.payments.invoices.offered_chains import FIAT_CURRENCIES
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, DEFAULT_PAGE_LIMIT, PageCursor, PageLimit
+from app.shared.path_params import (
+    API_PREFIX,
+    DEFAULT_PAGE_LIMIT,
+    NO_STORE_HEADERS,
+    PUBLIC_ID_RANDOM_PART,
+    PageCursor,
+    PageLimit,
+)
 
 invoice_schedules_router = APIRouter(prefix=API_PREFIX, tags=["schedules"])
 
-# `sch_` and 22 base58 characters (app/shared/identifiers.py).
-ScheduleIDPath = Annotated[str, Path(pattern=r"^sch_[1-9A-HJ-NP-Za-km-z]{22}$")]
-NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+ScheduleIDPath = Annotated[str, Path(pattern=rf"^sch_{PUBLIC_ID_RANDOM_PART}$")]
 SCHEDULE_READ_ERRORS = (RequestErrorCode.VALIDATION_ERROR, InvoiceScheduleErrorCode.SCHEDULE_NOT_FOUND)
 SCHEDULE_CHANGE_ERROR_RESPONSES = ErrorResponseDescriber().describe_error_responses(
     *SCHEDULE_READ_ERRORS,
@@ -76,24 +79,15 @@ async def create_schedule(
     *,
     account_access: AccountOrAPITokenAccessDependency,
     invoice_schedule_service: InvoiceScheduleServiceDependency,
-    account_preferences_service: AccountPreferencesServiceDependency,
     resources: ResourcesDependency,
 ) -> ScheduleResponse:
     """The account's schedule, by session or API token. Made in the browser at a fiat amount, each offered chain's
     coins become the account's starting coins there, as a fiat invoice's do; a server's schedules change no setting."""
-    schedule, offered_asset_symbols_by_chain = await invoice_schedule_service.create_invoice_schedule(
+    return await invoice_schedule_service.create_invoice_schedule(
         schedule_request,
         account_access=account_access,
         maximum_schedules=resources.maximum_invoice_schedules_per_account,
     )
-    match account_access:
-        case AccountAccess() if schedule.price.currency in FIAT_CURRENCIES:
-            await account_preferences_service.save_accepted_asset_symbols(
-                account_access, accepted_asset_symbols_by_chain=offered_asset_symbols_by_chain
-            )
-        case _:
-            pass
-    return schedule
 
 
 @invoice_schedules_router.get(
