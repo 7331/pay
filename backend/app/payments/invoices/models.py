@@ -545,7 +545,8 @@ class AccountRefundRequest(ApiRequest):
 
 
 class InvoicePrice(ApiResponse):
-    """What was asked: an amount in ``USD`` or ``EUR``, or in a coin by its symbol."""
+    """What was asked: an amount in ``USD`` or ``EUR``, or in a coin by its symbol. ``amount`` is blank only for a coin the
+    gateway no longer lists."""
 
     amount: str
     currency: str

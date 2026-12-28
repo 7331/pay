@@ -60,7 +60,8 @@ class InvoicePresenter:
             is_partial_payment_accepted=invoice.partial,
             has_late_payment=invoice.late_payment,
             is_sweep_blocked=invoice.sweep_blocked,
-            chain=self.chain_presenter.present_chain(chain) if payment_asset is not None else None,
+            # By the pick itself: a coin the gateway no longer lists still names its network.
+            chain=self.chain_presenter.present_chain(chain) if invoice.asset_symbol is not None else None,
             asset=self.chain_presenter.present_asset(payment_asset) if payment_asset is not None else None,
             payment_options=self.present_payment_options(snapshot),
             deposit_address=invoice.deposit_address if show_payment else None,

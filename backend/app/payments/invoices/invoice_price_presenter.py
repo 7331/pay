@@ -16,13 +16,15 @@ class InvoicePricePresenter:
         return InvoicePrice(amount=str(fiat_amount.quantize(CENT)), currency=fiat_currency)
 
     def present_price(self, snapshot: InvoiceSnapshot) -> InvoicePrice:
-        """The fiat price, or the coin amount asked (a coin-priced invoice has its coin from the start)."""
+        """The fiat price, or the coin amount asked (a coin-priced invoice has its coin from the start). A coin taken out
+        of the configuration since leaves the amount blank, as in the CSV export: its decimals are unknown, and an
+        invoice that cannot be shown would also stop the watcher from expiring the chain's others."""
         invoice = snapshot.invoice
         if invoice.fiat_currency is not None and invoice.fiat_amount is not None:
             return self.present_fiat_price(invoice.fiat_amount, fiat_currency=invoice.fiat_currency)
         asset = snapshot.asset
         if asset is None or invoice.crypto_amount_base_units is None:
-            raise RuntimeError(f"invoice {invoice.id} has neither a fiat price nor a coin one")
+            return InvoicePrice(amount="", currency=invoice.asset_symbol or "")
         return InvoicePrice(
             amount=DecimalAmountFormatter().format_base_units(
                 invoice.crypto_amount_base_units, decimals=asset.decimals
