@@ -1,32 +1,21 @@
-"""What settlements hands to invoices: operations as read types and the outcomes of a watcher pass.
-
-The reads a settlement pass's steps share (``pass_readings.py``).
-
-The operator key look's values (``operator_key_maintenance_service.py``): what one look reads and the plan it
-decides.
-"""
+"""What settlements hands to invoices, what a settlement pass and an operator key look read, and what the owner's
+commands print."""
 
 from datetime import datetime
+from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.infrastructure.safe_api.models import TokenAllowance
-from app.payments.chains.models import AssetConfiguration
-from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
-from app.payments.settlements.operator_keys import OperatorKeyStateValue
-
-# A frozen key's unmined sweep, ended so another key sweeps the deposit (runner_service.py): the invoice asks for a
-# new sweep instead of blocking (2026-10-13).
-OPERATOR_KEY_FROZEN_FAILURE_REASON = "operator_key_frozen"
-# A top-up or treasury return its key cannot sign (runner_service.py); the first three are the sending key's fault.
-OPERATOR_KEY_UNUSABLE_FAILURE_REASON = "operator_key_unusable"
-OPERATOR_KEY_RETIRED_FAILURE_REASON = "operator_key_retired"
-OPERATOR_GAS_SHORT_FAILURE_REASON = "operator_gas_short"
-TOP_UP_RECIPIENT_UNUSABLE_FAILURE_REASON = "top_up_recipient_unusable"
-# A key's own top-up that would wait behind the key's unmined transactions (runner_service.py): nobody's fault, so it
-# is not alerted and the next look decides again.
-TOP_UP_BEHIND_UNMINED_NONCE_FAILURE_REASON = "top_up_behind_unmined_nonce"
+from app.payments.settlements.enums import (
+    OperationKind,
+    OperationStatus,
+    OperatorKeyStatus,
+    TreasurySafeCreationState,
+)
+from app.payments.settlements.tables import OperatorKeyState, OutgoingOperation
 
 
 class OperationValue(BaseModel):
@@ -60,6 +49,22 @@ class StaticDepositSweepOutcome(BaseModel):
     failure_reason: str | None
 
 
+class SettlementOutcomeApplier(Protocol):
+    """Applies an operation that just reached ``final``, ``failed``, ``needs_owner`` or ``waiting_for_float`` to its
+    invoice and records its events on the resolving transaction's session. The composition injects it into the
+    settlement runner from the domains above this one."""
+
+    async def __call__(self, session: AsyncSession, *, operation: OperationValue) -> None: ...
+
+
+class StaticDepositSweepOutcomeApplier(Protocol):
+    """Applies a static deposit sweep's outcome to its address and records its events on the
+    resolving transaction's session. The composition injects it into the settlement runner from the domains above this
+    one."""
+
+    async def __call__(self, session: AsyncSession, *, outcome: StaticDepositSweepOutcome) -> None: ...
+
+
 class UnresolvedStaticDepositSweep(BaseModel):
     """A static deposit sweep still ``pending``, ``broadcast`` or ``mined``, for the stuck-operation alert."""
 
@@ -81,15 +86,6 @@ class RefundOfferValue(BaseModel):
     amount_base_units: int
     message: str
     expires_at: datetime
-
-
-class RefundOfferDraft(BaseModel):
-    """What the invoices domain asks to offer one sender; settlements writes the text and the nonce."""
-
-    model_config = ConfigDict(frozen=True)
-
-    sender_address: str
-    amount_base_units: int
 
 
 class RefundNeedingOwner(BaseModel):
@@ -167,6 +163,17 @@ class OperationCount(BaseModel):
     count: int
 
 
+class TransactionCall(BaseModel):
+    """What an operation's transaction does, before gas, fees and nonce."""
+
+    model_config = ConfigDict(frozen=True)
+
+    target_address: str
+    call_data: bytes
+    # Wei.
+    value: int
+
+
 class SettlementPassReadings(BaseModel):
     """What a pass's steps share, read once before the first step."""
 
@@ -186,56 +193,30 @@ class SettlementPassReadings(BaseModel):
     key_status_by_address: dict[str, OperatorKeyStatus]
 
 
-# A failed top-up whose sender was at fault (unusable, retired, short of gas, or frozen while it was in flight) backs off that key as a top-up sender
-# for ``TOP_UP_RETRY_AFTER_FAILURE``, not the key it fills: another key can send it on the next look (2026-10-14).
-SENDER_FAILURE_REASONS = frozenset(
-    {
-        OPERATOR_KEY_UNUSABLE_FAILURE_REASON,
-        OPERATOR_KEY_RETIRED_FAILURE_REASON,
-        OPERATOR_GAS_SHORT_FAILURE_REASON,
-        OPERATOR_KEY_FROZEN_FAILURE_REASON,
-    }
-)
-
-
-class KeyOperationValue(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    operation_id: int
-    kind: OperationKind
-    status: OperationStatus
-    operator_address: str
-    # A top-up's key it fills (operator_key_maintenance_service.py); for the other kinds whoever is paid.
-    recipient_address: str | None
-    asset_symbol: str | None
-    failure_reason: str | None
-    block_number: int | None
-    created_at: datetime
-
-
 class OperatorKeyReadings(BaseModel):
     """One look's reads (operator_key_maintenance_service.py)."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
+    read_at: datetime
     block_timestamp: int
     # Wei per gas a top-up is priced at: 2 x base fee + the chain's minimum tip, under the fee cap.
     gas_price: int
-    key_states: list[OperatorKeyStateValue]
+    # By address; a key the watcher has not seen yet has none.
+    key_states: dict[str, OperatorKeyState]
     latest_nonce_by_address: dict[str, int]
     next_nonce_by_address: dict[str, int]
     active_operation_counts: dict[str, int]
     addresses_with_signed_operations: set[str]
     # What each key's unmined transactions may still take from its native balance.
     unmined_native_cost_by_address: dict[str, int]
-    active_key_operations: list[KeyOperationValue]
-    stuck_key_operations: list[KeyOperationValue]
-    recently_failed_top_ups: list[KeyOperationValue]
-    recently_final_top_ups: list[KeyOperationValue]
-    recently_failed_treasury_returns: list[KeyOperationValue]
+    # Top-ups, treasury returns and Safe creations, none of which belongs to an invoice.
+    active_key_operations: list[OutgoingOperation]
+    recently_failed_key_operations: list[OutgoingOperation]
+    recently_final_top_ups: list[OutgoingOperation]
     final_native_return_addresses: set[str]
     # A retired key's ``eth_estimateGas`` of a native transfer to the treasury Safe, read only for one that holds native
-    # coin and has no final native return; None when the node refuses to estimate it.
+    # coin and has no final native return; None when the node cannot estimate it.
     native_return_estimated_gas_by_address: dict[str, int | None]
     # The block the balances were read at (Multicall3 ``getBlockNumber``); None when that call failed.
     balances_block_number: int | None
@@ -245,36 +226,50 @@ class OperatorKeyReadings(BaseModel):
     allowances: dict[str, dict[str, TokenAllowance | None]]
 
 
-class TopUpDecision(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    # The key that sends it: the key it fills, or another that pays its gas (operator_key_maintenance_service.py).
-    operator_address: str
-    recipient_address: str
-    asset: AssetConfiguration
-    amount_base_units: int
-
-
-class TreasuryReturnDecision(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    operator_address: str
-    asset: AssetConfiguration
-    amount_base_units: int
-
-
-class KeyFreezeDecision(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    operator_address: str
-    role: OperatorKeyRole
-    reason: str
-
-
 class OperatorKeyPlan(BaseModel):
+    """What a look decided. The operations are not in the database yet."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    # Address to why it is frozen.
+    freezes: dict[str, str]
+    top_ups: list[OutgoingOperation]
+    treasury_returns: list[OutgoingOperation]
+    findings: list[OperatorKeyFinding]
+
+
+class TreasurySafeCreation(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    freezes: list[KeyFreezeDecision]
-    top_ups: list[TopUpDecision]
-    treasury_returns: list[TreasuryReturnDecision]
-    findings: list[OperatorKeyFinding]
+    safe_address: str
+    state: TreasurySafeCreationState
+    operation_id: int | None
+
+
+class TreasuryStatus(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    safe_address: str
+    owners: list[str] | None
+    threshold: int | None
+    module_enabled: bool | None
+    # Key address to whether the Allowance Module lists it as the Safe's delegate (None: unreadable).
+    delegates: dict[str, bool | None]
+    pending_setup_calls: list[str]
+    key_report: OperatorKeyReport
+
+
+class SetupExecution(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    transaction_hash: str | None
+    succeeded: bool
+    call_count: int
+
+
+class AbandonedNonceFill(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    nonce: int
+    transaction_hash: str
+    accepting_endpoints: int

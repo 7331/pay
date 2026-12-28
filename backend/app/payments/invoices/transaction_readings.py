@@ -7,7 +7,7 @@ from eth_utils import to_checksum_address
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.models import LogEntry, MinedTransaction, PendingTransaction
+from app.infrastructure.evm_rpc_api.models import LogEntry, MinedTransaction
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.enums import ChainTransactionState
@@ -39,7 +39,7 @@ class ChainTransactionReader:
         match transaction:
             case None:
                 return None
-            case PendingTransaction():
+            case "pending":
                 return ChainTransactionReading(transaction_hash=transaction_hash, state=ChainTransactionState.NOT_MINED)
             case MinedTransaction():
                 return await self.read_mined_transaction_on_endpoint(

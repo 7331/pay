@@ -7,8 +7,7 @@ from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.settlements.enums import OperationKind, OperationStatus
-from app.payments.settlements.models import OPERATOR_KEY_FROZEN_FAILURE_REASON
+from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus
 from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.settlements.tables import (
     OperatorKeyState,
@@ -22,7 +21,8 @@ ACTIVE_STATUSES = [status for status in OperationStatus if OperationFactsService
 UNRESOLVED_SENDING_STATUSES = [OperationStatus.PENDING, OperationStatus.BROADCAST, OperationStatus.MINED]
 # Signed: its nonce is taken, and it may still mine or be reorged out.
 SIGNED_STATUSES = [OperationStatus.BROADCAST, OperationStatus.MINED]
-KEY_OPERATION_KINDS = [kind for kind in OperationKind if OperationFactsService().is_key_operation(kind)]
+# The operator keys' own operations: no invoice, no static deposit address, no effect elsewhere.
+KEY_OPERATION_KINDS = [OperationKind.TOP_UP, OperationKind.TREASURY_RETURN, OperationKind.TREASURY_SAFE_CREATION]
 
 
 class SettlementRepository:
@@ -172,11 +172,11 @@ class SettlementRepository:
                 OutgoingOperation.chain_key == chain_key,
                 OutgoingOperation.invoice_id.is_not(None),
                 OutgoingOperation.status.in_(statuses),
-                OutgoingOperation.failure_reason.is_distinct_from(OPERATOR_KEY_FROZEN_FAILURE_REASON),
+                OutgoingOperation.failure_reason.is_distinct_from(OperationFailureReason.OPERATOR_KEY_FROZEN),
             )
             .group_by(OutgoingOperation.invoice_id, OutgoingOperation.kind, OutgoingOperation.status)
         )
-        return [(invoice_id or "", kind, status, count) for invoice_id, kind, status, count in rows]
+        return [(invoice_id, kind, status, count) for invoice_id, kind, status, count in rows if invoice_id is not None]
 
     async def find_operation_by_transaction_hash(self, transaction_hash: str) -> OutgoingOperation | None:
         return await self.session.scalar(
@@ -189,11 +189,10 @@ class SettlementRepository:
             statement = statement.with_for_update()
         return (await self.session.scalars(statement)).one()
 
-    async def find_operation(self, operation_id: int, *, lock: bool = False) -> OutgoingOperation | None:
-        statement = select(OutgoingOperation).where(OutgoingOperation.id == operation_id)
-        if lock:
-            statement = statement.with_for_update()
-        return await self.session.scalar(statement)
+    async def find_and_lock_operation(self, operation_id: int) -> OutgoingOperation | None:
+        return await self.session.scalar(
+            select(OutgoingOperation).where(OutgoingOperation.id == operation_id).with_for_update()
+        )
 
     async def sum_in_flight_refunds(self, chain_key: str, *, asset_symbol: str, excluding_operation_id: int) -> int:
         """Refunds already signed but not mined: the float at ``latest`` does not show them yet."""
@@ -206,7 +205,12 @@ class SettlementRepository:
                 OutgoingOperation.id != excluding_operation_id,
             )
         )
-        return sum(amount or 0 for amount in amounts)
+        in_flight = 0
+        for amount in amounts:
+            if amount is None:
+                raise ValueError(f"a {asset_symbol} refund under way on {chain_key} lacks its amount")
+            in_flight += amount
+        return in_flight
 
     async def read_unmined_native_costs(
         self, chain_key: str, *, excluding_operation_id: int | None = None
@@ -246,13 +250,6 @@ class SettlementRepository:
         self.session.add(attempt)
         await self.session.flush()
         return attempt
-
-    async def list_attempts(self, operation_id: int) -> list[OutgoingAttempt]:
-        return list(
-            await self.session.scalars(
-                select(OutgoingAttempt).where(OutgoingAttempt.operation_id == operation_id).order_by(OutgoingAttempt.id)
-            )
-        )
 
     async def list_attempts_of_operations(self, operation_ids: list[int]) -> list[OutgoingAttempt]:
         return list(
@@ -338,11 +335,12 @@ class SettlementRepository:
 
     # Operator keys (2026-10-13)
 
-    async def list_operator_key_states(self, chain_key: str | None = None) -> list[OperatorKeyState]:
-        statement = select(OperatorKeyState).order_by(OperatorKeyState.chain_key, OperatorKeyState.id)
-        if chain_key is not None:
-            statement = statement.where(OperatorKeyState.chain_key == chain_key)
-        return list(await self.session.scalars(statement))
+    async def list_operator_key_states(self, chain_key: str) -> list[OperatorKeyState]:
+        return list(
+            await self.session.scalars(
+                select(OperatorKeyState).where(OperatorKeyState.chain_key == chain_key).order_by(OperatorKeyState.id)
+            )
+        )
 
     async def find_operator_key_state(
         self, chain_key: str, *, operator_address: str, lock: bool = False
@@ -394,7 +392,6 @@ class SettlementRepository:
         chain_key: str,
         *,
         statuses: list[OperationStatus],
-        created_before: datetime | None = None,
         updated_since: datetime | None = None,
     ) -> list[OutgoingOperation]:
         """Top-ups, treasury returns and Safe creations (no invoice) in ``statuses``."""
@@ -407,8 +404,6 @@ class SettlementRepository:
             )
             .order_by(OutgoingOperation.id)
         )
-        if created_before is not None:
-            statement = statement.where(OutgoingOperation.created_at < created_before)
         if updated_since is not None:
             statement = statement.where(OutgoingOperation.updated_at >= updated_since)
         return list(await self.session.scalars(statement))

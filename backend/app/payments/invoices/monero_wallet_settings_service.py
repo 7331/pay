@@ -15,7 +15,7 @@ from app.payments.account_events.service import AccountEventService
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
-from app.payments.chains.enums import ChainErrorCode, MoneroNetwork
+from app.payments.chains.enums import ChainErrorCode
 from app.payments.invoices.models import (
     MoneroChainSummary,
     MoneroWallet,
@@ -23,7 +23,6 @@ from app.payments.invoices.models import (
 )
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.monero_wallets.lookahead_service import MoneroLookaheadService
 from app.payments.monero_wallets.models import MoneroWalletValue
 from app.payments.monero_wallets.service import MoneroWalletService
 
@@ -38,7 +37,7 @@ class MoneroWalletSettingsService:
             session,
             chains_service=wiring.chains_service,
             monero_sidecar=wiring.monero_sidecar,
-            private_view_key_encryption_key=wiring.monero_private_view_key_encryption_key,
+            invoice_salt_seed=wiring.invoice_settings.invoice_salt_seed,
         )
         self.account_service = AccountService(
             session, public_base_url=wiring.public_base_url, chains_service=wiring.chains_service
@@ -53,7 +52,7 @@ class MoneroWalletSettingsService:
 
     def list_monero_chain_summaries(self) -> list[MoneroChainSummary]:
         return [
-            MoneroChainSummary(id=chain.key, name=chain.name, network=MoneroNetwork(chain.network))
+            MoneroChainSummary(id=chain.key, name=chain.name, network=chain.network)
             for chain in self.chains_service.monero_chains
         ]
 
@@ -66,10 +65,10 @@ class MoneroWalletSettingsService:
                 primary_address=wallet.primary_address,
                 network=wallet.network,
                 confirmed_lookahead_minor_count=wallet.confirmed_lookahead_minor_count,
-                unreceived_minor_gap=MoneroLookaheadService().count_unreceived_minors(
+                unreceived_minor_gap=self.monero_wallet_service.count_unreceived_minors(
                     wallet, last_received_minor=last_received_minor
                 ),
-                has_lookahead_warning=MoneroLookaheadService().is_past_warning(
+                has_lookahead_warning=self.monero_wallet_service.is_past_lookahead_warning(
                     wallet, last_received_minor=last_received_minor
                 ),
                 created_at=wallet.created_at,

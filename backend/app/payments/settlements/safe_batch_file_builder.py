@@ -36,9 +36,7 @@ class SafeBatchFileBuilder:
             "chainId": str(chain.chain_id),
             "createdAt": int(datetime.now(UTC).timestamp() * 1000),
             "meta": meta,
-            "transactions": [
-                {"to": call.to, "value": str(call.value), "data": "0x" + call.data.hex()} for call in calls
-            ],
+            "transactions": [{"to": call.to, "value": "0", "data": "0x" + call.data.hex()} for call in calls],
         }
         checksum = "0x" + keccak(text=self.serialize_for_checksum({**batch, "meta": {**meta, "name": None}})).hex()
         return {**batch, "meta": {**meta, "checksum": checksum}}

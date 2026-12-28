@@ -1,14 +1,18 @@
-from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.invoice_payment_terms import DEFAULT_ACCURACY_PERCENT, DEFAULT_INVOICE_LIFETIME_SECONDS
 from app.payments.chains.models import (
     AssetConfiguration,
     ChainAsset,
     ChainConfiguration,
+    EVMChainConfiguration,
     InvoiceChain,
     ListedChainResponse,
     MoneroChainConfiguration,
 )
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+
+# Monero's target block time: 2 minutes.
+MONERO_SECONDS_PER_BLOCK = 120
 
 
 class ChainPresenter:
@@ -16,7 +20,6 @@ class ChainPresenter:
 
     def __init__(self) -> None:
         self.chain_facts_service = ChainFactsService()
-        self.accuracy_percent_formatter = AccuracyPercentFormatter()
 
     def present_asset(self, asset: AssetConfiguration) -> ChainAsset:
         return ChainAsset(
@@ -25,17 +28,23 @@ class ChainPresenter:
 
     def present_chain(self, chain: ChainConfiguration) -> InvoiceChain:
         match chain:
+            case EVMChainConfiguration():
+                evm_chain_id = chain.chain_id
+                expected_finality_seconds = chain.expected_finality_seconds
+                required_confirmations = None
             case MoneroChainConfiguration():
+                evm_chain_id = None
+                expected_finality_seconds = chain.confirmations_final * MONERO_SECONDS_PER_BLOCK
                 required_confirmations = chain.confirmations_final
             case _:
-                required_confirmations = None
+                raise NotImplementedError
         return InvoiceChain(
             id=chain.key,
             name=chain.name,
             kind=chain.kind,
-            evm_chain_id=self.chain_facts_service.find_evm_chain_id(chain),
+            evm_chain_id=evm_chain_id,
             explorer_url=chain.explorer_url,
-            expected_finality_seconds=self.chain_facts_service.get_payer_finality_seconds(chain),
+            expected_finality_seconds=expected_finality_seconds,
             required_confirmations=required_confirmations,
         )
 
@@ -52,7 +61,7 @@ class ChainPresenter:
             assets=[self.present_asset(asset) for asset in chain.assets],
             default_accepted_assets=self.chain_facts_service.list_default_accepted_asset_symbols(chain),
             default_invoice_lifetime_seconds=DEFAULT_INVOICE_LIFETIME_SECONDS,
-            default_underpayment_tolerance_percent=self.accuracy_percent_formatter.format_percent(
+            default_underpayment_tolerance_percent=DecimalAmountFormatter().format_decimal_text(
                 DEFAULT_ACCURACY_PERCENT
             ),
         )

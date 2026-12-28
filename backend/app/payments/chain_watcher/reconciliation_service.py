@@ -9,8 +9,8 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.postgres.models import WalArchiverStatus
-from app.infrastructure.postgres.wal_archiver import WalArchiverStatusReader
+from app.infrastructure.postgres.models import WALArchiverStatus
+from app.infrastructure.postgres.wal_archiver import WALArchiverStatusReader
 from app.payments.account_events.service import AccountEventService
 from app.payments.chain_watcher.deposit_balance_reconciliation import DepositBalanceReconciliationService
 from app.payments.chain_watcher.heartbeat_service import (
@@ -22,6 +22,7 @@ from app.payments.chain_watcher.models import ReconciliationCheckResult, Reconci
 from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
 from app.payments.invoices.models import InvoiceSettlementState
@@ -227,7 +228,8 @@ class ReconciliationService:
         feed_addresses = list(labels_by_feed)
         try:
             readings = await self.wiring.chainlink_clients[chain.key].read_feeds(
-                feed_addresses, sequencer_uptime_feed=chain.sequencer_uptime_feed
+                [(feed_address, None) for feed_address in feed_addresses],
+                sequencer_uptime_feed=chain.sequencer_uptime_feed,
             )
         except httpx.HTTPError as error:
             return ReconciliationCheckResult(
@@ -275,7 +277,7 @@ class ReconciliationService:
     # WAL archiving
 
     async def check_wal_archiving(self) -> ReconciliationCheckResult:
-        status = await WalArchiverStatusReader(self.session).read_status()
+        status = await WALArchiverStatusReader(self.session).read_status()
         if status.archive_mode == "off":
             return ReconciliationCheckResult(
                 check_name="wal_archiving", summary="archive_mode off: WAL is not archived here", findings=[]
@@ -328,7 +330,7 @@ class ReconciliationService:
             )
         return ReconciliationCheckResult(check_name="wal_archiving", summary=summary, findings=findings)
 
-    def describe_waiting_segments(self, status: WalArchiverStatus) -> str:
+    def describe_waiting_segments(self, status: WALArchiverStatus) -> str:
         if status.ready_segment_count is None:
             return "waiting segments not listable by this role"
         megabytes = status.ready_segment_count * status.wal_segment_size_bytes // BYTES_PER_MEGABYTE
@@ -468,8 +470,10 @@ class ReconciliationService:
 
     async def check_operator_float(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         # Refunds are paid by the refund key alone; the sweepers' gas is the operator key check's.
-        key_addresses = self.wiring.operator_key_addresses.get(chain.key)
-        operator_address = key_addresses.refund_key_address if key_addresses is not None else None
+        key_addresses = self.wiring.operator_key_addresses.get(chain.key, {})
+        operator_address = next(
+            (address for address, role in key_addresses.items() if role == OperatorKeyRole.REFUND), None
+        )
         needed_by_symbol: dict[str, int] = {}
         waiting_count_by_symbol: dict[str, int] = {}
         for refund in await self.settlement_service.list_refunds_needing_owner():

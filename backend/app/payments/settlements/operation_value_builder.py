@@ -1,11 +1,9 @@
-from app.payments.settlements.enums import OperationKind, OperationStatus
-from app.payments.settlements.models import KeyOperationValue, OperationValue, StaticDepositSweepOutcome
+from app.payments.settlements.models import OperationValue, StaticDepositSweepOutcome
 from app.payments.settlements.tables import OutgoingOperation
 
 
 class OperationValueBuilder:
-    """Builds an operation row's read types: an invoice operation's, a key operation's and a static deposit sweep's
-    outcome."""
+    """Builds an operation row's read types: an invoice operation's and a static deposit sweep's outcome."""
 
     def build_operation_value(self, operation: OutgoingOperation) -> OperationValue:
         """An invoice operation's read type; the key operations (no invoice) never become one."""
@@ -26,34 +24,13 @@ class OperationValueBuilder:
             skipped_token_addresses=tuple(operation.skipped_token_addresses),
         )
 
-    def build_key_operation_value(self, operation: OutgoingOperation) -> KeyOperationValue:
-        return KeyOperationValue(
-            operation_id=operation.id,
-            kind=operation.kind,
-            status=operation.status,
-            operator_address=operation.operator_address,
-            recipient_address=operation.recipient_address,
-            asset_symbol=operation.asset_symbol,
-            failure_reason=operation.failure_reason,
-            block_number=operation.block_number,
-            created_at=operation.created_at,
-        )
-
-    def build_static_deposit_sweep_outcome(
-        self, operation: OutgoingOperation, *, status: OperationStatus
-    ) -> StaticDepositSweepOutcome | None:
-        """The outcome of a static deposit sweep that just changed to ``status``; None for any other operation (a sweep
-        never waits for float)."""
-        if (
-            operation.kind != OperationKind.STATIC_DEPOSIT_SWEEP
-            or operation.static_deposit_address_id is None
-            or status == OperationStatus.WAITING_FOR_FLOAT
-        ):
-            return None
+    def build_static_deposit_sweep_outcome(self, operation: OutgoingOperation) -> StaticDepositSweepOutcome:
+        if operation.static_deposit_address_id is None:
+            raise ValueError(f"{operation.kind.value} {operation.id} belongs to no static deposit address")
         return StaticDepositSweepOutcome(
             operation_id=operation.id,
             static_deposit_address_id=operation.static_deposit_address_id,
-            status=status,
+            status=operation.status,
             transaction_hash=operation.transaction_hash,
             failure_reason=operation.failure_reason,
         )

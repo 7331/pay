@@ -10,7 +10,7 @@ class AssetFactsService:
         return asset.token_address is None
 
     def get_minimum_sweep_base_units(self, asset: AssetConfiguration) -> int:
-        return self.convert_to_base_units(asset, amount=asset.minimum_sweep_amount)
+        return int(asset.minimum_sweep_amount.scaleb(asset.decimals))
 
     def convert_to_base_units(self, asset: AssetConfiguration, *, amount: Decimal) -> int:
         """An amount in token units (as chains.toml writes them) in base units."""

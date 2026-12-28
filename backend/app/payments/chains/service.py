@@ -32,8 +32,7 @@ class ChainsService:
                     self.monero_chains.append(chain)
 
     def get_chain(self, chain_key: str) -> ChainConfiguration:
-        chain = self.chains_by_key.get(chain_key)
-        if chain is None:
+        if (chain := self.chains_by_key.get(chain_key)) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_NOT_ENABLED)
         return chain
 
@@ -43,8 +42,6 @@ class ChainsService:
         match chain:
             case EVMChainConfiguration():
                 return chain
-            case MoneroChainConfiguration():
-                raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED)
             case _:
                 raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED)
 
@@ -58,8 +55,7 @@ class ChainsService:
                 raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED)
 
     def get_asset(self, chain_key: str, *, symbol: str) -> AssetConfiguration:
-        asset = self.chain_facts_service.find_asset(self.get_chain(chain_key), symbol=symbol)
-        if asset is None:
+        if (asset := self.chain_facts_service.find_asset(self.get_chain(chain_key), symbol=symbol)) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.ASSET_NOT_SUPPORTED)
         return asset
 

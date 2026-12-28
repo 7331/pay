@@ -13,13 +13,11 @@ from app.infrastructure.ip_api.configuration import IPAPISettings
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.payments.account_webhooks.service import AccountWebhookService
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import ChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.monero_wallets.models import MoneroSidecar, UnavailableMoneroSidecar
-from app.payments.monero_wallets.view_key_cipher import MoneroViewKeyCipher
-from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 from app.payments.static_deposit_addresses.gateway_deposit_address_service import GatewayDepositAddressService
 
@@ -35,17 +33,20 @@ class InvoiceWiringOpener:
         self.ip_api_key = IPAPISettings().ip_api_key
         self.monero_sidecar_url = MoneroSidecarSettings().monero_sidecar_url
 
-    async def open_monero_sidecar(self, exit_stack: AsyncExitStack, *, chains_service: ChainsService) -> MoneroSidecar:
+    async def open_monero_sidecar(
+        self, exit_stack: AsyncExitStack, *, chains_service: ChainsService
+    ) -> MoneroSidecarAPIClient:
         """The Monero scanner's client. Without a Monero chain or ``PAY_MONERO_SIDECAR_URL``
         everything that needs it answers ``monero_sidecar_unavailable`` (503), so nobody can set a wallet or make an XMR
         invoice. It follows no redirect and takes no proxy from the environment, since the URL is the compose network's
         own."""
-        if not chains_service.monero_chains or not self.monero_sidecar_url:
-            return UnavailableMoneroSidecar()
         monero_sidecar_http_client = await exit_stack.enter_async_context(
             httpx.AsyncClient(follow_redirects=False, trust_env=False)
         )
-        return MoneroSidecarAPIClient(http_client=monero_sidecar_http_client, base_url=self.monero_sidecar_url)
+        return MoneroSidecarAPIClient(
+            http_client=monero_sidecar_http_client,
+            base_url=self.monero_sidecar_url if chains_service.monero_chains else "",
+        )
 
     async def open_rpc_client(
         self, exit_stack: AsyncExitStack, *, chain_id: int, rpc_urls: Sequence[str]
@@ -91,7 +92,7 @@ class InvoiceWiringOpener:
         exit_stack: AsyncExitStack,
         *,
         enabled_chains: list[ChainConfiguration],
-        operator_key_addresses: dict[str, OperatorKeyAddresses],
+        operator_key_addresses: dict[str, dict[str, OperatorKeyRole]],
         webhook_allow_private_hosts: bool,
     ) -> InvoiceWiring:
         """The chains' RPC, factory and Chainlink clients, ip-api, and the settings every invoice service reads. The API
@@ -115,9 +116,6 @@ class InvoiceWiringOpener:
             ip_api_client=ip_api_client,
             monero_sidecar=monero_sidecar,
             monero_sidecar_is_configured=bool(self.monero_sidecar_url),
-            monero_private_view_key_encryption_key=MoneroViewKeyCipher().derive_encryption_key(
-                self.invoice_settings.invoice_salt_seed
-            ),
             operator_key_addresses=operator_key_addresses,
             invoice_settings=self.invoice_settings,
             screening_settings=self.screening_settings,

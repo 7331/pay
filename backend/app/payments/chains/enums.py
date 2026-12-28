@@ -18,12 +18,10 @@ class MoneroNetwork(StrEnum):
     STAGENET = "stagenet"
 
 
-class TopUpRole(StrEnum):
-    """The operator keys a top-up rule keeps funded."""
-
-    # The refund key: float and refund gas.
+class OperatorKeyRole(StrEnum):
+    # PAY_OPERATOR_PRIVATE_KEY_<CHAIN>: refunds and their float, and sweeps when no sweeper key is set.
     REFUND = "refund"
-    # Each sweeper key: gas only.
+    # PAY_SWEEPER_PRIVATE_KEYS_<CHAIN>: sweeps only, gas only.
     SWEEPER = "sweeper"
 
 

@@ -34,17 +34,16 @@ class ChainlinkAPIClient:
 
     async def read_feeds(
         self,
-        feed_addresses: Sequence[str],
+        feeds: Sequence[tuple[str, int | None]],
         *,
-        maximum_age_seconds_by_feed: Sequence[int] | None = None,
         sequencer_uptime_feed: str | None = None,
     ) -> list[FeedReading]:
-        """The latest answer of each feed, in order, all from one node, with every node tried once.
-        ``maximum_age_seconds_by_feed`` has one limit per feed, since a slow feed updates daily and a fast one every 27
-        seconds. When no node is fresh you get the least stale readings and decide yourself."""
+        """The latest answer of each feed, in order, all from one node, with every node tried once. Each feed comes with
+        the age in seconds up to which its answer counts as fresh, since a slow feed updates daily and a fast one every
+        27 seconds; None takes any age. When no node is fresh you get the least stale readings and decide yourself."""
         calls = [
             call
-            for feed_address in feed_addresses
+            for feed_address, _ in feeds
             for call in (
                 Multicall3Call(target=feed_address, call_data=LATEST_ROUND_DATA_SELECTOR),
                 Multicall3Call(target=feed_address, call_data=DECIMALS_SELECTOR),
@@ -69,9 +68,7 @@ class ChainlinkAPIClient:
                     else None
                 )
                 # A sequencer that is down stops the read below, whatever this node's prices look like.
-                readings = (
-                    self.parse_feed_readings(feed_addresses, results=results) if sequencer_problem is None else []
-                )
+                readings = self.parse_feed_readings(feeds, results=results) if sequencer_problem is None else []
             except httpx.HTTPError as error:
                 last_error = error
                 logger.warning(
@@ -82,16 +79,13 @@ class ChainlinkAPIClient:
                 continue
             if sequencer_problem is not None:
                 logger.warning(
-                    "The rollup's sequencer uptime feed refuses prices",
+                    "The rollup's sequencer uptime feed says no price can be used",
                     endpoint_index=endpoint_index,
                     reason=sequencer_problem,
                 )
                 raise httpx.RemoteProtocolError(sequencer_problem)
-            if maximum_age_seconds_by_feed is None or not readings:
-                self.rpc_client.move_on_to(endpoint_index, from_index=start_index)
-                return readings
             overdue_seconds, age_seconds = self.measure_most_overdue_seconds(
-                readings, maximum_age_seconds_by_feed=maximum_age_seconds_by_feed, now_timestamp=read_started_at
+                feeds, readings=readings, now_timestamp=read_started_at
             )
             if overdue_seconds <= 0:
                 self.rpc_client.move_on_to(endpoint_index, from_index=start_index)
@@ -109,7 +103,7 @@ class ChainlinkAPIClient:
         raise httpx.TransportError(f"no price endpoint gave a usable answer, the last one: {last_error}")
 
     def find_sequencer_problem(self, sequencer_result: Multicall3Result, *, now_timestamp: int) -> str | None:
-        """Why the sequencer feed's ``latestRoundData`` refuses prices; None when the sequencer is up and has been for
+        """Why the sequencer feed's ``latestRoundData`` lets no price be used; None when the sequencer has been up for
         more than the grace period. A feed that reverts or answers nonsense says nothing about the sequencer, so this
         raises and no price of that node is used."""
         if not sequencer_result.succeeded:
@@ -129,14 +123,14 @@ class ChainlinkAPIClient:
         return None
 
     def parse_feed_readings(
-        self, feed_addresses: Sequence[str], *, results: Sequence[Multicall3Result]
+        self, feeds: Sequence[tuple[str, int | None]], *, results: Sequence[Multicall3Result]
     ) -> list[FeedReading]:
         """Each feed's reading out of its two results, the round and then the decimals."""
         return [
             self.parse_feed_reading(
                 feed_address, round_result=results[2 * index], decimals_result=results[2 * index + 1]
             )
-            for index, feed_address in enumerate(feed_addresses)
+            for index, (feed_address, _) in enumerate(feeds)
         ]
 
     def parse_feed_reading(
@@ -158,15 +152,14 @@ class ChainlinkAPIClient:
         )
 
     def measure_most_overdue_seconds(
-        self, readings: Sequence[FeedReading], *, maximum_age_seconds_by_feed: Sequence[int], now_timestamp: int
+        self, feeds: Sequence[tuple[str, int | None]], *, readings: Sequence[FeedReading], now_timestamp: int
     ) -> tuple[int, int]:
         """``(seconds past its own limit, age)`` of the reading furthest past its feed's maximum age; the first is 0 or
         less when every reading is within its limit."""
         overdue_and_age = [
-            (
-                now_timestamp - reading.updated_at_timestamp - maximum_age_seconds,
-                now_timestamp - reading.updated_at_timestamp,
-            )
-            for reading, maximum_age_seconds in zip(readings, maximum_age_seconds_by_feed, strict=True)
+            (age_seconds - maximum_age_seconds, age_seconds)
+            for (_, maximum_age_seconds), reading in zip(feeds, readings, strict=True)
+            if maximum_age_seconds is not None
+            for age_seconds in [now_timestamp - reading.updated_at_timestamp]
         ]
-        return max(overdue_and_age)
+        return max(overdue_and_age, default=(0, 0))

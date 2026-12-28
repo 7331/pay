@@ -28,8 +28,8 @@ HTTP_STATUS_BAD_REQUEST = 400
 
 class MoneroSidecarAPIClient:
     """The xmr-scanner sidecar's HTTP API: Monero address and view key checks, subaddress
-    derivation, the scanner's chain health and txid checks, done in Rust on monero-oxide, never in Python. Fills every
-    Monero port of ``app.payments.monero_wallets.models`` (``MoneroSidecar``)."""
+    derivation, the scanner's chain health and txid checks, done in Rust on monero-oxide, never in Python. With an empty
+    ``base_url`` there is no sidecar, and every call answers ``not_configured``."""
 
     def __init__(self, *, http_client: httpx.AsyncClient, base_url: str) -> None:
         self.http_client = http_client
@@ -53,7 +53,9 @@ class MoneroSidecarAPIClient:
         json_body: dict[str, str | int] | None = None,
         request_timeout: httpx.Timeout = SIDECAR_REQUEST_TIMEOUT,
     ) -> ResultModel | MoneroSidecarFailureKind:
-        """The parsed answer, or why there is none: ``input_invalid`` on a 400, which is not logged."""
+        """The parsed answer, or why there is none. ``not_configured`` and ``input_invalid`` (a 400) are not logged."""
+        if not self.base_url:
+            return MoneroSidecarFailureKind.NOT_CONFIGURED
         try:
             response = await self.http_client.request(
                 method, f"{self.base_url}{route}", json=json_body, timeout=request_timeout
@@ -121,16 +123,7 @@ class MoneroSidecarAPIClient:
                 and chain_entry.tip_height is not None
                 and chain_entry.last_completed_tick_at is not None
             ):
-                return MoneroChainHealth(
-                    chain_key=chain_key,
-                    tip_height=chain_entry.tip_height,
-                    confirmed_tip_height=chain_entry.confirmed_tip_height,
-                    scanned_height=chain_entry.scanned_height,
-                    last_completed_tick_at=chain_entry.last_completed_tick_at,
-                    unusable_wallet_count=chain_entry.unusable_wallet_count,
-                    healthy_operator_count=chain_entry.healthy_operator_count,
-                    confirmed_tip_lagging_since=chain_entry.confirmed_tip_lagging_since,
-                )
+                return MoneroChainHealth(**chain_entry.model_dump())
         return self.report_sidecar_failure(MoneroSidecarFailureKind.CHAIN_NOT_FOLLOWED, route=HEALTH_ROUTE)
 
     async def check_transaction(

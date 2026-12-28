@@ -5,7 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 
-class WalArchiverStatus(BaseModel):
+class WALArchiverStatus(BaseModel):
     """``archive_mode`` and the single row of ``pg_stat_archiver``
     (https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ARCHIVER-VIEW), read with the server's
     own clock so the ages need no clock of this process."""

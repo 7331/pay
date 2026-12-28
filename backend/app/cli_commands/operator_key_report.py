@@ -2,18 +2,18 @@ import typer
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.lifespan.resources import CLIInvoiceResources
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import OperatorKeyReport, OperatorKeyRow
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
-from app.payments.settlements.operator_keys import OperatorKeyAddresses
 
 
 class OperatorKeyReporter:
     """The watcher's look at a chain's keys and treasury, nothing written, and the lines ``operator list-keys``,
     ``treasury status`` and ``reconcile`` print of it."""
 
-    def get_key_addresses(self, wiring: InvoiceWiring, *, chain_key: str) -> OperatorKeyAddresses:
+    def get_key_addresses(self, wiring: InvoiceWiring, *, chain_key: str) -> dict[str, OperatorKeyRole]:
         if (key_addresses := wiring.operator_key_addresses.get(chain_key)) is None:
             raise typer.BadParameter(
                 f"PAY_OPERATOR_PRIVATE_KEY_{chain_key.upper()} is not set here: run the CLI in the watcher container",

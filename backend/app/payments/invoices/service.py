@@ -56,7 +56,6 @@ from app.payments.price_quotes.models import ChainPrices
 from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.price_quotes.service import PriceQuoteService
 from app.payments.settlements.enums import OperationStatus
-from app.payments.settlements.models import RefundOfferDraft
 from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.settlements.service import SettlementService
 from app.shared.base_unit_converter import BaseUnitConverter
@@ -86,7 +85,7 @@ class InvoiceService:
             session,
             chains_service=wiring.chains_service,
             monero_sidecar=wiring.monero_sidecar,
-            private_view_key_encryption_key=wiring.monero_private_view_key_encryption_key,
+            invoice_salt_seed=wiring.invoice_settings.invoice_salt_seed,
         )
         self.evm_deposit_targets = EVMDepositTargets(repository=self.repository, wiring=wiring)
         self.invoice_creation = InvoiceCreation(
@@ -579,12 +578,12 @@ class InvoiceService:
         if offerable_senders and not RefundEligibilityService().has_usd_price(asset, snapshot=snapshot):
             # Without a price the minimum is unknown, not missed (``RefundOfferPresenter``, 2026-10-13).
             raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.PRICE_UNAVAILABLE)
-        drafts = [
-            RefundOfferDraft(sender_address=sender.sender, amount_base_units=sender.refundable_base_units)
+        amount_by_sender = {
+            sender.sender: sender.refundable_base_units
             for sender in offerable_senders
             if RefundEligibilityService().is_at_least_minimum(sender.refundable_base_units, snapshot=snapshot)
-        ]
-        if not drafts:
+        }
+        if not amount_by_sender:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
         offers = await self.settlement_service.create_refund_offers(
             invoice.id,
@@ -592,7 +591,7 @@ class InvoiceService:
             chain=self.chains_service.get_evm_chain(chain.key),
             deposit_address=self.invoice_facts_service.require_deposit_address(invoice),
             asset=asset,
-            drafts=drafts,
+            amount_by_sender=amount_by_sender,
         )
         return RefundOfferListResponse(
             items=[

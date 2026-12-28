@@ -6,7 +6,6 @@ from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
-from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
 
 # A scan spreads one pass over this share of its interval worth of ticks: a tick takes longer than
 # `poll_interval_seconds`, so pacing for the whole interval would overrun it (2026-10-09).
@@ -18,7 +17,6 @@ class HolderBalanceReader:
 
     def __init__(self) -> None:
         self.multicall3_codec = Multicall3Codec()
-        self.operator_key_assets_service = OperatorKeyAssetsService()
 
     async def read_holder_balances(
         self,
@@ -31,7 +29,7 @@ class HolderBalanceReader:
         """Per address, in the order given, its balance by coin symbol; None for a coin whose call failed."""
         results = await endpoint.aggregate3(
             [
-                self.operator_key_assets_service.build_balance_call(asset, holder_address=holder_address)
+                self.multicall3_codec.encode_balance_call(holder_address, token_address=asset.token_address)
                 for holder_address in holder_addresses
                 for asset in assets
             ],

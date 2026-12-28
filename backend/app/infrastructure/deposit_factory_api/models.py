@@ -25,11 +25,3 @@ class ABIEntry(BaseModel):
     type: str
     name: str = ""
     inputs: list[dict[str, JsonValue]] = []
-
-
-class ABIArtifact(BaseModel):
-    """A full forge artifact, as far as it is read."""
-
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
-    abi: list[ABIEntry]

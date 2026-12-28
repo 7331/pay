@@ -1,10 +1,13 @@
-"""Builds the transaction of each outgoing operation. The signature on a top-up another key
+"""Builds and signs the transaction of each outgoing operation. The signature on a top-up another key
 sends does not say who may send it, so a replacement always resends the first call, because a new signature could pay
 the key twice. A treasury return goes only to the configured Safe, with the amount fixed when it was made."""
 
 from eth_abi import encode
-from eth_typing import Hash32
-from eth_utils import function_signature_to_4byte_selector
+from eth_account.signers.local import LocalAccount
+from eth_account.typed_transactions import TypedTransaction
+from eth_typing import Hash32, HexStr
+from eth_utils import function_signature_to_4byte_selector, to_checksum_address
+from hexbytes import HexBytes
 
 from app.infrastructure.deposit_factory_api.client import DepositFactoryAPIClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
@@ -12,16 +15,11 @@ from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.infrastructure.safe_api.client import SafeAPIClient
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.settlements.enums import OperationKind, OperatorKeyStatus
-from app.payments.settlements.models import (
-    OPERATOR_KEY_RETIRED_FAILURE_REASON,
-    OPERATOR_KEY_UNUSABLE_FAILURE_REASON,
-    TOP_UP_RECIPIENT_UNUSABLE_FAILURE_REASON,
-    SettlementPassReadings,
-)
+from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperatorKeyStatus
+from app.payments.settlements.models import SettlementPassReadings, TransactionCall
 from app.payments.settlements.operator_keys import OperatorKeyRing
 from app.payments.settlements.pass_readings import SettlementPassReader
-from app.payments.settlements.tables import OutgoingOperation
+from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 
 TRANSFER_SELECTOR = function_signature_to_4byte_selector("transfer(address,uint256)")
 
@@ -63,14 +61,13 @@ class OperationTransactionBuilder:
         return [
             token_address
             for token_address, result in zip(listable_token_addresses, results, strict=True)
-            if not result.succeeded or self.multicall3_codec.decode_uint256(result.return_data) > 0
+            if (balance := self.multicall3_codec.decode_uint256_result(result)) is None or balance > 0
         ]
 
-    async def transaction_call_of(
+    async def build_transaction_call(
         self, operation: OutgoingOperation, *, chain: EVMChainConfiguration, endpoint: EVMRPCEndpoint
-    ) -> tuple[str, bytes, int] | None:
-        """Target, calldata and value of the operation's transaction. None for a key operation whose treasury
-        is no longer the configured one."""
+    ) -> TransactionCall | None:
+        """None for a key operation whose treasury is no longer the configured one."""
         match operation.kind:
             case OperationKind.SWEEP | OperationKind.STATIC_DEPOSIT_SWEEP:
                 if operation.invoice_salt is None or operation.destination_address is None:
@@ -80,11 +77,13 @@ class OperationTransactionBuilder:
                     destination_address=operation.destination_address,
                     token_addresses=await self.read_held_token_addresses(operation, chain=chain, endpoint=endpoint),
                 )
-                return self.factory_clients[chain.key].factory_address, call_data, 0
+                return TransactionCall(
+                    target_address=self.factory_clients[chain.key].factory_address, call_data=call_data, value=0
+                )
             case OperationKind.REFUND:
                 return self.build_transfer(operation)
             case OperationKind.TOP_UP:
-                return await self.top_up_call_of(operation, chain=chain, endpoint=endpoint)
+                return await self.build_top_up_call(operation, chain=chain, endpoint=endpoint)
             case OperationKind.TREASURY_RETURN:
                 if (
                     chain.treasury.treasury_safe_address is None
@@ -98,17 +97,19 @@ class OperationTransactionBuilder:
                 call_data = self.build_treasury_safe_creation_call_data(
                     chain, owner_address=operation.destination_address, salt_nonce=self.read_salt_nonce(operation)
                 )
-                return chain.treasury.safe_proxy_factory_address, call_data, 0
+                return TransactionCall(
+                    target_address=chain.treasury.safe_proxy_factory_address, call_data=call_data, value=0
+                )
 
-    async def top_up_call_of(
+    async def build_top_up_call(
         self, operation: OutgoingOperation, *, chain: EVMChainConfiguration, endpoint: EVMRPCEndpoint
-    ) -> tuple[str, bytes, int] | None:
+    ) -> TransactionCall | None:
         """The top-up's ``executeAllowanceTransfer``: no signature when the key tops itself up,
         else its delegate signature at the allowance nonce read now. None when its treasury Safe or the key it tops up
         is not configured."""
         treasury = chain.treasury
         delegate_account = (
-            self.operator_key_rings[chain.key].find_account(operation.recipient_address)
+            self.operator_key_rings[chain.key].accounts_by_address.get(operation.recipient_address)
             if operation.recipient_address is not None
             else None
         )
@@ -133,11 +134,10 @@ class OperationTransactionBuilder:
                 ],
                 block_hash=None,
             )
-            allowance = self.safe_api_client.decode_token_allowance(allowance_result)
-            if allowance is None:
+            if (allowance := self.safe_api_client.decode_token_allowance(allowance_result)) is None:
                 # The step fails alone and runs next pass.
                 raise RuntimeError(f"top-up {operation.id}: the delegate's allowance nonce is unreadable")
-            transfer_hash = self.safe_api_client.allowance_transfer_hash_of(
+            transfer_hash = self.safe_api_client.hash_allowance_transfer(
                 chain_id=chain.chain_id,
                 allowance_module_address=treasury.allowance_module_address,
                 safe_address=treasury.treasury_safe_address,
@@ -154,7 +154,7 @@ class OperationTransactionBuilder:
             amount_base_units=operation.amount_base_units,
             delegate_signature=delegate_signature,
         )
-        return treasury.allowance_module_address, call_data, 0
+        return TransactionCall(target_address=treasury.allowance_module_address, call_data=call_data, value=0)
 
     def read_salt_nonce(self, operation: OutgoingOperation) -> int:
         """A Safe creation keeps its ``saltNonce`` in the 32-byte ``invoice_salt`` column."""
@@ -173,36 +173,88 @@ class OperationTransactionBuilder:
             salt_nonce=salt_nonce,
         )
 
-    def build_transfer(self, operation: OutgoingOperation) -> tuple[str, bytes, int]:
+    def build_transfer(self, operation: OutgoingOperation) -> TransactionCall:
         """A native value transfer or a token ``transfer`` of the operation's amount to its recipient."""
         if operation.recipient_address is None or operation.amount_base_units is None:
             raise ValueError(f"{operation.kind.value} {operation.id} lacks its recipient or amount")
         if operation.token_address is None:
-            return operation.recipient_address, b"", operation.amount_base_units
+            return TransactionCall(
+                target_address=operation.recipient_address, call_data=b"", value=operation.amount_base_units
+            )
         call_data = TRANSFER_SELECTOR + encode(
             ["address", "uint256"], [operation.recipient_address, operation.amount_base_units]
         )
-        return operation.token_address, call_data, 0
+        return TransactionCall(target_address=operation.token_address, call_data=call_data, value=0)
+
+    def get_nonce(self, operation: OutgoingOperation) -> int:
+        """An operation has its nonce from its first signature on."""
+        if operation.nonce is None:
+            raise ValueError(f"{operation.kind.value} {operation.id} lacks its nonce")
+        return operation.nonce
+
+    def sign_attempt(
+        self,
+        operation: OutgoingOperation,
+        *,
+        account: LocalAccount,
+        chain: EVMChainConfiguration,
+        transaction_call: TransactionCall,
+        gas_limit: int,
+        max_fee_per_gas: int,
+        max_priority_fee_per_gas: int,
+    ) -> OutgoingAttempt:
+        """An EIP-1559 transaction at the operation's nonce, as the attempt row stored before it is sent."""
+        signed = account.sign_transaction(
+            {
+                "type": 2,
+                "chainId": chain.chain_id,
+                "nonce": self.get_nonce(operation),
+                "to": HexStr(transaction_call.target_address),
+                "value": transaction_call.value,
+                "data": transaction_call.call_data,
+                "gas": gas_limit,
+                "maxFeePerGas": max_fee_per_gas,
+                "maxPriorityFeePerGas": max_priority_fee_per_gas,
+            }
+        )
+        return OutgoingAttempt(
+            operation_id=operation.id,
+            raw_transaction=bytes(signed.raw_transaction),
+            transaction_hash="0x" + bytes(signed.hash).hex(),
+            gas_limit=gas_limit,
+            max_fee_per_gas=max_fee_per_gas,
+            max_priority_fee_per_gas=max_priority_fee_per_gas,
+        )
+
+    def read_stored_call(self, attempt: OutgoingAttempt) -> TransactionCall:
+        """The call a stored attempt was signed with."""
+        transaction = TypedTransaction.from_bytes(HexBytes(attempt.raw_transaction)).as_dict()
+        return TransactionCall(
+            target_address=to_checksum_address(transaction["to"]),
+            call_data=bytes(transaction["data"]),
+            value=int(transaction["value"]),
+        )
 
     def find_key_operation_failure_reason(
         self, operation: OutgoingOperation, *, ring: OperatorKeyRing, readings: SettlementPassReadings
-    ) -> str | None:
+    ) -> OperationFailureReason | None:
         """Why the key of a top-up or treasury return cannot sign it (it then fails before any nonce is spent); None
         when it can."""
         status = self.pass_reader.get_key_status(readings, address=operation.operator_address)
-        if ring.find_account(operation.operator_address) is None or status == OperatorKeyStatus.FROZEN:
-            return OPERATOR_KEY_UNUSABLE_FAILURE_REASON
+        if operation.operator_address not in ring.accounts_by_address or status == OperatorKeyStatus.FROZEN:
+            return OperationFailureReason.OPERATOR_KEY_UNUSABLE
         if operation.kind != OperationKind.TOP_UP:
             return None
         if status != OperatorKeyStatus.ACTIVE:
             # A retired key takes in nothing more: what it holds is going back to the treasury.
-            return OPERATOR_KEY_RETIRED_FAILURE_REASON
-        recipient_address = operation.recipient_address or ""
+            return OperationFailureReason.OPERATOR_KEY_RETIRED
+        recipient_address = operation.recipient_address
         if recipient_address != operation.operator_address and (
-            ring.find_account(recipient_address) is None
+            recipient_address is None
+            or recipient_address not in ring.accounts_by_address
             or self.pass_reader.get_key_status(readings, address=recipient_address) != OperatorKeyStatus.ACTIVE
         ):
             # Sent for another key (operator_key_maintenance_service.py): that key must be active too, so no allowance
             # flows into a frozen or retired one.
-            return TOP_UP_RECIPIENT_UNUSABLE_FAILURE_REASON
+            return OperationFailureReason.TOP_UP_RECIPIENT_UNUSABLE
         return None

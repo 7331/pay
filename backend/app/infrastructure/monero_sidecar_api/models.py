@@ -1,9 +1,10 @@
 """The sidecar's answers, only the fields this client reads."""
 
 from datetime import datetime
-from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
+
+from app.infrastructure.monero_sidecar_api.enums import MoneroTransactionCheckOutcome
 
 
 class MoneroWalletCheckResult(BaseModel):
@@ -32,8 +33,6 @@ class MoneroChainHealthEntry(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     chain_key: str
-    ok: bool
-    node_count: int
     healthy_operator_count: int
     tip_height: int | None
     confirmed_tip_height: int | None
@@ -45,43 +44,19 @@ class MoneroChainHealthEntry(BaseModel):
 
 
 class MoneroHealthResult(BaseModel):
-    """``GET /healthz``: ``{"ok", "chains": [...]}``, one entry per chain the sidecar scans."""
+    """``GET /healthz``: ``{"chains": [...]}``, one entry per chain the sidecar scans."""
 
     model_config = ConfigDict(frozen=True)
 
-    ok: bool
     chains: list[MoneroChainHealthEntry]
 
 
-class MoneroChainHealth(BaseModel):
-    """The sidecar's ``GET /healthz`` for one chain, once it has completed a tick: the tip it follows, the confirmed
-    tip final counting reads (``None`` while no second operator answered: nothing becomes final), how far its scan
-    got, when its last tick completed, how many watched wallets it cannot scan and since when the confirmed tip has
-    lagged the tip (``None`` while it keeps up)."""
+class MoneroChainHealth(MoneroChainHealthEntry):
+    """A chain's entry once the scanner has completed a tick of it. While ``confirmed_tip_height`` is None nothing
+    becomes final."""
 
-    model_config = ConfigDict(frozen=True)
-
-    chain_key: str
     tip_height: int
-    confirmed_tip_height: int | None
-    scanned_height: int | None
     last_completed_tick_at: datetime
-    unusable_wallet_count: int
-    healthy_operator_count: int
-    confirmed_tip_lagging_since: datetime | None = None
-
-
-class MoneroTransactionCheckOutcome(StrEnum):
-    """What the scanner found of a transaction the payer pasted. ``confirming`` pays this invoice but is not recorded in
-    a block yet, and ``other_address`` pays someone else. ``failed`` means proven bad (a double spend, or two node
-    operators disagree), while ``unavailable`` means nothing was proven and the payer can try again."""
-
-    COUNTED = "counted"
-    CONFIRMING = "confirming"
-    OTHER_ADDRESS = "other_address"
-    NOT_FOUND = "not_found"
-    FAILED = "failed"
-    UNAVAILABLE = "unavailable"
 
 
 class MoneroTransactionCheck(BaseModel):
