@@ -1392,6 +1392,7 @@ pay-7331/
     migrations/       Alembic, forward only
     app/
       main.py watcher.py cli.py config.py models.py rate_limit_middleware.py request_log_middleware.py
+      cli_commands/   what each command of cli.py does; cli.py holds only their names, options and help
       lifespan/       Resources per process role, composition, request dependencies
       payments/       domains, top imports down:
                       chain_watcher | pages | account_webhooks (the account's webhook and its delivery)
