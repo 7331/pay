@@ -92,6 +92,9 @@ class ChainConfiguration(BaseModel):
     # entry names it).
     sequencer_uptime_feed: str | None = None
     assets: list[AssetConfiguration]
+    # How often the watcher and the API look for problems to alert the operator to, and the watcher after the operator
+    # keys. Only the forks set it, so an end-to-end run does not wait out whole minutes.
+    operator_check_interval_seconds: float = 60
 
 
 class EVMChainConfiguration(ChainConfiguration):
@@ -111,9 +114,6 @@ class EVMChainConfiguration(ChainConfiguration):
     static_deposit_hot_scan_interval_seconds: float = 60
     static_deposit_hot_window_seconds: float = 86400
     static_deposit_cold_scan_interval_seconds: float = 1200
-    # How often the watcher looks for problems to alert the operator to, and after the operator keys. Only the forks set
-    # it, so an end-to-end run does not wait out whole minutes.
-    operator_check_interval_seconds: float = 60
     # Gwei as a decimal, since a rollup's fees are fractions of one (Arbitrum One's base fee is 0.02 gwei, 2026-10-14).
     minimum_priority_fee_gwei: Decimal
     fee_bump_after_seconds: int

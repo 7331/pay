@@ -54,6 +54,10 @@ class APIAlertChecks:
             public_base_url=wiring.public_base_url,
             chains_service=wiring.chains_service,
         )
+        self.check_interval_seconds = min(
+            (chain.operator_check_interval_seconds for chain in self.watched_chains),
+            default=API_ALERT_CHECK_INTERVAL_SECONDS,
+        )
         self.started_monotonic = time.monotonic()
 
     async def check_watcher_heartbeats(self) -> None:

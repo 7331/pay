@@ -4,9 +4,8 @@
 
 ``polygon_fork_flow.py``'s and ``browser_flow.py``'s scenarios are dealt out over ``--groups`` stacks, the longest
 first, beside the SDK flow and ``mixed_network_flow.py``. On Linux the mixed one comes last and alone: it reads live
-prices, so it cannot run in the others' quiet network. A stack takes about 550 MB. Each flow's log and results are in its folder in the scratch folder, and the exit code is 0 when all
-passed.
-"""
+prices, so it cannot run in the others' quiet network. A stack takes about 550 MB. Each flow's log and results are in
+its folder in the scratch folder, and the exit code is 0 when all passed."""
 
 import argparse
 import asyncio
@@ -37,7 +36,7 @@ LANE_START_INTERVAL_SECONDS = 1
 # How long the longer scenarios take; any other is short. Only the dealing depends on it.
 LONG_SCENARIO_SECONDS = {
     "scenario_invoice_schedules": 150,
-    "scenario_watcher_silence_alerts_the_operator": 145,
+    "scenario_watcher_silence_alerts_the_operator": 130,
     "scenario_merchant_operations": 120,
     "scenario_static_deposit_address": 90,
     "scenario_refunds_wait_for_a_price_then_go_once": 90,
@@ -284,7 +283,8 @@ class AllFlowsRun:
     async def run_lanes(
         self, flows: list[LaneFlow], *, shared_environment: dict[str, str], in_quiet_network: bool
     ) -> dict[str, dict[str, object]]:
-        """Started a little apart, so the first anvil has filled the cache before the last one asks."""
+        """The longest first, and a little apart, so the first anvil has filled the cache before the last one asks."""
+        flows = sorted(flows, key=lambda flow: self.estimate_seconds(flow.scenario_names), reverse=True)
         async with asyncio.TaskGroup() as task_group:
             tasks = {}
             for number, flow in enumerate(flows, start=1):
