@@ -264,7 +264,7 @@ class WrongCoinPageScenarios:
             self.network.chain_key,
         )
         self.checks.require(
-            not_into_deposit_exit_code == 1 and "refused" in not_into_deposit_output,
+            not_into_deposit_exit_code == 1 and "moved nothing into a deposit address" in not_into_deposit_output,
             message=f"the sweep transaction recorded as stray: {not_into_deposit_output}",
         )
         cli_exit_code, cli_output = await self.stack.compose.run_operator_cli(
