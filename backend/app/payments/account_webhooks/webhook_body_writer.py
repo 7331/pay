@@ -13,15 +13,15 @@ class WebhookBodyWriter:
     def build_webhook_body(
         self, event_type: str, *, occurred_at: datetime, data: JsonValue, is_test: bool = False
     ) -> str:
-        """Compact JSON, UTF-8, keys in the spec's order; a test adds ``"test": true`` (a real event has no ``test``
-        key, so its body is as before 2026-10-21)."""
+        """Compact JSON, UTF-8, keys in the spec's order; a test adds ``"is_test": true`` (a real event has no
+        ``is_test`` key)."""
         body: dict[str, JsonValue] = {
             "type": event_type,
             "timestamp": UtcTimestampFormatter().format_utc_timestamp(occurred_at),
             "data": data,
         }
         if is_test:
-            body["test"] = True
+            body["is_test"] = True
         return self.write_compact_json(body)
 
     def write_compact_json(self, value: JsonValue) -> str:

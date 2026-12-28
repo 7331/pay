@@ -39,7 +39,7 @@ class InvoiceExportMovementRowBuilder:
                     "row_kind": "sweep",
                     "occurred_at": self.csv_time_formatter.format_time(event.created_at),
                     "row_status": "final",
-                    "row_asset": sweep_asset.symbol,
+                    "row_asset_symbol": sweep_asset.symbol,
                     "row_amount": self.decimal_amount_formatter.format_base_units(
                         event.amount_base_units, decimals=sweep_asset.decimals
                     ),
@@ -86,7 +86,9 @@ class InvoiceExportMovementRowBuilder:
                     "row_kind": "refund",
                     "occurred_at": self.csv_time_formatter.format_time(operation.created_at),
                     "row_status": operation.status.value,
-                    "row_asset": refund_asset.symbol if refund_asset is not None else (operation.asset_symbol or ""),
+                    "row_asset_symbol": refund_asset.symbol
+                    if refund_asset is not None
+                    else (operation.asset_symbol or ""),
                     "row_amount": self.decimal_amount_formatter.format_base_units(
                         operation.amount_base_units or 0, decimals=refund_asset.decimals
                     )

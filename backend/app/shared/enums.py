@@ -91,9 +91,9 @@ class ApiErrorCode(StrEnum):
     # answer: no wallet is checked or saved, no subaddress derived, no tip read and no txid checked until it does.
     MONERO_SIDECAR_UNAVAILABLE = "monero_sidecar_unavailable"
 
-    # ``refresh_expired`` on an order whose expired invoice got money (a payment, late or stray money): a fresh invoice
+    # ``replace_expired`` on an order whose expired invoice got money (a payment, late or stray money): a fresh invoice
     # could make the payer pay twice, so the account settles that one first (2026-10-21).
-    INVOICE_NOT_REFRESHABLE = "invoice_not_refreshable"
+    INVOICE_NOT_REPLACEABLE = "invoice_not_replaceable"
     # The client network already has ``PAY_MAXIMUM_OPEN_INVOICES_PER_IP`` unclosed invoices, or its IPv6 /48
     # ``PAY_MAXIMUM_OPEN_INVOICES_PER_IPV6_48`` (PLAN.md section 9).
     TOO_MANY_OPEN_INVOICES = "too_many_open_invoices"
@@ -135,15 +135,15 @@ class ApiErrorCode(StrEnum):
     SOLD_OUT = "sold_out"
     PAYMENT_LINK_CLOSED = "payment_link_closed"
 
-    STATIC_DEPOSIT_ADDRESS_NOT_FOUND = "static_deposit_address_not_found"
+    DEPOSIT_ADDRESS_NOT_FOUND = "deposit_address_not_found"
     # The account holds ``PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT`` already.
-    STATIC_DEPOSIT_ADDRESS_LIMIT_REACHED = "static_deposit_address_limit_reached"
+    DEPOSIT_ADDRESS_LIMIT_REACHED = "deposit_address_limit_reached"
 
-    INVOICE_SCHEDULE_NOT_FOUND = "invoice_schedule_not_found"
+    SCHEDULE_NOT_FOUND = "schedule_not_found"
     # Pause of a schedule that is not active, resume of one that is not paused, either on an ended one.
-    INVOICE_SCHEDULE_STATE_CONFLICT = "invoice_schedule_state_conflict"
+    SCHEDULE_STATE_CONFLICT = "schedule_state_conflict"
     # ``PAY_MAXIMUM_INVOICE_SCHEDULES_PER_ACCOUNT`` schedules that have not ended (active or paused).
-    TOO_MANY_INVOICE_SCHEDULES = "too_many_invoice_schedules"
+    TOO_MANY_SCHEDULES = "too_many_schedules"
     # A period's order id (``<prefix>-<YYYYMMDD>``) is already another invoice's of the account: the schedule cannot
     # bill that period without answering that invoice instead. Recorded on the schedule, never answered to a request.
     ORDER_ID_TAKEN = "order_id_taken"

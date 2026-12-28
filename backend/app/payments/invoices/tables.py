@@ -183,7 +183,7 @@ class Invoice(Base):
     # An account's server's per-invoice receiver of this invoice's events, signed with the account's webhook secret,
     # beside the account's webhook (migration 0032, 2026-10-21). Never on the payer's view.
     callback_url: Mapped[str | None] = mapped_column(String(2048))
-    # A refresh (``refresh_expired`` on ``POST /invoices``) makes a new invoice for an expired, unpaid order: the new
+    # A refresh (``replace_expired`` on ``POST /invoices``) makes a new invoice for an expired, unpaid order: the new
     # one names the old, the old names the new. The old keeps its deposit, its order id and every rule it had, so late
     # money on it is handled as on any closed invoice (PLAN.md section 4; migration 0032, 2026-10-21).
     refreshed_from_invoice_id: Mapped[str | None] = mapped_column(String(26), ForeignKey("invoices.id"))

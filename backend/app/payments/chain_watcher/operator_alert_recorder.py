@@ -165,7 +165,7 @@ class OperatorAlertRecorder:
                 "kind": finding.alert_kind or "",
                 "message": finding.message,
                 "problem_key": finding.problem_key,
-                "chain_key": chain_key,
+                "chain_id": chain_key,
                 "invoice_id": finding.invoice_id,
                 "first_seen_at": first_seen_at.isoformat(),
                 "is_reminder": is_reminder,

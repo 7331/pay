@@ -188,13 +188,13 @@ class PriceQuoteService:
                 )
                 rates.append(
                     AssetRateResponse(
-                        chain=chain.key,
-                        asset=asset.symbol,
+                        chain_id=chain.key,
+                        asset_symbol=asset.symbol,
                         usd=DecimalAmountFormatter().format_decimal_text(price_usd) if price_usd is not None else None,
                         eur=DecimalAmountFormatter().format_decimal_text(price_eur) if price_eur is not None else None,
                     )
                 )
-        return RateListResponse(rates=rates)
+        return RateListResponse(items=rates, next_cursor=None)
 
     async def create_quote(
         self,

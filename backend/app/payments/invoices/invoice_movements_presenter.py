@@ -82,7 +82,7 @@ class InvoiceMovementsPresenter:
             views.append(
                 InvoiceRefund(
                     transaction_hash=operation.transaction_hash,
-                    recipient=operation.recipient_address,
+                    to_address=operation.recipient_address,
                     asset_symbol=asset.symbol if asset is not None else operation.asset_symbol,
                     amount=self.decimal_amount_formatter.format_base_units(
                         operation.amount_base_units or 0, decimals=asset.decimals if asset else 18

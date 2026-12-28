@@ -70,7 +70,7 @@ class AccountDiscordWebhookStatus(StrEnum):
 # Each value has a sample in sample_webhook_events.py.
 class WebhookTestEventType(StrEnum):
     """What "Send test event" can send: ``webhook.test`` (a message), or a sample of each event an EVM invoice of an
-    account or a static deposit address can get. Left out: the Monero-only
+    account or a deposit address can get. Left out: the Monero-only
     ``invoice.seen`` and ``invoice.payment_held``, and the refund events, which only invoices paying the operator's
     own address get."""
 
@@ -86,7 +86,7 @@ class WebhookTestEventType(StrEnum):
     INVOICE_LATE_PAYMENT = InvoiceEventType.LATE_PAYMENT.value
     INVOICE_STRAY_PAYMENT = InvoiceEventType.STRAY_PAYMENT.value
     SCHEDULE_INVOICE_CREATED = InvoiceEventType.SCHEDULED_INVOICE_CREATED.value
-    STATIC_ADDRESS_PAYMENT_RECEIVED = StaticDepositAddressEventType.PAYMENT_RECEIVED.value
-    STATIC_ADDRESS_STRAY_PAYMENT = StaticDepositAddressEventType.STRAY_PAYMENT.value
-    STATIC_ADDRESS_SWEPT = StaticDepositAddressEventType.SWEPT.value
-    STATIC_ADDRESS_SWEEP_FAILED = StaticDepositAddressEventType.SWEEP_FAILED.value
+    DEPOSIT_ADDRESS_PAYMENT_RECEIVED = StaticDepositAddressEventType.PAYMENT_RECEIVED.value
+    DEPOSIT_ADDRESS_STRAY_PAYMENT = StaticDepositAddressEventType.STRAY_PAYMENT.value
+    DEPOSIT_ADDRESS_SWEPT = StaticDepositAddressEventType.SWEPT.value
+    DEPOSIT_ADDRESS_SWEEP_FAILED = StaticDepositAddressEventType.SWEEP_FAILED.value

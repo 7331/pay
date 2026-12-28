@@ -163,20 +163,21 @@ class ChainAsset(ApiResponse):
 
 
 class InvoiceChain(ApiResponse):
-    """A chain as an invoice, a quantity link, a payment option or a customer address names it."""
+    """A chain as an invoice, a payment option or a deposit address names it."""
 
-    key: str
+    # The network's name in this API, such as `polygon`: what every `chain_id` field takes and answers.
+    id: str
     name: str
     kind: ChainKind
-    # Null on a Monero chain, which has none.
-    chain_id: int | None
+    # The EIP-155 number a wallet switches to; null on a Monero chain, which has none.
+    evm_chain_id: int | None
     explorer_url: str
     # How long a payment on this chain usually takes to count: the payer's confirming screen says "usually within ..."
     # from it. Polygon 5, Arbitrum One 900, Monero its confirmations times its block time.
     expected_finality_seconds: int
     # A Monero chain's confirmations at which money moves before an account's own setting; null on an EVM chain, which
     # waits for its `finalized` tag instead.
-    confirmations_final: int | None
+    required_confirmations: int | None
 
 
 class ListedChainResponse(InvoiceChain):
@@ -188,8 +189,11 @@ class ListedChainResponse(InvoiceChain):
     # The payment window (seconds) and accepted shortfall (percent, a decimal string) an invoice on this chain takes
     # when neither its maker nor its account set one.
     default_invoice_lifetime_seconds: int
-    default_accuracy_percent: str
+    default_underpayment_tolerance_percent: str
 
 
 class ChainListResponse(ApiResponse):
-    chains: list[ListedChainResponse]
+    """Every chain at once: ``next_cursor`` is always null."""
+
+    items: list[ListedChainResponse]
+    next_cursor: str | None

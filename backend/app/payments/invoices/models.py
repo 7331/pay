@@ -2,8 +2,8 @@
 
 Invoice request bodies and the Invoice resource.
 
-Amounts are decimal strings in both directions; ``accuracy_percent`` also takes a JSON number (the owner form sends
-one). Times are ISO 8601 UTC.
+Amounts are decimal strings in both directions; ``underpayment_tolerance_percent`` also takes a JSON number (the owner
+form sends one). Times are ISO 8601 UTC.
 
 Typed log records of the invoices domain. Ids and public amounts only; never metadata or a client IP.
 """
@@ -23,6 +23,7 @@ from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLi
 from app.payments.chains.models import AssetConfiguration, ChainAsset, InvoiceChain
 from app.payments.invoices.enums import (
     ChainTransactionState,
+    FiatCurrency,
     InvoiceStatus,
     InvoiceSweepStatus,
     PaymentCheckOutcome,
@@ -49,8 +50,8 @@ class NewInvoice(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    # One chain, or several EVM chains the payer picks from (PLAN.md section 15); the first is the one an old client
-    # sees until the pick.
+    # One chain, or several EVM chains the payer picks from (PLAN.md section 15); the first prices the invoice until the
+    # pick.
     chain_keys: list[str]
     # True when the gateway chose ``chain_keys`` (every enabled EVM chain, when the request names no network): a chain
     # with none of ``assets``, or one whose RPC cannot be reached to check the destination, is left out instead of
@@ -91,7 +92,7 @@ class NewInvoice(BaseModel):
     invoice_schedule_period_start: datetime | None = None
     # With ``order_id``: an expired, unpaid invoice of that order is replaced by this new one instead of returned
     # (Cryptomus ``is_refresh``; PLAN.md section 4, 2026-10-21).
-    refresh_expired: bool = False
+    replace_expired: bool = False
 
 
 class InvoicePaymentTerms(BaseModel):
@@ -103,10 +104,9 @@ class InvoicePaymentTerms(BaseModel):
     accuracy_percent: Decimal
 
 
-class AccountInvoiceOffer(BaseModel):
-    """The chains and coins an account's invoice offers, read from a ``POST /invoices`` body (or an invoice schedule's,
-    which takes the same fields): ``NewInvoice``'s ``chain_keys``, ``defaulted_chains``, ``assets`` and
-    ``assets_by_chain``."""
+class InvoiceOffer(BaseModel):
+    """The chains and coins an invoice, quantity link or schedule offers, read from its request's
+    ``accepted_assets``: ``NewInvoice``'s ``chain_keys``, ``defaulted_chains``, ``assets`` and ``assets_by_chain``."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -438,12 +438,17 @@ MAXIMUM_OFFERED_CHAINS = 8
 # The asset symbol columns are 16 characters.
 AssetSymbol = Annotated[str, Field(min_length=1, max_length=16)]
 # The chain key columns are 32 characters.
-ChainKey = Annotated[str, Field(min_length=1, max_length=32)]
-# The maker's exact coins on each chain: a chain's key and its list, at least one coin each.
-AssetsByChain = Annotated[
-    dict[ChainKey, Annotated[list[AssetSymbol], Field(min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)]],
+ChainId = Annotated[str, Field(min_length=1, max_length=32)]
+# The networks offered, in order, each with its exact coins (at least one) or null for the network's default coins.
+AcceptedAssets = Annotated[
+    dict[ChainId, Annotated[list[AssetSymbol], Field(min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)] | None],
     Field(min_length=1, max_length=MAXIMUM_OFFERED_CHAINS),
 ]
+ACCEPTED_ASSETS_DESCRIPTION = (
+    "The networks the payer picks from, in order, each with its coins, or null for the network's default coins: the"
+    " account's saved ones, or on a coin-priced invoice that coin. Left out or null, every enabled EVM network with its"
+    " default coins. A coin-priced invoice takes exactly one network and that one coin."
+)
 
 # Room for an order's ids and a few short labels, near Stripe's metadata limits
 # (https://docs.stripe.com/api/metadata): every key and value travels in each webhook of the invoice. ``MetadataBounds``
@@ -463,17 +468,16 @@ InvoiceMetadata = Annotated[
 RequestTime = Annotated[datetime, RequestTimeBounds()]
 
 
-class CreateInvoiceRequest(ApiRequest):
+class InvoicePriceRequest(ApiRequest):
+    """What an invoice asks: an amount in ``USD`` or ``EUR``, or in a coin by its symbol (in any case)."""
+
     amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
     currency: str = Field(min_length=3, max_length=16)
-    # At most one of the two: ``chain`` for one chain as ever, ``chains`` for several EVM chains the payer picks from;
-    # neither (nor ``assets_by_chain``) offers every enabled EVM chain.
-    chain: str | None = Field(default=None, max_length=32)
-    chains: list[ChainKey] | None = Field(default=None, min_length=1, max_length=MAXIMUM_OFFERED_CHAINS)
-    # Every chain takes the coins of ``assets`` it lists; ``assets_by_chain`` gives a chain its own exact list. With
-    # neither, a fiat invoice takes the account's saved coins on each chain and a coin amount its own coin.
-    assets: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
-    assets_by_chain: AssetsByChain | None = None
+
+
+class CreateInvoiceRequest(ApiRequest):
+    price: InvoicePriceRequest
+    accepted_assets: AcceptedAssets | None = Field(default=None, description=ACCEPTED_ASSETS_DESCRIPTION)
     destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
     allow_contract_destination: bool = False
     note: MultilineText = Field(default="", max_length=500)
@@ -481,7 +485,7 @@ class CreateInvoiceRequest(ApiRequest):
     # The payment window and the accepted shortfall, for every chain the invoice offers. Left out (or null), each chain
     # takes the account's saved default for it, else the server's (30 minutes, 1%), fixed on the invoice when it is made.
     lifetime_seconds: InvoiceLifetimeSeconds | None = None
-    accuracy_percent: AccuracyPercent | None = None
+    underpayment_tolerance_percent: AccuracyPercent | None = None
     underpaid_open_until: RequestTime | None = None
     # Back to the shop (Cryptomus ``url_return``): the payer page's back button before paying, and its link after
     # paying when ``success_url`` is left out.
@@ -494,30 +498,38 @@ class CreateInvoiceRequest(ApiRequest):
     metadata: InvoiceMetadata | None = None
     # With ``order_id``: an expired invoice of that order with no money on it is replaced by a new one (new id, new
     # deposit address, this request's terms) instead of being returned (Cryptomus ``is_refresh``).
-    refresh_expired: bool = False
+    replace_expired: bool = False
+
+
+class PublicInvoicePriceRequest(ApiRequest):
+    """What a public invoice asks, in USD only."""
+
+    amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
+    currency: Literal[FiatCurrency.USD]
 
 
 class CreatePublicInvoiceRequest(ApiRequest):
-    """`/`'s one-tap invoice: a USD amount on every enabled EVM chain with a deposit factory (or the ``chains`` named),
-    in the assets the maker ticked (every asset of each chain when ``assets`` is left out); a chain with none of the
-    ticked assets is left out of the default. Signed out the receiver address is required; signed in it defaults to
-    the account's payout address. No webhook, no metadata, no order id."""
+    """`/`'s one-tap invoice: a USD amount in the coins the maker ticked on each network, or with no
+    ``accepted_assets`` in every coin of every enabled EVM network with a deposit factory. Signed out the receiver
+    address is required; signed in it defaults to the account's payout address. No webhook, no metadata, no order
+    id."""
 
-    amount_usd: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
-    chains: list[ChainKey] | None = Field(default=None, min_length=1, max_length=MAXIMUM_OFFERED_CHAINS)
-    assets: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
-    # The exact coins per chain (the maker's ticks and saved defaults); a chain named here takes this list, any other
-    # the coins of ``assets`` it lists. Without ``chains`` the chains it names are the ones offered.
-    assets_by_chain: AssetsByChain | None = None
+    price: PublicInvoicePriceRequest
+    accepted_assets: AcceptedAssets | None = Field(
+        default=None,
+        description="The networks the payer picks from, in order, each with its coins, or null for every coin of the"
+        " network. Left out or null, every enabled EVM network with every coin.",
+    )
     destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
     note: MultilineText = Field(default="", max_length=500)
 
 
-class ChooseAssetRequest(ApiRequest):
-    """The payer's pick: a coin on a chain. ``chain`` may be left out only when the coin is offered on one chain."""
+class ChoosePaymentOptionRequest(ApiRequest):
+    """The payer's pick: a coin on a network. ``chain_id`` may be left out only when the coin is offered on one
+    network."""
 
-    asset: AssetSymbol
-    chain: str | None = Field(default=None, max_length=32)
+    chain_id: str | None = Field(default=None, max_length=32)
+    asset_symbol: AssetSymbol
 
 
 class RefundRequestRequest(ApiRequest):
@@ -526,15 +538,23 @@ class RefundRequestRequest(ApiRequest):
 
 
 class AccountRefundRequest(ApiRequest):
-    sender: str = Field(pattern=ADDRESS_PATTERN)
+    # The payer to refund: an address that sent money to the invoice.
+    to_address: str = Field(pattern=ADDRESS_PATTERN)
+    # In the invoice's coin.
     amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
 
 
-class InvoiceFiat(ApiResponse):
-    """``currency`` and ``amount`` are null for a crypto invoice; ``usd`` and ``eur`` null only when no feed answers."""
+class InvoicePrice(ApiResponse):
+    """What was asked: an amount in ``USD`` or ``EUR``, or in a coin by its symbol."""
 
-    currency: str | None
-    amount: str | None
+    amount: str
+    currency: str
+
+
+class EstimatedValue(ApiResponse):
+    """What is asked is worth this in USD and EUR; the one it is priced in is exact, any other null while no feed
+    answers."""
+
     usd: str | None
     eur: str | None
 
@@ -555,32 +575,27 @@ class InvoiceQuote(ApiResponse):
 
 
 class InvoicePublicPayment(ApiResponse):
-    model_config = ConfigDict(serialize_by_alias=True)
-
-    transaction_hash: str | None = Field(serialization_alias="tx_hash")
-    sender: str | None
+    transaction_hash: str | None
+    # Null on Monero, which hides the sender.
+    from_address: str | None
     amount: str
     block_number: int
-    final: bool
+    is_final: bool
 
 
 class InvoiceSweep(ApiResponse):
     """A final sweep is one asset's DepositSwept event; a sweep under way or failed moves whatever the deposit holds,
     so its ``asset_symbol`` and ``amount`` are null."""
 
-    model_config = ConfigDict(serialize_by_alias=True)
-
-    transaction_hash: str | None = Field(serialization_alias="tx_hash")
+    transaction_hash: str | None
     asset_symbol: str | None
     amount: str | None
     status: InvoiceSweepStatus
 
 
 class InvoiceRefund(ApiResponse):
-    model_config = ConfigDict(serialize_by_alias=True)
-
-    transaction_hash: str | None = Field(serialization_alias="tx_hash")
-    recipient: str | None
+    transaction_hash: str | None
+    to_address: str | None
     # The invoice's asset, or a stray payment's when one was sent back.
     asset_symbol: str | None
     amount: str
@@ -589,31 +604,30 @@ class InvoiceRefund(ApiResponse):
 
 class InvoicePublicStrayPayment(ApiResponse):
     """Money in an asset the invoice did not ask for, seen while it was live: never counted, swept to the receiver with
-    the rest. ``sender`` and ``tx_hash`` are null when no transaction explains it (a contract sent
+    the rest. ``from_address`` and ``transaction_hash`` are null when no transaction explains it (a contract sent
     it)."""
-
-    model_config = ConfigDict(serialize_by_alias=True)
 
     asset_symbol: str
     amount: str
-    sender: str | None
-    transaction_hash: str | None = Field(serialization_alias="tx_hash")
+    from_address: str | None
+    transaction_hash: str | None
     block_number: int
-    final: bool
+    is_final: bool
     # Everything in its asset up to and including it has reached the receiver.
-    swept: bool
+    is_swept: bool
     # Sent back by itself, or who settles it.
     refund_handling: StrayRefundHandling
 
 
 class RefundOfferSender(ApiResponse):
-    sender: str
+    from_address: str
     amount: str
 
 
 class InvoiceRefundOffer(ApiResponse):
-    available: bool
-    reason: RefundUnavailableReason | None
+    is_available: bool
+    # Null when a refund is available.
+    unavailable_reason: RefundUnavailableReason | None
     senders: list[RefundOfferSender]
 
 
@@ -627,32 +641,29 @@ class InvoiceSellerSupportContact(ApiResponse):
     href: str
 
 
-class InvoiceMoneroDetails(ApiResponse):
-    """What only a Monero invoice has; the account sees it, the payer sees the confirmations."""
-
-    confirmations: int
-    confirmations_final: int
-
-
 class InvoicePublicResponse(ApiResponse):
     id: str
     url: str
     status: InvoiceStatus
-    partial: bool
-    late_payment: bool
-    sweep_blocked: bool
-    chain: InvoiceChain
+    # The account took an underpaid amount as paid in full.
+    is_partial_payment_accepted: bool
+    # Money arrived after the invoice was closed.
+    has_late_payment: bool
+    # A sweep failed and the operator looks into it before another is tried.
+    is_sweep_blocked: bool
+    # The network and coin it is paid in: both null until the payer picks one of `payment_options`, for good on an
+    # invoice that ended before the pick.
+    chain: InvoiceChain | None
     asset: ChainAsset | None
-    assets: list[str]
-    # Every coin on every chain still to pick from, with its estimate, while the invoice is `awaiting_asset`; empty
-    # once picked. `chain` and `assets` keep describing the first offered chain until then, for clients that know one
-    # chain only.
+    # Every coin on every network still to pick from, with its estimate, while the invoice is `awaiting_asset`; empty
+    # once picked.
     payment_options: list[PaymentOption]
     deposit_address: str | None
     amount_due: str | None
     amount_received: str | None
     amount_remaining: str | None
-    fiat: InvoiceFiat
+    price: InvoicePrice
+    estimated_value: EstimatedValue
     quote: InvoiceQuote | None
     note: str
     return_url: str | None
@@ -671,11 +682,11 @@ class InvoicePublicResponse(ApiResponse):
     stray_payments: list[InvoicePublicStrayPayment]
     # A Monero invoice with a pool transaction paying its subaddress, not in a block yet: the payer page says "Seen".
     # Never credited; false on every EVM invoice.
-    seen: bool
-    # A Monero invoice's confirmations of its best payment (its newest credited one) and the count at which money
-    # moves; null on every EVM invoice and on a Monero one with nothing credited yet.
+    is_payment_seen: bool
+    # A Monero invoice's confirmations of its best payment (its newest credited one, 0 while nothing is credited) and
+    # the count at which money moves; both null on every EVM invoice.
     confirmations: int | None
-    confirmations_final: int | None
+    required_confirmations: int | None
     # The invoice's account's support contact; null for a signed-out invoice or an account that set none.
     seller_support_contact: InvoiceSellerSupportContact | None
     created_at: datetime
@@ -686,42 +697,45 @@ class InvoiceAccountResponse(InvoicePublicResponse):
     destination_address: str
     order_id: str | None
     metadata: dict[str, JsonValue] | None
-    accuracy_percent: str = Field(
+    underpayment_tolerance_percent: str = Field(
         description="The accepted shortfall in percent. On an invoice whose payer still picks among several networks"
         " it is provisional (the first network's) and becomes the picked network's on the pick."
     )
     # The quantity link a payer made it from; null for every other invoice.
     payment_link_id: str | None
-    # The invoice schedule that made it and the start of the period it bills; null for every other invoice.
-    invoice_schedule_id: str | None
-    invoice_schedule_period_start: datetime | None
+    # The schedule that made it and the start of the period it bills; null for every other invoice.
+    schedule_id: str | None
+    schedule_period_start: datetime | None
     # When it became paid or overpaid, or was accepted as partially paid; null before that.
     paid_at: datetime | None
     # Its own receiver of its events, if it was made with one.
     callback_url: str | None
     # The expired invoice of the same order this one replaced, and the one that replaced this.
-    refreshed_from_invoice_id: str | None
-    refreshed_into_invoice_id: str | None
-    # Null on every EVM invoice.
-    monero: InvoiceMoneroDetails | None
+    replaces_invoice_id: str | None
+    replaced_by_invoice_id: str | None
 
 
 class InvoicePageResponse(ApiResponse):
-    invoices: list[InvoiceAccountResponse]
+    items: list[InvoiceAccountResponse]
+    # Fetches the page after this one; null once there is none.
     next_cursor: str | None
 
 
 class RefundOfferItemResponse(ApiResponse):
-    sender: str
+    # The payer the refund goes back to, whose wallet signs ``message``.
+    to_address: str
     amount: str
-    asset: str
+    asset_symbol: str
     nonce: str
     message: str
     expires_at: datetime
 
 
 class RefundOfferListResponse(ApiResponse):
-    offers: list[RefundOfferItemResponse]
+    """Every offer at once: ``next_cursor`` is always null."""
+
+    items: list[RefundOfferItemResponse]
+    next_cursor: str | None
 
 
 class PaymentCheckRequest(ApiRequest):
@@ -828,7 +842,7 @@ class InvoiceDepositDerived(LogEvent):
 
 
 class InvoiceRefreshed(LogEvent):
-    """An expired, unpaid invoice of an order replaced by a new one (``refresh_expired``, 2026-10-21); the new one's
+    """An expired, unpaid invoice of an order replaced by a new one (``replace_expired``, 2026-10-21); the new one's
     own ``InvoiceCreated`` line names its deposit. Ids only, never the order id."""
 
     message = "Expired invoice refreshed into a new one"

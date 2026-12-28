@@ -42,9 +42,9 @@ class QuoteValue(BaseModel):
 
 
 class AssetRateResponse(ApiResponse):
-    # The chain's key, as in `GET /chains`; the same coin on two chains has a row (and a feed) on each.
-    chain: str
-    asset: str
+    # The same coin on two chains has a row (and a feed) on each.
+    chain_id: str
+    asset_symbol: str
     # Decimal strings: USD per whole coin (a pegged stablecoin's 1 within 0.5% of the peg, never above 1 off it) and
     # EUR per whole coin (that over the chain's EUR/USD feed, 8 decimals). Both null while the chain's feeds are stale
     # or unreadable.
@@ -53,7 +53,10 @@ class AssetRateResponse(ApiResponse):
 
 
 class RateListResponse(ApiResponse):
-    rates: list[AssetRateResponse]
+    """Every rate at once: ``next_cursor`` is always null."""
+
+    items: list[AssetRateResponse]
+    next_cursor: str | None
 
 
 class PriceFeedStale(LogEvent):

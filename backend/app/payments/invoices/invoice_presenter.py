@@ -6,8 +6,8 @@ from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.invoice_amount_due_calculator import InvoiceAmountDueCalculator
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
-from app.payments.invoices.invoice_fiat_presenter import InvoiceFiatPresenter
 from app.payments.invoices.invoice_movements_presenter import InvoiceMovementsPresenter
+from app.payments.invoices.invoice_price_presenter import InvoicePricePresenter
 from app.payments.invoices.invoice_snapshot import InvoiceSnapshot
 from app.payments.invoices.models import (
     InvoiceAccountResponse,
@@ -35,7 +35,7 @@ class InvoicePresenter:
         self.payment_option_presenter = PaymentOptionPresenter()
         self.payment_uri_builder = PaymentUriBuilder()
         self.invoice_amount_due_calculator = InvoiceAmountDueCalculator()
-        self.invoice_fiat_presenter = InvoiceFiatPresenter()
+        self.invoice_price_presenter = InvoicePricePresenter()
         self.invoice_movements_presenter = InvoiceMovementsPresenter()
         self.refund_offer_presenter = RefundOfferPresenter()
         self.stray_payment_presenter = StrayPaymentPresenter()
@@ -55,18 +55,20 @@ class InvoicePresenter:
             id=invoice.id,
             url=f"{snapshot.public_base_url}/i/{invoice.id}",
             status=invoice.status,
-            partial=invoice.partial,
-            late_payment=invoice.late_payment,
-            sweep_blocked=invoice.sweep_blocked,
-            chain=self.chain_presenter.present_chain(chain),
+            is_partial_payment_accepted=invoice.partial,
+            has_late_payment=invoice.late_payment,
+            is_sweep_blocked=invoice.sweep_blocked,
+            chain=self.chain_presenter.present_chain(chain) if payment_asset is not None else None,
             asset=self.chain_presenter.present_asset(payment_asset) if payment_asset is not None else None,
-            assets=invoice.assets,
             payment_options=self.present_payment_options(snapshot),
             deposit_address=invoice.deposit_address if show_payment else None,
             amount_due=self.format_optional_base_units(amount_due, asset=payment_asset),
             amount_received=self.format_optional_base_units(invoice.received_base_units, asset=payment_asset),
             amount_remaining=self.format_optional_base_units(remaining, asset=payment_asset),
-            fiat=self.invoice_fiat_presenter.present_fiat(snapshot, amount_due_base_units=amount_due),
+            price=self.invoice_price_presenter.present_price(snapshot),
+            estimated_value=self.invoice_price_presenter.present_estimated_value(
+                snapshot, amount_due_base_units=amount_due
+            ),
             quote=InvoiceQuote(
                 asset_price_usd=format(quote.asset_price_usd.normalize(), "f"), expires_at=quote.expires_at
             )
@@ -91,12 +93,12 @@ class InvoicePresenter:
             refunds=self.invoice_movements_presenter.present_refunds(snapshot, hide_superseded_failures=True),
             refund_offer=self.refund_offer_presenter.present_refund_offer(snapshot),
             stray_payments=self.stray_payment_presenter.present_stray_payments(snapshot),
-            seen=any(
+            is_payment_seen=any(
                 MoneroPaymentRules().is_seen_by_payer(monero_payment, now=datetime.now(UTC))
                 for monero_payment in snapshot.monero_payments
             ),
             confirmations=monero_confirmations[0] if monero_confirmations is not None else None,
-            confirmations_final=monero_confirmations[1] if monero_confirmations is not None else None,
+            required_confirmations=monero_confirmations[1] if monero_confirmations is not None else None,
             seller_support_contact=self.present_seller_support_contact(snapshot.seller_support_contact),
             created_at=invoice.created_at,
             updated_at=invoice.updated_at,
@@ -112,18 +114,18 @@ class InvoicePresenter:
             id=public_invoice_response.id,
             url=public_invoice_response.url,
             status=public_invoice_response.status,
-            partial=public_invoice_response.partial,
-            late_payment=public_invoice_response.late_payment,
-            sweep_blocked=public_invoice_response.sweep_blocked,
+            is_partial_payment_accepted=public_invoice_response.is_partial_payment_accepted,
+            has_late_payment=public_invoice_response.has_late_payment,
+            is_sweep_blocked=public_invoice_response.is_sweep_blocked,
             chain=public_invoice_response.chain,
             asset=public_invoice_response.asset,
-            assets=public_invoice_response.assets,
             payment_options=public_invoice_response.payment_options,
             deposit_address=public_invoice_response.deposit_address,
             amount_due=public_invoice_response.amount_due,
             amount_received=public_invoice_response.amount_received,
             amount_remaining=public_invoice_response.amount_remaining,
-            fiat=public_invoice_response.fiat,
+            price=public_invoice_response.price,
+            estimated_value=public_invoice_response.estimated_value,
             quote=public_invoice_response.quote,
             note=public_invoice_response.note,
             return_url=public_invoice_response.return_url,
@@ -137,24 +139,23 @@ class InvoicePresenter:
             refunds=self.invoice_movements_presenter.present_refunds(snapshot, hide_superseded_failures=False),
             refund_offer=public_invoice_response.refund_offer,
             stray_payments=public_invoice_response.stray_payments,
-            seen=public_invoice_response.seen,
+            is_payment_seen=public_invoice_response.is_payment_seen,
             confirmations=public_invoice_response.confirmations,
-            confirmations_final=public_invoice_response.confirmations_final,
+            required_confirmations=public_invoice_response.required_confirmations,
             seller_support_contact=public_invoice_response.seller_support_contact,
             created_at=public_invoice_response.created_at,
             updated_at=public_invoice_response.updated_at,
             destination_address=invoice.destination_address,
             order_id=invoice.order_id,
             metadata=invoice.private_metadata,
-            accuracy_percent=format(invoice.accuracy_percent.normalize(), "f"),
+            underpayment_tolerance_percent=format(invoice.accuracy_percent.normalize(), "f"),
             payment_link_id=invoice.payment_link_id,
-            invoice_schedule_id=invoice.invoice_schedule_id,
-            invoice_schedule_period_start=invoice.invoice_schedule_period_start,
+            schedule_id=invoice.invoice_schedule_id,
+            schedule_period_start=invoice.invoice_schedule_period_start,
             paid_at=invoice.paid_at,
             callback_url=invoice.callback_url,
-            refreshed_from_invoice_id=invoice.refreshed_from_invoice_id,
-            refreshed_into_invoice_id=invoice.refreshed_into_invoice_id,
-            monero=self.monero_invoice_presenter.present_monero_details(snapshot),
+            replaces_invoice_id=invoice.refreshed_from_invoice_id,
+            replaced_by_invoice_id=invoice.refreshed_into_invoice_id,
         )
 
     def present_payment_options(self, snapshot: InvoiceSnapshot) -> list[PaymentOption]:
@@ -189,12 +190,12 @@ class InvoicePresenter:
         return [
             InvoicePublicPayment(
                 transaction_hash=payment.transaction_hash,
-                sender=payment.sender,
+                from_address=payment.sender,
                 amount=self.decimal_amount_formatter.format_base_units(
                     payment.amount_base_units, decimals=asset.decimals
                 ),
                 block_number=payment.block_number,
-                final=payment.final,
+                is_final=payment.final,
             )
             for payment in snapshot.payments
         ] + self.monero_invoice_presenter.present_monero_payments(snapshot, asset=asset)

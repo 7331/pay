@@ -8,16 +8,16 @@ The chain watcher's ``StaticDepositScanService`` reads balances and Transfer log
 - ``apply_readings`` locks the addresses (``FOR UPDATE``), works the rises out again, and records each as payment
   rows: the coin's unrecorded Transfer logs into it after its last scanned block, in chain order while they fit, then
   one row with no sender for the rest. Money in a coin the address takes is credited at the chain's price now (a
-  pegged stablecoin at the peg rule) with ``static_address.payment_received``; money in another configured coin is
-  ``wrong_coin`` with ``static_address.stray_payment``. Every final rise is recorded and announced: the chain cannot
+  pegged stablecoin at the peg rule) with ``deposit_address.payment_received``; money in another configured coin is
+  ``wrong_coin`` with ``deposit_address.stray_payment``. Every final rise is recorded and announced: the chain cannot
   be told to refuse money, so there is no disable (PLAN.md section 17). Recording money sets ``last_received_at``,
   which keeps the address in the scan's hot tier. An address whose credited coin has no price is left whole for the
   next pass (no price is no verdict).
 - Then each address holding at least a coin's ``minimum_sweep_amount`` gets a sweep unless one is active or it is
   ``sweep_blocked``. No float refunds exist here: a static address has no amount due, so no excess.
 - ``apply_sweep_outcome`` runs on the settlement runner's resolving transaction: ``final`` records
-  ``static_address.swept``; a failure (not a frozen key's) sets ``sweep_blocked`` and records
-  ``static_address.sweep_failed``.
+  ``deposit_address.swept``; a failure (not a frozen key's) sets ``sweep_blocked`` and records
+  ``deposit_address.sweep_failed``.
 """
 
 from collections.abc import Sequence
@@ -38,8 +38,8 @@ from app.payments.settlements.models import StaticDepositSweepOutcome
 from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType, UncreditedReason
 from app.payments.static_deposit_addresses.models import (
+    DepositAddressSweep,
     ScannedStaticDeposit,
-    StaticDepositAddressSweep,
     StaticDepositPaymentRecorded,
     StaticDepositReading,
     StaticDepositRise,
@@ -360,12 +360,12 @@ class StaticDepositReadingsService:
         if row.account_id is None:
             return
         await self.repository.session.flush()
-        static_deposit_address_response = await self.presenter.present_with_totals(row, with_payments=False)
+        deposit_address_response = await self.presenter.present_with_totals(row, with_payments=False)
         await self.account_event_service.record_account_event(
             None,
             account_id=row.account_id,
             event_type=event_type.value,
-            data={"static_deposit_address": static_deposit_address_response.model_dump(mode="json"), **detail},
+            data={"deposit_address": deposit_address_response.model_dump(mode="json"), **detail},
         )
 
     async def request_sweep_when_held(
@@ -404,7 +404,7 @@ class StaticDepositReadingsService:
         row = await self.repository.get_static_deposit_address(outcome.static_deposit_address_id, lock=True)
         if row is None or OperationFactsService().is_static_deposit_sweep_for_another_key(outcome):
             return
-        static_deposit_address_sweep = StaticDepositAddressSweep(
+        deposit_address_sweep = DepositAddressSweep(
             transaction_hash=outcome.transaction_hash, status=outcome.status.value
         )
         match outcome.status:
@@ -417,7 +417,7 @@ class StaticDepositReadingsService:
             case _:
                 return
         await self.record_event(
-            row, event_type=event_type, detail={"sweep": static_deposit_address_sweep.model_dump(mode="json")}
+            row, event_type=event_type, detail={"sweep": deposit_address_sweep.model_dump(mode="json")}
         )
         logger.emit(
             StaticDepositSweepOutcomeApplied(
@@ -438,7 +438,7 @@ class StaticDepositReadingsService:
         row = await self.repository.get_static_deposit_address(static_deposit_address_id, lock=True)
         if row is None:
             raise ApiRefusalBuilder().build(
-                ApiErrorCode.STATIC_DEPOSIT_ADDRESS_NOT_FOUND, message="No static deposit address with that id."
+                ApiErrorCode.DEPOSIT_ADDRESS_NOT_FOUND, message="No deposit address with that id."
             )
         skipped_assets = [
             self.chains_service.get_asset(row.chain_key, symbol=symbol) for symbol in skipped_asset_symbols

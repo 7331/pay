@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-from app.payments.account_events.webhook_event_scope import STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX
+from app.payments.account_events.webhook_event_scope import DEPOSIT_ADDRESS_EVENT_PREFIX
 
 
 class UncreditedReason(StrEnum):
@@ -12,10 +12,10 @@ class UncreditedReason(StrEnum):
 
 
 class StaticDepositAddressEventType(StrEnum):
-    """Each starts with ``STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX``, which puts it in the webhook's scope (and an API
+    """Each starts with ``DEPOSIT_ADDRESS_EVENT_PREFIX``, which puts it in the webhook's scope (and an API
     token's ``GET /events``)."""
 
-    PAYMENT_RECEIVED = f"{STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX}payment_received"
-    STRAY_PAYMENT = f"{STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX}stray_payment"
-    SWEPT = f"{STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX}swept"
-    SWEEP_FAILED = f"{STATIC_DEPOSIT_ADDRESS_EVENT_PREFIX}sweep_failed"
+    PAYMENT_RECEIVED = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}payment_received"
+    STRAY_PAYMENT = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}stray_payment"
+    SWEPT = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}swept"
+    SWEEP_FAILED = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}sweep_failed"

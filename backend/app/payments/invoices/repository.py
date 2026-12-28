@@ -116,27 +116,35 @@ class InvoiceRepository:
         )
         return {payment_link_id: (slots_held, paid) for payment_link_id, slots_held, paid in rows if payment_link_id}
 
-    async def list_payment_link_invoices(self, payment_link_id: str, *, limit: int) -> list[Invoice]:
-        """A quantity link's invoices, newest first."""
-        return list(
-            await self.session.scalars(
-                select(Invoice)
-                .where(Invoice.payment_link_id == payment_link_id)
-                .order_by(Invoice.created_at.desc(), Invoice.id.desc())
-                .limit(limit)
-            )
+    async def list_payment_link_invoices_page(
+        self, payment_link_id: str, *, account_id: int, after: tuple[datetime, str] | None, limit: int
+    ) -> list[Invoice]:
+        """A quantity link's invoices, newest first; ``after`` is the (created_at, id) of the last row of the previous
+        page."""
+        statement = (
+            select(Invoice)
+            .where(Invoice.payment_link_id == payment_link_id, Invoice.account_id == account_id)
+            .order_by(Invoice.created_at.desc(), Invoice.id.desc())
+            .limit(limit)
         )
+        if after is not None:
+            statement = statement.where(tuple_(Invoice.created_at, Invoice.id) < tuple_(*after))
+        return list(await self.session.scalars(statement))
 
-    async def list_invoice_schedule_invoices(self, invoice_schedule_id: str, *, limit: int) -> list[Invoice]:
-        """An invoice schedule's invoices, newest period first (``ux_invoices_invoice_schedule_id_period_start``)."""
-        return list(
-            await self.session.scalars(
-                select(Invoice)
-                .where(Invoice.invoice_schedule_id == invoice_schedule_id)
-                .order_by(Invoice.invoice_schedule_period_start.desc())
-                .limit(limit)
-            )
+    async def list_invoice_schedule_invoices_page(
+        self, invoice_schedule_id: str, *, account_id: int, after: tuple[datetime, str] | None, limit: int
+    ) -> list[Invoice]:
+        """An invoice schedule's invoices, newest period first (``ux_invoices_invoice_schedule_id_period_start``: one
+        invoice per period); ``after`` is the (period start, id) of the last row of the previous page."""
+        statement = (
+            select(Invoice)
+            .where(Invoice.invoice_schedule_id == invoice_schedule_id, Invoice.account_id == account_id)
+            .order_by(Invoice.invoice_schedule_period_start.desc(), Invoice.id.desc())
+            .limit(limit)
         )
+        if after is not None:
+            statement = statement.where(tuple_(Invoice.invoice_schedule_period_start, Invoice.id) < tuple_(*after))
+        return list(await self.session.scalars(statement))
 
     async def invoice_schedule_period_is_billed(self, invoice_schedule_id: str, *, period_start: datetime) -> bool:
         return (

@@ -62,7 +62,7 @@ class StrayPaymentPresenter:
         )
 
     def present_stray_payments(self, snapshot: InvoiceSnapshot) -> list[InvoicePublicStrayPayment]:
-        """Each stray row, ``swept`` once the finalized sweeps in its asset cover it and everything before it, and what
+        """Each stray row, ``is_swept`` once the finalized sweeps in its asset cover it and everything before it, and what
         becomes of it (``refund_handling``)."""
         total_by_sender_and_symbol: dict[tuple[str | None, str], int] = {}
         for stray_payment in snapshot.stray_payments:
@@ -85,11 +85,11 @@ class StrayPaymentPresenter:
                     amount=self.decimal_amount_formatter.format_base_units(
                         stray_payment.amount_base_units, decimals=asset.decimals
                     ),
-                    sender=stray_payment.sender,
+                    from_address=stray_payment.sender,
                     transaction_hash=stray_payment.transaction_hash,
                     block_number=stray_payment.block_number,
-                    final=stray_payment.final,
-                    swept=swept_by_token.get(asset.token_address, 0) >= running_total,
+                    is_final=stray_payment.final,
+                    is_swept=swept_by_token.get(asset.token_address, 0) >= running_total,
                     refund_handling=self.decide_refund_handling(
                         stray_payment,
                         snapshot=snapshot,

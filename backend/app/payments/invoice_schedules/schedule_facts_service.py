@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from app.payments.invoice_schedules.enums import InvoiceScheduleInterval, InvoiceScheduleStatus
+from app.payments.invoice_schedules.enums import ScheduleInterval, ScheduleStatus
 from app.payments.invoice_schedules.periods import InvoiceSchedulePeriodCalendar
 from app.payments.invoice_schedules.tables import InvoiceSchedule
 
@@ -12,11 +12,11 @@ class InvoiceScheduleFactsService:
     def __init__(self) -> None:
         self.period_calendar = InvoiceSchedulePeriodCalendar()
 
-    def is_ended(self, status: InvoiceScheduleStatus) -> bool:
-        return status in {InvoiceScheduleStatus.CANCELLED, InvoiceScheduleStatus.COMPLETED}
+    def is_ended(self, status: ScheduleStatus) -> bool:
+        return status in {ScheduleStatus.CANCELLED, ScheduleStatus.COMPLETED}
 
-    def get_interval(self, invoice_schedule: InvoiceSchedule) -> InvoiceScheduleInterval:
-        return InvoiceScheduleInterval(invoice_schedule.billing_interval)
+    def get_interval(self, invoice_schedule: InvoiceSchedule) -> ScheduleInterval:
+        return ScheduleInterval(invoice_schedule.billing_interval)
 
     def compute_period_start(self, invoice_schedule: InvoiceSchedule, *, period_index: int) -> datetime:
         return self.period_calendar.compute_period_start(

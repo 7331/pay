@@ -17,7 +17,7 @@ class InvoiceAmountRules:
         if amount_due_base_units < AssetFactsService().get_minimum_sweep_base_units(asset):
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.VALIDATION_ERROR,
-                message=f"amount: below the minimum of {format(asset.minimum_sweep_amount, 'f')} {asset.symbol} for this asset",
+                message=f"price.amount: below the minimum of {format(asset.minimum_sweep_amount, 'f')} {asset.symbol} for this asset",
             )
 
     def refuse_invalid_fiat_amount(self, amount: Decimal, *, currency: str) -> None:
@@ -25,10 +25,10 @@ class InvoiceAmountRules:
         if amount != amount.quantize(Decimal("0.01")):
             # It was rounded silently before (1.005 USD became 1.00, 2026-10-09).
             raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR, message="amount: at most 2 decimals for a fiat currency"
+                ApiErrorCode.VALIDATION_ERROR, message="price.amount: at most 2 decimals for a fiat currency"
             )
         if amount < MINIMUM_FIAT_INVOICE_AMOUNT:
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.VALIDATION_ERROR,
-                message=f"amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}",
+                message=f"price.amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}",
             )

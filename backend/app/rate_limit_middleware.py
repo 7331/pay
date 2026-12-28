@@ -3,18 +3,18 @@
 Per client network (the salted hash of an IPv4 address or an IPv6 /64, app/shared/request.py): 120 requests per minute
 on every route but health and ``/static/`` (a page load fetches about a dozen assets, 2026-10-09), and 10 per minute on
 public writes (``POST /api/v1/public/...``, invoice creation included, the account's ``POST /api/v1/invoices``,
-``POST /api/v1/payment-links``, ``POST /api/v1/static-deposit-addresses`` and ``POST /api/v1/invoice-schedules``, and
+``POST /api/v1/payment-links``, ``POST /api/v1/deposit-addresses`` and ``POST /api/v1/schedules``, and
 the sign-up, sign-in, add-passkey, delete-passkey, passkey-enrollment-link, payout-address-change, API-token and
 webhook passkey steps). From IPv6, public writes are also counted over the address's whole /48 together:
 ``PAY_PUBLIC_WRITES_PER_MINUTE_PER_IPV6_48`` (default 60), since one holder of a /48 has 65,536 /64s. IPv4 has no such
 bucket.
 
 Per account for a valid API token on the routes it opens (invoices 2026-10-12; the CSV export, cancel,
-accept-partial, quantity links and the event list 2026-10-21; static deposit addresses, PLAN.md section 17; invoice
+accept-partial-payment, quantity links and the event list 2026-10-21; deposit addresses, PLAN.md section 17;
 schedules, section 18): an account's server sits on one IP, so its budgets follow the account, not the network, and
 the per-network public-write budget does not apply. 120 requests per minute per account, and
 ``PAY_API_TOKEN_INVOICE_CREATES_PER_MINUTE`` (default 60) on the creations together: ``POST /api/v1/invoices``, ``POST
-/api/v1/payment-links``, ``POST /api/v1/static-deposit-addresses`` and ``POST /api/v1/invoice-schedules``. A
+/api/v1/payment-links``, ``POST /api/v1/deposit-addresses`` and ``POST /api/v1/schedules``. A
 token is valid when its SHA-256 names a row (one indexed read); an invalid one is budgeted like any request and the
 route answers 401.
 
@@ -53,8 +53,8 @@ ACCOUNT_INVOICES_PATH = "/api/v1/invoices"
 INVOICE_EXPORT_PATH = "/api/v1/invoices/export.csv"
 INVOICE_EXPORTS_PER_WINDOW = 6
 ACCOUNT_PAYMENT_LINKS_PATH = "/api/v1/payment-links"
-STATIC_DEPOSIT_ADDRESSES_PATH = "/api/v1/static-deposit-addresses"
-ACCOUNT_INVOICE_SCHEDULES_PATH = "/api/v1/invoice-schedules"
+DEPOSIT_ADDRESSES_PATH = "/api/v1/deposit-addresses"
+ACCOUNT_SCHEDULES_PATH = "/api/v1/schedules"
 # PUT too: the payout address change and setting the webhook are PUTs (before 2026-10-12 only POST counted, so the
 # payout change's PUT was never budgeted as a write).
 PUBLIC_WRITE_METHODS = frozenset({"POST", "PUT"})
@@ -89,9 +89,9 @@ PUBLIC_WRITE_PATHS = frozenset(
         "/api/v1/passkey-enrollment-links/passkeys",
         ACCOUNT_INVOICES_PATH,
         ACCOUNT_PAYMENT_LINKS_PATH,
-        # A static deposit address's creation checks its destination and asks the factory (PLAN.md section 17).
-        STATIC_DEPOSIT_ADDRESSES_PATH,
-        ACCOUNT_INVOICE_SCHEDULES_PATH,
+        # A deposit address's creation checks its destination and asks the factory (PLAN.md section 17).
+        DEPOSIT_ADDRESSES_PATH,
+        ACCOUNT_SCHEDULES_PATH,
     }
 )
 
@@ -104,20 +104,20 @@ ACCOUNT_PASSKEY_DELETION_PATH_PATTERN = re.compile(r"/api/v1/account-passkeys/[^
 ACCOUNT_EVENTS_PATH = "/api/v1/events"
 # The creations an API token's per-account create budget counts.
 API_TOKEN_CREATION_PATHS = frozenset(
-    {ACCOUNT_INVOICES_PATH, ACCOUNT_PAYMENT_LINKS_PATH, STATIC_DEPOSIT_ADDRESSES_PATH, ACCOUNT_INVOICE_SCHEDULES_PATH}
+    {ACCOUNT_INVOICES_PATH, ACCOUNT_PAYMENT_LINKS_PATH, DEPOSIT_ADDRESSES_PATH, ACCOUNT_SCHEDULES_PATH}
 )
 # GET /api/v1/invoices/{invoice_id} (`/api/v1/invoices/export.csv` matches too; it is a token route as well).
 ACCOUNT_INVOICE_PATH_PATTERN = re.compile(r"/api/v1/invoices/[^/]+")
-# POST /api/v1/invoices/{invoice_id}/cancel and /accept-partial (2026-10-21).
-ACCOUNT_INVOICE_ACTION_PATH_PATTERN = re.compile(r"/api/v1/invoices/[^/]+/(cancel|accept-partial)")
-# GET /api/v1/payment-links/{id} and POST /api/v1/payment-links/{id}/close.
-ACCOUNT_PAYMENT_LINK_PATH_PATTERN = re.compile(r"/api/v1/payment-links/[^/]+")
+# POST /api/v1/invoices/{invoice_id}/cancel and /accept-partial-payment (2026-10-21).
+ACCOUNT_INVOICE_ACTION_PATH_PATTERN = re.compile(r"/api/v1/invoices/[^/]+/(cancel|accept-partial-payment)")
+# GET /api/v1/payment-links/{id} and its /invoices, and POST /api/v1/payment-links/{id}/close.
+ACCOUNT_PAYMENT_LINK_READ_PATH_PATTERN = re.compile(r"/api/v1/payment-links/[^/]+(/invoices)?")
 ACCOUNT_PAYMENT_LINK_CLOSE_PATH_PATTERN = re.compile(r"/api/v1/payment-links/[^/]+/close")
-# GET /api/v1/static-deposit-addresses/{id} (PLAN.md section 17).
-STATIC_DEPOSIT_ADDRESS_PATH_PATTERN = re.compile(r"/api/v1/static-deposit-addresses/[^/]+")
-# GET /api/v1/invoice-schedules/{id} and its /invoices, and POST its /pause, /resume and /cancel (2026-10-21).
-ACCOUNT_INVOICE_SCHEDULE_READ_PATH_PATTERN = re.compile(r"/api/v1/invoice-schedules/[^/]+(/invoices)?")
-ACCOUNT_INVOICE_SCHEDULE_ACTION_PATH_PATTERN = re.compile(r"/api/v1/invoice-schedules/[^/]+/(pause|resume|cancel)")
+# GET /api/v1/deposit-addresses/{id} (PLAN.md section 17).
+DEPOSIT_ADDRESS_PATH_PATTERN = re.compile(r"/api/v1/deposit-addresses/[^/]+")
+# GET /api/v1/schedules/{id} and its /invoices, and POST its /pause, /resume and /cancel (2026-10-21).
+ACCOUNT_SCHEDULE_READ_PATH_PATTERN = re.compile(r"/api/v1/schedules/[^/]+(/invoices)?")
+ACCOUNT_SCHEDULE_ACTION_PATH_PATTERN = re.compile(r"/api/v1/schedules/[^/]+/(pause|resume|cancel)")
 
 
 class RateLimitRequestsMiddleware:
@@ -199,9 +199,9 @@ class RateLimitRequestsMiddleware:
 
     def is_api_token_route(self, method: str, *, path: str) -> bool:
         """The routes an API token opens (the ones taking ``AccountOrApiTokenAccessDependency``): ``POST`` and ``GET`` of
-        ``/api/v1/invoices``, ``/api/v1/payment-links``, ``/api/v1/static-deposit-addresses`` and
-        ``/api/v1/invoice-schedules``, ``GET`` of one invoice, one link, one static deposit address, one schedule and its
-        invoices, the CSV export and ``/api/v1/events``, and ``POST`` of an invoice's cancel and accept-partial, a link's
+        ``/api/v1/invoices``, ``/api/v1/payment-links``, ``/api/v1/deposit-addresses`` and
+        ``/api/v1/schedules``, ``GET`` of one invoice, one deposit address, one link or schedule and the invoices of
+        either, the CSV export and ``/api/v1/events``, and ``POST`` of an invoice's cancel and accept-partial-payment, a link's
         close and a schedule's pause, resume and cancel."""
         if path in API_TOKEN_CREATION_PATHS:
             return method in {"GET", "POST"}
@@ -209,14 +209,14 @@ class RateLimitRequestsMiddleware:
             return (
                 path in {INVOICE_EXPORT_PATH, ACCOUNT_EVENTS_PATH}
                 or ACCOUNT_INVOICE_PATH_PATTERN.fullmatch(path) is not None
-                or ACCOUNT_PAYMENT_LINK_PATH_PATTERN.fullmatch(path) is not None
-                or STATIC_DEPOSIT_ADDRESS_PATH_PATTERN.fullmatch(path) is not None
-                or ACCOUNT_INVOICE_SCHEDULE_READ_PATH_PATTERN.fullmatch(path) is not None
+                or ACCOUNT_PAYMENT_LINK_READ_PATH_PATTERN.fullmatch(path) is not None
+                or DEPOSIT_ADDRESS_PATH_PATTERN.fullmatch(path) is not None
+                or ACCOUNT_SCHEDULE_READ_PATH_PATTERN.fullmatch(path) is not None
             )
         return method == "POST" and (
             ACCOUNT_INVOICE_ACTION_PATH_PATTERN.fullmatch(path) is not None
             or ACCOUNT_PAYMENT_LINK_CLOSE_PATH_PATTERN.fullmatch(path) is not None
-            or ACCOUNT_INVOICE_SCHEDULE_ACTION_PATH_PATTERN.fullmatch(path) is not None
+            or ACCOUNT_SCHEDULE_ACTION_PATH_PATTERN.fullmatch(path) is not None
         )
 
     async def find_api_token_account_id(self, request: Request, *, resources: ApiResources) -> int | None:

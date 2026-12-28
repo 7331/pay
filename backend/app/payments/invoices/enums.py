@@ -75,7 +75,7 @@ class InvoiceSweepStatus(StrEnum):
 
 
 class RefundUnavailableReason(StrEnum):
-    """Why ``refund_offer.available`` is false."""
+    """Why ``refund_offer.is_available`` is false."""
 
     NOT_OVERPAID = "not_overpaid"
     # The invoice pays a receiver other than the operator: an excess or an underpaid amount is the receiver's to

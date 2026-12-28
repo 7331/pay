@@ -8,7 +8,7 @@ Typed log records of the account event stream. Ids only: never an event's data.
 from datetime import datetime
 import logging
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from app.payments.account_events.enums import AccountEventType
 from app.shared.logging import LogEvent
@@ -19,12 +19,17 @@ class AccountEventResponse(ApiResponse):
     # `evt_...`: random, so ids say nothing about volume; order events by `created_at`.
     id: str
     type: AccountEventType
-    # None for an event about the account itself (`account.payout_address_changed`).
+    # Null for an event about a deposit address, the account itself or the operator.
     invoice_id: str | None
     created_at: datetime
-    # The account's Invoice resource at the change; for `account.payout_address_changed`
-    # `{"previous_payout_address", "payout_address"}`.
-    data: JsonValue
+    data: JsonValue = Field(
+        description="What the event is about, as it stood then. An event about an invoice: `invoice`, the"
+        " InvoiceAccountResponse. A deposit address: `deposit_address`, the DepositAddressResponse without its payments,"
+        " and the `payment` (DepositAddressPayment) or `sweep` (`transaction_hash`, `status`) the event is about."
+        " `account.payout_address_changed`: `previous_payout_address` and `payout_address`. `account.monero_wallet_set`:"
+        " `chain_id`. `operator.alert`: `kind`, `message`, `problem_key`, `chain_id`, `invoice_id`, `first_seen_at` and"
+        " `is_reminder`. The other account events: nothing."
+    )
 
 
 class AccountEventsCaughtUpResponse(ApiResponse):
@@ -38,7 +43,7 @@ class AccountEventPageResponse(ApiResponse):
     """``GET /events``: newest first; ``next_cursor`` (the page's last event id) fetches the older page, null once
     there is none."""
 
-    events: list[AccountEventResponse]
+    items: list[AccountEventResponse]
     next_cursor: str | None
 
 

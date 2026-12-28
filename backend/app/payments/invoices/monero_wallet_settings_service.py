@@ -160,7 +160,7 @@ class MoneroWalletSettingsService:
             None,
             account_id=account_access.account_id,
             event_type=AccountEventType.MONERO_WALLET_SET,
-            data={"chain_key": chain_key},
+            data={"chain_id": chain_key},
         )
         return await self.present_wallet_settings(wallet)
 

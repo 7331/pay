@@ -84,13 +84,13 @@ class InvoiceExportRowBuilder:
             "invoice_created_at": self.csv_time_formatter.format_time(invoice.created_at),
             "order_id": self.spreadsheet_text_neutralizer.neutralize_formula_text(invoice.order_id),
             "invoice_status": invoice.status.value,
-            "partial": "true" if invoice.partial else "false",
-            "late_payment": "true" if invoice.late_payment else "false",
+            "is_partial_payment_accepted": "true" if invoice.partial else "false",
+            "has_late_payment": "true" if invoice.late_payment else "false",
             "note": self.spreadsheet_text_neutralizer.neutralize_formula_text(invoice.note),
-            "fiat_currency": invoice.fiat_currency or "",
-            "fiat_amount": format(invoice.fiat_amount, "f") if invoice.fiat_amount is not None else "",
-            "chain": invoice.chain_key,
-            "asset": asset.symbol if asset is not None else "",
+            "price_amount": self.build_price_amount_text(invoice, asset=asset),
+            "price_currency": invoice.fiat_currency or (asset.symbol if asset is not None else ""),
+            "chain_id": invoice.chain_key if invoice.asset_symbol is not None else "",
+            "asset_symbol": asset.symbol if asset is not None else "",
             "amount_due": self.decimal_amount_formatter.format_base_units(
                 invoice.amount_due_base_units, decimals=asset.decimals
             )
@@ -106,3 +106,14 @@ class InvoiceExportRowBuilder:
             "paid_at": self.csv_time_formatter.format_time(invoice.paid_at),
             "payment_link_id": invoice.payment_link_id or "",
         }
+
+    def build_price_amount_text(self, invoice: Invoice, *, asset: AssetConfiguration | None) -> str:
+        """The fiat price, or the coin amount asked; blank for a coin of a chain no longer enabled here, whose decimals
+        are unknown."""
+        if invoice.fiat_amount is not None:
+            return format(invoice.fiat_amount, "f")
+        if asset is None or invoice.crypto_amount_base_units is None:
+            return ""
+        return self.decimal_amount_formatter.format_base_units(
+            invoice.crypto_amount_base_units, decimals=asset.decimals
+        )

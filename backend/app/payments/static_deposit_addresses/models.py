@@ -1,6 +1,6 @@
 """What the static deposit address services take and return, the watcher's scan included (PLAN.md section 17).
 
-Static deposit address request bodies and resources (PLAN.md section 17). Amounts are decimal strings.
+Deposit address request bodies and resources (PLAN.md section 17). Amounts are decimal strings.
 
 Typed log records of the static_deposit_addresses domain. Ids, chains and counts; a creation also names the deposit
 and its destination (the recovery path, as ``invoice_create``), never the salt, the seed or the customer reference.
@@ -93,62 +93,64 @@ CUSTOMER_REFERENCE_PATTERN = r"^[A-Za-z0-9_.:@+\-]{1,128}$"
 CUSTOMER_REFERENCE_MAXIMUM_LENGTH = 128
 
 
-class CreateStaticDepositAddressRequest(ApiRequest):
+class CreateDepositAddressRequest(ApiRequest):
     customer_reference: str = Field(pattern=CUSTOMER_REFERENCE_PATTERN, max_length=CUSTOMER_REFERENCE_MAXIMUM_LENGTH)
-    # The chain's key; left out, the first chain ``GET /chains`` lists.
-    chain: str | None = Field(default=None, max_length=32)
-    # The coins it credits; left out, the account's ticked coins on that chain.
-    assets: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
+    # An EVM network; left out, the first one ``GET /chains`` lists.
+    chain_id: str | None = Field(default=None, max_length=32)
+    # The coins it credits; left out, the account's saved coins on that network.
+    asset_symbols: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
     # The payout address may be a contract (a Safe) only when this is set, as for an invoice (PLAN.md section 3).
     allow_contract_destination: bool = False
 
 
-class StaticDepositAddressPayment(ApiResponse):
-    # Every dump, the webhook events' included, writes the wire name ``tx_hash``.
-    model_config = ConfigDict(serialize_by_alias=True)
-
+class DepositAddressPayment(ApiResponse):
     # `sdp_` and 22 random characters.
     id: str
     asset_symbol: str
     amount: str
-    # Null when uncredited money found no price; a credited payment always has one.
-    amount_usd: Decimal | None
+    # What it was worth when it was credited. Null when uncredited money found no price; a credited payment always has
+    # one.
+    value_usd: Decimal | None
     asset_price_usd: Decimal | None
-    credited: bool
+    # False for a coin the address does not take: swept to the receiver with the rest, never counted.
+    is_credited: bool
     uncredited_reason: Literal["wrong_coin"] | None
-    transaction_hash: str | None = Field(serialization_alias="tx_hash")
-    sender: str | None
+    # Both null when no transaction explains the money (a contract sent it).
+    transaction_hash: str | None
+    from_address: str | None
     block_number: int
     created_at: datetime
 
 
-class StaticDepositAddressResponse(ApiResponse):
+class DepositAddressResponse(ApiResponse):
     id: str
     customer_reference: str
     chain: InvoiceChain
-    assets: list[str]
-    deposit_address: str
+    # The coins it credits.
+    asset_symbols: list[str]
+    # Where the customer pays, as often as they like.
+    address: str
+    # Where the money is swept to: the account's payout address when it was made.
     destination_address: str
-    sweep_blocked: bool
+    # A sweep failed and the operator looks into it before another is tried.
+    is_sweep_blocked: bool
     # The credited payments' USD sum.
-    received_usd: Decimal
+    total_received_usd: Decimal
     payment_count: int
     last_payment_at: datetime | None
     created_at: datetime
-    # Only on ``GET /static-deposit-addresses/{id}``, newest first; ``[]`` elsewhere.
-    payments: list[StaticDepositAddressPayment]
+    # The newest 100, only on ``GET /deposit-addresses/{deposit_address_id}``; ``[]`` elsewhere.
+    payments: list[DepositAddressPayment]
 
 
-class StaticDepositAddressListResponse(ApiResponse):
-    static_deposit_addresses: list[StaticDepositAddressResponse]
+class DepositAddressPageResponse(ApiResponse):
+    items: list[DepositAddressResponse]
+    # Fetches the page after this one; null once there is none.
     next_cursor: str | None
 
 
-class StaticDepositAddressSweep(ApiResponse):
-    # Every dump, the webhook events' included, writes the wire name ``tx_hash``.
-    model_config = ConfigDict(serialize_by_alias=True)
-
-    transaction_hash: str | None = Field(serialization_alias="tx_hash")
+class DepositAddressSweep(ApiResponse):
+    transaction_hash: str | None
     status: str
 
 

@@ -45,11 +45,11 @@ class RefundOfferPresenter:
         ]
         if above_minimum:
             return InvoiceRefundOffer(
-                available=True,
-                reason=None,
+                is_available=True,
+                unavailable_reason=None,
                 senders=[
                     RefundOfferSender(
-                        sender=sender.sender,
+                        from_address=sender.sender,
                         amount=self.decimal_amount_formatter.format_base_units(
                             sender.refundable_base_units, decimals=asset.decimals
                         ),
@@ -64,7 +64,7 @@ class RefundOfferPresenter:
         )
 
     def present_unavailable_offer(self, reason: RefundUnavailableReason) -> InvoiceRefundOffer:
-        return InvoiceRefundOffer(available=False, reason=reason, senders=[])
+        return InvoiceRefundOffer(is_available=False, unavailable_reason=reason, senders=[])
 
     def find_blocking_reason(
         self, snapshot: InvoiceSnapshot, *, refunds: list[OperationValue]

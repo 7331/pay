@@ -78,7 +78,7 @@ class InvoiceCreation:
         self, new_invoice: NewInvoice, *, client_ip_address: str | None, creation_channel: InvoiceCreationChannel
     ) -> Invoice:
         """A new invoice, or the account's existing one when its ``order_id`` was used before (as Cryptomus), unless
-        ``refresh_expired`` asks for a new one in place of an expired, unpaid one (``lock_refreshable_invoice``). The
+        ``replace_expired`` asks for a new one in place of an expired, unpaid one (``lock_refreshable_invoice``). The
         open-invoice caps are ``creation_limits.py``'s; an API token's creations are serialized per account,
         so a repeated ``order_id`` in a burst finds the first invoice (2026-10-12). An XMR invoice is an account's only,
         paid to a fresh subaddress of its Monero wallet (``monero_invoice_creation.py``; PLAN.md section 14)."""
@@ -162,7 +162,7 @@ class InvoiceCreation:
         self, new_invoice: NewInvoice
     ) -> tuple[Invoice | None, Invoice | None]:
         """For an account's repeated ``order_id``: ``(the order's invoice to return, None)``, or ``(None, the order's
-        expired invoice, locked)`` when ``refresh_expired`` makes a new one in its place; ``(None, None)`` otherwise."""
+        expired invoice, locked)`` when ``replace_expired`` makes a new one in its place; ``(None, None)`` otherwise."""
         if new_invoice.order_id is None or new_invoice.account_id is None:
             return None, None
         existing = await self.repository.find_account_invoice_by_order_id(
@@ -170,7 +170,7 @@ class InvoiceCreation:
         )
         if existing is None:
             return None, None
-        if not new_invoice.refresh_expired or existing.status is not InvoiceStatus.EXPIRED:
+        if not new_invoice.replace_expired or existing.status is not InvoiceStatus.EXPIRED:
             return existing, None
         refreshed_invoice = await self.lock_refreshable_invoice(existing)
         if refreshed_invoice.refreshed_into_invoice_id is not None or (
@@ -197,7 +197,7 @@ class InvoiceCreation:
         ):
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.VALIDATION_ERROR,
-                message="currency: a crypto amount needs exactly one chain and that one asset",
+                message="price.currency: a crypto amount needs exactly one chain and that one asset",
             )
         for chain_key in offered:
             match self.chains_service.get_chain(chain_key):
@@ -225,7 +225,7 @@ class InvoiceCreation:
         """The order's expired invoice, locked (``FOR UPDATE``, as every invoice write) until the new one is in, so two
         refreshes make one new invoice and the watcher's late-money pass waits. Refused when money ever reached it:
         a payment, late money or stray money, final or not, or a mined balance on its deposit the watcher has not
-        recorded yet (409 ``invoice_not_refreshable``). A payment still in the mempool cannot be seen; it lands as late
+        recorded yet (409 ``invoice_not_replaceable``). A payment still in the mempool cannot be seen; it lands as late
         money on the old invoice, and the payer has then paid twice. Nothing about the old invoice changes but its
         pointer to the new one; its deposit stays watched, as on any closed invoice (PLAN.md section 4)."""
         locked = await self.repository.find_invoice(expired_invoice.id, lock=True)
@@ -241,8 +241,8 @@ class InvoiceCreation:
             or await self.deposit_holds_sweepable_balance(locked)
         ):
             raise ApiRefusalBuilder().build(
-                ApiErrorCode.INVOICE_NOT_REFRESHABLE,
-                message="refresh_expired: money reached this order's expired invoice; settle that invoice first",
+                ApiErrorCode.INVOICE_NOT_REPLACEABLE,
+                message="replace_expired: money reached this order's expired invoice; settle that invoice first",
             )
         return locked
 
@@ -421,7 +421,7 @@ class InvoiceCreation:
         if amount * prices.asset_prices_usd[asset.symbol] < MINIMUM_FIAT_INVOICE_AMOUNT:
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.VALIDATION_ERROR,
-                message=f"amount: the smallest invoice is worth {MINIMUM_FIAT_INVOICE_AMOUNT} USD; "
+                message=f"price.amount: the smallest invoice is worth {MINIMUM_FIAT_INVOICE_AMOUNT} USD; "
                 f"{format(amount.normalize(), 'f')} {asset.symbol} is worth less",
             )
 

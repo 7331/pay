@@ -100,7 +100,7 @@ class AccountEventService:
         )
         page_events = account_events[:page_size]
         return AccountEventPageResponse(
-            events=[self.account_event_presenter.present_account_event(account_event) for account_event in page_events],
+            items=[self.account_event_presenter.present_account_event(account_event) for account_event in page_events],
             next_cursor=page_events[-1].public_id if len(account_events) > page_size else None,
         )
 

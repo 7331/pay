@@ -13,12 +13,19 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
+from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
-from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
 from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT
-from app.payments.invoices.models import InvoicePublicResponse, NewInvoice, PaymentLinkInvoiceCounts
+from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
+from app.payments.invoices.invoice_price_presenter import InvoicePricePresenter
+from app.payments.invoices.models import (
+    InvoicePageResponse,
+    InvoicePublicResponse,
+    NewInvoice,
+    PaymentLinkInvoiceCounts,
+)
 from app.payments.invoices.offered_chains import OfferedChainsResolver
 from app.payments.invoices.offered_pair_finder import OfferedPairFinder
 from app.payments.invoices.service import InvoiceService
@@ -28,9 +35,8 @@ from app.payments.payment_links.models import (
     PaymentLinkAccountResponse,
     PaymentLinkClosed,
     PaymentLinkCreated,
-    PaymentLinkDetailResponse,
     PaymentLinkInvoiceCreated,
-    PaymentLinkListResponse,
+    PaymentLinkPageResponse,
     PaymentLinkPublicResponse,
     PaymentLinkSoldOutRefused,
 )
@@ -43,9 +49,6 @@ from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
-
-PAYMENT_LINKS_PER_ACCOUNT_PAGE = 100
-INVOICES_PER_PAYMENT_LINK_PAGE = 200
 
 
 class PaymentLinkService:
@@ -74,10 +77,10 @@ class PaymentLinkService:
     async def present_public(
         self, payment_link: PaymentLink, *, counts: PaymentLinkInvoiceCounts
     ) -> PaymentLinkPublicResponse:
-        fiat, payment_options = await self.invoice_service.read_fiat_payment_options(
+        estimated_value, payment_options = await self.invoice_service.read_fiat_payment_options(
             payment_link.fiat_amount,
             fiat_currency=payment_link.fiat_currency,
-            legacy_chain_key=payment_link.chain_key,
+            first_chain_key=payment_link.chain_key,
             offered_assets_by_chain=self.get_offered_assets_by_chain(payment_link),
         )
         status = self.decide_status(payment_link, counts=counts)
@@ -87,10 +90,11 @@ class PaymentLinkService:
             status=status,
             quantity=payment_link.quantity,
             slots_left=0 if status == PaymentLinkStatus.CLOSED else max(payment_link.quantity - counts.slots_held, 0),
-            chain=ChainPresenter().present_chain(self.chains_service.get_chain(payment_link.chain_key)),
-            assets=payment_link.assets,
             payment_options=payment_options,
-            fiat=fiat,
+            price=InvoicePricePresenter().present_fiat_price(
+                payment_link.fiat_amount, fiat_currency=payment_link.fiat_currency
+            ),
+            estimated_value=estimated_value,
             note=payment_link.note,
             created_at=payment_link.created_at,
         )
@@ -120,15 +124,14 @@ class PaymentLinkService:
             status=public_payment_link_response.status,
             quantity=public_payment_link_response.quantity,
             slots_left=public_payment_link_response.slots_left,
-            chain=public_payment_link_response.chain,
-            assets=public_payment_link_response.assets,
             payment_options=public_payment_link_response.payment_options,
-            fiat=public_payment_link_response.fiat,
+            price=public_payment_link_response.price,
+            estimated_value=public_payment_link_response.estimated_value,
             note=public_payment_link_response.note,
             created_at=public_payment_link_response.created_at,
             destination_address=await self.find_current_destination_address(payment_link),
             lifetime_seconds=payment_link.lifetime_seconds,
-            accuracy_percent=(
+            underpayment_tolerance_percent=(
                 AccuracyPercentFormatter().format_percent(payment_link.accuracy_percent)
                 if payment_link.accuracy_percent is not None
                 else None
@@ -164,21 +167,28 @@ class PaymentLinkService:
     # The account
 
     async def create_payment_link(
-        self, link_request: CreatePaymentLinkRequest, *, account_id: int, payout_address: str
+        self, link_request: CreatePaymentLinkRequest, *, account_access: AccountAccess | AccountApiTokenAccess
     ) -> tuple[PaymentLinkAccountResponse, dict[str, list[str]]]:
         """The view and the coins each offered chain accepts (the account's new starting ticks there). Checked as an
-        invoice would be (fiat amount, coins, destination on every offered chain) so every payer's invoice can be made.
-        On a
-        Monero chain the account needs an active Monero wallet (``monero_wallet_missing`` without one) and the scanner
+        invoice would be (fiat amount, coins, destination on every offered chain) so every payer's invoice can be made;
+        with no ``accepted_assets`` a chain that cannot be reached is left out, as on an invoice. On a Monero chain the account needs an active Monero wallet (``monero_wallet_missing`` without one) and the scanner
         sidecar must answer (503 ``monero_sidecar_unavailable`` otherwise, as an XMR invoice would be refused); each
         payer's tap takes the wallet active then, and the account view shows that one (PLAN.md section 14)."""
+        account_id = account_access.account_id
+        currency = link_request.price.currency.upper()
+        offer = AccountInvoiceOfferResolver().resolve_account_invoice_offer(
+            link_request.accepted_assets,
+            invoiceable_evm_chain_keys=self.invoice_service.list_invoiceable_evm_chain_keys()
+            if link_request.accepted_assets is None
+            else [],
+            currency=currency,
+            accepted_asset_symbols_by_chain=account_access.accepted_asset_symbols_by_chain,
+        )
         offered = OfferedChainsResolver(self.chains_service).resolve_offered_assets(
-            chain_keys=AccountInvoiceOfferResolver().read_requested_chain_keys(
-                chain=link_request.chain, chains=link_request.chains, assets_by_chain=link_request.assets_by_chain
-            ),
-            asset_symbols=link_request.assets or [],
-            assets_by_chain=link_request.assets_by_chain,
-            defaulted_chains=False,
+            chain_keys=offer.chain_keys,
+            asset_symbols=offer.assets,
+            assets_by_chain=offer.assets_by_chain,
+            defaulted_chains=offer.defaulted_chains,
         )
         chain = self.chains_service.get_chain(next(iter(offered)))
         for offered_chain_key in offered:
@@ -190,16 +200,15 @@ class PaymentLinkService:
                     )
                 case _:
                     pass
-        currency = link_request.currency.value
-        amount = BaseUnitConverter().parse_decimal_amount(link_request.amount, field_name="amount")
+        amount = BaseUnitConverter().parse_decimal_amount(link_request.price.amount, field_name="price.amount")
         if amount != amount.quantize(Decimal("0.01")):
             raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR, message="amount: at most 2 decimals for a fiat currency"
+                ApiErrorCode.VALIDATION_ERROR, message="price.amount: at most 2 decimals for a fiat currency"
             )
         if amount < MINIMUM_FIAT_INVOICE_AMOUNT:
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.VALIDATION_ERROR,
-                message=f"amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}",
+                message=f"price.amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}",
             )
         offered_symbols = {
             chain_key: [asset.symbol for asset in chain_assets] for chain_key, chain_assets in offered.items()
@@ -207,20 +216,25 @@ class PaymentLinkService:
         match chain:
             case EvmChainConfiguration():
                 evm_deposit_targets = self.invoice_service.evm_deposit_targets
-                destination_address, _ = await evm_deposit_targets.check_destination_on_offered_chains(
-                    link_request.destination_address or payout_address,
+                destination_address, passed_chains = await evm_deposit_targets.check_destination_on_offered_chains(
+                    link_request.destination_address or account_access.payout_address,
                     chains=[self.chains_service.get_evm_chain(offered_chain_key) for offered_chain_key in offered],
                     allow_contract_destination=link_request.allow_contract_destination,
-                    defaulted_chains=False,
+                    defaulted_chains=offer.defaulted_chains,
                 )
+                offered_symbols = {
+                    passed_chain.key: offered_symbols[passed_chain.key] for passed_chain in passed_chains
+                }
             case _:
                 destination_address = await self.require_monero_destination_address(account_id, chain_key=chain.key)
+        # A chain left out of the defaults above may have been the first one.
+        first_chain_key = next(iter(offered_symbols))
         payment_link = await self.repository.insert_payment_link(
             PaymentLink(
                 id=PublicIdGenerator().generate_public_id("lnk_"),
                 account_id=account_id,
-                chain_key=chain.key,
-                assets=offered_symbols[chain.key],
+                chain_key=first_chain_key,
+                assets=offered_symbols[first_chain_key],
                 offered_assets_by_chain=offered_symbols,
                 fiat_currency=currency,
                 fiat_amount=amount,
@@ -229,11 +243,13 @@ class PaymentLinkService:
                 return_url=link_request.return_url,
                 quantity=link_request.quantity,
                 lifetime_seconds=link_request.lifetime_seconds,
-                accuracy_percent=link_request.accuracy_percent,
+                accuracy_percent=link_request.underpayment_tolerance_percent,
             )
         )
         logger.emit(
-            PaymentLinkCreated(payment_link_id=payment_link.id, chain_key=chain.key, quantity=payment_link.quantity),
+            PaymentLinkCreated(
+                payment_link_id=payment_link.id, chain_key=first_chain_key, quantity=payment_link.quantity
+            ),
         )
         return (
             await self.present_account(payment_link, counts=PaymentLinkInvoiceCounts(slots_held=0, paid=0)),
@@ -258,45 +274,37 @@ class PaymentLinkService:
             case _:
                 return monero_wallet.primary_address
 
-    async def list_account_payment_links(self, account_id: int) -> PaymentLinkListResponse:
-        payment_links = await self.repository.list_account_payment_links(
-            account_id, limit=PAYMENT_LINKS_PER_ACCOUNT_PAGE
+    async def list_account_payment_links(
+        self, account_id: int, *, page_limit: int, cursor: str | None
+    ) -> PaymentLinkPageResponse:
+        """The account's links, newest first."""
+        payment_links = await self.repository.list_account_payment_links_page(
+            account_id,
+            after=InvoiceCursorCodec().decode_cursor(cursor) if cursor else None,
+            limit=page_limit + 1,
         )
-        counts_by_link = await self.invoice_service.count_payment_link_invoices([link.id for link in payment_links])
-        return PaymentLinkListResponse(
-            payment_links=[
+        page_links = payment_links[:page_limit]
+        counts_by_link = await self.invoice_service.count_payment_link_invoices([link.id for link in page_links])
+        return PaymentLinkPageResponse(
+            items=[
                 await self.present_account(payment_link, counts=counts_by_link[payment_link.id])
-                for payment_link in payment_links
-            ]
+                for payment_link in page_links
+            ],
+            next_cursor=InvoiceCursorCodec().encode_next_cursor(
+                [(payment_link.created_at, payment_link.id) for payment_link in payment_links], page_limit=page_limit
+            ),
         )
 
-    async def read_account_payment_link(self, payment_link_id: str, *, account_id: int) -> PaymentLinkDetailResponse:
+    async def read_account_payment_link(self, payment_link_id: str, *, account_id: int) -> PaymentLinkAccountResponse:
         payment_link = await self.get_account_payment_link(payment_link_id, account_id=account_id)
-        account_payment_link_response = await self.present_account(
-            payment_link, counts=await self.count_invoices(payment_link)
-        )
-        return PaymentLinkDetailResponse(
-            id=account_payment_link_response.id,
-            url=account_payment_link_response.url,
-            status=account_payment_link_response.status,
-            quantity=account_payment_link_response.quantity,
-            slots_left=account_payment_link_response.slots_left,
-            chain=account_payment_link_response.chain,
-            assets=account_payment_link_response.assets,
-            payment_options=account_payment_link_response.payment_options,
-            fiat=account_payment_link_response.fiat,
-            note=account_payment_link_response.note,
-            created_at=account_payment_link_response.created_at,
-            destination_address=account_payment_link_response.destination_address,
-            lifetime_seconds=account_payment_link_response.lifetime_seconds,
-            accuracy_percent=account_payment_link_response.accuracy_percent,
-            return_url=account_payment_link_response.return_url,
-            slots_held=account_payment_link_response.slots_held,
-            paid_count=account_payment_link_response.paid_count,
-            closed_at=account_payment_link_response.closed_at,
-            invoices=await self.invoice_service.list_payment_link_invoices(
-                payment_link.id, account_id=account_id, limit=INVOICES_PER_PAYMENT_LINK_PAGE
-            ),
+        return await self.present_account(payment_link, counts=await self.count_invoices(payment_link))
+
+    async def list_payment_link_invoices(
+        self, payment_link_id: str, *, account_id: int, page_limit: int, cursor: str | None
+    ) -> InvoicePageResponse:
+        payment_link = await self.get_account_payment_link(payment_link_id, account_id=account_id)
+        return await self.invoice_service.list_payment_link_invoices(
+            payment_link.id, account_id=account_id, page_limit=page_limit, cursor=cursor
         )
 
     async def close_payment_link(self, payment_link_id: str, *, account_id: int) -> PaymentLinkAccountResponse:

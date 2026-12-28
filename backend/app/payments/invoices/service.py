@@ -28,12 +28,12 @@ from app.payments.invoices.invoice_asset_choice import InvoiceAssetChoice
 from app.payments.invoices.invoice_creation import InvoiceCreation
 from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
-from app.payments.invoices.invoice_fiat_presenter import InvoiceFiatPresenter
 from app.payments.invoices.invoice_presenter import InvoicePresenter
+from app.payments.invoices.invoice_price_presenter import InvoicePricePresenter
 from app.payments.invoices.invoice_snapshot import InvoiceSnapshot
 from app.payments.invoices.models import (
+    EstimatedValue,
     InvoiceAccountResponse,
-    InvoiceFiat,
     InvoicePageResponse,
     InvoicePublicResponse,
     InvoiceStatusChanged,
@@ -70,8 +70,6 @@ from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
 
-INVOICES_PER_PAGE = 50
-
 
 class InvoiceService:
     def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
@@ -79,6 +77,7 @@ class InvoiceService:
         self.wiring = wiring
         self.chains_service = wiring.chains_service
         self.invoice_facts_service = InvoiceFactsService()
+        self.invoice_cursor_codec = InvoiceCursorCodec()
         self.monero_payment_rules = MoneroPaymentRules()
         self.price_quote_service = PriceQuoteService(
             session, redis=redis, chains_service=wiring.chains_service, chainlink_clients=wiring.chainlink_clients
@@ -216,11 +215,12 @@ class InvoiceService:
         account_id: int,
         *,
         status: InvoiceStatus | None,
+        page_limit: int,
         cursor: str | None,
         order_id: str | None = None,
         order_id_prefix: str | None = None,
     ) -> InvoicePageResponse:
-        """The account's invoices, newest first, 50 a page; with ``order_id`` only the one invoice it names (0 or 1
+        """The account's invoices, newest first; with ``order_id`` only the one invoice it names (0 or 1
         items: ``order_id`` is unique per account), so a server can find what it made (2026-10-12); with
         ``order_id_prefix`` those whose ``order_id`` starts with it, so a server lists one customer's (2026-10-15)."""
         if order_id is not None and order_id_prefix is not None:
@@ -230,30 +230,32 @@ class InvoiceService:
         if order_id is not None:
             found = await self.repository.find_account_invoice_by_order_id(order_id, account_id=account_id)
             found_invoices = [found] if found is not None and (status is None or found.status == status) else []
-            return InvoicePageResponse(
-                invoices=[
-                    InvoicePresenter().present_account_invoice(await self.load_snapshot(invoice))
-                    for invoice in found_invoices
-                ],
-                next_cursor=None,
+            return await self.present_account_invoice_page(
+                [(invoice.created_at, invoice) for invoice in found_invoices], page_limit=page_limit
             )
-        # One row past the page: a cursor only when an older page has rows, so "Load older" never reads an empty one.
         invoices = await self.repository.list_account_invoices_page(
             account_id,
             status=status,
             order_id_prefix=order_id_prefix,
-            after=InvoiceCursorCodec().decode_cursor(cursor) if cursor else None,
-            limit=INVOICES_PER_PAGE + 1,
+            after=self.invoice_cursor_codec.decode_cursor(cursor) if cursor else None,
+            limit=page_limit + 1,
         )
-        page_invoices = invoices[:INVOICES_PER_PAGE]
+        return await self.present_account_invoice_page(
+            [(invoice.created_at, invoice) for invoice in invoices], page_limit=page_limit
+        )
+
+    async def present_account_invoice_page(
+        self, invoices_by_moment: list[tuple[datetime, Invoice]], *, page_limit: int
+    ) -> InvoicePageResponse:
+        """A page of invoices read with one past it, each with the time its list orders by."""
         return InvoicePageResponse(
-            invoices=[
+            items=[
                 InvoicePresenter().present_account_invoice(await self.load_snapshot(invoice))
-                for invoice in page_invoices
+                for _, invoice in invoices_by_moment[:page_limit]
             ],
-            next_cursor=InvoiceCursorCodec().encode_cursor(page_invoices[-1])
-            if len(invoices) > INVOICES_PER_PAGE
-            else None,
+            next_cursor=self.invoice_cursor_codec.encode_next_cursor(
+                [(moment, invoice.id) for moment, invoice in invoices_by_moment], page_limit=page_limit
+            ),
         )
 
     # Quantity links (payments/payment_links reads its invoices only through these)
@@ -269,28 +271,40 @@ class InvoiceService:
         }
 
     async def list_payment_link_invoices(
-        self, payment_link_id: str, *, account_id: int, limit: int
-    ) -> list[InvoiceAccountResponse]:
+        self, payment_link_id: str, *, account_id: int, page_limit: int, cursor: str | None
+    ) -> InvoicePageResponse:
         """The link's invoices, newest first, as the account sees them; only the account's own."""
-        invoices = await self.repository.list_payment_link_invoices(payment_link_id, limit=limit)
-        return [
-            InvoicePresenter().present_account_invoice(await self.load_snapshot(invoice))
-            for invoice in invoices
-            if invoice.account_id == account_id
-        ]
+        invoices = await self.repository.list_payment_link_invoices_page(
+            payment_link_id,
+            account_id=account_id,
+            after=self.invoice_cursor_codec.decode_cursor(cursor) if cursor else None,
+            limit=page_limit + 1,
+        )
+        return await self.present_account_invoice_page(
+            [(invoice.created_at, invoice) for invoice in invoices], page_limit=page_limit
+        )
 
     # Invoice schedules (payments/invoice_schedules reads its invoices only through this)
 
     async def list_invoice_schedule_invoices(
-        self, invoice_schedule_id: str, *, account_id: int, limit: int
-    ) -> list[InvoiceAccountResponse]:
+        self, invoice_schedule_id: str, *, account_id: int, page_limit: int, cursor: str | None
+    ) -> InvoicePageResponse:
         """The schedule's invoices, newest period first, as the account sees them; only the account's own."""
-        invoices = await self.repository.list_invoice_schedule_invoices(invoice_schedule_id, limit=limit)
-        return [
-            InvoicePresenter().present_account_invoice(await self.load_snapshot(invoice))
-            for invoice in invoices
-            if invoice.account_id == account_id
-        ]
+        invoices = await self.repository.list_invoice_schedule_invoices_page(
+            invoice_schedule_id,
+            account_id=account_id,
+            after=self.invoice_cursor_codec.decode_cursor(cursor) if cursor else None,
+            limit=page_limit + 1,
+        )
+        return await self.present_account_invoice_page(
+            [
+                (invoice.invoice_schedule_period_start, invoice)
+                for invoice in invoices
+                # Set on every invoice a schedule made.
+                if invoice.invoice_schedule_period_start is not None
+            ],
+            page_limit=page_limit,
+        )
 
     async def invoice_schedule_period_is_billed(self, invoice_schedule_id: str, *, period_start: datetime) -> bool:
         return await self.repository.invoice_schedule_period_is_billed(invoice_schedule_id, period_start=period_start)
@@ -304,25 +318,23 @@ class InvoiceService:
         fiat_amount: Decimal,
         *,
         fiat_currency: str,
-        legacy_chain_key: str,
+        first_chain_key: str,
         offered_assets_by_chain: dict[str, list[str]],
-    ) -> tuple[InvoiceFiat, list[PaymentOption]]:
-        """A fiat amount's USD and EUR worth (by the first offered chain's feeds) and every offered chain's options
-        (not quotes); each chain is priced on its own, so a chain without a feed has options with no amount and leaves
-        the rest alone."""
-        first_chain_key = legacy_chain_key
+    ) -> tuple[EstimatedValue, list[PaymentOption]]:
+        """A fiat amount's USD and EUR worth (by the first offered chain's feeds) and every offered chain's options (not
+        quotes); a chain without a feed has options with no amount and leaves the rest alone."""
         prices_by_chain = await ChainPricesReader(self.price_quote_service).find_prices_by_chain(
             list(offered_assets_by_chain)
         )
         first_prices = prices_by_chain.get(first_chain_key)
-        fiat = InvoiceFiatPresenter().present_fiat_amount(
+        estimated_value = InvoicePricePresenter().present_fiat_value(
             fiat_amount,
             fiat_currency=fiat_currency,
             eur_price_usd=first_prices.eur_price_usd if first_prices else None,
         )
         chains_by_key = {key: self.chains_service.get_chain(key) for key in offered_assets_by_chain}
         return (
-            fiat,
+            estimated_value,
             PaymentOptionPresenter().present_payment_options(
                 chains_by_key,
                 offered_assets_by_chain=offered_assets_by_chain,
@@ -393,11 +405,11 @@ class InvoiceService:
         has no account, and its event is kept but streamed to nobody."""
         await self.repository.session.flush()
         await self.repository.session.refresh(invoice)
-        view_json = (
+        invoice_json = (
             InvoicePresenter().present_account_invoice(await self.load_snapshot(invoice)).model_dump(mode="json")
         )
         await self.account_event_service.record_account_event(
-            invoice.id, account_id=invoice.account_id, event_type=event_type.value, data=view_json
+            invoice.id, account_id=invoice.account_id, event_type=event_type.value, data={"invoice": invoice_json}
         )
 
     async def cancel_invoice(self, invoice_id: str, *, account_id: int) -> InvoiceAccountResponse:
@@ -603,17 +615,18 @@ class InvoiceService:
             drafts=drafts,
         )
         return RefundOfferListResponse(
-            offers=[
+            items=[
                 RefundOfferItemResponse(
-                    sender=offer.sender_address,
+                    to_address=offer.sender_address,
                     amount=DecimalAmountFormatter().format_base_units(offer.amount_base_units, decimals=asset.decimals),
-                    asset=offer.asset_symbol,
+                    asset_symbol=offer.asset_symbol,
                     nonce=offer.nonce,
                     message=offer.message,
                     expires_at=offer.expires_at,
                 )
                 for offer in offers
-            ]
+            ],
+            next_cursor=None,
         )
 
     async def refund_overpaid_excess_automatically(self, invoice: Invoice) -> set[str]:
@@ -726,7 +739,7 @@ class InvoiceService:
         return await self.read_public_invoice(invoice_id)
 
     async def create_account_refund(
-        self, invoice_id: str, *, account_id: int, sender: str, amount_text: str
+        self, invoice_id: str, *, account_id: int, to_address: str, amount_text: str
     ) -> InvoiceAccountResponse:
         """The account's refund of its own invoice to a recorded sender (contract senders included), under the same
         caps and only on an invoice paying the operator (``record_refund``)."""
@@ -739,7 +752,7 @@ class InvoiceService:
             decimals=asset.decimals,
             field_name="amount",
         )
-        await self.record_refund(invoice, sender=to_checksum_address(sender), amount_base_units=amount_base_units)
+        await self.record_refund(invoice, sender=to_checksum_address(to_address), amount_base_units=amount_base_units)
         return await self.read_account_invoice(invoice_id, account_id=account_id)
 
     async def record_refund(self, invoice: Invoice, *, sender: str, amount_base_units: int) -> None:

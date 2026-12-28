@@ -1,4 +1,4 @@
-"""Invoice schedule request bodies and resources. Amounts are decimal strings.
+"""Schedule request bodies and resources. Amounts are decimal strings.
 
 Typed log records of the invoice_schedules domain. Ids, codes and counts only; never a note, an address or a URL.
 """
@@ -13,17 +13,14 @@ from app.payments.chains.invoice_payment_terms import (
     AccuracyPercent,
     InvoiceLifetimeSeconds,
 )
-from app.payments.invoice_schedules.enums import InvoiceScheduleInterval, InvoiceScheduleStatus
+from app.payments.invoice_schedules.enums import ScheduleInterval, ScheduleStatus
 from app.payments.invoices.models import (
+    ACCEPTED_ASSETS_DESCRIPTION,
     ADDRESS_PATTERN,
-    DECIMAL_TEXT_PATTERN,
-    MAXIMUM_INVOICE_ASSETS,
-    MAXIMUM_OFFERED_CHAINS,
-    AssetsByChain,
-    AssetSymbol,
-    ChainKey,
-    InvoiceAccountResponse,
+    AcceptedAssets,
     InvoiceMetadata,
+    InvoicePrice,
+    InvoicePriceRequest,
     RequestTime,
 )
 from app.shared.logging import LogEvent
@@ -31,23 +28,20 @@ from app.shared.models import ApiRequest, ApiResponse, IdentifierText, Multiline
 
 # The payer gets the link from the account's server, not at checkout, so where the schedule sets no window a scheduled
 # invoice waits the longest an invoice may (12 hours), whatever the account's per-network window says;
-# `refresh_expired` on `POST /invoices` makes a new one after.
+# `replace_expired` on `POST /invoices` makes a new one after.
 DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS = MAXIMUM_INVOICE_LIFETIME_SECONDS
 # An order id is at most 128 characters: the prefix, a dash and eight digits of the day fit.
 MAXIMUM_ORDER_ID_PREFIX_LENGTH = 100
 MAXIMUM_ENDS_AFTER_INVOICE_COUNT = 10_000
 
 
-class CreateInvoiceScheduleRequest(ApiRequest):
-    """``POST /invoices``' fields for every invoice (no ``order_id``, ``refresh_expired`` or
+class CreateScheduleRequest(ApiRequest):
+    """``POST /invoices``' fields for every invoice (no ``order_id``, ``replace_expired`` or
     ``underpaid_open_until``: each invoice gets its own order id, and an absolute time would not repeat), plus when."""
 
-    amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
-    currency: str = Field(min_length=3, max_length=16)
-    chain: str | None = Field(default=None, max_length=32)
-    chains: list[ChainKey] | None = Field(default=None, min_length=1, max_length=MAXIMUM_OFFERED_CHAINS)
-    assets: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
-    assets_by_chain: AssetsByChain | None = None
+    price: InvoicePriceRequest
+    # Resolved once, when the schedule is made: EVM networks only.
+    accepted_assets: AcceptedAssets | None = Field(default=None, description=ACCEPTED_ASSETS_DESCRIPTION)
     destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
     allow_contract_destination: bool = False
     note: MultilineText = Field(default="", max_length=500)
@@ -61,11 +55,11 @@ class CreateInvoiceScheduleRequest(ApiRequest):
     # per-network window. Shortfall left out: the account's saved default for the invoice's network as it stands when
     # the invoice is made, else 1%.
     lifetime_seconds: InvoiceLifetimeSeconds | None = None
-    accuracy_percent: AccuracyPercent | None = None
+    underpayment_tolerance_percent: AccuracyPercent | None = None
     return_url: WebPageUrl | None = None
     success_url: WebPageUrl | None = None
     callback_url: str | None = Field(default=None, min_length=1, max_length=2048)
-    interval: InvoiceScheduleInterval
+    interval: ScheduleInterval
     # The first period's start (a time without a zone is UTC); now when left out, so the first invoice comes at once.
     starts_at: RequestTime | None = None
     # At most one end: after this many invoices, or no period starting at or after this time. Neither: until cancelled.
@@ -73,10 +67,10 @@ class CreateInvoiceScheduleRequest(ApiRequest):
     ends_at: RequestTime | None = None
 
 
-class InvoiceScheduleResponse(ApiResponse):
+class ScheduleResponse(ApiResponse):
     id: str
-    status: InvoiceScheduleStatus
-    interval: InvoiceScheduleInterval
+    status: ScheduleStatus
+    interval: ScheduleInterval
     starts_at: datetime
     ends_after_invoice_count: int | None
     ends_at: datetime | None
@@ -87,20 +81,17 @@ class InvoiceScheduleResponse(ApiResponse):
     # Why the last attempt made no invoice (an API error code, e.g. `price_unavailable`); null after a success.
     last_failure_code: str | None
     last_failure_at: datetime | None
-    amount: str
-    currency: str
-    # The chains and coins every invoice offers, as resolved when the schedule was made.
-    chains: list[str]
-    assets: list[str]
-    assets_by_chain: dict[str, list[str]] | None
+    price: InvoicePrice
+    # The networks and coins every invoice offers, in order, as resolved when the schedule was made.
+    accepted_assets: dict[str, list[str]]
     destination_address: str
     note: str
     metadata: dict[str, JsonValue] | None
     order_id_prefix: str
     # As the schedule was made. Null window: 12 hours. Null shortfall: the account's default for the invoice's network,
-    # else 1% (each invoice's own `expires_at` and `accuracy_percent` say what it got).
+    # else 1% (each invoice's own `expires_at` and `underpayment_tolerance_percent` say what it got).
     lifetime_seconds: int | None
-    accuracy_percent: str | None
+    underpayment_tolerance_percent: str | None
     return_url: str | None
     success_url: str | None
     callback_url: str | None
@@ -110,13 +101,10 @@ class InvoiceScheduleResponse(ApiResponse):
     updated_at: datetime
 
 
-class InvoiceScheduleListResponse(ApiResponse):
-    invoice_schedules: list[InvoiceScheduleResponse]
-
-
-class InvoiceScheduleInvoiceListResponse(ApiResponse):
-    # Newest period first, at most 200; `GET /invoices?order_id_prefix=` pages through all of them.
-    invoices: list[InvoiceAccountResponse]
+class SchedulePageResponse(ApiResponse):
+    items: list[ScheduleResponse]
+    # Fetches the page after this one; null once there is none.
+    next_cursor: str | None
 
 
 class InvoiceScheduleCreated(LogEvent):

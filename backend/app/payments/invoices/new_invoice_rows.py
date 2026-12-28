@@ -49,8 +49,8 @@ class NewInvoiceRowBuilder:
         payment_terms_by_chain: dict[str, InvoicePaymentTerms],
     ) -> Invoice:
         """One chain with one asset starts ``awaiting_payment``; several assets or several chains ``awaiting_asset``. A
-        crypto amount is due as asked. ``chain_key`` and ``assets`` are the first offered chain's: the placeholder an
-        old client sees until the payer picks. ``payment_terms_by_chain`` has every offered chain's resolved terms
+        crypto amount is due as asked. ``chain_key`` and ``assets`` are the first offered chain's: a placeholder the
+        API never shows, until the payer picks. ``payment_terms_by_chain`` has every offered chain's resolved terms
         (``invoice_payment_terms.py``)."""
         now = datetime.now(UTC)
         payment_terms = InvoicePaymentTermsResolver().find_payment_terms_while_choosing(payment_terms_by_chain)
@@ -59,7 +59,9 @@ class NewInvoiceRowBuilder:
         crypto_amount_base_units = (
             None
             if is_fiat
-            else BaseUnitConverter().to_base_units(new_invoice.amount, decimals=assets[0].decimals, field_name="amount")
+            else BaseUnitConverter().to_base_units(
+                new_invoice.amount, decimals=assets[0].decimals, field_name="price.amount"
+            )
         )
         return Invoice(
             id=invoice_id,

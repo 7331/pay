@@ -77,9 +77,10 @@ class ChainsService:
         every Monero chain, for accounts with a Monero wallet on it), in ``PAY_ENABLED_CHAINS`` order, so the first EVM
         one is the one `/`'s public invoices use (InvoiceService.find_first_invoiceable_chain)."""
         return ChainListResponse(
-            chains=[
+            items=[
                 self.chain_presenter.present_listed_chain(chain)
                 for chain in self.chains
                 if self.chain_facts_service.takes_invoices(chain)
-            ]
+            ],
+            next_cursor=None,
         )

@@ -24,7 +24,7 @@ from app.payments.invoices.dependencies import (
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceStatus, QrKind
 from app.payments.invoices.models import (
     AccountRefundRequest,
-    ChooseAssetRequest,
+    ChoosePaymentOptionRequest,
     CreateInvoiceRequest,
     CreatePublicInvoiceRequest,
     InvoiceAccountResponse,
@@ -42,7 +42,7 @@ from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.enums import ApiErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, InvoiceIdPath
+from app.shared.path_params import API_PREFIX, DEFAULT_PAGE_LIMIT, InvoiceIdPath, PageCursor, PageLimit
 
 invoices_router = APIRouter(prefix=API_PREFIX, tags=["invoices"])
 
@@ -79,9 +79,9 @@ async def create_public_invoice(
     invoice_service: InvoiceServiceDependency,
     account_preferences_service: AccountPreferencesServiceDependency,
 ) -> InvoicePublicResponse:
-    """Anyone's USD invoice on every enabled EVM chain with a factory (or the ``chains`` or ``assets_by_chain`` named),
-    in the ticked assets or else every asset of each; the payer picks the chain and coin. Signed out the receiver
-    address is required; signed in it defaults to the account's payout address, the invoice is the
+    """Anyone's USD invoice on the networks ``accepted_assets`` names, or else every enabled EVM network, in the coins
+    ticked on each or else every coin of it; the payer picks the network and coin. Signed out the receiver address is
+    required; signed in it defaults to the account's payout address, the invoice is the
     account's and each offered chain's coins become the account's starting coins there, and each offered chain takes the
     account's saved payment window and shortfall for it (else the server's: 30 minutes, 1%)."""
     destination_address = invoice_request.destination_address or (
@@ -91,29 +91,21 @@ async def create_public_invoice(
         raise ApiRefusalBuilder().build(
             ApiErrorCode.DESTINATION_REQUIRED, message="destination_address: paste the receiver's 0x address"
         )
-    defaulted_chains = invoice_request.chains is None and invoice_request.assets_by_chain is None
-    chain_keys = (
-        invoice_service.list_invoiceable_evm_chain_keys()
-        if defaulted_chains
-        else AccountInvoiceOfferResolver().read_requested_chain_keys(
-            chain=None, chains=invoice_request.chains, assets_by_chain=invoice_request.assets_by_chain
-        )
+    amount = BaseUnitConverter().parse_decimal_amount(invoice_request.price.amount, field_name="price.amount")
+    offer = OfferedChainsResolver(invoice_service.chains_service).resolve_public_invoice_offer(
+        invoice_request.accepted_assets,
+        invoiceable_evm_chain_keys=invoice_service.list_invoiceable_evm_chain_keys()
+        if invoice_request.accepted_assets is None
+        else [],
     )
     invoice = await invoice_service.create_invoice(
         NewInvoice(
-            chain_keys=chain_keys,
-            defaulted_chains=defaulted_chains,
-            amount=BaseUnitConverter().parse_decimal_amount(invoice_request.amount_usd, field_name="amount_usd"),
-            currency="USD",
-            assets=invoice_request.assets
-            or (
-                []
-                if invoice_request.assets_by_chain
-                else OfferedChainsResolver(invoice_service.chains_service).list_every_asset_symbol(
-                    chain_keys=chain_keys
-                )
-            ),
-            assets_by_chain=invoice_request.assets_by_chain,
+            chain_keys=offer.chain_keys,
+            defaulted_chains=offer.defaulted_chains,
+            amount=amount,
+            currency=invoice_request.price.currency.value,
+            assets=offer.assets,
+            assets_by_chain=offer.assets_by_chain,
             destination_address=destination_address,
             account_id=account_access.account_id if account_access is not None else None,
             note=invoice_request.note,
@@ -135,7 +127,7 @@ async def create_public_invoice(
     responses=ErrorResponseDescriber().describe_error_responses(
         *INVOICE_CREATION_ERRORS,
         ApiErrorCode.ORIGIN_MISMATCH,
-        ApiErrorCode.INVOICE_NOT_REFRESHABLE,
+        ApiErrorCode.INVOICE_NOT_REPLACEABLE,
         ApiErrorCode.MONERO_WALLET_MISSING,
         ApiErrorCode.MONERO_WALLET_CHANGE_CONFLICT,
         ApiErrorCode.MONERO_LOOKAHEAD_EXHAUSTED,
@@ -153,22 +145,19 @@ async def create_account_invoice(
     """The account's invoice, by its session or its API token. A repeated ``order_id`` answers the
     invoice made with it. Made in the browser, a fiat one's coins become the account's starting coins (a
     coin amount's single coin was no pick, so it saves nothing); a server's invoices change no
-    setting. With no network field it offers every enabled EVM chain; with no coin field a fiat invoice takes the
-    account's saved coins on each chain and a coin amount its own coin, so ``amount`` and ``currency`` alone make an
-    invoice. ``lifetime_seconds`` and ``accuracy_percent`` apply to every offered chain; left out, each chain takes the
-    account's saved default for it, else the server's (30 minutes, 1%)."""
+    setting. Without ``accepted_assets`` it offers every enabled EVM network, in the account's saved coins there or, for
+    a coin price, that coin, so ``price`` alone makes an invoice. ``lifetime_seconds`` and
+    ``underpayment_tolerance_percent`` apply to every offered network; left out, each network takes the account's saved
+    default for it, else the server's (30 minutes, 1%)."""
     match account_access:
         case AccountApiTokenAccess():
             creation_channel = InvoiceCreationChannel.API_TOKEN
         case AccountAccess():
             creation_channel = InvoiceCreationChannel.WEB
-    currency = invoice_request.currency.upper()
+    currency = invoice_request.price.currency.upper()
     offer = AccountInvoiceOfferResolver().resolve_account_invoice_offer(
+        invoice_request.accepted_assets,
         invoiceable_evm_chain_keys=invoice_service.list_invoiceable_evm_chain_keys(),
-        chain=invoice_request.chain,
-        chains=invoice_request.chains,
-        assets=invoice_request.assets,
-        assets_by_chain=invoice_request.assets_by_chain,
         currency=currency,
         accepted_asset_symbols_by_chain=account_access.accepted_asset_symbols_by_chain,
     )
@@ -176,7 +165,7 @@ async def create_account_invoice(
         NewInvoice(
             chain_keys=offer.chain_keys,
             defaulted_chains=offer.defaulted_chains,
-            amount=BaseUnitConverter().parse_decimal_amount(invoice_request.amount, field_name="amount"),
+            amount=BaseUnitConverter().parse_decimal_amount(invoice_request.price.amount, field_name="price.amount"),
             currency=currency,
             assets=offer.assets,
             assets_by_chain=offer.assets_by_chain,
@@ -186,13 +175,13 @@ async def create_account_invoice(
             note=invoice_request.note,
             order_id=invoice_request.order_id,
             lifetime_seconds=invoice_request.lifetime_seconds,
-            accuracy_percent=invoice_request.accuracy_percent,
+            accuracy_percent=invoice_request.underpayment_tolerance_percent,
             underpaid_open_until=invoice_request.underpaid_open_until,
             return_url=invoice_request.return_url,
             success_url=invoice_request.success_url,
             callback_url=invoice_request.callback_url,
             metadata=invoice_request.metadata,
-            refresh_expired=invoice_request.refresh_expired,
+            replace_expired=invoice_request.replace_expired,
         ),
         client_ip_address=client_ip_address,
         creation_channel=creation_channel,
@@ -216,15 +205,21 @@ async def list_account_invoices(
     account_access: AccountOrApiTokenAccessDependency,
     invoice_service: InvoiceServiceDependency,
     status: InvoiceStatus | None = None,
-    cursor: str | None = Query(default=None, max_length=200),
     order_id: str | None = Query(default=None, min_length=1, max_length=128),
     order_id_prefix: str | None = Query(default=None, min_length=1, max_length=128),
+    limit: PageLimit = DEFAULT_PAGE_LIMIT,
+    cursor: PageCursor = None,
 ) -> InvoicePageResponse:
-    """By session or API token. ``order_id`` narrows it to the one invoice made with it (0 or 1 items),
+    """Newest first, by session or API token. ``order_id`` narrows it to the one invoice made with it (0 or 1 items),
     ``order_id_prefix`` to those whose ``order_id`` starts with it (paged); not both."""
     response.headers.update(NO_STORE_HEADERS)
     return await invoice_service.list_account_invoices(
-        account_access.account_id, status=status, cursor=cursor, order_id=order_id, order_id_prefix=order_id_prefix
+        account_access.account_id,
+        status=status,
+        page_limit=limit,
+        cursor=cursor,
+        order_id=order_id,
+        order_id_prefix=order_id_prefix,
     )
 
 
@@ -294,7 +289,7 @@ async def cancel_invoice(
 
 
 @invoices_router.post(
-    "/invoices/{invoice_id}/accept-partial",
+    "/invoices/{invoice_id}/accept-partial-payment",
     responses=ErrorResponseDescriber().describe_error_responses(
         *PUBLIC_INVOICE_ERRORS, ApiErrorCode.ORIGIN_MISMATCH, ApiErrorCode.INVOICE_STATE_CONFLICT
     ),
@@ -322,10 +317,12 @@ async def create_account_refund(
     account_access: AccountAccessDependency,
     invoice_service: InvoiceServiceDependency,
 ) -> InvoiceAccountResponse:
+    """By session only: back to an address that paid the invoice, at most what is refundable to it, from the operator's
+    float. Only on an overpaid or underpaid invoice paid to the operator."""
     return await invoice_service.create_account_refund(
         invoice_id,
         account_id=account_access.account_id,
-        sender=refund_request.sender,
+        to_address=refund_request.to_address,
         amount_text=refund_request.amount,
     )
 
@@ -356,7 +353,7 @@ async def read_invoice_qr_code(
 
 
 @invoices_router.post(
-    "/public/invoices/{invoice_id}/asset",
+    "/public/invoices/{invoice_id}/payment-option",
     responses=ErrorResponseDescriber().describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
@@ -366,15 +363,15 @@ async def read_invoice_qr_code(
         ApiErrorCode.SERVICE_UNAVAILABLE,
     ),
 )
-async def choose_invoice_asset(
+async def choose_invoice_payment_option(
     invoice_id: InvoiceIdPath,
     *,
-    asset_request: ChooseAssetRequest,
+    option_request: ChoosePaymentOptionRequest,
     invoice_service: InvoiceServiceDependency,
 ) -> InvoicePublicResponse:
-    """The payer's pick of a coin on a chain: starts the quote and the payment window."""
+    """The payer's pick of a coin on a network: starts the quote and the payment window."""
     return await invoice_service.choose_asset(
-        invoice_id, chain_key=asset_request.chain, asset_symbol=asset_request.asset
+        invoice_id, chain_key=option_request.chain_id, asset_symbol=option_request.asset_symbol
     )
 
 
@@ -411,12 +408,12 @@ async def check_invoice_payment(
 
 
 @invoices_router.post(
-    "/public/invoices/{invoice_id}/refund-offer",
+    "/public/invoices/{invoice_id}/refund-offers",
     responses=ErrorResponseDescriber().describe_error_responses(
         *PUBLIC_INVOICE_ERRORS, ApiErrorCode.REFUND_NOT_ALLOWED, ApiErrorCode.PRICE_UNAVAILABLE
     ),
 )
-async def create_refund_offer(
+async def create_refund_offers(
     invoice_id: InvoiceIdPath, *, invoice_service: InvoiceServiceDependency
 ) -> RefundOfferListResponse:
     """A message per refundable sender, to sign with the wallet that paid; each offer is short-lived."""

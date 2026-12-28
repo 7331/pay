@@ -24,13 +24,13 @@ INVOICE_EXPORT_COLUMNS = [
     "invoice_created_at",
     "order_id",
     "invoice_status",
-    "partial",
-    "late_payment",
+    "is_partial_payment_accepted",
+    "has_late_payment",
     "note",
-    "fiat_currency",
-    "fiat_amount",
-    "chain",
-    "asset",
+    "price_currency",
+    "price_amount",
+    "chain_id",
+    "asset_symbol",
     "amount_due",
     "amount_received",
     "destination_address",
@@ -38,7 +38,7 @@ INVOICE_EXPORT_COLUMNS = [
     "paid_at",
     "payment_link_id",
     "row_status",
-    "row_asset",
+    "row_asset_symbol",
     "row_amount",
     "asset_price_usd",
     "transaction_hash",
@@ -58,7 +58,8 @@ class InvoiceExportService:
     InvoicesReportProvider.cs: created date, id, currency, due, price, status, payment date, address, currency, amount
     and rate); this keeps those and adds the chain's transaction hash, block and the sweep and refund rows.
 
-    Amounts are exact decimal strings in the row's coin, fiat amounts as stored (2 decimals), times ISO 8601 UTC. A
+    Amounts are exact decimal strings in the row's coin, a fiat price as stored (2 decimals), times ISO 8601 UTC.
+    ``chain_id`` and ``asset_symbol`` are blank until the payer picks, as on the Invoice resource. A
     payment's ``asset_price_usd`` is the quote live at its block's time; blank when none was live then (a coin-amount
     invoice, or a block after the quote lapsed). Streamed: invoices are read 200 at a time, oldest first, each batch in its
     own short REPEATABLE READ read-only transaction, so a batch's invoices, payments, sweeps and refunds come from one

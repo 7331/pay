@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from app.payments.chains.models import AssetConfiguration
-from app.payments.invoice_schedules.models import CreateInvoiceScheduleRequest
+from app.payments.invoice_schedules.models import CreateScheduleRequest
 from app.payments.invoices.invoice_amount_rules import InvoiceAmountRules
 from app.payments.invoices.invoice_creation import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.offered_chains import FIAT_CURRENCIES
@@ -26,12 +26,12 @@ class InvoiceScheduleRequestChecker:
         if currency in FIAT_CURRENCIES:
             if amount != amount.quantize(Decimal("0.01")):
                 raise ApiRefusalBuilder().build(
-                    ApiErrorCode.VALIDATION_ERROR, message="amount: at most 2 decimals for a fiat currency"
+                    ApiErrorCode.VALIDATION_ERROR, message="price.amount: at most 2 decimals for a fiat currency"
                 )
             if amount < MINIMUM_FIAT_INVOICE_AMOUNT:
                 raise ApiRefusalBuilder().build(
                     ApiErrorCode.VALIDATION_ERROR,
-                    message=f"amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}",
+                    message=f"price.amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}",
                 )
         else:
             only_chain_assets = next(iter(offered.values()))
@@ -42,16 +42,15 @@ class InvoiceScheduleRequestChecker:
             ):
                 raise ApiRefusalBuilder().build(
                     ApiErrorCode.VALIDATION_ERROR,
-                    message="currency: a crypto amount needs exactly one chain and that one asset",
+                    message="price.currency: a crypto amount needs exactly one chain and that one asset",
                 )
             asset = only_chain_assets[0]
             InvoiceAmountRules().refuse_below_minimum_sweep(
-                BaseUnitConverter().to_base_units(amount, decimals=asset.decimals, field_name="amount"), asset=asset
+                BaseUnitConverter().to_base_units(amount, decimals=asset.decimals, field_name="price.amount"),
+                asset=asset,
             )
 
-    def resolve_schedule_window(
-        self, schedule_request: CreateInvoiceScheduleRequest
-    ) -> tuple[datetime, datetime | None]:
+    def resolve_schedule_window(self, schedule_request: CreateScheduleRequest) -> tuple[datetime, datetime | None]:
         """When the schedule starts (now when not given) and ends; ends_at is refused next to ends_after_invoice_count
         or at or before starts_at."""
         starts_at = self.convert_to_utc(schedule_request.starts_at) if schedule_request.starts_at else datetime.now(UTC)

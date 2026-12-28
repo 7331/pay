@@ -11,19 +11,18 @@ from app.payments.accounts.dependencies import (
     AccountPreferencesServiceDependency,
 )
 from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
-from app.payments.invoices.models import InvoicePublicResponse
+from app.payments.invoices.models import InvoicePageResponse, InvoicePublicResponse
 from app.payments.payment_links.dependencies import PaymentLinkServiceDependency
 from app.payments.payment_links.models import (
     CreatePaymentLinkInvoiceRequest,
     CreatePaymentLinkRequest,
     PaymentLinkAccountResponse,
-    PaymentLinkDetailResponse,
-    PaymentLinkListResponse,
+    PaymentLinkPageResponse,
     PaymentLinkPublicResponse,
 )
 from app.shared.enums import ApiErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX
+from app.shared.path_params import API_PREFIX, DEFAULT_PAGE_LIMIT, PageCursor, PageLimit
 
 payment_links_router = APIRouter(prefix=API_PREFIX, tags=["payment links"])
 
@@ -59,7 +58,7 @@ async def create_payment_link(
     """The account's quantity link, by session or API token. Made in the browser, each offered chain's coins become
     the account's starting coins there, as a fiat invoice's do; a server's links change no setting."""
     payment_link, offered_assets_by_chain = await payment_link_service.create_payment_link(
-        link_request, account_id=account_access.account_id, payout_address=account_access.payout_address
+        link_request, account_access=account_access
     )
     match account_access:
         case AccountAccess():
@@ -71,11 +70,20 @@ async def create_payment_link(
     return payment_link
 
 
-@payment_links_router.get("/payment-links")
+@payment_links_router.get(
+    "/payment-links", responses=ErrorResponseDescriber().describe_error_responses(ApiErrorCode.VALIDATION_ERROR)
+)
 async def list_payment_links(
-    *, account_access: AccountOrApiTokenAccessDependency, payment_link_service: PaymentLinkServiceDependency
-) -> PaymentLinkListResponse:
-    return await payment_link_service.list_account_payment_links(account_access.account_id)
+    *,
+    account_access: AccountOrApiTokenAccessDependency,
+    payment_link_service: PaymentLinkServiceDependency,
+    limit: PageLimit = DEFAULT_PAGE_LIMIT,
+    cursor: PageCursor = None,
+) -> PaymentLinkPageResponse:
+    """Newest first, by session or API token."""
+    return await payment_link_service.list_account_payment_links(
+        account_access.account_id, page_limit=limit, cursor=cursor
+    )
 
 
 @payment_links_router.get(
@@ -87,8 +95,27 @@ async def read_payment_link(
     *,
     account_access: AccountOrApiTokenAccessDependency,
     payment_link_service: PaymentLinkServiceDependency,
-) -> PaymentLinkDetailResponse:
+) -> PaymentLinkAccountResponse:
+    """By session or API token; another account's link is 404."""
     return await payment_link_service.read_account_payment_link(payment_link_id, account_id=account_access.account_id)
+
+
+@payment_links_router.get(
+    "/payment-links/{payment_link_id}/invoices",
+    responses=ErrorResponseDescriber().describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
+)
+async def list_payment_link_invoices(
+    payment_link_id: PaymentLinkIdPath,
+    *,
+    account_access: AccountOrApiTokenAccessDependency,
+    payment_link_service: PaymentLinkServiceDependency,
+    limit: PageLimit = DEFAULT_PAGE_LIMIT,
+    cursor: PageCursor = None,
+) -> InvoicePageResponse:
+    """The invoices payers made from the link, newest first."""
+    return await payment_link_service.list_payment_link_invoices(
+        payment_link_id, account_id=account_access.account_id, page_limit=limit, cursor=cursor
+    )
 
 
 @payment_links_router.post(
@@ -145,7 +172,7 @@ async def create_payment_link_invoice(
     """The payer's own invoice in the picked coin on the picked chain, its quote live at once: takes a slot."""
     return await payment_link_service.create_payment_link_invoice(
         payment_link_id,
-        chain_key=invoice_request.chain,
-        asset_symbol=invoice_request.asset,
+        chain_key=invoice_request.chain_id,
+        asset_symbol=invoice_request.asset_symbol,
         client_ip_address=client_ip_address,
     )

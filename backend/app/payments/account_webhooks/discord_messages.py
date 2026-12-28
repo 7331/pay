@@ -104,27 +104,27 @@ class DiscordMessageBuilder:
         fraction_part = fraction_part[:6].rstrip("0").ljust(2, "0")
         return f"{whole_part}.{fraction_part}"
 
-    def describe_invoice_amount(self, invoice_data: JsonValue) -> str:
-        """``5.00 USD (5.00 USDC)``, ``30.00 POL`` for a crypto invoice, ``5.00 USD`` before a coin is picked."""
-        asset_symbol = self.read_data_text(invoice_data, "asset", "symbol")
-        amount_due = self.read_data_text(invoice_data, "amount_due")
+    def describe_invoice_amount(self, event_data: JsonValue) -> str:
+        """``5.00 USD (5.00 USDC)``, ``30.00 POL`` for a coin-priced invoice, ``5.00 USD`` before a coin is picked."""
+        asset_symbol = self.read_data_text(event_data, "invoice", "asset", "symbol")
+        amount_due = self.read_data_text(event_data, "invoice", "amount_due")
         crypto_amount = (
             f"{self.format_decimal_for_display(amount_due)} {asset_symbol}" if amount_due and asset_symbol else ""
         )
-        fiat_amount = self.read_data_text(invoice_data, "fiat", "amount")
-        fiat_currency = self.read_data_text(invoice_data, "fiat", "currency")
-        if fiat_amount and fiat_currency:
-            fiat_text = f"{fiat_amount} {fiat_currency}"
-            return f"{fiat_text} ({crypto_amount})" if crypto_amount else fiat_text
+        price_amount = self.read_data_text(event_data, "invoice", "price", "amount")
+        price_currency = self.read_data_text(event_data, "invoice", "price", "currency")
+        if price_amount and price_currency and price_currency != asset_symbol:
+            price_text = f"{price_amount} {price_currency}"
+            return f"{price_text} ({crypto_amount})" if crypto_amount else price_text
         return crypto_amount or "Invoice"
 
-    def describe_received_amount(self, invoice_data: JsonValue) -> str:
+    def describe_received_amount(self, event_data: JsonValue) -> str:
         """``2.00 of 5.00 USDC received`` while money is arriving or short; "" once paid or before any arrived."""
-        if self.read_data_text(invoice_data, "status") in PAID_INVOICE_STATUSES:
+        if self.read_data_text(event_data, "invoice", "status") in PAID_INVOICE_STATUSES:
             return ""
-        amount_received = self.read_data_text(invoice_data, "amount_received")
-        amount_due = self.read_data_text(invoice_data, "amount_due")
-        asset_symbol = self.read_data_text(invoice_data, "asset", "symbol")
+        amount_received = self.read_data_text(event_data, "invoice", "amount_received")
+        amount_due = self.read_data_text(event_data, "invoice", "amount_due")
+        asset_symbol = self.read_data_text(event_data, "invoice", "asset", "symbol")
         if not (amount_received and amount_due and asset_symbol) or not amount_received.strip("0."):
             return ""
         return (
@@ -132,10 +132,10 @@ class DiscordMessageBuilder:
             f"{asset_symbol} received"
         )
 
-    def describe_stray_payments(self, invoice_data: JsonValue) -> str:
+    def describe_stray_payments(self, event_data: JsonValue) -> str:
         """``48.2346 POL`` for each coin the invoice did not ask for, no sender."""
-        match invoice_data:
-            case {"stray_payments": list() as stray_payments}:
+        match event_data:
+            case {"invoice": {"stray_payments": list() as stray_payments}}:
                 return ", ".join(
                     f"{self.format_decimal_for_display(self.read_data_text(stray_payment, 'amount'))} "
                     f"{self.read_data_text(stray_payment, 'asset_symbol')}"
@@ -152,11 +152,11 @@ class DiscordMessageBuilder:
         if account_event.type == "invoice.stray_payment":
             line_parts.append(self.describe_stray_payments(account_event.data))
         line_parts.append(self.describe_received_amount(account_event.data))
-        note = self.read_data_text(account_event.data, "note")
+        note = self.read_data_text(account_event.data, "invoice", "note")
         if len(note) > NOTE_MAXIMUM_LENGTH:
             note = note[: NOTE_MAXIMUM_LENGTH - 1] + "…"
         line_parts.append(self.escape_discord_markdown(note))
-        line_parts.append(self.read_data_text(account_event.data, "url"))
+        line_parts.append(self.read_data_text(account_event.data, "invoice", "url"))
         return " · ".join(line_part for line_part in line_parts if line_part)[:DISCORD_CONTENT_MAXIMUM_LENGTH]
 
     def describe_operator_alert_reminders(self, repeat_hours: int) -> str:
@@ -175,7 +175,7 @@ class DiscordMessageBuilder:
     def build_discord_operator_alert_content(
         self, account_event: AccountEventResponse, *, repeat_hours: int, activity_url: str
     ) -> str:
-        chain_text = self.read_data_text(account_event.data, "chain_key") or OPERATOR_ALERT_HOST_CHAIN_TEXT
+        chain_text = self.read_data_text(account_event.data, "chain_id") or OPERATOR_ALERT_HOST_CHAIN_TEXT
         alert_kind_text = self.read_data_text(account_event.data, "kind").replace("_", " ")
         context_text = ", ".join(
             self.escape_discord_operator_alert_text(part) for part in (chain_text, alert_kind_text) if part

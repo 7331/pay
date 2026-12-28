@@ -34,7 +34,7 @@ class InvoiceExportPaymentRowBuilder:
             "row_kind": "payment",
             "occurred_at": self.csv_time_formatter.format_block_time(payment.block_timestamp),
             "row_status": "final" if payment.final else "confirming",
-            "row_asset": asset.symbol,
+            "row_asset_symbol": asset.symbol,
             "row_amount": self.decimal_amount_formatter.format_base_units(
                 payment.amount_base_units, decimals=asset.decimals
             ),
@@ -80,7 +80,7 @@ class InvoiceExportPaymentRowBuilder:
                             confirmations_final=confirmations_final,
                         )
                         else "confirming",
-                        "row_asset": asset.symbol,
+                        "row_asset_symbol": asset.symbol,
                         "row_amount": self.decimal_amount_formatter.format_base_units(
                             monero_payment.amount_piconero, decimals=asset.decimals
                         ),
@@ -110,7 +110,7 @@ class InvoiceExportPaymentRowBuilder:
             "row_kind": "stray_payment",
             "occurred_at": self.csv_time_formatter.format_block_time(stray_payment.block_timestamp),
             "row_status": "final" if stray_payment.final else "confirming",
-            "row_asset": stray_payment.asset_symbol,
+            "row_asset_symbol": stray_payment.asset_symbol,
             "row_amount": self.decimal_amount_formatter.format_base_units(
                 stray_payment.amount_base_units, decimals=stray_asset.decimals
             )

@@ -5,13 +5,13 @@
   (``change_webhook``): either shows where invoice events go or a secret that signs them, so a stolen session must not
   do it, as with the payout address. The first set makes a ``whsec_`` secret and a rotation a new one, each shown
   once in that answer; the secret is stored sealed (secret_encryption.py). Removing needs only the session.
-- Every invoice event of the account (the ``invoice.*`` and ``refund.*`` account events) and every static deposit
-  address event (``static_address.*``, its ``data`` the address and its payment or sweep; PLAN.md section 17) made
+- Every invoice event of the account (the ``invoice.*`` and ``refund.*`` account events) and every deposit address
+  event (``deposit_address.*``, its ``data`` the address and its payment or sweep; PLAN.md section 17) made
   after the webhook was set is queued once, by ``queue_claimed_account_events`` (called in the delivery loop's claim, delivery_service.py);
   a test is queued by the settings button: ``webhook.test`` (``{"message"}``) or a sample invoice event of the type
-  the account picks (sample_webhook_events.py, 2026-10-21), its body marked ``"test": true``. Each delivery's body is fixed when queued: ``{"type",
-  "timestamp", "data"}`` with ``data`` the invoice exactly as ``GET /api/v1/invoices/{id}`` showed it to the account
-  at the event. ``webhook-id`` is the account event id (``test_...`` for a test), the same on every attempt and resend.
+  the account picks (sample_webhook_events.py, 2026-10-21), its body marked ``"is_test": true``. Each delivery's body is fixed when queued: ``{"type",
+  "timestamp", "data"}`` with ``data`` naming what it holds: ``{"invoice": ...}`` is the invoice exactly as ``GET
+  /api/v1/invoices/{id}`` showed it to the account at the event. ``webhook-id`` is the account event id (``test_...`` for a test), the same on every attempt and resend.
 - An account invoice, made with a token or a session, may name its own ``callback_url`` (2026-10-21, Cryptomus
   ``url_callback``): the invoice's events go there too, beside the account's webhook, signed with the same secret and
   sent with the same ``webhook-id`` (the account event id), so a receiver getting both dedupes them. The URL meets the webhook URL's
@@ -342,7 +342,7 @@ class AccountWebhookService:
         if invoice_event.account_event_response.invoice_id is None:
             return
         match invoice_event.account_event_response.data:
-            case {"callback_url": str() as callback_url} if callback_url:
+            case {"invoice": {"callback_url": str() as callback_url}} if callback_url:
                 pass
             case _:
                 return

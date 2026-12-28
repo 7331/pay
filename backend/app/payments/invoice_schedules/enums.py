@@ -3,14 +3,14 @@
 from enum import StrEnum
 
 
-class InvoiceScheduleInterval(StrEnum):
+class ScheduleInterval(StrEnum):
     DAILY = "daily"
     WEEKLY = "weekly"
     # On the start's day of the month, the month's last day when it has fewer (the 31st bills on 30 April).
     MONTHLY = "monthly"
 
 
-class InvoiceScheduleStatus(StrEnum):
+class ScheduleStatus(StrEnum):
     # Makes an invoice as each period comes due.
     ACTIVE = "active"
     # Makes none; a period that starts while paused is never billed.
