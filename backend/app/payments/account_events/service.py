@@ -12,7 +12,6 @@ enrollment link and records ``account.passkey_enrolled_by_link`` (2026-10-15), h
 /events``). The SSE stream's source is ``stream_service.py``.
 """
 
-import binascii
 from datetime import datetime
 import re
 
@@ -36,15 +35,10 @@ from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollm
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
 from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.cursors import UrlSafeBase64CursorDecoder
 from app.shared.enums import ApiErrorCode
 
 # An event's public id: the SSE id, `Last-Event-ID` and the page cursor (the last event of the page).
 ACCOUNT_EVENT_PUBLIC_ID_PATTERN = re.compile(r"evt_[1-9A-HJ-NP-Za-km-z]{22}")
-# The cursor before migration 0036, base64url of this prefix and the internal id; still read, no longer handed out.
-LEGACY_ACCOUNT_EVENT_CURSOR_PREFIX = "before_event_id:"
-# account_events.id is a Postgres bigint.
-LARGEST_ACCOUNT_EVENT_ID = 2**63 - 1
 INVALID_CURSOR_MESSAGE = "cursor: not a cursor this API returned"
 
 
@@ -65,23 +59,14 @@ class AccountEventService:
     ) -> None:
         await self.repository.insert_account_event(invoice_id, account_id=account_id, event_type=event_type, data=data)
 
-    def decode_legacy_account_event_cursor(self, cursor: str) -> int:
-        try:
-            cursor_text = UrlSafeBase64CursorDecoder().decode_url_safe_base64_cursor(cursor)
-        except (ValueError, binascii.Error) as error:
-            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=INVALID_CURSOR_MESSAGE) from error
-        event_id_text = cursor_text.removeprefix(LEGACY_ACCOUNT_EVENT_CURSOR_PREFIX)
-        is_event_id = event_id_text != cursor_text and event_id_text.isascii() and event_id_text.isdecimal()
-        if not is_event_id or not 1 <= int(event_id_text) <= LARGEST_ACCOUNT_EVENT_ID:
-            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=INVALID_CURSOR_MESSAGE)
-        return int(event_id_text)
-
     async def resolve_account_event_cursor(self, account_id: int, *, cursor: str) -> int:
-        """The internal id the page starts below: an ``evt_`` cursor of one of this account's events, or the legacy
-        base64 form; 400 for anything else, an unknown or another account's event included."""
-        if not ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(cursor):
-            return self.decode_legacy_account_event_cursor(cursor)
-        account_event_id = await self.repository.find_account_event_id_by_public_id(account_id, public_id=cursor)
+        """The internal id the page starts below: that of one of this account's events; 400 for anything else, an unknown
+        or another account's event included."""
+        account_event_id = (
+            await self.repository.find_account_event_id_by_public_id(account_id, public_id=cursor)
+            if ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(cursor)
+            else None
+        )
         if account_event_id is None:
             raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=INVALID_CURSOR_MESSAGE)
         return account_event_id

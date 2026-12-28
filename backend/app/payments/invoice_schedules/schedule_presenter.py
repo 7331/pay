@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.chain_facts_service import ChainFactsService
@@ -7,7 +8,10 @@ from app.payments.invoice_schedules.enums import ScheduleStatus
 from app.payments.invoice_schedules.models import ScheduleResponse
 from app.payments.invoice_schedules.schedule_facts_service import InvoiceScheduleFactsService
 from app.payments.invoice_schedules.tables import InvoiceSchedule
+from app.payments.invoices.invoice_price_presenter import InvoicePricePresenter
 from app.payments.invoices.models import InvoicePrice
+from app.payments.invoices.offered_chains import FIAT_CURRENCIES
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 
 class InvoiceSchedulePresenter:
@@ -36,7 +40,7 @@ class InvoiceSchedulePresenter:
             last_invoice_created_at=invoice_schedule.last_invoice_created_at,
             last_failure_code=invoice_schedule.last_failure_code,
             last_failure_at=invoice_schedule.last_failure_at,
-            price=InvoicePrice(amount=invoice_schedule.amount, currency=invoice_schedule.currency),
+            price=self.present_price(invoice_schedule),
             accepted_assets=self.resolve_accepted_assets(invoice_schedule),
             destination_address=invoice_schedule.destination_address,
             note=invoice_schedule.note,
@@ -55,6 +59,15 @@ class InvoiceSchedulePresenter:
             ended_at=invoice_schedule.ended_at,
             created_at=invoice_schedule.created_at,
             updated_at=invoice_schedule.updated_at,
+        )
+
+    def present_price(self, invoice_schedule: InvoiceSchedule) -> InvoicePrice:
+        """Written as its invoices write it: two decimals in ``USD`` or ``EUR``, no trailing zeros in a coin."""
+        amount = Decimal(invoice_schedule.amount)
+        if invoice_schedule.currency in FIAT_CURRENCIES:
+            return InvoicePricePresenter().present_fiat_price(amount, fiat_currency=invoice_schedule.currency)
+        return InvoicePrice(
+            amount=DecimalAmountFormatter().format_decimal_text(amount), currency=invoice_schedule.currency
         )
 
     def resolve_accepted_assets(self, invoice_schedule: InvoiceSchedule) -> dict[str, list[str]]:

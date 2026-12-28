@@ -1,10 +1,14 @@
 import base64
 import binascii
 from datetime import datetime
+import re
 
 from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.cursors import UrlSafeBase64CursorDecoder
 from app.shared.enums import ApiErrorCode
+
+# Only the base64url alphabet and its padding: Python 3.15 drops (with a FutureWarning, an untyped stderr line) the
+# characters ``urlsafe_b64decode`` used to refuse, so anything else is refused here first.
+URL_SAFE_BASE64_TEXT_PATTERN = re.compile(r"[A-Za-z0-9_-]+=*")
 
 
 class InvoiceCursorCodec:
@@ -21,9 +25,15 @@ class InvoiceCursorCodec:
 
     def decode_cursor(self, cursor: str) -> tuple[datetime, str]:
         try:
-            moment_text, row_id = UrlSafeBase64CursorDecoder().decode_url_safe_base64_cursor(cursor).split("|", 1)
+            moment_text, row_id = self.decode_url_safe_base64_text(cursor).split("|", 1)
             return datetime.fromisoformat(moment_text), row_id
         except (ValueError, binascii.Error) as error:
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.VALIDATION_ERROR, message="cursor: not a cursor this API returned"
             ) from error
+
+    def decode_url_safe_base64_text(self, text: str) -> str:
+        """``ValueError`` (``binascii.Error`` is one) for anything ``encode_next_cursor`` did not write."""
+        if URL_SAFE_BASE64_TEXT_PATTERN.fullmatch(text) is None:
+            raise ValueError("not base64url")
+        return base64.urlsafe_b64decode(text.encode()).decode()
