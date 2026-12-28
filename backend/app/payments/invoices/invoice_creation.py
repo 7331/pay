@@ -356,11 +356,10 @@ class InvoiceCreation:
         if new_invoice.account_id is not None and (
             new_invoice.lifetime_seconds is None or new_invoice.accuracy_percent is None
         ):
-            saved_payment_terms = await self.account_preferences_service.find_saved_invoice_payment_terms_by_chain(
-                new_invoice.account_id
-            )
-            saved_lifetime_seconds_by_chain = saved_payment_terms.lifetime_seconds_by_chain
-            saved_accuracy_percent_by_chain = saved_payment_terms.accuracy_percent_by_chain
+            (
+                saved_lifetime_seconds_by_chain,
+                saved_accuracy_percent_by_chain,
+            ) = await self.account_preferences_service.find_saved_invoice_payment_terms_by_chain(new_invoice.account_id)
         return InvoicePaymentTermsResolver().resolve_payment_terms_by_chain(
             new_invoice,
             chain_keys=chain_keys,

@@ -1,8 +1,6 @@
-"""The clients one process holds, as frozen, typed models.
-
-``api_resources_opener.py``, ``watcher_resources_opener.py`` and ``cli_resources_opener.py`` open them on one
-AsyncExitStack, so they close in reverse order even when startup fails halfway.
-"""
+"""The clients one process holds, as frozen, typed models. ``lifespan.py``, ``watcher_lifespan.py`` and
+``cli_resources_opener.py`` open them on one AsyncExitStack, so they close in reverse order even when startup fails
+halfway."""
 
 from typing import TypedDict
 
@@ -20,7 +18,7 @@ from app.payments.chain_watcher.watcher_liveness_service import WatcherLivenessS
 from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.pages.sandbox_page_reader import SandboxPageReader
+from app.payments.pages.service import PageService
 
 
 class StoreResources(BaseModel):
@@ -35,7 +33,6 @@ class StoreResources(BaseModel):
 class APIResources(StoreResources):
     rate_limiter: RateLimiter
     trusted_proxy_addresses: frozenset[str]
-    chains_service: ChainsService
     invoice_wiring: InvoiceWiring
     # The API's own loops (``app.lifespan.lifespan``).
     watcher_liveness_service: WatcherLivenessService
@@ -51,9 +48,7 @@ class APIResources(StoreResources):
     webhook_allow_private_hosts: bool
     maximum_invoice_schedules_per_account: int
     maximum_static_deposit_addresses_per_account: int
-    # On the testnet sandbox every page is the marked one, which this process's one reader keeps.
-    sandbox: bool
-    sandbox_page_reader: SandboxPageReader
+    page_service: PageService
 
 
 class APILifespanState(TypedDict):

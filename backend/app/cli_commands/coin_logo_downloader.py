@@ -35,8 +35,7 @@ class CoinLogoDownloader:
                 )
 
     def download_evm_coin_logos(self, chain: EVMChainConfiguration) -> None:
-        token_list_url = COINGECKO_TOKEN_LIST_URLS.get(chain.chain_id)
-        if token_list_url is None:
+        if (token_list_url := COINGECKO_TOKEN_LIST_URLS.get(chain.chain_id)) is None:
             raise typer.BadParameter(f"no token list is known for chain id {chain.chain_id}", param_hint="--chain")
         with httpx.Client(timeout=LOGO_DOWNLOAD_TIMEOUT, follow_redirects=True) as http_client:
             token_list_response = http_client.get(token_list_url)
@@ -48,32 +47,22 @@ class CoinLogoDownloader:
             }
             COIN_LOGOS_DIRECTORY.mkdir(parents=True, exist_ok=True)
             for asset in chain.assets:
-                token = token_by_address.get(asset.token_address.lower()) if asset.token_address is not None else None
-                if asset.token_address is not None and token is None:
-                    typer.echo(f"refused: {asset.symbol} {asset.token_address} is not in {token_list_url}", err=True)
-                    raise typer.Exit(1)
-                if token is not None and token.get("decimals") != asset.decimals:
-                    typer.echo(
-                        f"refused: {asset.symbol} has {token.get('decimals')} decimals in the token list, "
-                        f"{asset.decimals} in chains.toml",
-                        err=True,
-                    )
-                    raise typer.Exit(1)
-                logo_url = COIN_LOGO_URL_OVERRIDES.get(asset.symbol) or (
-                    str(token["logoURI"]).replace("/thumb/", "/large/") if token is not None else None
-                )
+                logo_url = COIN_LOGO_URL_OVERRIDES.get(asset.symbol)
+                if asset.token_address is not None:
+                    if (token := token_by_address.get(asset.token_address.lower())) is None:
+                        raise ValueError(f"{asset.symbol} {asset.token_address} is not in {token_list_url}")
+                    if token.get("decimals") != asset.decimals:
+                        raise ValueError(
+                            f"{asset.symbol} has {token.get('decimals')} decimals in the token list, "
+                            f"{asset.decimals} in chains.toml"
+                        )
+                    logo_url = logo_url or str(token["logoURI"]).replace("/thumb/", "/large/")
                 if logo_url is None:
-                    typer.echo(
-                        f"refused: no logo source for {asset.symbol}; add one to COIN_LOGO_URL_OVERRIDES", err=True
-                    )
-                    raise typer.Exit(1)
+                    raise ValueError(f"no logo source for {asset.symbol}; add one to COIN_LOGO_URL_OVERRIDES")
                 logo_response = http_client.get(logo_url)
                 logo_response.raise_for_status()
                 if not logo_response.content.startswith(PNG_SIGNATURE):
-                    typer.echo(
-                        f"refused: {logo_url} is not a PNG; add a PNG source to COIN_LOGO_URL_OVERRIDES", err=True
-                    )
-                    raise typer.Exit(1)
+                    raise ValueError(f"{logo_url} is not a PNG; add a PNG source to COIN_LOGO_URL_OVERRIDES")
                 logo_path = COIN_LOGOS_DIRECTORY / f"{asset.symbol.lower()}.png"
                 logo_path.write_bytes(logo_response.content)
                 typer.echo(f"{asset.symbol}\t{len(logo_response.content)} bytes\t{logo_url}")

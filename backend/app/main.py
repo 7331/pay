@@ -13,19 +13,16 @@ from app.payments.chains.router import chains_router
 from app.payments.invoice_schedules.router import invoice_schedules_router
 from app.payments.invoices.monero_wallet_router import monero_wallet_router
 from app.payments.invoices.router import invoices_router
-from app.payments.pages.revalidated_static_files import RevalidatedStaticFiles
+from app.payments.pages.revalidated_static_files import FRONTEND_BUILD_DIRECTORY, RevalidatedStaticFiles
 from app.payments.pages.router import pages_router
-from app.payments.pages.sandbox_page_reader import FRONTEND_BUILD_DIRECTORY
 from app.payments.payment_links.router import payment_links_router
 from app.payments.price_quotes.router import price_quotes_router
 from app.payments.static_deposit_addresses.router import static_deposit_addresses_router
 from app.rate_limit_middleware import RateLimitRequestsMiddleware
-from app.request_log_middleware import RequestLogMiddleware
-from app.shared.correlation import ServerMintedCorrelationIDMiddleware
+from app.request_middleware import RequestMiddleware
 from app.shared.exception_handlers import ExceptionHandlers
 from app.shared.logging_configurator import LoggingConfigurator
 from app.shared.path_params import API_PREFIX
-from app.unhandled_error_middleware import UnhandledErrorMiddleware
 
 
 class APIApplicationBuilder:
@@ -67,12 +64,9 @@ class APIApplicationBuilder:
         # check_dir=False: a checkout without a build still starts; /static/ then answers 404.
         static_files = RevalidatedStaticFiles(directory=FRONTEND_BUILD_DIRECTORY, check_dir=False)
         application.mount("/static", static_files, name="static")
-        # Added last runs first: the correlation id is set before the request line, the unhandled-error answer and the
-        # rate limiter run.
+        # Added last runs first, so the rate limiter's answers have a request id and a log line too.
         application.add_middleware(RateLimitRequestsMiddleware)
-        application.add_middleware(UnhandledErrorMiddleware)
-        application.add_middleware(RequestLogMiddleware)
-        application.add_middleware(ServerMintedCorrelationIDMiddleware)
+        application.add_middleware(RequestMiddleware)
         ExceptionHandlers().register_exception_handlers(application)
         openapi_contract.install_openapi_contract(application)
         return application

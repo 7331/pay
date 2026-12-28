@@ -1,10 +1,8 @@
-from datetime import datetime
+from datetime import UTC, datetime
 import math
 
 from pydantic import JsonValue
 from pydantic_core import to_json
-
-from app.shared.timestamps import UtcTimestampFormatter
 
 
 class WebhookBodyWriter:
@@ -17,7 +15,7 @@ class WebhookBodyWriter:
         ``is_test`` key)."""
         body: dict[str, JsonValue] = {
             "type": event_type,
-            "timestamp": UtcTimestampFormatter().format_utc_timestamp(occurred_at),
+            "timestamp": occurred_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
             "data": data,
         }
         if is_test:

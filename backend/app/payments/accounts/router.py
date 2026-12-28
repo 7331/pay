@@ -4,10 +4,9 @@ record an account event, so those routes live in account_events."""
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Response
-from pydantic import JsonValue
+from pydantic import JsonValue, SecretStr
 
 from app.lifespan.dependencies import ClientIPAddressDependency, ResourcesDependency
-from app.payments.accounts.account_session_presenter import AccountSessionPresenter
 from app.payments.accounts.dependencies import (
     ACCOUNT_SESSION_COOKIE_NAME,
     AccountAccessDependency,
@@ -15,18 +14,14 @@ from app.payments.accounts.dependencies import (
     AccountPasskeyServiceDependency,
     AccountPreferencesServiceDependency,
     AccountServiceDependency,
-    AccountSessionPresenterDependency,
-    AccountSessionTokenDependency,
     OptionalAccountAccessDependency,
 )
 from app.payments.accounts.enums import AccountErrorCode
 from app.payments.accounts.models import (
+    AccountAccess,
     AccountAPITokenListResponse,
-    AccountAPITokenResponse,
-    AccountAPITokenSummary,
     AccountPasskeyListResponse,
     AccountPasskeyResponse,
-    AccountPasskeySummary,
     AccountSessionResponse,
     CreateAPITokenRequest,
     CreatedAccountAPITokenResponse,
@@ -34,17 +29,16 @@ from app.payments.accounts.models import (
     RenameAccountPasskeyRequest,
     SignInWithPasskeyRequest,
     SignUpOptionsRequest,
-    StartedAccountSession,
     UpdateAccountRequest,
 )
-from app.payments.accounts.service import ACCOUNT_SESSION_LIFETIME
+from app.payments.accounts.service import ACCOUNT_SESSION_LIFETIME, AccountService
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.sign_up_screening.dependencies import SignUpScreeningServiceDependency
 from app.payments.sign_up_screening.enums import SignUpErrorCode
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, AccountPasskeyIDPath
+from app.shared.path_params import API_PREFIX, NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART, AccountPasskeyIDPath
 
 accounts_router = APIRouter(prefix=API_PREFIX)
 
@@ -54,27 +48,16 @@ FRESH_PASSKEY_CHECK_ERRORS = (
     AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED,
     AccountErrorCode.PASSKEY_NOT_FOR_THIS_ACCOUNT,
 )
-NO_STORE_HEADERS = {"Cache-Control": "no-store"}
-# Public ids: a prefix and 22 base58 characters (app/shared/identifiers.py).
-AccountAPITokenIDPath = Annotated[str, Path(pattern=r"^tok_[1-9A-HJ-NP-Za-km-z]{22}$")]
-
-
-def present_account_passkey_response(summary: AccountPasskeySummary) -> AccountPasskeyResponse:
-    return AccountPasskeyResponse(
-        id=summary.account_passkey_public_id,
-        label=summary.label,
-        created_at=summary.created_at,
-        last_used_at=summary.last_used_at,
-        is_current_session=summary.is_current_session,
-    )
+AccountAPITokenIDPath = Annotated[str, Path(pattern=rf"^tok_{PUBLIC_ID_RANDOM_PART}$")]
 
 
 def start_session_response(
-    response: Response, *, started_session: StartedAccountSession, account_session_presenter: AccountSessionPresenter
+    account_access: AccountAccess, *, session_token: SecretStr, response: Response, account_service: AccountService
 ) -> AccountSessionResponse:
+    """The signed-in account as its session view, with the new session's cookie on the response."""
     response.set_cookie(
         ACCOUNT_SESSION_COOKIE_NAME,
-        started_session.session_token.get_secret_value(),
+        session_token.get_secret_value(),
         max_age=int(ACCOUNT_SESSION_LIFETIME.total_seconds()),
         path="/",
         secure=True,
@@ -82,7 +65,7 @@ def start_session_response(
         samesite="strict",
     )
     response.headers.update(NO_STORE_HEADERS)
-    return account_session_presenter.present_account_session(started_session)
+    return account_service.account_preferences_service.present_account_session(account_access)
 
 
 @accounts_router.post(
@@ -144,16 +127,17 @@ async def sign_up(
     account_service: AccountServiceDependency,
     client_ip_address: ClientIPAddressDependency,
     sign_up_screening_service: SignUpScreeningServiceDependency,
-    account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
     """Makes the account and its first passkey from the credential made for those options, and signs in: sets the
     session cookie and answers the session."""
     # Screened again (the verdict is cached an hour): nothing makes a client call the options route first from the
     # same network.
     await sign_up_screening_service.screen_client_ip_address(client_ip_address)
-    started_session = await account_service.sign_up(sign_up_request.credential, label=sign_up_request.label)
+    account_access, session_token = await account_service.sign_up(
+        sign_up_request.credential, label=sign_up_request.label
+    )
     return start_session_response(
-        response, started_session=started_session, account_session_presenter=account_session_presenter
+        account_access, session_token=session_token, response=response, account_service=account_service
     )
 
 
@@ -161,12 +145,7 @@ async def sign_up(
 async def list_account_passkeys(
     *, account_access: AccountAccessDependency, account_passkey_service: AccountPasskeyServiceDependency
 ) -> AccountPasskeyListResponse:
-    return AccountPasskeyListResponse(
-        items=[
-            present_account_passkey_response(summary)
-            for summary in await account_passkey_service.list_passkeys(account_access)
-        ]
-    )
+    return AccountPasskeyListResponse(items=await account_passkey_service.list_passkeys(account_access))
 
 
 @accounts_router.patch(
@@ -183,10 +162,9 @@ async def rename_account_passkey(
     account_access: AccountAccessDependency,
     account_passkey_service: AccountPasskeyServiceDependency,
 ) -> AccountPasskeyResponse:
-    summary = await account_passkey_service.rename_passkey(
+    return await account_passkey_service.rename_passkey(
         account_access, account_passkey_public_id=account_passkey_id, label=rename_request.label
     )
-    return present_account_passkey_response(summary)
 
 
 @accounts_router.post("/sessions/authentication-options", tags=["accounts"])
@@ -215,11 +193,10 @@ async def sign_in_with_passkey(
     *,
     response: Response,
     account_service: AccountServiceDependency,
-    account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
-    started_session = await account_service.sign_in_with_passkey(sign_in_request.credential)
+    account_access, session_token = await account_service.sign_in_with_passkey(sign_in_request.credential)
     return start_session_response(
-        response, started_session=started_session, account_session_presenter=account_session_presenter
+        account_access, session_token=session_token, response=response, account_service=account_service
     )
 
 
@@ -228,14 +205,14 @@ async def read_current_session(
     *,
     response: Response,
     account_access: OptionalAccountAccessDependency,
-    account_session_presenter: AccountSessionPresenterDependency,
+    account_preferences_service: AccountPreferencesServiceDependency,
 ) -> AccountSessionResponse | None:
     """The signed-in session, or ``null`` when signed out (never 401)."""
     # Null rather than 401: the pages ask on every load, and a 401 there would be a console error per visit.
     response.headers.update(NO_STORE_HEADERS)
     if account_access is None:
         return None
-    return account_session_presenter.present_account_session(account_access)
+    return account_preferences_service.present_account_session(account_access)
 
 
 @accounts_router.patch(
@@ -258,25 +235,13 @@ async def update_account(
     response: Response,
     account_access: AccountAccessDependency,
     account_preferences_service: AccountPreferencesServiceDependency,
-    account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
     """Changes your account's settings and answers the session view: per network the starting coins, the payment window,
     the accepted shortfall and on Monero the confirmations that count as final, plus the support contact your payers
     see. Only the fields you send change. The payout address is not here, since it changes only behind a fresh passkey
     check (``PUT /account/payout-address``)."""
     response.headers.update(NO_STORE_HEADERS)
-    return account_session_presenter.present_account_session(
-        await account_preferences_service.save_account_settings(account_access, update_request=update_request)
-    )
-
-
-def present_account_api_token_response(summary: AccountAPITokenSummary) -> AccountAPITokenResponse:
-    return AccountAPITokenResponse(
-        id=summary.account_api_token_public_id,
-        name=summary.name,
-        created_at=summary.created_at,
-        last_used_at=summary.last_used_at,
-    )
+    return await account_preferences_service.save_account_settings(account_access, update_request=update_request)
 
 
 @accounts_router.post("/account/api-tokens/creation-options", tags=["accounts"])
@@ -308,15 +273,8 @@ async def create_api_token(
 ) -> CreatedAccountAPITokenResponse:
     """A new API token once the passkey check verifies; ``token`` is in this answer only."""
     response.headers.update(NO_STORE_HEADERS)
-    created = await account_api_token_service.create_api_token(
+    return await account_api_token_service.create_api_token(
         account_access, name=token_request.name, credential_json=token_request.credential
-    )
-    return CreatedAccountAPITokenResponse(
-        id=created.summary.account_api_token_public_id,
-        name=created.summary.name,
-        created_at=created.summary.created_at,
-        last_used_at=created.summary.last_used_at,
-        token=created.token.get_secret_value(),
     )
 
 
@@ -328,12 +286,7 @@ async def list_api_tokens(
     account_api_token_service: AccountAPITokenServiceDependency,
 ) -> AccountAPITokenListResponse:
     response.headers.update(NO_STORE_HEADERS)
-    return AccountAPITokenListResponse(
-        items=[
-            present_account_api_token_response(summary)
-            for summary in await account_api_token_service.list_api_tokens(account_access)
-        ]
-    )
+    return AccountAPITokenListResponse(items=await account_api_token_service.list_api_tokens(account_access))
 
 
 @accounts_router.delete("/account/api-tokens/{account_api_token_id}", status_code=204, tags=["accounts"])
@@ -349,13 +302,8 @@ async def revoke_api_token(
 
 @accounts_router.delete("/sessions/current", status_code=204, tags=["accounts"])
 async def sign_out(
-    *,
-    response: Response,
-    _account_access: AccountAccessDependency,
-    session_token: AccountSessionTokenDependency,
-    account_service: AccountServiceDependency,
+    *, response: Response, account_access: AccountAccessDependency, account_service: AccountServiceDependency
 ) -> None:
     """Ends the cookie's session and clears the cookie."""
-    if session_token is not None:
-        await account_service.sign_out(session_token)
+    await account_service.sign_out(account_access)
     response.delete_cookie(ACCOUNT_SESSION_COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")

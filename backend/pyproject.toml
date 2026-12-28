@@ -5,7 +5,7 @@ description = "pay-7331: invoice API, chain watcher and CLI of a self-hosted cry
 requires-python = ">=3.15,<3.16"
 dependencies = [
     "alembic>=1.20.0",
-    # Request correlation ids: its contextvar carries the id app/shared/correlation.py mints to every log line.
+    # Request correlation ids: its contextvar carries the id app/request_middleware.py mints to every log line.
     "asgi-correlation-id>=5.0.1",
     # Account webhooks: the signing secrets sealed at rest with AES-256-GCM (payments/account_webhooks).
     "cryptography>=50.0.2",
@@ -76,7 +76,11 @@ select = [
     "T20", "PYI", "PT", "Q", "RSE", "RET", "SLF", "SLOT", "SIM", "TID", "INT",
     "ARG", "PTH", "TD", "FIX", "ERA", "PGH", "PL", "TRY", "FLY", "PERF", "FURB",
     "LOG", "RUF", "ANN",
+    # A string that names a variable in braces but is no f-string; the one preview rule on.
+    "RUF027",
 ]
+preview = true
+explicit-preview-rules = true
 ignore = [
     # Formatter conflicts: ruff itself recommends disabling these when using `ruff format`.
     "E501", "COM812",
@@ -105,6 +109,8 @@ force-sort-within-sections = true
 # Alembic env and revisions are loaded by path, not an importable package.
 "migrations/*" = ["INP001"]
 "migrations/**" = ["PLR0917"]
+# It imports every domain's tables so that Alembic sees them; with preview on, F401 reports each import by itself.
+"migrations/env.py" = ["F401", "RUF100"]
 # Developer scripts run by path, not an importable package.
 "tools/*" = ["INP001"]
 # typer commands take their arguments positionally by design.
@@ -157,9 +163,8 @@ layers = [
     "main | watcher | cli | watcher_healthcheck",
     # What each CLI command does (2026-10-13).
     "cli_commands",
-    "rate_limit_middleware | request_log_middleware",
+    "rate_limit_middleware | request_middleware",
     "lifespan",
-    "models",
     # Domains, each importing only the domains below it.
     "payments.chain_watcher | payments.pages",
     # Account webhooks: sends account events to the account's own server (2026-10-12). Below the watcher, whose operator
@@ -210,8 +215,8 @@ type = "layers"
 containers = ["app.cli_commands"]
 exhaustive = true
 layers = [
-    "coin_logo_downloader | deposit_recovery_command | host_operator_alert_command | operator_key_commands | passkey_enrollment_link_command | reconciliation_command | refund_commands | sweep_commands | treasury_commands",
-    "command_argument_reader | operator_key_report_formatter | operator_key_report_reader",
+    "coin_logo_downloader | invoice_commands | operator_key_commands | reconciliation_command | treasury_commands",
+    "command_argument_reader | operator_key_report",
 ]
 
 [[tool.importlinter.contracts]]

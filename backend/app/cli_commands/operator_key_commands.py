@@ -6,8 +6,7 @@ import time
 
 import typer
 
-from app.cli_commands.operator_key_report_formatter import OperatorKeyReportFormatter
-from app.cli_commands.operator_key_report_reader import OperatorKeyReportReader
+from app.cli_commands.operator_key_report import OperatorKeyReporter
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.lifespan.resources import CLIInvoiceResources
@@ -29,8 +28,8 @@ class OperatorKeyCommands:
         """False when a key needs the operator."""
         async with CLIResourcesOpener().open_cli_invoice_resources() as resources:
             chain = resources.invoice_wiring.chains_service.get_evm_chain(chain_key)
-            report = await OperatorKeyReportReader().read_report(resources, chain=chain)
-        for line in OperatorKeyReportFormatter().format_lines(report):
+            report = await OperatorKeyReporter().read_report(resources, chain=chain)
+        for line in OperatorKeyReporter().format_lines(report):
             typer.echo(line)
         return not report.findings
 
@@ -87,8 +86,7 @@ class OperatorKeyCommands:
     async def fill_abandoned_nonces(self, chain_key: str, *, operator_address: str) -> bool:
         """True once every abandoned nonce is used (the key's ``latest`` count passed the last one)."""
         key_ring = SettlementConfigurationReader().read_operator_key_ring(chain_key)
-        account = key_ring.find_account(operator_address) if key_ring is not None else None
-        if account is None:
+        if key_ring is None or (account := key_ring.find_account(operator_address)) is None:
             raise typer.BadParameter(
                 "not a key configured here: run the CLI in the watcher container, or send the key's 0-value transfers "
                 "to itself by hand",
@@ -97,8 +95,7 @@ class OperatorKeyCommands:
         async with CLIResourcesOpener().open_cli_invoice_resources() as resources:
             chain = resources.invoice_wiring.chains_service.get_evm_chain(chain_key)
             abandoned_nonce_service = self.build_abandoned_nonce_service(resources, chain=chain)
-            fills = await abandoned_nonce_service.fill_abandoned_nonces(account)
-            if not fills:
+            if not (fills := await abandoned_nonce_service.fill_abandoned_nonces(account)):
                 typer.echo(f"{operator_address} has no abandoned nonce")
                 return True
             for fill in fills:

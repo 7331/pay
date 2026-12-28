@@ -1,0 +1,69 @@
+"""What every request gets around its route: an id on all its log lines and in ``X-Request-ID``, one log line in place of
+uvicorn's access log, and our one 500 answer when the route crashes."""
+
+from http import HTTPStatus
+import time
+from uuid import uuid4
+
+from asgi_correlation_id.context import correlation_id
+from starlette.datastructures import MutableHeaders
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+import structlog
+
+from app.shared.enums import RequestErrorCode
+from app.shared.path_params import NO_STORE_HEADERS
+from app.shared.request import RequestReader
+
+logger = structlog.get_logger(__name__)
+
+
+class RequestMiddleware:
+    """An ``X-Request-ID`` sent to us is never read, so nobody can mix their requests into someone else's. The log line
+    has the route's template, never the path or query."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:  # noqa: PLR0917  # ASGI interface
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request_id = uuid4().hex
+        correlation_id.set(request_id)
+        request = Request(scope)
+        started = time.perf_counter()
+        response_started = False
+
+        async def send_logged(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+                # Written when the response starts, so ``duration_ms`` is the time to the status line.
+                logger.info(
+                    "Request handled",
+                    method=request.method,
+                    route=RequestReader().route_template(request),
+                    status=message["status"],
+                    duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                )
+                message.setdefault("headers", [])
+                MutableHeaders(scope=message).append("X-Request-ID", request_id)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_logged)
+        except Exception:
+            # Nothing can be answered any more, so the error goes up.
+            if response_started:
+                raise
+            logger.exception("Unhandled error", route=RequestReader().route_template(request))
+            # Answered here and not raised again: Starlette would raise after answering, and uvicorn then closes the
+            # connection, which reset the next visitor's request behind the proxy.
+            response = JSONResponse(
+                {"detail": RequestErrorCode.INTERNAL_ERROR},
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                headers=NO_STORE_HEADERS,
+            )
+            await response(scope, receive, send_logged)

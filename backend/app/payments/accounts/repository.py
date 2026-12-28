@@ -24,8 +24,7 @@ class AccountRepository:
         self.session = session
 
     def get_side_transaction_engine(self) -> AsyncEngine:
-        side_transaction_engine: AsyncEngine | None = self.session.info.get(SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY)
-        if side_transaction_engine is None:
+        if (side_transaction_engine := self.session.info.get(SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY)) is None:
             raise RuntimeError("this process opened no side transaction engine (Database side_transaction_pool_size)")
         return side_transaction_engine
 
@@ -80,10 +79,8 @@ class AccountRepository:
             )
             if consumed_challenge_id is None:
                 return False
-            await own_session.execute(
-                update(AccountPasskey)
-                .where(AccountPasskey.id == account_passkey_id)
-                .values(sign_count=func.greatest(AccountPasskey.sign_count, sign_count), last_used_at=used_at)
+            await AccountRepository(session=own_session).record_passkey_use(
+                account_passkey_id, sign_count=sign_count, used_at=used_at
             )
         return True
 
@@ -168,24 +165,20 @@ class AccountRepository:
 
     async def find_invoice_payment_terms_by_chain(self, account_id: int) -> tuple[dict[str, int], dict[str, str]]:
         """The account's saved payment windows and shortfalls per chain key, as saved."""
-        saved_row = (
-            await self.session.execute(
-                select(Account.invoice_lifetime_seconds_by_chain, Account.accuracy_percent_by_chain).where(
-                    Account.id == account_id
-                )
+        saved_rows = await self.session.execute(
+            select(Account.invoice_lifetime_seconds_by_chain, Account.accuracy_percent_by_chain).where(
+                Account.id == account_id
             )
-        ).one_or_none()
-        if saved_row is None:
-            return {}, {}
-        return dict(saved_row[0] or {}), dict(saved_row[1] or {})
+        )
+        return saved_rows.tuples().one()
 
     async def find_confirmations_final_by_chain(self, account_id: int) -> dict[str, int]:
         """The account's saved confirmations per Monero chain key, as saved (a chain of another kind's key cannot be
         in there: the save validates)."""
-        saved_by_chain = await self.session.scalar(
+        saved_rows = await self.session.scalars(
             select(Account.confirmations_final_by_chain).where(Account.id == account_id)
         )
-        return dict(saved_by_chain or {})
+        return saved_rows.one()
 
     async def find_account_for_update(self, account_id: int) -> Account | None:
         """The account row locked (``FOR NO KEY UPDATE``) until the transaction ends, so two payout address changes
@@ -298,11 +291,12 @@ class AccountRepository:
         )
         return dict(rows.tuples().all())
 
-    async def delete_session_by_token_hash(self, token_hash: str) -> int | None:
+    async def delete_session(self, account_session_id: int) -> bool:
+        """False when it was gone already."""
         result = await self.session.execute(
-            delete(AccountSession).where(AccountSession.token_hash == token_hash).returning(AccountSession.id)
+            delete(AccountSession).where(AccountSession.id == account_session_id).returning(AccountSession.id)
         )
-        return result.scalar_one_or_none()
+        return result.scalar_one_or_none() is not None
 
     async def delete_expired_sessions(self, *, now: datetime) -> None:
         await self.session.execute(delete(AccountSession).where(AccountSession.expires_at <= now))

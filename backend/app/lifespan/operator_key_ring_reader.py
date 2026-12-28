@@ -12,8 +12,7 @@ class OperatorKeyRingReader:
         for chain in enabled_chains:
             match chain:
                 case EVMChainConfiguration():
-                    key_ring = SettlementConfigurationReader().read_operator_key_ring(chain.key)
-                    if key_ring is not None:
+                    if key_ring := SettlementConfigurationReader().read_operator_key_ring(chain.key):
                         operator_key_rings[chain.key] = key_ring
                 case MoneroChainConfiguration():
                     continue

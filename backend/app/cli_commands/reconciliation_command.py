@@ -1,7 +1,6 @@
 import typer
 
-from app.cli_commands.operator_key_report_formatter import OperatorKeyReportFormatter
-from app.cli_commands.operator_key_report_reader import OperatorKeyReportReader
+from app.cli_commands.operator_key_report import OperatorKeyReporter
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationCheckResult
@@ -35,13 +34,13 @@ class ReconciliationCommand:
                         ).check_monero_scanner(chain),
                     )
                 case EVMChainConfiguration() if chain.key in resources.invoice_wiring.operator_key_addresses:
-                    operator_key_report = await OperatorKeyReportReader().read_report(resources, chain=chain)
+                    operator_key_report = await OperatorKeyReporter().read_report(resources, chain=chain)
         for check_result in check_results:
             self.print_check_result(check_result)
         if operator_key_report is not None:
             verdict = f"{len(operator_key_report.findings)} need attention" if operator_key_report.findings else "clean"
             typer.echo(f"== operator_keys: {verdict}")
-            for line in OperatorKeyReportFormatter().format_lines(operator_key_report):
+            for line in OperatorKeyReporter().format_lines(operator_key_report):
                 typer.echo(f"  {line}")
         return not any(check_result.findings for check_result in check_results) and not (
             operator_key_report is not None and operator_key_report.findings

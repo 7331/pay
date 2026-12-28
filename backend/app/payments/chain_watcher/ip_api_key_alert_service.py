@@ -4,7 +4,6 @@ from then on every sign-up gets in unchecked, or nobody does with ``PAY_SCREENIN
 from collections.abc import Callable
 import re
 
-from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
@@ -15,7 +14,7 @@ from app.payments.chain_watcher.operator_alert_recorder import (
     OperatorAlertRecorder,
 )
 from app.payments.chains.service import ChainsService
-from app.payments.sign_up_screening.ip_api_key_rejection_service import IPAPIKeyRejectionService
+from app.payments.sign_up_screening.service import SignUpScreeningService
 
 logger = structlog.get_logger(__name__)
 
@@ -31,13 +30,13 @@ class IPAPIKeyAlertService:
     def __init__(
         self,
         *,
-        redis: Redis,
+        sign_up_screening_service: SignUpScreeningService,
         session_factory: SessionFactory,
         operator_alert_account_id: int | None,
         public_base_url: str,
         chains_service: ChainsService,
     ) -> None:
-        self.ip_api_key_rejection_service = IPAPIKeyRejectionService(redis)
+        self.sign_up_screening_service = sign_up_screening_service
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
             operator_alert_account_id=operator_alert_account_id,
@@ -49,7 +48,7 @@ class IPAPIKeyAlertService:
     async def check_ip_api_key_rejection(self) -> None:
         """One pass: an alert when ip-api rejected the screening key within the marker's TTL."""
         try:
-            ip_api_message = await self.ip_api_key_rejection_service.find_recent_ip_api_key_rejection()
+            ip_api_message = await self.sign_up_screening_service.find_recent_ip_api_key_rejection()
         except RedisError:
             logger.warning("The API could not read the ip-api key rejection marker from Redis; this check is skipped")
             return

@@ -1,11 +1,10 @@
-from collections.abc import Callable
+from typing import TypedDict
 
 from fastapi import FastAPI
-from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 
-from app.models import OpenAPIOperation, OpenAPIResponse
 from app.payments.accounts.dependencies import find_optional_account_access
+from app.payments.accounts.service import SAFE_HTTP_METHODS
 from app.rate_limit_middleware import UNLIMITED_PATHS, UNLIMITED_PREFIX
 from app.shared.openapi_error_responses import (
     ERROR_RESPONSE_CONTENT,
@@ -15,13 +14,31 @@ from app.shared.openapi_error_responses import (
     RETRY_AFTER_HEADER,
     RETRY_AFTER_HEADER_NAME,
 )
+from app.shared.request import RequestReader
 
 BAD_REQUEST_RESPONSE_NAME = "BadRequest"
 UNAUTHORIZED_RESPONSE_NAME = "Unauthorized"
 RATE_LIMITED_RESPONSE_NAME = "RateLimited"
 
-# The session's Origin check runs only on methods that change something, so only those can answer `origin_mismatch`.
-SAFE_METHODS = frozenset({"get", "head"})
+# Functional syntax: ``$ref`` is not an identifier. A response is either a reference or the other keys.
+OpenAPIResponse = TypedDict(
+    "OpenAPIResponse",
+    {
+        "$ref": str,
+        "description": str,
+        "headers": dict[str, dict[str, object]],
+        "content": dict[str, dict[str, dict[str, object]]],
+    },
+    total=False,
+)
+
+
+class OpenAPIOperation(TypedDict, total=False):
+    """The parts of an operation the error contract reads and edits."""
+
+    responses: dict[str, OpenAPIResponse]
+    security: list[dict[str, list[str]]]
+
 
 SHARED_ERROR_RESPONSES: dict[str, OpenAPIResponse] = {
     BAD_REQUEST_RESPONSE_NAME: {
@@ -100,14 +117,6 @@ class OpenAPIContract:
     def reference_shared_response(self, response_name: str) -> OpenAPIResponse:
         return {"$ref": f"#/components/responses/{response_name}"}
 
-    def dependant_calls(self, dependant: Dependant, *, dependency_call: Callable[..., object]) -> bool:
-        """Whether ``dependency_call`` is anywhere in the dependency tree below ``dependant``."""
-        return any(
-            sub_dependant.call is dependency_call
-            or self.dependant_calls(sub_dependant, dependency_call=dependency_call)
-            for sub_dependant in dependant.dependencies
-        )
-
     def find_optional_session_operations(self, application: FastAPI) -> frozenset[tuple[str, str]]:
         """The ``(path, method)`` of every route that depends on ``find_optional_account_access``: it works signed out
         and uses the session cookie only when one is live."""
@@ -116,7 +125,7 @@ class OpenAPIContract:
             route = route_context.original_route
             path_format = route_context.path_format
             match route:
-                case APIRoute() if path_format is not None and self.dependant_calls(
+                case APIRoute() if path_format is not None and RequestReader().dependant_calls(
                     route.dependant, dependency_call=find_optional_account_access
                 ):
                     operations.update((path_format, method.lower()) for method in route_context.methods or ())
@@ -134,8 +143,7 @@ class OpenAPIContract:
         responses = operation.setdefault("responses", {})
         if responses.pop("422", None) is not None:
             responses.setdefault("400", self.reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
-        security_requirements = list(operation.get("security", []))
-        if security_requirements:
+        if security_requirements := operation.get("security"):
             # One route may read the cookie through two dependencies; FastAPI then lists its requirement twice.
             security_requirements = [
                 requirement
@@ -148,13 +156,13 @@ class OpenAPIContract:
                 security_requirements.append({})
             else:
                 responses.setdefault("401", self.reference_shared_response(UNAUTHORIZED_RESPONSE_NAME))
-            if method not in SAFE_METHODS:
+            # The session's Origin check runs only on methods that change something.
+            if method.upper() not in SAFE_HTTP_METHODS:
                 responses.setdefault("400", self.reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
             operation["security"] = security_requirements
         if self.is_rate_limited_path(path):
             # The limiter answers any such route with ``rate_limited``; a route that lists its own 429 codes gets it added.
-            own_rate_limited_response = responses.get("429")
-            if own_rate_limited_response is None:
+            if (own_rate_limited_response := responses.get("429")) is None:
                 responses["429"] = self.reference_shared_response(RATE_LIMITED_RESPONSE_NAME)
             elif "`rate_limited`" not in own_rate_limited_response.get("description", "`rate_limited`"):
                 own_rate_limited_response["description"] = (
@@ -165,9 +173,10 @@ class OpenAPIContract:
         """Describes an event stream as plain text. FastAPI writes ``itemSchema``, which exists only since OpenAPI 3.2
         (https://spec.openapis.org/oas/v3.2.0.html#media-type-object), and this document says 3.1."""
         for response in operation.get("responses", {}).values():
-            event_stream_content = response.get("content", {}).get("text/event-stream")
-            if event_stream_content is not None and event_stream_content.pop("itemSchema", None) is not None:
-                event_stream_content["schema"] = {"type": "string"}
+            match response:
+                case {"content": {"text/event-stream": {"itemSchema": _} as event_stream_content}}:
+                    del event_stream_content["itemSchema"]
+                    event_stream_content["schema"] = {"type": "string"}
 
     def install_openapi_contract(self, application: FastAPI) -> None:
         """Wraps ``application.openapi`` (FastAPI's documented override point,

@@ -7,8 +7,9 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from app.payments.pages.sandbox_page_reader import FRONTEND_BUILD_DIRECTORY
-
+# backend/app/payments/pages -> the repository root; the image keeps the same layout. `pnpm build` in frontend/ (or the
+# image's node stage) writes it.
+FRONTEND_BUILD_DIRECTORY = Path(__file__).resolve().parents[4] / "frontend" / "dist"
 # Scripts only from this origin (no inline script, so no javascript: URL runs), no framing (2026-10-09).
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
