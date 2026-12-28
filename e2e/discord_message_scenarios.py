@@ -1,6 +1,5 @@
 """Fork e2e scenario of ``polygon_fork_flow.py``: Discord messages."""
 
-import asyncio
 import re
 import secrets
 
@@ -15,10 +14,6 @@ DISCORD_ACTIVE_WEBHOOK_ID = "123456789012345678"
 # A forum channel's post: the active webhook's URL names it, and every message must carry it.
 DISCORD_ACTIVE_THREAD_ID = "998877665544332211"
 DISCORD_OPERATOR_WEBHOOK_ID = "112233445566778899"
-# The API's public-write budget, 10 a minute per IP (GCRA), is full again a minute after the last write: the operator's
-# passkey steps (enroll a passkey and set the Discord webhook, four writes; add a passkey and delete one, five, with
-# three failing replays between) each start on a full budget.
-PUBLIC_WRITE_BUDGET_REFILL_SECONDS = 60
 
 
 class OperatorPasskeyPage:
@@ -300,7 +295,9 @@ class DiscordMessageScenarios:
         """The operator's account (the stack's, its passkey gone with the browser that signed it up) gets a passkey
         through an enrollment link and sets a Discord webhook with it, then adds and deletes a passkey on /settings; a
         host alert recorded by the CLI arrives at the webhook. Answers its content."""
-        await asyncio.sleep(PUBLIC_WRITE_BUDGET_REFILL_SECONDS)
+        # The passkey steps make nine writes and three failing ones, of the ten a minute the API takes from one address:
+        # each half starts on a full budget.
+        await self.compose.forget_rate_limit_budgets()
         operator_browser_context = await browser.new_context()
         try:
             page = await operator_browser_context.new_page()
@@ -311,7 +308,7 @@ class DiscordMessageScenarios:
             await passkey_page.enroll_by_link()
             await self.set_discord_webhook_in_settings(page, discord_webhook_id=DISCORD_OPERATOR_WEBHOOK_ID)
             await AccountSettingsPage(page).close_sheet()
-            await asyncio.sleep(PUBLIC_WRITE_BUDGET_REFILL_SECONDS)
+            await self.compose.forget_rate_limit_budgets()
             await passkey_page.add_and_delete_passkey()
         finally:
             await operator_browser_context.close()

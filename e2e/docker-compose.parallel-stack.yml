@@ -2,6 +2,9 @@
 # anvil also joins the network of the shared fork state cache (fork_state_cache.py). The stack's networks get subnets of
 # their own, because Docker's default pools hold about 30 networks for everything on the machine.
 services:
+  # Production checks every 30 s to spare the container's memory; a run ends long before that matters.
+  watcher:
+    healthcheck: { interval: 5s }
   anvil:
     networks: [internal, egress, fork-state]
 

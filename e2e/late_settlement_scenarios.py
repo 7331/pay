@@ -338,7 +338,7 @@ class LateSettlementScenarios:
                 await self.database.count_account_events(invoice_id, event_type="invoice.refunded") == 0,
                 message="invoice.refunded recorded while the refund's resolve rolled back",
             )
-            # Ten failed passes in a row alert the operator at the next alert check (once a minute).
+            # Ten failed passes in a row alert the operator at the next alert check.
             step_failing_alert_seconds = await self.database.wait_for_operator_alert(
                 f"operation_step_failing:{operation_id}", timeout_seconds=150
             )

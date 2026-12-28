@@ -44,7 +44,8 @@ class PolygonForkScenarios:
 
     def scenarios(self) -> Scenarios:
         in_order = [
-            self.safety_net.scenario_reconcile_alerts_and_watcher_health,
+            self.safety_net.scenario_reconcile_names_and_alerts_a_failed_sweep,
+            self.safety_net.scenario_frozen_watcher_turns_unhealthy,
             self.payments.scenario_usdc_paid_exactly,
             self.payments.scenario_eur_underpaid_then_topped_up,
             self.payments.scenario_overpaid_then_refunded,

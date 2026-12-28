@@ -93,6 +93,8 @@ class ForkChain(BaseModel):
     # `NATIVE_ATTRIBUTION_MAXIMUM_SECONDS` 400 over the fork's `seconds_per_block`) of blocks back, so a scenario that
     # mines past it mines this many and a bit more.
     native_attribution_window_blocks: int
+    # chains.toml, both forks: how often the watcher looks for alerts and after the operator keys.
+    operator_check_interval_seconds: int = 10
     native_unit_wei: int = 10**18
     usdc_base_units: int = 10**6
 

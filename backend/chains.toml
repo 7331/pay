@@ -241,6 +241,8 @@ old_deposit_rescan_interval_seconds = 60
 # Cold static addresses are read within half a minute: scenario_static_deposit_address pays one it moved out of the
 # hot tier.
 static_deposit_cold_scan_interval_seconds = 20
+# Many scenarios wait for the next look at the alerts and the operator keys, some for two.
+operator_check_interval_seconds = 10
 # A fork's feeds stop updating at the fork block and age with the run.
 maximum_price_age_seconds = 31536000
 price_feed_heartbeat_seconds = 31536000
@@ -453,6 +455,7 @@ poll_interval_seconds = 1
 rescan_interval_seconds = 15
 recent_deposit_window_seconds = 86400
 old_deposit_rescan_interval_seconds = 60
+operator_check_interval_seconds = 10
 maximum_price_age_seconds = 31536000
 price_feed_heartbeat_seconds = 31536000
 minimum_priority_fee_gwei = "0"

@@ -23,8 +23,6 @@ from app.payments.settlements.runner_service import SettlementRunner
 
 logger = structlog.get_logger(__name__)
 
-# About 30 ticks on Polygon: a few RPC reads and indexed queries a minute.
-OPERATOR_ALERT_CHECK_INTERVAL_SECONDS = 60
 OPERATOR_ALERT_CHECK_TIMEOUT_SECONDS = 60
 # An operation whose step failed this many passes in a row (about 20 s on Polygon) is stuck, not unlucky: since an
 # outcome commits with its effect on the invoice, a failing effect keeps it unresolved and only logs ERROR each pass.
@@ -66,7 +64,7 @@ class OperatorAlertChecks:
         now = time.monotonic()
         if (
             self.last_check_monotonic is not None
-            and now - self.last_check_monotonic < OPERATOR_ALERT_CHECK_INTERVAL_SECONDS
+            and now - self.last_check_monotonic < self.chain.operator_check_interval_seconds
         ):
             return
         self.last_check_monotonic = now

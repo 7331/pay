@@ -38,11 +38,10 @@ class OperatorSafetyNetScenarios:
         self.frozen_token_payer = stack.accounts.create()
         self.lapsed_payer = stack.accounts.create()
 
-    async def scenario_reconcile_alerts_and_watcher_health(self) -> dict[str, object]:
+    async def scenario_reconcile_names_and_alerts_a_failed_sweep(self) -> dict[str, object]:
         """The operator's safety net: `reconcile` exits 0 on a clean stack, exits 1 naming a paid invoice
         whose sweep reverted (one `operator.alert`, not repeated on the next check), and is clean again once that is
-        swept by hand. A frozen watcher's container turns unhealthy, then healthy once it ticks again. Runs first: later
-        scenarios leave work behind."""
+        swept by hand. Runs first: later scenarios leave work behind."""
         exit_code, clean_output = await self.compose.run_operator_cli("reconcile", "--chain", self.network.chain_key)
         self.checks.require(
             exit_code == 0, message=f"reconcile on a clean stack exited {exit_code}: {clean_output[-1500:]}"
@@ -80,7 +79,7 @@ class OperatorSafetyNetScenarios:
                 and f"sweep-invoice {invoice_id}" in flagged_output,
                 message=f"reconcile did not name {invoice_id}: {flagged_output[-2000:]}",
             )
-            # The watcher checks once a minute.
+            # The watcher checks every `operator_check_interval_seconds`.
             deadline = time.monotonic() + 100
             while await self.database.count_operator_alerts(kind="sweep_failed", invoice_id=invoice_id) == 0:
                 self.checks.require(
@@ -88,7 +87,7 @@ class OperatorSafetyNetScenarios:
                 )
                 await asyncio.sleep(2)
             # Past the next check: a problem still open is not alerted again before its reminder.
-            await asyncio.sleep(70)
+            await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
             alert_count = await self.database.count_operator_alerts(kind="sweep_failed", invoice_id=invoice_id)
             self.checks.require(
                 alert_count == 1, message=f"{alert_count} sweep_failed alerts for {invoice_id}, expected 1"
@@ -110,6 +109,15 @@ class OperatorSafetyNetScenarios:
         self.checks.require(
             exit_code == 0, message=f"reconcile after the sweep by hand exited {exit_code}: {cleaned_output[-1500:]}"
         )
+        return {
+            "invoice_id": invoice_id,
+            "sweeps": invoice["sweeps"],
+            "alert_count": alert_count,
+            "flagged_reconcile": flagged_output[-2500:],
+        }
+
+    async def scenario_frozen_watcher_turns_unhealthy(self) -> dict[str, object]:
+        """A frozen watcher's container turns unhealthy, then healthy once it ticks again."""
         container_id = (await self.compose.run("ps", "-q", "watcher")).strip()
         self.checks.require(
             await self.watcher.read_health(container_id) == "healthy",
@@ -124,10 +132,6 @@ class OperatorSafetyNetScenarios:
             await self.runner.run(["docker", "kill", "--signal", "CONT", container_id])
         seconds_to_healthy = await self.watcher.wait_for_health(container_id, status="healthy", timeout_seconds=60)
         return {
-            "invoice_id": invoice_id,
-            "sweeps": invoice["sweeps"],
-            "alert_count": alert_count,
-            "flagged_reconcile": flagged_output[-2500:],
             "seconds_to_unhealthy": seconds_to_unhealthy,
             "seconds_to_healthy": seconds_to_healthy,
         }

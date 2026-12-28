@@ -1,10 +1,10 @@
 """Every flow on the fork stack at once, run by hand before a release:
 
-    uv run --project backend --with-editable sdk/python python e2e/run_all_flows.py [--groups 8] [--scratch-folder DIR]
+    uv run --project backend --with-editable sdk/python python e2e/run_all_flows.py [--groups 12] [--scratch-folder DIR]
 
-``polygon_fork_flow.py``'s scenarios are dealt out over ``--groups`` stacks, the longest first, beside the browser and
-SDK flows; ``mixed_network_flow.py`` comes last and alone, since it reads live prices and cannot run in the others'
-quiet network. Each flow's log and results are in its folder in the scratch folder, and the exit code is 0 when all
+``polygon_fork_flow.py``'s and ``browser_flow.py``'s scenarios are dealt out over ``--groups`` stacks, the longest
+first, beside the SDK flow and ``mixed_network_flow.py``. On Linux the mixed one comes last and alone: it reads live
+prices, so it cannot run in the others' quiet network. A stack takes about 550 MB. Each flow's log and results are in its folder in the scratch folder, and the exit code is 0 when all
 passed.
 """
 
@@ -18,44 +18,51 @@ import signal
 import sys
 import tempfile
 
+from browser_flow import BrowserScenarios
 from command_runner import REPOSITORY_ROOT, CommandRunner
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
+from payer_page_scenarios import PayerPageScenarios
 from polygon_fork_flow import PolygonForkScenarios
 from pydantic import BaseModel
+from quantity_link_page_scenarios import QuantityLinkPageScenarios
 from quiet_network import PortForwarder
+from refund_page_scenarios import RefundPageScenarios
+from settings_page_scenarios import SettingsPageScenarios
 import uvloop
 
 IMAGE = "pay-7331-backend:e2e-lanes"
 CACHE_NAME = "pay-7331-e2e-fork-state-cache"
-LANE_START_INTERVAL_SECONDS = 3
+LANE_START_INTERVAL_SECONDS = 1
 # How long the longer scenarios take; any other is short. Only the dealing depends on it.
 LONG_SCENARIO_SECONDS = {
-    "scenario_refund_attempt_abandoned": 110,
-    "scenario_refund_needs_owner_applied_once_after_a_failed_resolve": 80,
-    "scenario_reconcile_alerts_and_watcher_health": 275,
-    "scenario_invoice_schedules": 170,
-    "scenario_discord_messages_for_invoice_events": 155,
-    "scenario_treasury_allowance_exhausted_alerts_once": 145,
-    "scenario_sweeper_used_elsewhere_is_frozen": 140,
-    "scenario_merchant_operations": 115,
-    "scenario_retired_sweeper_returns_to_the_treasury": 90,
-    "scenario_treasury_tops_up_a_drained_refund_key": 90,
+    "scenario_invoice_schedules": 150,
+    "scenario_watcher_silence_alerts_the_operator": 145,
+    "scenario_merchant_operations": 120,
+    "scenario_static_deposit_address": 90,
+    "scenario_refunds_wait_for_a_price_then_go_once": 90,
+    "scenario_discord_messages_for_invoice_events": 80,
+    "scenario_refund_attempt_abandoned": 80,
     "scenario_refund_final_applied_once_after_a_failed_resolve": 80,
-    "scenario_static_deposit_address": 75,
-    "scenario_stray_payment_past_the_block_scan_then_attributed": 70,
-    "scenario_refunds_wait_for_a_price_then_go_once": 70,
-    "scenario_treasury_tops_up_a_sweeper_with_no_gas": 60,
+    "scenario_frozen_watcher_turns_unhealthy": 80,
+    "scenario_reconcile_names_and_alerts_a_failed_sweep": 75,
+    "scenario_quantity_link_two_payers_then_sold_out": 70,
     "scenario_payment_reorged_out_before_finality": 60,
-    "scenario_token_payment_reorged_to_another_log_index": 50,
-    "scenario_skipped_token_on_a_lapsed_underpaid_invoice_is_not_late": 45,
-    "scenario_frozen_token_skipped_by_hand": 50,
+    "scenario_stray_payment_past_the_block_scan_then_attributed": 60,
+    "scenario_request_and_list_shapes": 55,
 }
 SHORT_SCENARIO_SECONDS = 20
 # A scenario that builds on what another one left on its stack, by name, and that other one.
 EARLIER_SCENARIOS = {
     "scenario_treasury_allowance_exhausted_alerts_once": "scenario_treasury_tops_up_a_drained_refund_key",
 }
+BROWSER_SCENARIO_CLASSES = (
+    PayerPageScenarios, RefundPageScenarios, QuantityLinkPageScenarios, SettingsPageScenarios, BrowserScenarios,
+)  # fmt: skip
+BROWSER_GROUP_COUNT = 3
+# A network of its own takes Linux's `unshare`. Elsewhere Docker runs in a virtual machine, whose networks the browsers
+# on the host do not see change.
+HAS_QUIET_NETWORKS = sys.platform == "linux"
 READY_TIMEOUT_SECONDS = 30
 # Beside the lanes' own (``ParallelFlowLane``).
 NETWORK_SUBNET = "10.207.0.0/26"
@@ -200,10 +207,13 @@ class AllFlowsRun:
         await self.runner.run(["docker", "build", "-t", IMAGE, "-f", "backend/Dockerfile", "."])
         stack = ForkStack(self.scratch_folder, keep_stack=False)
         try:
-            scenario_names = list(PolygonForkScenarios(stack).scenarios())
+            fork_scenario_names = list(PolygonForkScenarios(stack).scenarios())
             fork_block_number = await stack.environment.read_fork_block_number(stack.chains.polygon)
         finally:
             await stack.http_client.aclose()
+        browser_scenario_names = [
+            name for kind in BROWSER_SCENARIO_CLASSES for name in vars(kind) if name.startswith("scenario_")
+        ]
         cache = ForkStateCacheContainer(
             CACHE_NAME, image=IMAGE, upstream_url=stack.chains.polygon.fork_url, runner=self.runner
         )
@@ -215,46 +225,56 @@ class AllFlowsRun:
                 "PAY_E2E_FORK_STATE_NETWORK": cache.network_name,
                 "PAY_E2E_ACCOUNT_SEED": secrets.token_hex(32),
             }
-            results = await self.run_lanes(self.plan_lanes(scenario_names), shared_environment=shared_environment)
+            flows = [
+                *self.deal_scenarios(
+                    fork_scenario_names, script="polygon_fork_flow.py", name="fork", group_count=self.group_count
+                ),
+                *self.deal_scenarios(
+                    browser_scenario_names, script="browser_flow.py", name="browser", group_count=BROWSER_GROUP_COUNT
+                ),
+                LaneFlow(name="python_sdk", script="python_sdk_flow.py"),
+            ]
             mixed_flow = LaneFlow(name="mixed_network", script="mixed_network_flow.py", fork_chain="mixed")
-            results[mixed_flow.name] = await ParallelFlowLane(
-                1,
-                flow=mixed_flow,
-                scratch_folder=self.scratch_folder,
-                shared_environment=shared_environment,
-                in_quiet_network=False,
-            ).run()
+            if HAS_QUIET_NETWORKS:
+                results = await self.run_lanes(flows, shared_environment=shared_environment, in_quiet_network=True)
+                results |= await self.run_lanes(
+                    [mixed_flow], shared_environment=shared_environment, in_quiet_network=False
+                )
+            else:
+                results = await self.run_lanes(
+                    [mixed_flow, *flows], shared_environment=shared_environment, in_quiet_network=False
+                )
             cache_counts = await cache.read_counts()
         finally:
             await cache.stop()
-        return self.report(results, scenario_names=scenario_names, cache_counts=cache_counts)
+        return self.report(
+            results, scenario_names=[*fork_scenario_names, *browser_scenario_names], cache_counts=cache_counts
+        )
 
-    def plan_lanes(self, scenario_names: list[str]) -> list[LaneFlow]:
+    def deal_scenarios(
+        self, scenario_names: list[str], *, script: str, name: str, group_count: int
+    ) -> list[LaneFlow]:
         """The groups' scenarios keep the flow's own order: ``ForkStack`` runs them so whatever order they are named
         in."""
         bundles = [
-            [name, *(later for later, earlier in EARLIER_SCENARIOS.items() if earlier == name)]
-            for name in scenario_names
-            if name not in EARLIER_SCENARIOS
+            [first, *(later for later, earlier in EARLIER_SCENARIOS.items() if earlier == first)]
+            for first in scenario_names
+            if first not in EARLIER_SCENARIOS
         ]
-        groups: list[list[str]] = [[] for _ in range(self.group_count)]
+        groups: list[list[str]] = [[] for _ in range(group_count)]
         for bundle in sorted(bundles, key=self.estimate_seconds, reverse=True):
             min(groups, key=self.estimate_seconds).extend(bundle)
         return [
-            *(
-                LaneFlow(name=f"fork_{number}", script="polygon_fork_flow.py", scenario_names=group)
-                for number, group in enumerate(groups, start=1)
-                if group
-            ),
-            LaneFlow(name="browser", script="browser_flow.py"),
-            LaneFlow(name="python_sdk", script="python_sdk_flow.py"),
+            LaneFlow(name=f"{name}_{number}", script=script, scenario_names=group)
+            for number, group in enumerate(groups, start=1)
+            if group
         ]
 
     def estimate_seconds(self, scenario_names: list[str]) -> int:
         return sum(LONG_SCENARIO_SECONDS.get(name, SHORT_SCENARIO_SECONDS) for name in scenario_names)
 
     async def run_lanes(
-        self, flows: list[LaneFlow], *, shared_environment: dict[str, str]
+        self, flows: list[LaneFlow], *, shared_environment: dict[str, str], in_quiet_network: bool
     ) -> dict[str, dict[str, object]]:
         """Started a little apart, so the first anvil has filled the cache before the last one asks."""
         async with asyncio.TaskGroup() as task_group:
@@ -262,7 +282,7 @@ class AllFlowsRun:
             for number, flow in enumerate(flows, start=1):
                 lane = ParallelFlowLane(
                     number, flow=flow, scratch_folder=self.scratch_folder, shared_environment=shared_environment,
-                    in_quiet_network=True,
+                    in_quiet_network=in_quiet_network,
                 )  # fmt: skip
                 tasks[flow.name] = task_group.create_task(lane.run())
                 await asyncio.sleep(LANE_START_INTERVAL_SECONDS)
@@ -298,7 +318,7 @@ class AllFlowsRun:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Every flow on the fork stack at once, run by hand before a release:")
-    parser.add_argument("--groups", type=int, default=8, help="how many stacks share the Polygon fork flow's scenarios")
+    parser.add_argument("--groups", type=int, default=12, help="how many stacks share the Polygon fork flow's scenarios")
     parser.add_argument(
         "--scratch-folder", type=Path, default=Path(tempfile.gettempdir()) / "pay-7331-e2e" / "run_all_flows"
     )

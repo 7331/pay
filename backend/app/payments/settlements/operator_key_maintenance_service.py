@@ -39,7 +39,6 @@ from app.payments.settlements.tables import OutgoingOperation
 
 logger = structlog.get_logger(__name__)
 
-MAINTENANCE_INTERVAL_SECONDS = 60
 TOP_UP_SETTLE_WINDOW = timedelta(minutes=5)
 
 
@@ -73,9 +72,9 @@ class OperatorKeyMaintenanceService:
         )
 
     async def run_when_due(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> list[OperatorKeyFinding]:
-        """At most once per ``MAINTENANCE_INTERVAL_SECONDS``: read, decide, record; the findings to alert."""
+        """At most once per ``operator_check_interval_seconds``: read, decide, record; the findings to alert."""
         now = time.monotonic()
-        if self.last_run_monotonic is not None and now - self.last_run_monotonic < MAINTENANCE_INTERVAL_SECONDS:
+        if self.last_run_monotonic is not None and now - self.last_run_monotonic < self.chain.operator_check_interval_seconds:
             return []
         self.last_run_monotonic = now
         plan = self.decisions.decide(await self.read_readings(endpoint, block_heads=block_heads, record_new_keys=True))

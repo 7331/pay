@@ -27,7 +27,7 @@ from json_documents import JSONDocuments
 REFUND_KEY_ADDRESS = DEV_ADDRESSES[0]
 ALLOWANCE_MODULE_ADDRESS = "0xAA46724893dedD72658219405185Fb0Fc91e091C"
 SET_ALLOWANCE_SELECTOR = keccak(text="setAllowance(address,address,uint96,uint16,uint32)")[:4]
-# The maintenance step runs once a minute; a little over two of them.
+# Many looks at the keys: a top-up also has to be mined and final.
 MAINTENANCE_WAIT_SECONDS = 150
 NATIVE_TOKEN_ADDRESS = "0x0000000000000000000000000000000000000000"
 EXEC_TRANSACTION_SELECTOR = keccak(
@@ -181,7 +181,8 @@ class OperatorKeyScenarios:
                 read=lambda: self.database.count_operator_alerts(problem_key=problem_key),
                 timeout_seconds=MAINTENANCE_WAIT_SECONDS,
             )
-            await asyncio.sleep(75)  # another maintenance look: no second alert before the reminder, still no top-up
+            # Another look at the keys: no second alert before the reminder, still no top-up.
+            await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
             alert_count = await self.database.count_operator_alerts(problem_key=problem_key)
             top_up_count = await self.count_top_ups(
                 REFUND_KEY_ADDRESS, asset_symbol=self.network.native_symbol, after_id=last_operation_id
@@ -241,9 +242,8 @@ class OperatorKeyScenarios:
         self.checks.require(
             unfreeze_code == 0 and "active again" in unfreeze_output, message=f"unfreeze-key: {unfreeze_output[-600:]}"
         )
-        await asyncio.sleep(
-            75
-        )  # a maintenance look past the unfreeze: the skipped nonce is not used elsewhere any more
+        # A look at the keys past the unfreeze: the skipped nonce is not used elsewhere any more.
+        await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
         _, status = await self.read_key_state(sweeper.address)
         self.checks.require(status == "active", message="the unfrozen key was frozen again")
         return {
