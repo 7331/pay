@@ -20,6 +20,7 @@ from app.payments.chain_watcher.watcher_liveness_service import WatcherLivenessS
 from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.pages.sandbox_page_reader import SandboxPageReader
 
 
 class StoreResources(BaseModel):
@@ -50,10 +51,9 @@ class ApiResources(StoreResources):
     webhook_allow_private_hosts: bool
     maximum_invoice_schedules_per_account: int
     maximum_static_deposit_addresses_per_account: int
-    # On the testnet sandbox every page is the marked one (payments/pages/sandbox_page_reader.py), None when the
-    # frontend was not built at startup.
+    # On the testnet sandbox every page is the marked one, which this process's one reader keeps.
     sandbox: bool
-    sandbox_page_html: bytes | None
+    sandbox_page_reader: SandboxPageReader
 
 
 class ApiLifespanState(TypedDict):

@@ -17,7 +17,7 @@ from app.payments.chain_watcher.watcher_liveness_service import WatcherLivenessS
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
 from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
-from app.payments.pages.sandbox_page_reader import FRONTEND_PAGE_PATH, SandboxPageReader
+from app.payments.pages.sandbox_page_reader import SandboxPageReader
 from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.static_deposit_addresses.configuration import StaticDepositAddressSettings
 
@@ -150,9 +150,5 @@ class ApiResourcesOpener:
                     StaticDepositAddressSettings().maximum_static_deposit_addresses_per_account
                 ),
                 sandbox=application_settings.sandbox,
-                sandbox_page_html=(
-                    SandboxPageReader().read_sandbox_page_html(FRONTEND_PAGE_PATH)
-                    if application_settings.sandbox
-                    else None
-                ),
+                sandbox_page_reader=SandboxPageReader(),
             )
