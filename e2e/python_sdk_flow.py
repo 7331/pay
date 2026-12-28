@@ -3,7 +3,7 @@
     uv run --project backend --with-editable sdk/python python e2e/python_sdk_flow.py [--scratch-folder DIR] [--keep-stack]
 
 On its own fork stack (e2e/fork_stack.py; ``PAY_E2E_STACK_NAME`` and the port variables keep it apart from others) a
-fresh account makes an API token and a webhook on /settings (merchant_operations_scenarios.py's helper), then the SDK
+fresh account makes an API token and a webhook on /settings (``ForkStack.sign_up_merchant``), then the SDK
 alone, ``PayClient`` and ``AsyncPayClient`` both:
 
 - reads ``/chains`` and ``/rates`` typed (USDC at exactly 1);
@@ -21,365 +21,127 @@ alone, ``PayClient`` and ``AsyncPayClient`` both:
 The log and results go to the scratch folder; the stack is removed at the end unless ``--keep-stack``.
 """
 
-import argparse
-import asyncio
-import base64
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
-import json
-from pathlib import Path
 import secrets
 import sys
-import tempfile
-import time
 
-from account_passkey_session import account_request_headers
-from account_settings_helpers import (
-    WEBHOOK_RECEIVER_CONTAINER,
-    WEBHOOK_RECEIVER_PATH,
-    select_webhook_records,
-    start_webhook_receiver_container,
-    stop_webhook_receiver,
-    wait_for_webhook_records,
-)
+from async_sdk_client_checks import AsyncSdkClientChecks
 from eth_account import Account
-from fork_stack import (
-    API_URL,
-    FORK_CHAIN_KEY,
-    PUBLIC_BASE_URL,
-    SCENARIO_TIMEOUT_SECONDS,
-    USDC_ADDRESS,
-    USDC_BASE_UNITS,
-    FlowContext,
-    FlowFailedError,
-    build_erc20_transfer_data,
-    check,
-    create_local_account,
-    fund_with_usdc,
-    run_scenarios_on_fork_stack,
-    send_transaction,
-    to_base_units,
-    wait_for_receipt,
-)
-from merchant_operations_scenarios import sign_up_with_token_and_webhook
-from pay_7331 import (
-    AsyncPayClient,
-    Invoice,
-    PayAuthenticationError,
-    PayClient,
-    PayNotFoundError,
-    WebhookEvent,
-    WebhookVerificationError,
-    WebhookVerifier,
-)
+from flow_command import FlowCommand, Scenarios
+from fork_stack import ForkStack
+from pay_7331 import AsyncPayClient, Invoice, PayAuthenticationError, PayClient
+from sdk_webhook_checks import SdkWebhookChecks
+from sync_sdk_client_checks import SyncSdkClientChecks
+import uvloop
 
-SDK_FLOW_PAYER = create_local_account()
-API_ORIGIN = API_URL.removesuffix("/api/v1")
 # A well-formed invoice id no account has (``inv_`` and 22 base58 characters).
 UNKNOWN_INVOICE_ID = "inv_" + "1" * 22
 SDK_TIMEOUT_SECONDS = 60
 
 
-def read_record_headers(record: dict[str, object]) -> dict[str, str]:
-    record_headers = record["headers"]
-    if not isinstance(record_headers, dict):
-        raise FlowFailedError("a receiver record without headers")
-    return {str(name): str(value) for name, value in record_headers.items()}
+class PythonSdkScenarios:
+    """The one scenario of this flow."""
 
+    def __init__(self, stack: ForkStack) -> None:
+        self.stack = stack
+        self.checks = stack.checks
+        self.payer = stack.accounts.create()
+        self.api_origin = stack.addresses.api_url.removesuffix("/api/v1")
 
-def verify_receiver_record(record: dict[str, object], *, webhook_secret: str, accept_tests: bool) -> WebhookEvent:
-    """The SDK's check of one delivery as the receiver got it: the body's exact bytes and its three headers."""
-    return WebhookVerifier(webhook_secret).verify(
-        str(record["body"]).encode(), headers=read_record_headers(record), accept_tests=accept_tests
-    )
+    def scenarios(self) -> Scenarios:
+        return {"scenario_python_sdk": self.scenario_python_sdk}
 
-
-def check_webhook_refusals(record: dict[str, object], *, webhook_secret: str) -> None:
-    """A changed body and another secret are both refused."""
-    headers = read_record_headers(record)
-    tampered_body = str(record["body"]).encode() + b" "
-    other_secret = "whsec_" + base64.b64encode(secrets.token_bytes(32)).decode()
-    for body, secret in [(tampered_body, webhook_secret), (str(record["body"]).encode(), other_secret)]:
+    async def scenario_python_sdk(self) -> dict[str, object]:
+        payout_address = Account.create().address
+        webhook_receiver = self.stack.webhook_receiver
+        await webhook_receiver.start(receiver_environment={})
         try:
-            WebhookVerifier(secret).verify(body, headers=headers, accept_tests=True)
-        except WebhookVerificationError:
-            continue
-        check(False, "WebhookVerifier accepted a tampered body or a wrong secret")
-
-
-def check_paid_deliveries(
-    context: FlowContext, *, webhook_secret: str, invoice_id: str, callback_path: str
-) -> dict[str, object]:
-    """``invoice.paid`` at the account webhook and at the invoice's callback, each verified by the SDK at once (the
-    5-minute window), parsed as the invoice, not a test."""
-
-    def this_invoice_paid(records: list[dict[str, object]]) -> list[dict[str, object]]:
-        return [
-            record
-            for record in select_webhook_records(records, event_type="invoice.paid")
-            if json.loads(str(record["body"]))["data"]["invoice"]["id"] == invoice_id
-        ]
-
-    records = wait_for_webhook_records(
-        context,
-        description="invoice.paid at the webhook and the callback",
-        condition=lambda records: (
-            {str(record["path"]) for record in this_invoice_paid(records)} >= {WEBHOOK_RECEIVER_PATH, callback_path}
-        ),
-    )
-    paid_records = this_invoice_paid(records)
-    for record in paid_records:
-        event = verify_receiver_record(record, webhook_secret=webhook_secret, accept_tests=False)
-        paid_invoice = event.invoice
-        check(
-            not event.is_test
-            and not event.id.startswith("test_")
-            and paid_invoice is not None
-            and paid_invoice.id == invoice_id
-            and paid_invoice.is_paid,
-            f"real delivery parsed as {event.type} is_test={event.is_test} invoice={paid_invoice and paid_invoice.id}",
-        )
-    check_webhook_refusals(paid_records[0], webhook_secret=webhook_secret)
-    return {"paid_deliveries_verified": sorted(str(record["path"]) for record in paid_records)}
-
-
-def check_test_delivery(context: FlowContext, *, webhook_secret: str, session_headers: dict[str, str]) -> str:
-    """ "Send test event" for ``invoice.paid`` (a session route, not the SDK's): the SDK verifies it, marks it a test,
-    and refuses it unless tests are accepted."""
-    reply = context.http_client.post(
-        f"{API_URL}/account/webhook/test-events", json={"event_type": "invoice.paid"}, headers=session_headers
-    )
-    check(reply.status_code == 202, f"test event: {reply.status_code} {reply.text[:200]}")
-
-    def test_records(records: list[dict[str, object]]) -> list[dict[str, object]]:
-        return [record for record in records if json.loads(str(record["body"])).get("is_test") is True]
-
-    records = wait_for_webhook_records(
-        context, description="the test delivery", condition=lambda r: bool(test_records(r))
-    )
-    test_record = test_records(records)[0]
-    event = verify_receiver_record(test_record, webhook_secret=webhook_secret, accept_tests=True)
-    sample_invoice = event.invoice
-    check(
-        event.is_test and event.id.startswith("test_") and sample_invoice is not None,
-        f"test delivery parsed as is_test={event.is_test} id={event.id}",
-    )
-    try:
-        verify_receiver_record(test_record, webhook_secret=webhook_secret, accept_tests=False)
-    except WebhookVerificationError:
-        pass
-    else:
-        check(False, "a test delivery passed with accept_tests=False")
-    return str(sample_invoice.id if sample_invoice else "")
-
-
-def pay_invoice_on_fork(context: FlowContext, *, invoice: Invoice) -> None:
-    check(invoice.deposit_address is not None and invoice.amount_due is not None, "invoice has no deposit or amount")
-    fund_with_usdc(context.http_client, SDK_FLOW_PAYER.address, base_units=10 * USDC_BASE_UNITS)
-    base_units = to_base_units(str(invoice.amount_due), decimals=6)
-    transfer_data = build_erc20_transfer_data(str(invoice.deposit_address), base_units)
-    wait_for_receipt(
-        context.http_client,
-        send_transaction(context.http_client, sender=SDK_FLOW_PAYER.address, to=USDC_ADDRESS, data=transfer_data),
-    )
-
-
-async def wait_until_paid_and_swept(async_client: AsyncPayClient, *, invoice_id: str) -> Invoice:
-    deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
-    while True:
-        invoice = await async_client.invoices.get(invoice_id)
-        if invoice.is_paid and invoice.sweeps and invoice.sweeps[-1].status == "final":
-            return invoice
-        check(time.monotonic() < deadline, f"{invoice_id}: not paid and swept in {SCENARIO_TIMEOUT_SECONDS} s")
-        await asyncio.sleep(1)
-
-
-async def run_async_client_steps(
-    *, api_token: str, invoice_id: str, order_id: str, order_id_prefix: str
-) -> tuple[Invoice, bytes]:
-    """Waits for the payment, then the async reads: order lookup, prefix iteration, CSV chunks, events, a 404."""
-    async with AsyncPayClient(api_token, base_url=API_ORIGIN, timeout=SDK_TIMEOUT_SECONDS) as async_client:
-        paid_invoice = await wait_until_paid_and_swept(async_client, invoice_id=invoice_id)
-        found_invoice = await async_client.invoices.find_by_order_id(order_id)
-        check(found_invoice is not None and found_invoice.id == invoice_id, "async order lookup missed the invoice")
-        prefixed_ids = [invoice.id async for invoice in async_client.invoices.iterate(order_id_prefix=order_id_prefix)]
-        check(prefixed_ids == [invoice_id], f"async prefix iteration gave {prefixed_ids}")
-        csv_chunks = [chunk async for chunk in async_client.invoices.export_csv()]
-        event_types_by_invoice: dict[str | None, set[str]] = {}
-        async for event in async_client.events.iterate(page_size=10):
-            event_types_by_invoice.setdefault(event.invoice_id, set()).add(event.type)
-        check("invoice.paid" in event_types_by_invoice.get(invoice_id, set()), f"async events {event_types_by_invoice}")
-        try:
-            await async_client.invoices.get(UNKNOWN_INVOICE_ID)
-        except PayNotFoundError as error:
-            check(error.status_code == 404 and bool(error.code), f"async 404 as {error.code}")
-        else:
-            check(False, "async read of an unknown invoice did not raise PayNotFoundError")
-    return paid_invoice, b"".join(csv_chunks)
-
-
-def scenario_python_sdk(context: FlowContext) -> dict[str, object]:
-    payout_address = Account.create().address
-    start_webhook_receiver_container(context, receiver_environment={})
-    try:
-        api_token, webhook_secret, session_token = sign_up_with_token_and_webhook(payout_address=payout_address)
-        session_headers = account_request_headers(session_token, public_base_url=PUBLIC_BASE_URL)
-        order_id_prefix = f"sdk-{secrets.token_hex(4)}:"
-        order_id = f"{order_id_prefix}order-1"
-        callback_path = f"/hooks/callback?order={order_id}"
-        with PayClient(api_token, base_url=API_ORIGIN, timeout=SDK_TIMEOUT_SECONDS) as client:
-            chains = client.chains.list().items
-            check(any(chain.id == FORK_CHAIN_KEY and chain.assets for chain in chains), "chains.list: no fork chain")
-            usdc_rates = [
-                rate
-                for rate in client.rates.list().items
-                if (rate.chain_id, rate.asset_symbol) == (FORK_CHAIN_KEY, "USDC")
-            ]
-            check([rate.usd for rate in usdc_rates] == [Decimal(1)], f"USDC rate {usdc_rates}")
-            callback_url = f"http://{WEBHOOK_RECEIVER_CONTAINER}:8080{callback_path}"
-
-            usdc_on_fork = {FORK_CHAIN_KEY: ["USDC"]}
-
-            def create_order_invoice() -> Invoice:
-                return client.invoices.create(
-                    price={"amount": "5", "currency": "USD"}, accepted_assets=usdc_on_fork, order_id=order_id,
-                    note="SDK e2e", metadata={"customer_id": 77}, return_url="https://shop.example/cart",
-                    success_url="https://shop.example/thanks", callback_url=callback_url,
-                )  # fmt: skip
-
-            invoice = create_order_invoice()
-            check(
-                invoice.status == "awaiting_payment"
-                and invoice.amount_due is not None
-                and isinstance(invoice.amount_due, Decimal)
-                and invoice.metadata == {"customer_id": 77}
-                and invoice.callback_url == callback_url,
-                f"created invoice {invoice.status} {invoice.amount_due!r} {invoice.metadata}",
-            )
-            check(client.invoices.get(invoice.id) == invoice, "invoices.get differs from the created invoice")
-            found_invoice = client.invoices.find_by_order_id(order_id)
-            check(found_invoice is not None and found_invoice.id == invoice.id, "order lookup missed the invoice")
-            check(
-                client.invoices.find_by_order_id(f"{order_id_prefix}none") is None, "unknown order id found something"
-            )
-            repeated_invoice = create_order_invoice()
-            check(repeated_invoice.id == invoice.id, "a repeated order_id made a second invoice")
-
-            pay_invoice_on_fork(context, invoice=invoice)
-            paid_invoice, async_csv_bytes = asyncio.run(
-                run_async_client_steps(
-                    api_token=api_token, invoice_id=invoice.id, order_id=order_id, order_id_prefix=order_id_prefix
+            merchant = await self.stack.sign_up_merchant(payout_address)
+            webhook_checks = SdkWebhookChecks(self.stack, merchant=merchant)
+            order_id_prefix = f"sdk-{secrets.token_hex(4)}:"
+            order_id = f"{order_id_prefix}order-1"
+            callback_path = f"/hooks/callback?order={order_id}"
+            with PayClient(merchant.api_token, base_url=self.api_origin, timeout=SDK_TIMEOUT_SECONDS) as client:
+                client_checks = SyncSdkClientChecks(client, chain_key=self.stack.chain.network.chain_key)
+                client_checks.check_chains_and_rates()
+                invoice = client_checks.check_order_invoice(
+                    order_id,
+                    unknown_order_id=f"{order_id_prefix}none",
+                    callback_url=f"http://{webhook_receiver.container_name}:8080{callback_path}",
                 )
-            )
-            check(paid_invoice.amount_received == invoice.amount_due, f"received {paid_invoice.amount_received}")
-            delivery_summary = check_paid_deliveries(
-                context, webhook_secret=webhook_secret, invoice_id=invoice.id, callback_path=callback_path
-            )
+                await self.pay_invoice_on_fork(invoice)
+                paid_invoice, async_csv_bytes = await self.run_async_client_steps(
+                    merchant.api_token, invoice_id=invoice.id, order_id=order_id, order_id_prefix=order_id_prefix
+                )
+                self.checks.require(
+                    paid_invoice.amount_received == invoice.amount_due,
+                    message=f"received {paid_invoice.amount_received}",
+                )
+                delivery_summary = await webhook_checks.check_paid_deliveries(invoice.id, callback_path=callback_path)
+                csv_bytes = client_checks.check_csv_export(invoice.id, async_csv_bytes=async_csv_bytes)
+                payment_link_id = client_checks.check_payment_link()
+                deposit_address_id = client_checks.check_deposit_address(reference_prefix=order_id_prefix)
+                schedule_id = client_checks.check_schedule()
+                event_count = client_checks.check_first_event_page(invoice.id)
+                sample_invoice_id = await webhook_checks.check_test_delivery()
+                for unknown_invoice_id in (UNKNOWN_INVOICE_ID, sample_invoice_id):
+                    client_checks.check_unknown_invoice(unknown_invoice_id)
+            return {
+                "invoice_id": invoice.id,
+                "csv_bytes": len(csv_bytes),
+                "payment_link_id": payment_link_id,
+                "deposit_address_id": deposit_address_id,
+                "schedule_id": schedule_id,
+                "event_count_first_page": event_count,
+                "test_delivery_invoice_id": sample_invoice_id,
+                "bad_token_code": self.check_unknown_token(invoice.id),
+                **delivery_summary,
+            }
+        finally:
+            await webhook_receiver.stop()
 
-            csv_bytes = b"".join(client.invoices.export_csv())
-            check(len(csv_bytes) > 0, "invoices.export_csv gave nothing")
-            check(csv_bytes == async_csv_bytes, "the async CSV differs from the sync CSV")
-            csv_lines = csv_bytes.decode().splitlines()
-            check(csv_lines[0].startswith("row_kind,occurred_at,invoice_id"), f"CSV header {csv_lines[0][:80]}")
-            invoice_row_kinds = sorted(line.split(",")[0] for line in csv_lines[1:] if f",{invoice.id}," in line)
-            check(invoice_row_kinds == ["invoice", "payment", "sweep"], f"CSV rows of the invoice {invoice_row_kinds}")
+    async def pay_invoice_on_fork(self, invoice: Invoice) -> None:
+        chain = self.stack.chain
+        self.checks.require(
+            invoice.deposit_address is not None and invoice.amount_due is not None,
+            message="invoice has no deposit or amount",
+        )
+        await chain.fund_with_usdc(self.payer.address, base_units=10 * chain.network.usdc_base_units)
+        base_units = chain.to_base_units(str(invoice.amount_due), decimals=6)
+        transfer_data = chain.build_erc20_transfer_data(str(invoice.deposit_address), base_units=base_units)
+        await chain.wait_for_receipt(
+            await chain.send_transaction(sender=self.payer.address, to=chain.network.usdc_address, data=transfer_data),
+        )
 
-            payment_link = client.payment_links.create(
-                price={"amount": "2", "currency": "USD"}, quantity=2, accepted_assets=usdc_on_fork, note="SDK e2e link"
-            )
-            check(payment_link.status == "open" and payment_link.slots_left == 2, f"link {payment_link.status}")
-            check(payment_link.id in {link.id for link in client.payment_links.iterate()}, "payment_links missed it")
-            check(client.payment_links.get(payment_link.id).quantity == 2, "payment_links.get")
-            check(client.payment_links.list_invoices(payment_link.id).items == [], "a new link has invoices")
-            closed_link = client.payment_links.close(payment_link.id)
-            check(closed_link.status == "closed" and closed_link.closed_at is not None, f"closed {closed_link.status}")
+    async def run_async_client_steps(
+        self, api_token: str, *, invoice_id: str, order_id: str, order_id_prefix: str
+    ) -> tuple[Invoice, bytes]:
+        """Waits for the payment, then the async reads: order lookup, prefix iteration, CSV chunks, events, a 404."""
+        async with AsyncPayClient(api_token, base_url=self.api_origin, timeout=SDK_TIMEOUT_SECONDS) as async_client:
+            client_checks = AsyncSdkClientChecks(async_client)
+            paid_invoice = await client_checks.wait_until_paid_and_swept(invoice_id)
+            await client_checks.check_order_lookups(invoice_id, order_id=order_id, order_id_prefix=order_id_prefix)
+            csv_bytes = await client_checks.export_csv()
+            await client_checks.check_paid_event(invoice_id)
+            await client_checks.check_unknown_invoice(UNKNOWN_INVOICE_ID)
+        return paid_invoice, csv_bytes
 
-            customer_reference = f"{order_id_prefix}customer-77"
-            deposit_address = client.deposit_addresses.create(
-                customer_reference=customer_reference, chain_id=FORK_CHAIN_KEY, asset_symbols=["USDC"]
-            )
-            repeated_address = client.deposit_addresses.create(
-                customer_reference=customer_reference, chain_id=FORK_CHAIN_KEY, asset_symbols=["USDC"]
-            )
-            check(repeated_address.id == deposit_address.id, "a repeated customer_reference made a second address")
-            read_address = client.deposit_addresses.get(deposit_address.id)
-            check(
-                read_address.address == deposit_address.address and read_address.payments == [], "deposit_addresses.get"
-            )
-            listed_ids = [
-                address.id for address in client.deposit_addresses.iterate(customer_reference_prefix=order_id_prefix)
-            ]
-            check(listed_ids == [deposit_address.id], f"deposit addresses by prefix {listed_ids}")
-
-            schedule = client.schedules.create(
-                price={"amount": "2", "currency": "USD"},
-                interval="monthly",
-                starts_at=datetime.now(UTC) + timedelta(days=1),
-                accepted_assets=usdc_on_fork,
-            )
-            check(client.schedules.list_invoices(schedule.id).items == [], "a schedule billed before its start")
-            schedule_statuses = [
-                schedule.status,
-                client.schedules.pause(schedule.id).status,
-                client.schedules.resume(schedule.id).status,
-                client.schedules.cancel(schedule.id).status,
-            ]
-            check(schedule_statuses == ["active", "paused", "active", "cancelled"], f"schedule {schedule_statuses}")
-
-            event_page = client.events.list(limit=50)
-            paid_events = [
-                event for event in event_page.items if (event.invoice_id, event.type) == (invoice.id, "invoice.paid")
-            ]
-            paid_event_invoice = paid_events[0].invoice if paid_events else None
-            check(paid_event_invoice is not None and paid_event_invoice.is_paid, "events.list: no parsed invoice.paid")
-
-            sample_invoice_id = check_test_delivery(
-                context, webhook_secret=webhook_secret, session_headers=session_headers
-            )
-            for unknown_invoice_id in (UNKNOWN_INVOICE_ID, sample_invoice_id):
-                try:
-                    client.invoices.get(unknown_invoice_id)
-                except PayNotFoundError as error:
-                    check(error.status_code == 404 and bool(error.code) and bool(error.message), f"404 as {error}")
-                else:
-                    check(False, f"reading {unknown_invoice_id} did not raise PayNotFoundError")
-        with PayClient("pay_tok_" + secrets.token_urlsafe(32), base_url=API_ORIGIN) as unknown_token_client:
+    def check_unknown_token(self, invoice_id: str) -> str:
+        """A well-formed token no account has reads nothing; the refusal's code."""
+        with PayClient("pay_tok_" + secrets.token_urlsafe(32), base_url=self.api_origin) as unknown_token_client:
             try:
-                unknown_token_client.invoices.get(invoice.id)
+                unknown_token_client.invoices.get(invoice_id)
             except PayAuthenticationError as error:
-                check(error.status_code == 401 and error.code == "api_token_invalid", f"bad token as {error.code}")
-                bad_token_code = error.code
-            else:
-                check(False, "an unknown token read an invoice")
-                bad_token_code = ""
-        return {
-            "invoice_id": invoice.id,
-            "csv_bytes": len(csv_bytes),
-            "payment_link_id": payment_link.id,
-            "deposit_address_id": deposit_address.id,
-            "schedule_id": schedule.id,
-            "event_count_first_page": len(event_page.items),
-            "test_delivery_invoice_id": sample_invoice_id,
-            "bad_token_code": bad_token_code,
-            **delivery_summary,
-        }
-    finally:
-        stop_webhook_receiver()
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--scratch-folder", type=Path, default=Path(tempfile.gettempdir()) / "pay-7331-e2e" / "python_sdk_flow"
-    )
-    parser.add_argument("--keep-stack", action="store_true", help="leave the stack running for a look")
-    options = parser.parse_args()
-    return run_scenarios_on_fork_stack(
-        [("scenario_python_sdk", scenario_python_sdk)],
-        scratch_folder=options.scratch_folder.resolve(),
-        keep_stack=options.keep_stack,
-    )
+                self.checks.require(
+                    error.status_code == 401 and error.code == "api_token_invalid", message=f"bad token as {error.code}"
+                )
+                return error.code
+        raise AssertionError("an unknown token read an invoice")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    command = FlowCommand(
+        flow_name="python_sdk_flow", description=(__doc__ or "").splitlines()[0], takes_scenario_names=False
+    )
+    options = command.parse_options()
+    stack = ForkStack(options.scratch_folder, keep_stack=options.keep_stack)
+    sys.exit(uvloop.run(stack.run_scenarios(PythonSdkScenarios(stack).scenarios())))
