@@ -12,47 +12,44 @@ IPV6_SITE_PREFIX_LENGTH = 48
 
 
 class ClientNetworkHasher:
-    """The unit per-IP controls count and store: the rate limits, the open-invoice cap and the sign-up screening
-    cache, plus the coarser IPv6 /48 an address sits in, which the public-write budget and the open-invoice cap also
-    count.
+    """The salted hash of the network a client sits in, which the rate limits, the open-invoice cap and the screening
+    cache count and store; the IP itself is never stored.
 
     No FastAPI here: the watcher's import chain reaches it through the invoice creation limits.
     """
 
-    def client_network_of(self, client_ip_address: str) -> str:
-        """What per-IP limits count: an IPv4 address itself, an IPv6 address's /64."""
-        try:
-            address = ipaddress.ip_address(client_ip_address)
-        except ValueError:
-            return client_ip_address
-        match address:
-            case ipaddress.IPv6Address(ipv4_mapped=None):
-                return str(ipaddress.ip_network(f"{address}/{IPV6_SUBSCRIBER_PREFIX_LENGTH}", strict=False))
-            case ipaddress.IPv6Address():
-                return str(address.ipv4_mapped)
-            case _:
-                return str(address)
-
-    def client_ipv6_48_network_of(self, client_ip_address: str) -> str | None:
-        """The IPv6 /48 an IPv6 address sits in; None for IPv4 (an IPv4-mapped IPv6 address included) and anything
-        that does not parse, which the /48 limits leave alone."""
+    def parse_ip_address(self, client_ip_address: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+        """None for anything that is no IP address; an IPv4 address written as IPv6 is its IPv4 one."""
         try:
             address = ipaddress.ip_address(client_ip_address)
         except ValueError:
             return None
         match address:
-            case ipaddress.IPv6Address(ipv4_mapped=None):
-                return str(ipaddress.ip_network(f"{address}/{IPV6_SITE_PREFIX_LENGTH}", strict=False))
+            case ipaddress.IPv6Address(ipv4_mapped=ipaddress.IPv4Address() as ipv4_address):
+                return ipv4_address
             case _:
-                return None
+                return address
+
+    def hash_ipv6_network(self, address: ipaddress.IPv6Address, *, prefix_length: int, salt: str) -> str:
+        return self.hash_network(str(ipaddress.ip_network(f"{address}/{prefix_length}", strict=False)), salt=salt)
+
+    def hash_network(self, network: str, *, salt: str) -> str:
+        return hashlib.sha256(f"{salt}:{network}".encode()).hexdigest()
 
     def hash_client_network(self, client_ip_address: str, *, salt: str) -> str:
-        """The salted hash a client is stored and counted under; the IP itself is never stored."""
-        return hashlib.sha256(f"{salt}:{self.client_network_of(client_ip_address)}".encode()).hexdigest()
+        """The hash of an IPv4 address itself, of an IPv6 address's /64."""
+        match self.parse_ip_address(client_ip_address):
+            case ipaddress.IPv6Address() as address:
+                return self.hash_ipv6_network(address, prefix_length=IPV6_SUBSCRIBER_PREFIX_LENGTH, salt=salt)
+            case None:
+                return self.hash_network(client_ip_address, salt=salt)
+            case address:
+                return self.hash_network(str(address), salt=salt)
 
     def hash_client_ipv6_48_network(self, client_ip_address: str, *, salt: str) -> str | None:
-        """The salted hash of an IPv6 address's /48, counted on top of its /64; None for IPv4."""
-        network = self.client_ipv6_48_network_of(client_ip_address)
-        if network is None:
-            return None
-        return hashlib.sha256(f"{salt}:{network}".encode()).hexdigest()
+        """The hash of an IPv6 address's /48, counted on top of its /64; None for anything else."""
+        match self.parse_ip_address(client_ip_address):
+            case ipaddress.IPv6Address() as address:
+                return self.hash_ipv6_network(address, prefix_length=IPV6_SITE_PREFIX_LENGTH, salt=salt)
+            case _:
+                return None
