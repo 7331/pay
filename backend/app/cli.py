@@ -43,300 +43,51 @@
   that account without signing in, the account recovery path (``passkey_enrollment_link_service.py``, 2026-10-15). It
   writes at once like the other commands; a new link replaces the account's unused ones. The link holds its token, so
   it goes only to the account's owner.
-- ``operator list-keys|retire-key|unfreeze-key|fill-abandoned-nonces`` (``cli_operator_keys.py``) and ``treasury
-  create-safe|setup-transactions|execute-setup|status`` (``cli_treasury.py``): the refund and sweeper keys and the
-  treasury Safe that tops them up (PLAN.md section 5.1, 2026-10-13). ``reconcile`` prints the key report too.
+- ``operator list-keys|retire-key|unfreeze-key|fill-abandoned-nonces`` and ``treasury
+  create-safe|setup-transactions|execute-setup|status`` (``cli_commands/operator_key_commands.py`` and
+  ``treasury_commands.py`` describe each): the refund and sweeper keys and the treasury Safe that tops them up (PLAN.md
+  section 5.1, 2026-10-13). ``reconcile`` prints the key report too.
 """
 
-import asyncio
 from datetime import timedelta
-from pathlib import Path
 import re
 from typing import Annotated
 
-import httpx
 import typer
+import uvloop
 
-from app.cli_operator_keys import build_operator_key_report, format_operator_key_report, operator_keys_application
-from app.cli_treasury import treasury_application
+from app.cli_commands.coin_logo_downloader import CoinLogoDownloader
+from app.cli_commands.command_argument_reader import CommandArgumentReader
+from app.cli_commands.deposit_recovery_command import DepositRecoveryCommand
+from app.cli_commands.host_operator_alert_command import HostOperatorAlertCommand
+from app.cli_commands.operator_key_commands import OperatorKeyCommands
+from app.cli_commands.passkey_enrollment_link_command import PasskeyEnrollmentLinkCommand
+from app.cli_commands.reconciliation_command import ReconciliationCommand
+from app.cli_commands.refund_commands import RefundCommands
+from app.cli_commands.sweep_commands import SweepCommands
+from app.cli_commands.treasury_commands import TreasuryCommands
 from app.config import read_logging_settings
-from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.infrastructure.monero_sidecar_api.configuration import read_monero_sidecar_settings
-from app.lifespan.composition import open_cli_chain_resources, open_cli_database, open_cli_invoice_resources
-from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.chain_watcher.enums import HostOperatorAlertKind
-from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.host_operator_alerts import (
     HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH,
     HOST_OPERATOR_ALERT_DETAIL_PATTERN,
-    HostOperatorAlertFindingBuilder,
 )
-from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chain_watcher.monero_reconciliation import MoneroReconciliationService
-from app.payments.chain_watcher.operator_alert_recorder import (
-    HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
-    OperatorAlertRecorder,
-)
-from app.payments.chain_watcher.reconciliation_service import ReconciliationService
-from app.payments.chains.configuration import read_enabled_chains
-from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
-from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.configuration import read_invoice_settings
-from app.payments.invoices.deposit_recovery_service import DepositRecoveryService
 from app.payments.invoices.logged_invoice_creation_reader import LoggedInvoiceCreationReader
-from app.payments.invoices.models import DepositRecoveryRequest, RecoveredDeposit
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
-from app.payments.invoices.recovered_deposit_facts_service import RecoveredDepositFactsService
-from app.payments.invoices.service import InvoiceService
-from app.payments.settlements.service import SettlementService
-from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.payments.invoices.models import DepositRecoveryRequest
 from app.shared.errors import AppError
 from app.shared.logging_configurator import LoggingConfigurator
 
 cli_application = typer.Typer(no_args_is_help=True, add_completion=False)
 refunds_application = typer.Typer(no_args_is_help=True, help="Refunds that wait for the owner (needs_owner).")
+operator_keys_application = typer.Typer(
+    no_args_is_help=True,
+    help="The operator keys: refund key and sweeper pool (list, retire, unfreeze, fill abandoned nonces).",
+)
+treasury_application = typer.Typer(no_args_is_help=True, help="The treasury Safe that tops up the operator keys.")
 cli_application.add_typer(refunds_application, name="refunds")
 cli_application.add_typer(operator_keys_application, name="operator")
 cli_application.add_typer(treasury_application, name="treasury")
 TRANSACTION_HASH_PATTERN = r"^0x[0-9a-fA-F]{64}$"
-# Keyless Token Lists file per chain id (856 tokens on Polygon, 2026-10-11).
-COINGECKO_TOKEN_LIST_URLS = {137: "https://tokens.coingecko.com/polygon-pos/all.json"}
-# Where the frontend's build picks them up; the pages load `/static/coin_logos/<symbol lowercased>.png`.
-COIN_LOGOS_DIRECTORY = Path(__file__).resolve().parents[2] / "frontend" / "public" / "coin_logos"
-# Logos the token list cannot give as a PNG (checked 2026-10-11): the native coin has no token address (the list's
-# WPOL entry shows the retired MATIC mark), USDT0's is a JPEG and WETH's a WebP. These are CoinGecko's images of the
-# same coins (POL, Tether, WETH).
-COIN_LOGO_URL_OVERRIDES = {
-    "POL": "https://assets.coingecko.com/coins/images/32440/large/polygon.png",
-    "USDT": "https://assets.coingecko.com/coins/images/325/large/Tether.png",
-    "WETH": "https://assets.coingecko.com/coins/images/2518/large/weth.png",
-}
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-LOGO_DOWNLOAD_TIMEOUT = httpx.Timeout(30.0)
-
-
-async def sweep_invoice(invoice_id: str, *, skipped_asset_symbols: list[str]) -> None:
-    try:
-        async with (
-            open_cli_invoice_resources() as resources,
-            resources.database.session_factory() as session,
-            session.begin(),
-        ):
-            invoice_service = InvoiceService(
-                session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
-            )
-            recorded = await invoice_service.sweep_invoice_by_hand(
-                invoice_id, skipped_asset_symbols=skipped_asset_symbols
-            )
-    except AppError as error:
-        typer.echo(f"refused: {error.message}", err=True)
-        raise typer.Exit(1) from error
-    if not recorded:
-        typer.echo(f"a sweep of {invoice_id} is already under way")
-        return
-    skipped_note = f" without {', '.join(skipped_asset_symbols)}" if skipped_asset_symbols else ""
-    typer.echo(f"sweep of {invoice_id}{skipped_note} recorded")
-
-
-async def sweep_static_deposit_address(
-    static_deposit_address_id: str, *, skipped_asset_symbols: list[str], clears_skipped_tokens: bool
-) -> None:
-    try:
-        async with (
-            open_cli_invoice_resources() as resources,
-            resources.database.session_factory() as session,
-            session.begin(),
-        ):
-            readings_service = StaticDepositReadingsService(
-                session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
-            )
-            recorded = await readings_service.sweep_by_hand(
-                static_deposit_address_id,
-                skipped_asset_symbols=skipped_asset_symbols,
-                clears_skipped_tokens=clears_skipped_tokens,
-            )
-    except AppError as error:
-        typer.echo(f"refused: {error.message}", err=True)
-        raise typer.Exit(1) from error
-    if not recorded:
-        typer.echo(f"a sweep of {static_deposit_address_id} is already under way")
-        return
-    skipped_note = f" without {', '.join(skipped_asset_symbols)}" if skipped_asset_symbols else ""
-    typer.echo(f"sweep of {static_deposit_address_id}{skipped_note} recorded")
-
-
-async def list_refunds_needing_owner() -> None:
-    async with open_cli_invoice_resources() as resources, resources.database.session_factory() as session:
-        chains_service = resources.invoice_wiring.chains_service
-        settlement_service = SettlementService(
-            session, operator_key_addresses=resources.invoice_wiring.operator_key_addresses
-        )
-        for refund in await settlement_service.list_refunds_needing_owner():
-            asset = chains_service.get_asset(refund.chain_key, symbol=refund.asset_symbol)
-            amount = DecimalAmountFormatter().format_base_units(refund.amount_base_units, decimals=asset.decimals)
-            typer.echo(
-                f"{refund.operation_id}\t{refund.status}\t{refund.invoice_id}\t{amount} {refund.asset_symbol} to "
-                f"{refund.recipient_address}"
-                f"\tnonce {refund.nonce} of {refund.operator_address}\t{refund.created_at.isoformat()}"
-            )
-            for transaction_hash in refund.attempt_transaction_hashes:
-                typer.echo(f"\tattempt {transaction_hash}")
-
-
-async def settle_refund_needing_owner(
-    operation_id: int, *, paid_transaction_hash: str | None, nonce_taking_transaction_hash: str | None
-) -> None:
-    try:
-        async with (
-            open_cli_invoice_resources() as resources,
-            resources.database.session_factory() as session,
-            session.begin(),
-        ):
-            readings_service = ChainReadingsService(
-                session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
-            )
-            operation = await readings_service.settle_refund_needing_owner(
-                operation_id,
-                paid_transaction_hash=paid_transaction_hash,
-                nonce_taking_transaction_hash=nonce_taking_transaction_hash,
-            )
-    except AppError as error:
-        typer.echo(f"refused: {error.message}", err=True)
-        raise typer.Exit(1) from error
-    except EvmRpcUnavailableError as error:
-        typer.echo(f"refused: the chain did not answer ({error}); nothing changed, try again in a minute", err=True)
-        raise typer.Exit(1) from error
-    typer.echo(f"refund {operation.operation_id} of {operation.invoice_id} is now {operation.status.value}")
-
-
-async def record_stray_payment_from_transaction(transaction_hash: str, *, chain_key: str) -> None:
-    """Thin wrapper over ``ChainReadingsService.record_stray_payment_from_transaction`` (INC-001)."""
-    try:
-        async with (
-            open_cli_invoice_resources() as resources,
-            resources.database.session_factory() as session,
-            session.begin(),
-        ):
-            readings_service = ChainReadingsService(
-                session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
-            )
-            invoice_ids = await readings_service.record_stray_payment_from_transaction(
-                transaction_hash, chain_key=chain_key
-            )
-    except AppError as error:
-        typer.echo(f"refused: {error.message}", err=True)
-        raise typer.Exit(1) from error
-    except EvmRpcUnavailableError as error:
-        typer.echo(f"refused: the chain did not answer ({error}); nothing changed, try again in a minute", err=True)
-        raise typer.Exit(1) from error
-    typer.echo(f"stray payment recorded on {', '.join(invoice_ids)}; it goes back by itself where the rules allow")
-
-
-def echo_recovered_deposit(recovered_deposit: RecoveredDeposit) -> bool:
-    """Print what was found; False when the predicted address is not the one the log named."""
-    typer.echo(
-        f"{recovered_deposit.invoice_id}\t{recovered_deposit.chain_key}\tdeposit {recovered_deposit.deposit_address}"
-        f"\tdestination {recovered_deposit.destination_address}"
-    )
-    if not RecoveredDepositFactsService().matches_logged_deposit_address(recovered_deposit):
-        typer.echo(
-            f"\tMISMATCH: the log names {recovered_deposit.logged_deposit_address}; another PAY_INVOICE_SALT_SEED, or "
-            "an invoice made before the seed (its salt is only in Postgres and the backups)"
-        )
-        return False
-    for balance in recovered_deposit.balances:
-        amount = (
-            "unreadable"
-            if balance.balance_base_units is None
-            else DecimalAmountFormatter().format_base_units(balance.balance_base_units, decimals=balance.decimals)
-        )
-        typer.echo(f"\tbalance\t{balance.asset_symbol}\t{amount}")
-    if not any(balance.balance_base_units for balance in recovered_deposit.balances):
-        typer.echo("\tnothing to sweep")
-        return True
-    token_list = ",".join(recovered_deposit.sweep_token_addresses)
-    typer.echo(f"\tsweep to\t{recovered_deposit.factory_address}")
-    typer.echo(f"\tsweep data\t0x{recovered_deposit.sweep_call_data.hex()}")
-    typer.echo(
-        f"\tsweep with\tcast send {recovered_deposit.factory_address} "
-        f"'sweepToDestination(bytes32,address,address[])' 0x{recovered_deposit.invoice_salt.hex()} "
-        f"{recovered_deposit.destination_address} '[{token_list}]' --rpc-url <rpc-url> --account <keystore-account>"
-    )
-    return True
-
-
-async def recover_deposits(recovery_requests: list[DepositRecoveryRequest]) -> bool:
-    """True when every deposit was found and matched its log line."""
-    all_recovered = True
-    async with open_cli_chain_resources() as invoice_wiring:
-        recovery_service = DepositRecoveryService(invoice_wiring)
-        for recovery_request in recovery_requests:
-            try:
-                recovered_deposit = await recovery_service.recover_deposit(
-                    recovery_request.invoice_id,
-                    destination_address=recovery_request.destination_address,
-                    chain_key=recovery_request.chain_key,
-                    logged_deposit_address=recovery_request.deposit_address,
-                )
-            except AppError as error:
-                typer.echo(f"{recovery_request.invoice_id}\trefused: {error.message}", err=True)
-                all_recovered = False
-                continue
-            except EvmRpcUnavailableError as error:
-                typer.echo(f"{recovery_request.invoice_id}\tthe chain did not answer ({error})", err=True)
-                all_recovered = False
-                continue
-            all_recovered = echo_recovered_deposit(recovered_deposit) and all_recovered
-    return all_recovered
-
-
-def download_coin_logos(chain_key: str) -> None:
-    chain = next((chain for chain in read_enabled_chains() if chain.key == chain_key), None)
-    if chain is None:
-        raise typer.BadParameter(f"{chain_key} is not an enabled chain (PAY_ENABLED_CHAINS)", param_hint="--chain")
-    if not isinstance(chain, EvmChainConfiguration):
-        raise typer.BadParameter(
-            f"{chain_key} is a Monero chain: it has no token list to fetch logos from", param_hint="--chain"
-        )
-    token_list_url = COINGECKO_TOKEN_LIST_URLS.get(chain.chain_id)
-    if token_list_url is None:
-        raise typer.BadParameter(f"no token list is known for chain id {chain.chain_id}", param_hint="--chain")
-    with httpx.Client(timeout=LOGO_DOWNLOAD_TIMEOUT, follow_redirects=True) as http_client:
-        token_list_response = http_client.get(token_list_url)
-        token_list_response.raise_for_status()
-        token_by_address = {
-            str(token["address"]).lower(): token
-            for token in token_list_response.json()["tokens"]
-            if token.get("chainId") == chain.chain_id
-        }
-        COIN_LOGOS_DIRECTORY.mkdir(parents=True, exist_ok=True)
-        for asset in chain.assets:
-            token = token_by_address.get(asset.token_address.lower()) if asset.token_address is not None else None
-            if asset.token_address is not None and token is None:
-                typer.echo(f"refused: {asset.symbol} {asset.token_address} is not in {token_list_url}", err=True)
-                raise typer.Exit(1)
-            if token is not None and token.get("decimals") != asset.decimals:
-                typer.echo(
-                    f"refused: {asset.symbol} has {token.get('decimals')} decimals in the token list, "
-                    f"{asset.decimals} in chains.toml",
-                    err=True,
-                )
-                raise typer.Exit(1)
-            logo_url = COIN_LOGO_URL_OVERRIDES.get(asset.symbol) or (
-                str(token["logoURI"]).replace("/thumb/", "/large/") if token is not None else None
-            )
-            if logo_url is None:
-                typer.echo(f"refused: no logo source for {asset.symbol}; add one to COIN_LOGO_URL_OVERRIDES", err=True)
-                raise typer.Exit(1)
-            logo_response = http_client.get(logo_url)
-            logo_response.raise_for_status()
-            if not logo_response.content.startswith(PNG_SIGNATURE):
-                typer.echo(f"refused: {logo_url} is not a PNG; add a PNG source to COIN_LOGO_URL_OVERRIDES", err=True)
-                raise typer.Exit(1)
-            logo_path = COIN_LOGOS_DIRECTORY / f"{asset.symbol.lower()}.png"
-            logo_path.write_bytes(logo_response.content)
-            typer.echo(f"{asset.symbol}\t{len(logo_response.content)} bytes\t{logo_url}")
 
 
 @cli_application.command("download-coin-logos")
@@ -344,7 +95,7 @@ def download_coin_logos_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
 ) -> None:
     """Write each configured asset's logo to frontend/public/coin_logos/ from CoinGecko's token list (by hand)."""
-    download_coin_logos(chain)
+    CoinLogoDownloader().download_coin_logos(chain)
 
 
 @cli_application.command("recover-deposit")
@@ -376,7 +127,7 @@ def recover_deposit_command(
         ]
     else:
         raise typer.BadParameter("give --invoice-id and --destination, or --from-log", param_hint="--invoice-id")
-    if not asyncio.run(recover_deposits(recovery_requests)):
+    if not uvloop.run(DepositRecoveryCommand().recover_deposits(recovery_requests)):
         raise typer.Exit(1)
 
 
@@ -391,7 +142,7 @@ def sweep_invoice_command(
     ] = None,
 ) -> None:
     """Clear ``sweep_blocked`` and record a sweep of the invoice's deposit, without the ``--skip-token`` ones."""
-    asyncio.run(sweep_invoice(invoice_id, skipped_asset_symbols=skip_token or []))
+    uvloop.run(SweepCommands().sweep_invoice(invoice_id, skipped_asset_symbols=skip_token or []))
 
 
 @cli_application.command("sweep-static-deposit-address")
@@ -409,8 +160,8 @@ def sweep_static_deposit_address_command(
     ] = False,
 ) -> None:
     """Clear a static deposit address's ``sweep_blocked`` and record a sweep, without its skipped tokens."""
-    asyncio.run(
-        sweep_static_deposit_address(
+    uvloop.run(
+        SweepCommands().sweep_static_deposit_address(
             static_deposit_address_id,
             skipped_asset_symbols=skip_token or [],
             clears_skipped_tokens=clear_skipped_tokens,
@@ -426,12 +177,12 @@ def record_stray_payment_from_transaction_command(
     """Record money in a coin an invoice did not ask for from its transaction, so it goes back by itself."""
     if not re.fullmatch(TRANSACTION_HASH_PATTERN, transaction_hash):
         raise typer.BadParameter("a transaction hash is 0x and 64 hex digits", param_hint="TRANSACTION_HASH")
-    asyncio.run(record_stray_payment_from_transaction(transaction_hash.lower(), chain_key=chain))
+    uvloop.run(RefundCommands().record_stray_payment_from_transaction(transaction_hash.lower(), chain_key=chain))
 
 
 @refunds_application.command("list-needing-owner")
 def list_refunds_needing_owner_command() -> None:
-    asyncio.run(list_refunds_needing_owner())
+    uvloop.run(RefundCommands().list_refunds_needing_owner())
 
 
 @refunds_application.command("mark-paid")
@@ -443,8 +194,8 @@ def mark_refund_paid_command(
 ) -> None:
     if not re.fullmatch(TRANSACTION_HASH_PATTERN, transaction_hash):
         raise typer.BadParameter("a transaction hash is 0x and 64 hex digits", param_hint="--transaction-hash")
-    asyncio.run(
-        settle_refund_needing_owner(
+    uvloop.run(
+        RefundCommands().settle_refund_needing_owner(
             operation_id, paid_transaction_hash=transaction_hash.lower(), nonce_taking_transaction_hash=None
         )
     )
@@ -465,29 +216,13 @@ def mark_refund_unpaid_command(
     """Mark a refund failed, freeing its reserved amount, once another transaction provably took its nonce."""
     if nonce_taken_by is not None and not re.fullmatch(TRANSACTION_HASH_PATTERN, nonce_taken_by):
         raise typer.BadParameter("a transaction hash is 0x and 64 hex digits", param_hint="--nonce-taken-by")
-    asyncio.run(
-        settle_refund_needing_owner(
+    uvloop.run(
+        RefundCommands().settle_refund_needing_owner(
             operation_id,
             paid_transaction_hash=None,
             nonce_taking_transaction_hash=nonce_taken_by.lower() if nonce_taken_by is not None else None,
         )
     )
-
-
-async def mint_passkey_enrollment_link(username: str, *, lifetime: timedelta) -> None:
-    try:
-        async with (
-            open_cli_database() as database,
-            database.session_factory() as session,
-            session.begin(),
-        ):
-            minted_link = await PasskeyEnrollmentLinkService(session).mint_passkey_enrollment_link(
-                username, lifetime=lifetime
-            )
-    except AppError as error:
-        typer.echo(f"refused: {error.message}", err=True)
-        raise typer.Exit(1) from error
-    typer.echo(minted_link.link.get_secret_value())
 
 
 @cli_application.command("mint-passkey-enrollment-link")
@@ -496,64 +231,10 @@ def mint_passkey_enrollment_link_command(
     expires_minutes: Annotated[int, typer.Option(min=1, max=1440, help="How long the link works.")] = 15,
 ) -> None:
     """Print a one-time link that adds a passkey to the account without signing in (account recovery)."""
-    asyncio.run(mint_passkey_enrollment_link(username, lifetime=timedelta(minutes=expires_minutes)))
-
-
-def format_findings_table(check_result: ReconciliationCheckResult) -> list[str]:
-    """The findings' columns as a plain fixed-width table, the columns in first-seen order."""
-    column_names: list[str] = []
-    for finding in check_result.findings:
-        column_names.extend(name for name in finding.columns if name not in column_names)
-    rows = [[finding.columns.get(name, "") for name in column_names] for finding in check_result.findings]
-    widths = [max(len(name), *(len(row[index]) for row in rows)) for index, name in enumerate(column_names)]
-    return [
-        "  " + "  ".join(cell.ljust(width) for cell, width in zip(cells, widths, strict=True)).rstrip()
-        for cells in [column_names, ["-" * width for width in widths], *rows]
-    ]
-
-
-async def reconcile(chain_key: str) -> bool:
-    """Print every check's summary and findings; True when nothing needs the operator."""
-    async with open_cli_invoice_resources() as resources, resources.database.session_factory() as session:
-        chain = resources.invoice_wiring.chains_service.get_chain(chain_key)
-        check_results = await ReconciliationService(
-            session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
-        ).run_every_check(chain)
-        if isinstance(chain, MoneroChainConfiguration):
-            check_results.insert(
-                0,
-                await MoneroReconciliationService(
-                    scanner_reader=resources.invoice_wiring.monero_sidecar,
-                    heartbeat_service=WatcherHeartbeatService(resources.redis_client.client),
-                    sidecar_is_configured=bool(read_monero_sidecar_settings().monero_sidecar_url),
-                ).check_monero_scanner(chain),
-            )
-        operator_key_report = (
-            await build_operator_key_report(resources, chain=chain)
-            if isinstance(chain, EvmChainConfiguration) and chain.key in resources.invoice_wiring.operator_key_addresses
-            else None
+    uvloop.run(
+        PasskeyEnrollmentLinkCommand().mint_passkey_enrollment_link(
+            username, lifetime=timedelta(minutes=expires_minutes)
         )
-    for check_result in check_results:
-        verdict = (
-            f"{len(check_result.findings)} need attention"
-            if check_result.findings
-            else f"warning, {check_result.warning}"
-            if check_result.warning
-            else "clean"
-        )
-        typer.echo(f"== {check_result.check_name}: {verdict} ({check_result.summary})")
-        if check_result.findings:
-            for line in format_findings_table(check_result):
-                typer.echo(line)
-            for finding in check_result.findings:
-                typer.echo(f"  - {finding.message}")
-    if operator_key_report is not None:
-        verdict = f"{len(operator_key_report.findings)} need attention" if operator_key_report.findings else "clean"
-        typer.echo(f"== operator_keys: {verdict}")
-        for line in format_operator_key_report(operator_key_report):
-            typer.echo(f"  {line}")
-    return not any(check_result.findings for check_result in check_results) and not (
-        operator_key_report is not None and operator_key_report.findings
     )
 
 
@@ -562,34 +243,9 @@ def reconcile_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
 ) -> None:
     """Read-only check of everything that needs the operator; exit 1 when anything does."""
-    if chain not in {enabled_chain.key for enabled_chain in read_enabled_chains()}:
-        raise typer.BadParameter(f"{chain} is not an enabled chain (PAY_ENABLED_CHAINS)", param_hint="--chain")
-    if not asyncio.run(reconcile(chain)):
+    CommandArgumentReader().get_enabled_chain(chain)
+    if not uvloop.run(ReconciliationCommand().reconcile(chain)):
         raise typer.Exit(1)
-
-
-async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str | None) -> bool:
-    """Record the alert; False when no operator account exists to record it on."""
-    async with open_cli_database() as database:
-        recording = await OperatorAlertRecorder(
-            session_factory=database.session_factory,
-            operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
-                read_invoice_settings().operator_account_ids_text
-            ),
-            problem_cleared_after=HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
-        ).record_new_findings(
-            [HostOperatorAlertFindingBuilder().build_host_operator_alert_finding(kind, detail=detail)], chain_key=None
-        )
-    if not recording.alerted_problem_keys:
-        typer.echo(f"{kind.value}: already alerted and still open, no reminder due")
-        return True
-    if not recording.operator_account_found:
-        typer.echo(
-            f"{kind.value}: logged only, PAY_OPERATOR_ACCOUNT_IDS is empty or its first id names no account", err=True
-        )
-        return False
-    typer.echo(f"{kind.value}: operator.alert recorded on the operator account")
-    return True
 
 
 @cli_application.command("record-operator-alert")
@@ -609,7 +265,143 @@ def record_operator_alert_command(
             f"{HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH} characters",
             param_hint="--detail",
         )
-    if not asyncio.run(record_host_operator_alert(kind, detail=detail)):
+    if not uvloop.run(HostOperatorAlertCommand().record_host_operator_alert(kind, detail=detail)):
+        raise typer.Exit(1)
+
+
+@operator_keys_application.command("list-keys")
+def list_keys_command(
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+) -> None:
+    """Every operator key of the chain with its state, balances and allowances; exit 1 when one needs the operator."""
+    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    if not uvloop.run(OperatorKeyCommands().list_keys(chain)):
+        raise typer.Exit(1)
+
+
+@operator_keys_application.command("retire-key")
+def retire_key_command(
+    address: Annotated[str, typer.Option(help="The key's address (never its private key).")],
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+) -> None:
+    """No new work for the key; what it holds goes back to the configured treasury Safe."""
+    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    try:
+        uvloop.run(
+            OperatorKeyCommands().retire_key(
+                chain, operator_address=CommandArgumentReader().read_checksum_address(address, option_name="--address")
+            )
+        )
+    except AppError as error:
+        typer.echo(error.message, err=True)
+        raise typer.Exit(1) from error
+
+
+@operator_keys_application.command("unfreeze-key")
+def unfreeze_key_command(
+    address: Annotated[str, typer.Option(help="The key's address (never its private key).")],
+    reason: Annotated[str, typer.Option(help="Why the use outside pay-7331 was the owner's own; kept on the key.")],
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+) -> None:
+    """Active again after a freeze, only when that use was the owner's own."""
+    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    if not reason.strip():
+        raise typer.BadParameter("say why", param_hint="--reason")
+    try:
+        uvloop.run(
+            OperatorKeyCommands().unfreeze_key(
+                chain,
+                operator_address=CommandArgumentReader().read_checksum_address(address, option_name="--address"),
+                reason=reason,
+            )
+        )
+    except AppError as error:
+        typer.echo(error.message, err=True)
+        raise typer.Exit(1) from error
+
+
+@operator_keys_application.command("fill-abandoned-nonces")
+def fill_abandoned_nonces_command(
+    address: Annotated[str, typer.Option(help="The key's address (never its private key).")],
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+) -> None:
+    """Use each nonce a frozen key was handed but never used, with a 0-value transfer to itself; exit 1 when not all
+    of them mined in time."""
+    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    if not uvloop.run(
+        OperatorKeyCommands().fill_abandoned_nonces(
+            chain, operator_address=CommandArgumentReader().read_checksum_address(address, option_name="--address")
+        )
+    ):
+        raise typer.Exit(1)
+
+
+@treasury_application.command("create-safe")
+def create_safe_command(
+    owner_address: Annotated[str, typer.Option(help="The Safe's one owner (threshold 1), e.g. a hardware wallet.")],
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+) -> None:
+    """Create the treasury Safe (the watcher sends it from the refund key); prints its address."""
+    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    try:
+        uvloop.run(
+            TreasuryCommands().create_safe(
+                chain,
+                owner_address=CommandArgumentReader().read_checksum_address(
+                    owner_address, option_name="--owner-address"
+                ),
+            )
+        )
+    except AppError as error:
+        typer.echo(error.message, err=True)
+        raise typer.Exit(1) from error
+
+
+@treasury_application.command("setup-transactions")
+def setup_transactions_command(
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+) -> None:
+    """The setup still missing, as a Safe Transaction Builder batch file on stdout."""
+    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    try:
+        uvloop.run(TreasuryCommands().print_setup_transactions(chain))
+    except AppError as error:
+        typer.echo(error.message, err=True)
+        raise typer.Exit(1) from error
+
+
+@treasury_application.command("execute-setup")
+def execute_setup_command(
+    owner_key_environment_variable: Annotated[
+        str, typer.Option(help="The environment variable holding the owner's private key (never the key itself).")
+    ],
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+) -> None:
+    """Send the setup batch with the owner's key. Fork e2e and test Safes only: a Safe holding real money is set up
+    in the Safe app from ``setup-transactions``, its owner key never on this host."""
+    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    owner_private_key = TreasuryCommands().read_owner_private_key(owner_key_environment_variable)
+    try:
+        succeeded = uvloop.run(TreasuryCommands().execute_setup(chain, owner_private_key=owner_private_key))
+    except AppError as error:
+        typer.echo(error.message, err=True)
+        raise typer.Exit(1) from error
+    if not succeeded:
+        raise typer.Exit(1)
+
+
+@treasury_application.command("status")
+def status_command(
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+) -> None:
+    """The Safe's owners, module, delegates and balances and each key's allowance; exit 1 when something is missing."""
+    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    try:
+        healthy = uvloop.run(TreasuryCommands().print_status(chain))
+    except AppError as error:
+        typer.echo(error.message, err=True)
+        raise typer.Exit(1) from error
+    if not healthy:
         raise typer.Exit(1)
 
 

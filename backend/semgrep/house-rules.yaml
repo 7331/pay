@@ -277,8 +277,6 @@ rules:
     paths:
       exclude:
         # existing violations at the port (2026-10-21); this list only shrinks
-        - app/cli.py
-        - app/cli_operator_keys.py
         - app/lifespan/composition.py
         - app/payments/account_events/router.py
         - app/payments/accounts/preferences_service.py
@@ -290,7 +288,6 @@ rules:
         - app/payments/invoices/transaction_readings.py
         - app/payments/payment_links/router.py
         - app/payments/payment_links/service.py
-        - app/watcher_healthcheck.py
     # `case C(...)` class patterns are not covered: semgrep 1.176.1 cannot parse `(...)` or `$...ARGS`
     # inside a class pattern, so a rule would only see exact argument lists.
     patterns:

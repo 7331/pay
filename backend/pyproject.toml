@@ -35,6 +35,8 @@ dependencies = [
     "structlog>=26.1.0",
     "typer>=0.27.3",
     "uvicorn[standard]>=0.54.0",
+    # The event loop the watcher, its health check and the CLI start on; uvicorn[standard] brings the API's.
+    "uvloop>=0.23.0",
     # Account passkeys: WebAuthn options and response checks. Pinned exactly: it guards every sign-in.
     "webauthn==3.0.1",
 ]
@@ -107,8 +109,6 @@ force-sort-within-sections = true
 "tools/*" = ["INP001"]
 # typer commands take their arguments positionally by design.
 "app/cli.py" = ["PLR0917"]
-"app/cli_operator_keys.py" = ["PLR0917"]
-"app/cli_treasury.py" = ["PLR0917"]
 # Vulture's allow-list names the reported names as bare expressions, which is all it is
 # (https://github.com/jendrikseipp/vulture#whitelists).
 "vulture_whitelist.py" = ["B018", "F821"]
@@ -155,9 +155,8 @@ layers = [
     # Entry roots: the process entry modules, the API's middleware and app/lifespan, which opens each process's
     # resources and wires every domain.
     "main | watcher | cli | watcher_healthcheck",
-    # The CLI's command groups (2026-10-13); treasury prints the operator key report.
-    "cli_treasury",
-    "cli_operator_keys",
+    # What each CLI command does (2026-10-13).
+    "cli_commands",
     "rate_limit_middleware | request_log_middleware",
     "lifespan",
     "models",
@@ -199,11 +198,21 @@ ignore_imports = [
 name = "Routes and process entry modules never import a model, repository or store (go through a service)"
 type = "forbidden"
 source_modules = [
-    "app.**.router", "app.**.dependencies", "app.main", "app.watcher", "app.cli", "app.cli_operator_keys",
-    "app.cli_treasury", "app.watcher_healthcheck",
+    "app.**.router", "app.**.dependencies", "app.main", "app.watcher", "app.cli", "app.cli_commands",
+    "app.watcher_healthcheck",
 ]
 forbidden_modules = ["app.**.tables", "app.**.repository", "app.**.store"]
 allow_indirect_imports = "true"
+
+[[tool.importlinter.contracts]]
+name = "One CLI command's work never imports another's; they share the argument reader and the operator key report"
+type = "layers"
+containers = ["app.cli_commands"]
+exhaustive = true
+layers = [
+    "coin_logo_downloader | deposit_recovery_command | host_operator_alert_command | operator_key_commands | passkey_enrollment_link_command | reconciliation_command | refund_commands | sweep_commands | treasury_commands",
+    "command_argument_reader | operator_key_report_formatter | operator_key_report_reader",
+]
 
 [[tool.importlinter.contracts]]
 name = "Models never import transport frameworks"
