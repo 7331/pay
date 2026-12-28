@@ -224,7 +224,11 @@ class RateLimitRequestsMiddleware:
             return None
         try:
             async with resources.database.session_factory() as session, session.begin():
-                return await AccountApiTokenService(session).find_api_token_account_id(api_token)
+                return await AccountApiTokenService(
+                    session,
+                    public_base_url=resources.invoice_wiring.public_base_url,
+                    chains_service=resources.chains_service,
+                ).find_api_token_account_id(api_token)
         except (SQLAlchemyError, OSError):
             return None
 

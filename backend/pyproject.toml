@@ -218,7 +218,7 @@ source_modules = [
     "app.watcher",
     "app.watcher_healthcheck",
     "app.lifespan.watcher_lifespan",
-    "app.lifespan.composition",
+    "app.lifespan.cli_resources_opener",
     "app.payments.chain_watcher",
     "app.payments.settlements",
 ]

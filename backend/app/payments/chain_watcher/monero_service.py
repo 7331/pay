@@ -77,6 +77,8 @@ class MoneroChainWatcherService:
             operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
                 wiring.invoice_settings.operator_account_ids_text
             ),
+            public_base_url=wiring.public_base_url,
+            chains_service=wiring.chains_service,
         )
 
     async def run_tick(self) -> bool:

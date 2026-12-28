@@ -71,8 +71,12 @@ from app.shared.path_params import API_PREFIX, AccountPasskeyIdPath
 account_events_router = APIRouter(prefix=API_PREFIX)
 
 
-def get_account_event_service(session: DatabaseSession) -> AccountEventService:
-    return AccountEventService(session)
+def get_account_event_service(session: DatabaseSession, *, resources: ResourcesDependency) -> AccountEventService:
+    return AccountEventService(
+        session,
+        public_base_url=resources.invoice_wiring.public_base_url,
+        chains_service=resources.chains_service,
+    )
 
 
 AccountEventServiceDependency = Annotated[AccountEventService, Depends(get_account_event_service)]

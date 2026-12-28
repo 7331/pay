@@ -279,7 +279,6 @@ rules:
         # existing violations at the port (2026-10-21); this list only shrinks
         - app/cli.py
         - app/cli_operator_keys.py
-        - app/lifespan/composition.py
         - app/payments/account_events/router.py
         - app/payments/accounts/preferences_service.py
         - app/payments/invoice_schedules/router.py

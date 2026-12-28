@@ -48,6 +48,7 @@ from app.payments.account_events.service import ACCOUNT_EVENT_PUBLIC_ID_PATTERN
 from app.payments.account_events.stream_subscription import AccountEventSubscription
 from app.payments.account_events.tables import AccountEvent
 from app.payments.accounts.service import AccountService
+from app.payments.chains.service import ChainsService
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -64,8 +65,10 @@ type SessionFactory = Callable[[], AsyncSession]
 
 
 class AccountEventStreamService:
-    def __init__(self, *, session_factory: SessionFactory) -> None:
+    def __init__(self, *, session_factory: SessionFactory, public_base_url: str, chains_service: ChainsService) -> None:
         self.session_factory = session_factory
+        self.public_base_url = public_base_url
+        self.chains_service = chains_service
         self.account_event_presenter = AccountEventPresenter()
         self.subscriptions_by_account_id: dict[int, set[AccountEventSubscription]] = {}
         self.subscriber_present = asyncio.Event()
@@ -109,7 +112,10 @@ class AccountEventStreamService:
         window_start = datetime.now(UTC) - LATE_COMMIT_WINDOW
         new_events: list[AccountEvent] = []
         async with self.session_factory() as session, session.begin():
-            account_id_by_live_session_id = await AccountService(session).find_live_session_account_ids(
+            account_service = AccountService(
+                session, public_base_url=self.public_base_url, chains_service=self.chains_service
+            )
+            account_id_by_live_session_id = await account_service.find_live_session_account_ids(
                 sorted({subscription.account_session_id for subscription in subscriptions})
             )
             for subscription in subscriptions:

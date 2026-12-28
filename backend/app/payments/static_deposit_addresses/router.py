@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Response
 
+from app.lifespan.dependencies import ResourcesDependency
 from app.payments.accounts.dependencies import AccountOrApiTokenAccessDependency
 from app.payments.accounts.errors import OriginMismatchError
 from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
@@ -50,10 +51,13 @@ async def create_static_deposit_address(
     *,
     account_access: AccountOrApiTokenAccessDependency,
     static_deposit_address_service: StaticDepositAddressServiceDependency,
+    resources: ResourcesDependency,
 ) -> StaticDepositAddressResponse:
     """The account's permanent address for the customer on the chain; repeating it answers the one already made."""
     return await static_deposit_address_service.create_static_deposit_address(
-        creation_request, account_access=account_access
+        creation_request,
+        account_access=account_access,
+        maximum_addresses=resources.maximum_static_deposit_addresses_per_account,
     )
 
 

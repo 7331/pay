@@ -27,6 +27,8 @@ class InvoiceWiring(BaseModel):
     # The Monero scanner sidecar (PLAN.md section 14), one client for every port: wallet checks, subaddresses, the
     # tip and txid checks. ``UnavailableMoneroSidecar`` with no Monero chain enabled or ``PAY_MONERO_SIDECAR_URL`` empty.
     monero_sidecar: MoneroSidecar
+    # Whether ``PAY_MONERO_SIDECAR_URL`` is set: with none, Monero chains are left idle on purpose.
+    monero_sidecar_is_configured: bool
     # Seals and opens accounts' private view keys (monero_wallets/view_key_cipher.py).
     monero_private_view_key_encryption_key: bytes
     # Each chain's refund and sweeper key addresses (no keys); chains with no refund key are absent.

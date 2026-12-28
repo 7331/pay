@@ -20,11 +20,10 @@
 
 from datetime import UTC, datetime
 
-from pydantic import JsonValue
+from pydantic import JsonValue, SecretStr
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import read_application_settings
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.models import ClaimedAccountEvent
 from app.payments.account_webhooks import models
@@ -53,8 +52,7 @@ from app.payments.accounts import models as account_models
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
-from app.payments.invoices.configuration import read_invoice_settings
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
+from app.payments.chains.service import ChainsService
 from app.shared.errors import AppError
 from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
@@ -66,13 +64,21 @@ DISCORD_WEBHOOK_ID_UNIQUE_INDEX = "uq_account_discord_webhooks_discord_webhook_i
 
 
 class AccountDiscordWebhookService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        public_base_url: str,
+        chains_service: ChainsService,
+        invoice_salt_seed: SecretStr,
+        operator_alert_account_id: int | None,
+    ) -> None:
+        self.public_base_url = public_base_url
+        self.operator_alert_account_id = operator_alert_account_id
         self.repository = AccountWebhookRepository(session=session)
-        self.account_service = AccountService(session)
+        self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
         self.webhook_secret_cipher = AccountWebhookSecretCipher()
-        self.encryption_key = self.webhook_secret_cipher.derive_discord_webhook_token_encryption_key(
-            read_invoice_settings().invoice_salt_seed
-        )
+        self.encryption_key = self.webhook_secret_cipher.derive_discord_webhook_token_encryption_key(invoice_salt_seed)
         self.delivery_presenter = AccountWebhookDeliveryPresenter()
         self.discord_message_builder = DiscordMessageBuilder()
 
@@ -104,9 +110,7 @@ class AccountDiscordWebhookService:
     def is_operator_account(self, account_id: int) -> bool:
         """Whether operator alerts go to this account: the first of ``PAY_OPERATOR_ACCOUNT_IDS``. ``account_id`` is a
         signed-in account's, so it exists."""
-        return account_id == OperatorAccountIdsParser().find_operator_alert_account_id(
-            read_invoice_settings().operator_account_ids_text
-        )
+        return account_id == self.operator_alert_account_id
 
     async def set_operator_alert_repeat_hours(
         self, account_access: AccountAccess, *, repeat_hours: int
@@ -239,7 +243,7 @@ class AccountDiscordWebhookService:
                 self.discord_message_builder.build_discord_operator_alert_content(
                     account_event.account_event_response,
                     repeat_hours=discord_webhook.operator_alert_repeat_hours,
-                    activity_url=f"{read_application_settings().public_base_url.rstrip('/')}/activity",
+                    activity_url=f"{self.public_base_url}/activity",
                 )
                 if account_event.account_event_response.type == AccountEventType.OPERATOR_ALERT
                 else self.discord_message_builder.build_discord_invoice_event_content(

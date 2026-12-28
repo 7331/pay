@@ -20,7 +20,6 @@ from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.invoices.errors import FactoryNotDeployedError
 from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
 from app.payments.invoices.service import InvoiceService
-from app.payments.static_deposit_addresses.configuration import read_static_deposit_address_settings
 from app.payments.static_deposit_addresses.deposit_salts import StaticDepositSaltDeriver
 from app.payments.static_deposit_addresses.enums import UncreditedReason
 from app.payments.static_deposit_addresses.errors import (
@@ -56,7 +55,6 @@ class StaticDepositAddressService:
         self.repository = StaticDepositAddressRepository(session=session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
-        self.settings = read_static_deposit_address_settings()
 
     # Presenting
 
@@ -129,6 +127,7 @@ class StaticDepositAddressService:
         creation_request: CreateStaticDepositAddressRequest,
         *,
         account_access: AccountAccess | AccountApiTokenAccess,
+        maximum_addresses: int,
     ) -> StaticDepositAddressResponse:
         """The account's address for the customer on the chain: the one already made, or a new one."""
         chain_key = creation_request.chain or self.invoice_service.list_invoiceable_evm_chain_keys()[0]
@@ -142,13 +141,9 @@ class StaticDepositAddressService:
         )
         if existing is not None:
             return await self.present_with_totals(existing, with_payments=False)
-        if (
-            await self.repository.count_account_static_deposit_addresses(account_id)
-            >= self.settings.maximum_static_deposit_addresses_per_account
-        ):
+        if await self.repository.count_account_static_deposit_addresses(account_id) >= maximum_addresses:
             raise StaticDepositAddressLimitReachedError(
-                f"this account has {self.settings.maximum_static_deposit_addresses_per_account} static deposit "
-                "addresses, the most it may have"
+                f"this account has {maximum_addresses} static deposit addresses, the most it may have"
             )
         if creation_request.assets is not None:
             for symbol in creation_request.assets:

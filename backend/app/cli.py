@@ -59,10 +59,9 @@ import typer
 
 from app.cli_operator_keys import build_operator_key_report, format_operator_key_report, operator_keys_application
 from app.cli_treasury import treasury_application
-from app.config import read_logging_settings
+from app.config import LoggingSettings
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
-from app.infrastructure.monero_sidecar_api.configuration import read_monero_sidecar_settings
-from app.lifespan.composition import open_cli_chain_resources, open_cli_database, open_cli_invoice_resources
+from app.lifespan.cli_resources_opener import CliResourcesOpener
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.chain_watcher.enums import HostOperatorAlertKind
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
@@ -78,10 +77,10 @@ from app.payments.chain_watcher.operator_alert_recorder import (
     OperatorAlertRecorder,
 )
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
-from app.payments.chains.configuration import read_enabled_chains
+from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.configuration import read_invoice_settings
+from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.deposit_recovery_service import DepositRecoveryService
 from app.payments.invoices.logged_invoice_creation_reader import LoggedInvoiceCreationReader
 from app.payments.invoices.models import DepositRecoveryRequest, RecoveredDeposit
@@ -119,7 +118,7 @@ LOGO_DOWNLOAD_TIMEOUT = httpx.Timeout(30.0)
 async def sweep_invoice(invoice_id: str, *, skipped_asset_symbols: list[str]) -> None:
     try:
         async with (
-            open_cli_invoice_resources() as resources,
+            CliResourcesOpener().open_cli_invoice_resources() as resources,
             resources.database.session_factory() as session,
             session.begin(),
         ):
@@ -144,7 +143,7 @@ async def sweep_static_deposit_address(
 ) -> None:
     try:
         async with (
-            open_cli_invoice_resources() as resources,
+            CliResourcesOpener().open_cli_invoice_resources() as resources,
             resources.database.session_factory() as session,
             session.begin(),
         ):
@@ -167,7 +166,10 @@ async def sweep_static_deposit_address(
 
 
 async def list_refunds_needing_owner() -> None:
-    async with open_cli_invoice_resources() as resources, resources.database.session_factory() as session:
+    async with (
+        CliResourcesOpener().open_cli_invoice_resources() as resources,
+        resources.database.session_factory() as session,
+    ):
         chains_service = resources.invoice_wiring.chains_service
         settlement_service = SettlementService(
             session, operator_key_addresses=resources.invoice_wiring.operator_key_addresses
@@ -189,7 +191,7 @@ async def settle_refund_needing_owner(
 ) -> None:
     try:
         async with (
-            open_cli_invoice_resources() as resources,
+            CliResourcesOpener().open_cli_invoice_resources() as resources,
             resources.database.session_factory() as session,
             session.begin(),
         ):
@@ -214,7 +216,7 @@ async def record_stray_payment_from_transaction(transaction_hash: str, *, chain_
     """Thin wrapper over ``ChainReadingsService.record_stray_payment_from_transaction`` (INC-001)."""
     try:
         async with (
-            open_cli_invoice_resources() as resources,
+            CliResourcesOpener().open_cli_invoice_resources() as resources,
             resources.database.session_factory() as session,
             session.begin(),
         ):
@@ -269,7 +271,7 @@ def echo_recovered_deposit(recovered_deposit: RecoveredDeposit) -> bool:
 async def recover_deposits(recovery_requests: list[DepositRecoveryRequest]) -> bool:
     """True when every deposit was found and matched its log line."""
     all_recovered = True
-    async with open_cli_chain_resources() as invoice_wiring:
+    async with CliResourcesOpener().open_cli_chain_resources() as invoice_wiring:
         recovery_service = DepositRecoveryService(invoice_wiring)
         for recovery_request in recovery_requests:
             try:
@@ -292,7 +294,7 @@ async def recover_deposits(recovery_requests: list[DepositRecoveryRequest]) -> b
 
 
 def download_coin_logos(chain_key: str) -> None:
-    chain = next((chain for chain in read_enabled_chains() if chain.key == chain_key), None)
+    chain = next((chain for chain in EnabledChainsReader().read_enabled_chains() if chain.key == chain_key), None)
     if chain is None:
         raise typer.BadParameter(f"{chain_key} is not an enabled chain (PAY_ENABLED_CHAINS)", param_hint="--chain")
     if not isinstance(chain, EvmChainConfiguration):
@@ -477,13 +479,13 @@ def mark_refund_unpaid_command(
 async def mint_passkey_enrollment_link(username: str, *, lifetime: timedelta) -> None:
     try:
         async with (
-            open_cli_database() as database,
-            database.session_factory() as session,
+            CliResourcesOpener().open_cli_database() as resources,
+            resources.database.session_factory() as session,
             session.begin(),
         ):
-            minted_link = await PasskeyEnrollmentLinkService(session).mint_passkey_enrollment_link(
-                username, lifetime=lifetime
-            )
+            minted_link = await PasskeyEnrollmentLinkService(
+                session, public_base_url=resources.public_base_url, chains_service=resources.chains_service
+            ).mint_passkey_enrollment_link(username, lifetime=lifetime)
     except AppError as error:
         typer.echo(f"refused: {error.message}", err=True)
         raise typer.Exit(1) from error
@@ -514,7 +516,10 @@ def format_findings_table(check_result: ReconciliationCheckResult) -> list[str]:
 
 async def reconcile(chain_key: str) -> bool:
     """Print every check's summary and findings; True when nothing needs the operator."""
-    async with open_cli_invoice_resources() as resources, resources.database.session_factory() as session:
+    async with (
+        CliResourcesOpener().open_cli_invoice_resources() as resources,
+        resources.database.session_factory() as session,
+    ):
         chain = resources.invoice_wiring.chains_service.get_chain(chain_key)
         check_results = await ReconciliationService(
             session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
@@ -525,7 +530,7 @@ async def reconcile(chain_key: str) -> bool:
                 await MoneroReconciliationService(
                     scanner_reader=resources.invoice_wiring.monero_sidecar,
                     heartbeat_service=WatcherHeartbeatService(resources.redis_client.client),
-                    sidecar_is_configured=bool(read_monero_sidecar_settings().monero_sidecar_url),
+                    sidecar_is_configured=resources.invoice_wiring.monero_sidecar_is_configured,
                 ).check_monero_scanner(chain),
             )
         operator_key_report = (
@@ -562,7 +567,7 @@ def reconcile_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
 ) -> None:
     """Read-only check of everything that needs the operator; exit 1 when anything does."""
-    if chain not in {enabled_chain.key for enabled_chain in read_enabled_chains()}:
+    if chain not in {enabled_chain.key for enabled_chain in EnabledChainsReader().read_enabled_chains()}:
         raise typer.BadParameter(f"{chain} is not an enabled chain (PAY_ENABLED_CHAINS)", param_hint="--chain")
     if not asyncio.run(reconcile(chain)):
         raise typer.Exit(1)
@@ -570,12 +575,14 @@ def reconcile_command(
 
 async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str | None) -> bool:
     """Record the alert; False when no operator account exists to record it on."""
-    async with open_cli_database() as database:
+    async with CliResourcesOpener().open_cli_database() as resources:
         recording = await OperatorAlertRecorder(
-            session_factory=database.session_factory,
+            session_factory=resources.database.session_factory,
             operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
-                read_invoice_settings().operator_account_ids_text
+                InvoiceConfigurationReader().read_invoice_settings().operator_account_ids_text
             ),
+            public_base_url=resources.public_base_url,
+            chains_service=resources.chains_service,
             problem_cleared_after=HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
         ).record_new_findings(
             [HostOperatorAlertFindingBuilder().build_host_operator_alert_finding(kind, detail=detail)], chain_key=None
@@ -614,5 +621,5 @@ def record_operator_alert_command(
 
 
 if __name__ == "__main__":
-    LoggingConfigurator().configure_logging(read_logging_settings().log_level)
+    LoggingConfigurator().configure_logging(LoggingSettings().log_level)
     cli_application()

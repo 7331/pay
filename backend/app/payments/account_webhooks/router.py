@@ -60,8 +60,14 @@ DISCORD_WEBHOOK_CHANGES_PER_DAY = 10
 SECONDS_PER_DAY = 86400
 
 
-def get_account_webhook_service(session: DatabaseSession) -> AccountWebhookService:
-    return AccountWebhookService(session)
+def get_account_webhook_service(session: DatabaseSession, *, resources: ResourcesDependency) -> AccountWebhookService:
+    return AccountWebhookService(
+        session,
+        public_base_url=resources.invoice_wiring.public_base_url,
+        chains_service=resources.chains_service,
+        invoice_salt_seed=resources.invoice_wiring.invoice_settings.invoice_salt_seed,
+        allow_private_hosts=resources.webhook_allow_private_hosts,
+    )
 
 
 AccountWebhookServiceDependency = Annotated[AccountWebhookService, Depends(get_account_webhook_service)]
@@ -69,8 +75,16 @@ AccountWebhookServiceDependency = Annotated[AccountWebhookService, Depends(get_a
 AccountWebhookDeliveryIdPath = Annotated[str, Path(pattern=r"^whd_[1-9A-HJ-NP-Za-km-z]{22}$")]
 
 
-def get_account_discord_webhook_service(session: DatabaseSession) -> AccountDiscordWebhookService:
-    return AccountDiscordWebhookService(session)
+def get_account_discord_webhook_service(
+    session: DatabaseSession, *, resources: ResourcesDependency
+) -> AccountDiscordWebhookService:
+    return AccountDiscordWebhookService(
+        session,
+        public_base_url=resources.invoice_wiring.public_base_url,
+        chains_service=resources.chains_service,
+        invoice_salt_seed=resources.invoice_wiring.invoice_settings.invoice_salt_seed,
+        operator_alert_account_id=resources.operator_alert_account_id,
+    )
 
 
 AccountDiscordWebhookServiceDependency = Annotated[
