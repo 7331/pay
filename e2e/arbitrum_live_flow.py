@@ -11,20 +11,300 @@ from decimal import Decimal
 import sys
 import time
 
-from arbitrum_live_chain import TOKEN_ADDRESSES, ArbitrumLiveChain
-from arbitrum_live_gateway import API_URL, ArbitrumLiveGateway
-from arbitrum_live_operator import CHAIN_KEY, ArbitrumLiveOperator
+from eth_abi import encode
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from eth_utils import keccak
 from flow_checks import FlowChecks
 import httpx
-from live_database import LiveDatabase
-from live_flow_log import LiveFlowLog
-from live_flow_settings import ArbitrumLiveSettings
+from live_flow import ArbitrumLiveSettings, LiveDatabase, LiveFlowLog
 import uvloop
 
+CHAIN_ID = 42161
+RPC_URLS = ["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org"]
+TOKEN_ADDRESSES = {
+    "USDC": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+    "USDT": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+}
+TRANSFER_SELECTOR = bytes.fromhex("a9059cbb")
+BALANCE_SELECTOR = bytes.fromhex("70a08231")
+RECEIPT_TIMEOUT_SECONDS = 120
+MAXIMUM_TRANSACTION_FEE_WEI = 10**15
+# chains.toml key: the operator_nonces and outgoing_operations rows and the invoices' network.
+CHAIN_KEY = "arbitrum"
+API_URL = "http://api:8000/api/v1"
 PAY_THROUGH_TIMEOUT_SECONDS = 3600
+
+
+class ArbitrumLiveChain:
+    """Reads, and sends a signed transaction until it is mined. The caller picks the nonce: the payer's from the chain
+    (``send_from_payer``), the operator's from the gateway's allocator (``ArbitrumLiveOperator``)."""
+
+    def __init__(self, http_client: httpx.AsyncClient) -> None:
+        self.http_client = http_client
+        self.checks = FlowChecks()
+
+    async def call_rpc(self, method: str, *params: object) -> object:
+        for rpc_url in RPC_URLS:
+            try:
+                response = await self.http_client.post(
+                    rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": list(params)}
+                )
+                response.raise_for_status()
+                result = response.json()
+                if "result" in result:
+                    return result["result"]
+            except (httpx.HTTPError, ValueError):
+                continue
+        raise RuntimeError(f"Arbitrum RPC did not answer {method}")
+
+    async def read_quantity(self, method: str, *params: object) -> int:
+        return int(str(await self.call_rpc(method, *params)), 16)
+
+    async def is_expected_chain(self) -> bool:
+        return await self.read_quantity("eth_chainId") == CHAIN_ID
+
+    async def read_native_balance(self, address: str) -> int:
+        return await self.read_quantity("eth_getBalance", address, "latest")
+
+    async def read_token_balance(self, address: str, *, symbol: str) -> int:
+        call_data = "0x" + (BALANCE_SELECTOR + encode(["address"], [address])).hex()
+        return await self.read_quantity("eth_call", {"to": TOKEN_ADDRESSES[symbol], "data": call_data}, "latest")
+
+    def build_token_transfer(self, recipient: str, *, base_units: int) -> bytes:
+        return TRANSFER_SELECTOR + encode(["address", "uint256"], [recipient, base_units])
+
+    async def wait_for_mined_receipt(self, transaction_hash: str) -> None:
+        deadline = time.monotonic() + RECEIPT_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            match await self.call_rpc("eth_getTransactionReceipt", transaction_hash):
+                case None:
+                    await asyncio.sleep(2)
+                case dict() as receipt:
+                    self.checks.require(
+                        int(receipt["status"], 16) == 1, message=f"transaction reverted: {transaction_hash}"
+                    )
+                    return
+                case answer:
+                    raise TypeError(f"{transaction_hash}: the endpoint answered {answer!r}, not a receipt")
+        raise RuntimeError(f"transaction was not mined within {RECEIPT_TIMEOUT_SECONDS}s: {transaction_hash}")
+
+    async def prepare_transaction(
+        self, account: LocalAccount, *, destination: str, amount_wei: int, call_data: bytes = b""
+    ) -> dict:
+        """Everything but the nonce."""
+        latest_block = await self.call_rpc("eth_getBlockByNumber", "latest", False)
+        priority_fee = await self.read_quantity("eth_maxPriorityFeePerGas")
+        match latest_block:
+            case {"baseFeePerGas": base_fee}:
+                maximum_fee = 2 * int(str(base_fee), 16) + priority_fee
+            case _:
+                raise TypeError(f"the endpoint answered {latest_block!r}, not the latest block")
+        estimate_fields = {
+            "from": account.address,
+            "to": destination,
+            "value": hex(amount_wei),
+            "data": "0x" + call_data.hex(),
+        }
+        # Nitro's estimate includes the L1 posting component. A fixed 21,000 gas limit is not a native-transfer estimate.
+        gas_limit = await self.read_quantity("eth_estimateGas", estimate_fields) * 5 // 4 + 10_000
+        self.checks.require(
+            gas_limit * maximum_fee <= MAXIMUM_TRANSACTION_FEE_WEI, message="live run fee estimate exceeds its limit"
+        )
+        return {
+            "type": 2,
+            "chainId": CHAIN_ID,
+            "to": destination,
+            "value": amount_wei,
+            "data": call_data,
+            "gas": gas_limit,
+            "maxFeePerGas": maximum_fee,
+            "maxPriorityFeePerGas": priority_fee,
+        }
+
+    async def broadcast_until_mined(self, account: LocalAccount, *, transaction: dict) -> str:
+        signed = account.sign_transaction(transaction)
+        expected_hash = "0x" + signed.hash.hex().removeprefix("0x")
+        raw_transaction = "0x" + signed.raw_transaction.hex().removeprefix("0x")
+        # Rebroadcast the same signed transaction only; an unclear response never allocates a replacement nonce.
+        for rpc_url in RPC_URLS:
+            try:
+                response = await self.http_client.post(
+                    rpc_url,
+                    json={"jsonrpc": "2.0", "id": 1, "method": "eth_sendRawTransaction", "params": [raw_transaction]},
+                )
+                if response.json().get("result") == expected_hash:
+                    await self.wait_for_mined_receipt(expected_hash)
+                    return expected_hash
+            except (httpx.HTTPError, ValueError):
+                continue
+        await self.wait_for_mined_receipt(expected_hash)
+        return expected_hash
+
+    async def read_pending_nonce(self, address: str) -> int:
+        return await self.read_quantity("eth_getTransactionCount", address, "pending")
+
+    async def send_from_payer(
+        self, payer: LocalAccount, *, destination: str, amount_wei: int, call_data: bytes = b""
+    ) -> str:
+        transaction = await self.prepare_transaction(
+            payer, destination=destination, amount_wei=amount_wei, call_data=call_data
+        )
+        transaction["nonce"] = await self.read_pending_nonce(payer.address)
+        return await self.broadcast_until_mined(payer, transaction=transaction)
+
+
+class ArbitrumLiveOperator:
+    """Allocates each nonce in Postgres before signing, exactly as the watcher does."""
+
+    def __init__(
+        self, account: LocalAccount, *, chain: ArbitrumLiveChain, database: LiveDatabase, log: LiveFlowLog
+    ) -> None:
+        self.account = account
+        self.chain = chain
+        self.database = database
+        self.log = log
+        self.checks = FlowChecks()
+
+    async def send(self, *, destination: str, amount_wei: int, call_data: bytes = b"") -> str:
+        transaction = await self.chain.prepare_transaction(
+            self.account, destination=destination, amount_wei=amount_wei, call_data=call_data
+        )
+        rows = await self.database.fetch_rows(
+            "UPDATE operator_nonces SET next_nonce = next_nonce + 1 WHERE chain_key = %s AND operator_address = %s "
+            "RETURNING next_nonce - 1",
+            parameters=(CHAIN_KEY, self.account.address),
+        )
+        self.checks.require(len(rows) == 1, message="watcher has not adopted Arbitrum operator nonce")
+        transaction["nonce"] = int(rows[0][0])
+        # No fallthrough retry at a fresh nonce: on a broadcast outage this exact nonce must be recovered next run.
+        return await self.chain.broadcast_until_mined(self.account, transaction=transaction)
+
+    async def recover_unused_nonces(self) -> None:
+        latest_nonce = await self.chain.read_quantity("eth_getTransactionCount", self.account.address, "latest")
+        pending_nonce = await self.chain.read_pending_nonce(self.account.address)
+        rows = await self.database.fetch_rows(
+            "SELECT next_nonce FROM operator_nonces WHERE chain_key=%s AND operator_address=%s",
+            parameters=(CHAIN_KEY, self.account.address),
+        )
+        self.checks.require(len(rows) == 1, message="Arbitrum operator nonce is not initialized")
+        allocated_nonce = int(rows[0][0])
+        self.checks.require(latest_nonce <= allocated_nonce, message="operator nonce advanced outside its allocator")
+        self.checks.require(
+            latest_nonce == pending_nonce, message="operator has a pending transaction; finish it before this run"
+        )
+        for nonce in range(latest_nonce, allocated_nonce):
+            assigned = await self.database.fetch_rows(
+                "SELECT id FROM outgoing_operations WHERE chain_key=%s AND operator_address=%s AND nonce=%s",
+                parameters=(CHAIN_KEY, self.account.address, nonce),
+            )
+            self.checks.require(
+                not assigned, message="allocated nonce belongs to a gateway operation, so it is not replaced"
+            )
+            transaction = await self.chain.prepare_transaction(
+                self.account, destination=self.account.address, amount_wei=0
+            )
+            transaction["nonce"] = nonce
+            transaction_hash = await self.chain.broadcast_until_mined(self.account, transaction=transaction)
+            self.log.write("unused_operator_nonce_filled", transaction=transaction_hash)
+
+    async def require_idle_with_float(self) -> None:
+        """Stops the run while the watcher still sends from this key or the float is too small."""
+        active = await self.database.fetch_rows(
+            "SELECT count(*) FROM outgoing_operations WHERE chain_key=%s AND operator_address=%s AND status = ANY(%s)",
+            parameters=(CHAIN_KEY, self.account.address, ["pending", "waiting_for_float", "broadcast", "mined"]),
+        )
+        self.checks.require(active[0][0] == 0, message="operator has active Arbitrum operations")
+        self.checks.require(
+            await self.chain.read_native_balance(self.account.address) > 2 * 10**15,
+            message="ETH float too small for live run",
+        )
+        self.checks.require(
+            await self.chain.read_token_balance(self.account.address, symbol="USDC") >= 5_500_000,
+            message="USDC float too small for live run",
+        )
+        self.checks.require(
+            await self.chain.read_token_balance(self.account.address, symbol="USDT") >= 2_000_000,
+            message="USDT float too small for live run",
+        )
+
+
+class ArbitrumLiveGateway:
+    """Requests as the throwaway account unless told otherwise. An answer is the plain object the API sent."""
+
+    def __init__(self, settings: ArbitrumLiveSettings, *, http_client: httpx.AsyncClient) -> None:
+        self.http_client = http_client
+        self.checks = FlowChecks()
+        self.account_headers = {
+            "Cookie": f"__Host-pay_account_session={settings.account_session_token.get_secret_value()}",
+            "Origin": settings.public_base_url.rstrip("/"),
+        }
+        self.operator_account_headers = {"Authorization": f"Bearer {settings.operator_api_token.get_secret_value()}"}
+
+    async def request(
+        self,
+        method: str,
+        *,
+        path: str,
+        body: dict | None = None,
+        expected_status: int = 200,
+        headers: dict[str, str] | None = None,
+    ) -> dict:
+        """A read is asked up to six times while the API is unreachable or answers a 5xx; a write is sent once."""
+        attempts_left = 6 if method == "GET" else 1
+        while True:
+            attempts_left -= 1
+            try:
+                response = await self.http_client.request(
+                    method, API_URL + path, headers=headers or self.account_headers, json=body
+                )
+            except httpx.TransportError:
+                if attempts_left == 0:
+                    raise
+            else:
+                if response.status_code < 500 or attempts_left == 0:
+                    self.checks.require(
+                        response.status_code == expected_status,
+                        message=f"gateway {method} {path} returned {response.status_code}",
+                    )
+                    return response.json()
+            await asyncio.sleep(2)
+
+    async def read_public_invoice(self, invoice_id: str) -> dict:
+        return await self.request("GET", path=f"/public/invoices/{invoice_id}")
+
+    async def create_chosen_invoice(
+        self, *, symbol: str, destination: str, note: str, by_operator_account: bool = False
+    ) -> dict:
+        """A 1 USD invoice on both networks, picked on Arbitrum. ``by_operator_account``: made with the operator
+        account's API token (``POST /invoices``) rather than signed out, so the float refunds on it."""
+        invoice = await self.request(
+            "POST",
+            path="/invoices" if by_operator_account else "/public/invoices",
+            expected_status=201,
+            body={
+                "price": {"amount": "1", "currency": "USD"},
+                "accepted_assets": {"polygon": ["USDC"] if symbol == "ETH" else [symbol], CHAIN_KEY: [symbol]},
+                "destination_address": destination,
+                "note": note,
+            },
+            headers=self.operator_account_headers if by_operator_account else None,
+        )
+        self.checks.require(
+            invoice["status"] == "awaiting_asset" and invoice["deposit_address"] is None,
+            message="mixed invoice exposed a deposit before the network choice",
+        )
+        self.checks.require(invoice["chain"] is None, message="mixed invoice names a network before the choice")
+        options = invoice["payment_options"]
+        self.checks.require(
+            any(option["chain"]["id"] == CHAIN_KEY and option["asset"]["symbol"] == symbol for option in options),
+            message="invoice offers no requested Arbitrum coin",
+        )
+        return await self.request(
+            "POST",
+            path=f"/public/invoices/{invoice['id']}/payment-option",
+            body={"chain_id": CHAIN_KEY, "asset_symbol": symbol},
+        )
 
 
 class ArbitrumLiveFlow:

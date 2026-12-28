@@ -2,16 +2,11 @@
 
 import re
 
-from account_passkey_session import ACCOUNT_SESSION_COOKIE_NAME
-from browser_scenario_run import BROWSER_LOCALE, BrowserScenarioRun
-from flow_command import Scenarios
+from browser_pages import BrowserScenarioRun, GatewayPages, ScenarioInvoices
 from fork_stack import ForkStack
-from gateway_pages import GatewayPages
 from json_documents import JSONDocuments
 from playwright.async_api import Browser, Page, ViewportSize, expect
-from scenario_invoices import ScenarioInvoices
 
-PUBLIC_BASE_HOST = "localhost"
 # A 375 px iPhone (SE 3rd gen, 12 mini): the narrowest phone the pages are built for. In Chromium: Playwright's WebKit
 # does not send a Secure cookie to http://localhost, so it cannot be signed in on the stack.
 NARROW_PHONE_VIEWPORT: ViewportSize = {"width": 375, "height": 667}
@@ -44,20 +39,13 @@ class SettingsPageScenarios:
         self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
 
-    def scenarios(self) -> Scenarios:
-        return {
-            "scenario_settings_per_chain_defaults_and_sheet_widths": (
-                self.scenario_settings_per_chain_defaults_and_sheet_widths
-            )
-        }
-
     async def scenario_settings_per_chain_defaults_and_sheet_widths(self) -> dict[str, object]:
         """/settings at 375 px: the groups in order, every row's sheet within the screen; the Coins sheet's per-network
         time to pay and shortfall saved and taken by an invoice made on / with Options left empty, an account invoice
         and a quantity link's payer invoice made without them over the API, but not by an invoice that names its own; an
-        unknown network and an out-of-bounds shortfall refused; everything cleared again at the end."""
+        unknown network and an out-of-bounds shortfall are errors; everything cleared again at the end."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="settings_widths")
-        page = await self.open_narrow_phone_page(run)
+        page = await run.open_phone_page(viewport=NARROW_PHONE_VIEWPORT, signed_in=True)
         try:
             await self.check_settings_sheets_fit(page, run=run)
             await self.save_chain_defaults_in_coins_sheet(page, run=run)
@@ -98,31 +86,6 @@ class SettingsPageScenarios:
             )
             await page.context.close()
 
-    async def open_narrow_phone_page(self, run: BrowserScenarioRun) -> Page:
-        """A signed-in 375 px phone page: mobile viewport, touch, no motion."""
-        phone_context = await run.browser.new_context(
-            viewport=NARROW_PHONE_VIEWPORT,
-            locale=BROWSER_LOCALE,
-            device_scale_factor=2,
-            is_mobile=True,
-            has_touch=True,
-            reduced_motion="reduce",
-        )
-        await phone_context.add_cookies(
-            [
-                {
-                    "name": ACCOUNT_SESSION_COOKIE_NAME,
-                    "value": run.stack.account_session_token,
-                    "domain": PUBLIC_BASE_HOST,
-                    "path": "/",
-                    "secure": True,
-                    "httpOnly": True,
-                    "sameSite": "Strict",
-                }
-            ]
-        )
-        return run.watch_page(await phone_context.new_page())
-
     async def check_settings_sheets_fit(self, page: Page, *, run: BrowserScenarioRun) -> None:
         """/settings' groups in order, and every row's sheet within the 375 px screen."""
         await page.goto(f"{self.public_base_url}/settings")
@@ -143,7 +106,7 @@ class SettingsPageScenarios:
             await expect(page.get_by_role("dialog")).to_have_count(0)
 
     async def save_chain_defaults_in_coins_sheet(self, page: Page, *, run: BrowserScenarioRun) -> None:
-        """The Coins sheet's section for the fork's network: a wrong window refused under its field, then this network's
+        """The Coins sheet's section for the fork's network: a wrong window's error under its field, then this network's
         time to pay and shortfall saved, and shown again after a reload."""
         await page.click("#settings_accepted_coins_row")
         await expect(page.locator(f"#settings_chain_section_{self.network.chain_key}")).to_be_visible()
@@ -234,7 +197,7 @@ class SettingsPageScenarios:
         return str(link_invoice["id"])
 
     async def check_chain_default_errors(self) -> None:
-        """An unknown network and a shortfall out of bounds are refused."""
+        """An unknown network and a shortfall out of bounds are errors."""
         unknown_reply = await self.stack.http_client.patch(
             f"{self.api.url}/account",
             json={"chain_settings": {"no_such_chain": {"invoice_lifetime_seconds": 600}}},

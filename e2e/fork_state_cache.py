@@ -1,6 +1,6 @@
 """A JSON-RPC cache between the anvils of parallel e2e stacks and the public endpoint they fork: every stack forks the
 same block, so each question is asked upstream once, and many stacks cost the endpoint what one does. One file on
-purpose, and only packages the backend image has: fork_state_cache_container.py passes its text to ``python -c``."""
+purpose, and only packages the backend image has: run_all_flows.py passes its text to ``python -c``."""
 
 import asyncio
 from collections import defaultdict
@@ -23,7 +23,7 @@ METHOD_NOT_FOUND_CODE = -32601
 
 
 class ForkStateCacheSettings(BaseSettings):
-    fork_state_cache_upstream_url: str = ""
+    fork_state_cache_upstream_url: str
 
 
 class ForkStateCache:
@@ -67,7 +67,7 @@ class ForkStateCache:
 
     async def answer(self, request: dict[str, object]) -> dict[str, object]:
         self.asked_count += 1
-        question = to_json([request["method"], request.get("params", [])])
+        question = to_json({name: value for name, value in request.items() if name != "id"})
         async with self.question_locks[question]:
             if (outcome := self.answers.get(question)) is None:
                 outcome = await self.ask_upstream(question)
@@ -79,7 +79,7 @@ class ForkStateCache:
     async def ask_upstream(self, question: bytes) -> dict[str, object]:
         """``{"result": ...}``, or ``{"error": ...}`` once every attempt failed. A free endpoint rate limits with a
         status or with an error in a 200, so any answer without a result is asked again, a little later each time."""
-        method, parameters = from_json(question)
+        request = self.object_reader.validate_json(question)
         failure = ""
         for attempt in range(UPSTREAM_ATTEMPTS):
             self.failed_attempt_count += attempt > 0
@@ -87,20 +87,18 @@ class ForkStateCache:
             self.sent_upstream_count += 1
             try:
                 async with self.upstream_slots:
-                    response = await self.upstream_client.post(
-                        self.upstream_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": parameters}
-                    )
+                    response = await self.upstream_client.post(self.upstream_url, json={**request, "id": 1})
                 reply = self.object_reader.validate_json(response.content)
             except (httpx.HTTPError, ValueError) as error:
                 failure = str(error)
                 continue
-            if "result" in reply:
-                return {"result": reply["result"]}
-            error = self.object_reader.validate_python(reply.get("error", {}))
-            if error.get("code") == METHOD_NOT_FOUND_CODE:
-                return {"error": self.method_not_found_error}
-            failure = str(error)
-        print(f"{method} failed: {failure}", flush=True)  # noqa: T201
+            match reply:
+                case {"result": result}:
+                    return {"result": result}
+                case {"error": {"code": code}} if code == METHOD_NOT_FOUND_CODE:
+                    return {"error": self.method_not_found_error}
+            failure = str(reply)
+        print(f"{request['method']} failed: {failure}", flush=True)  # noqa: T201
         return {"error": {"code": -32000, "message": f"the forked endpoint did not answer: {failure}"}}
 
     def build_response(self, document: object) -> Response:

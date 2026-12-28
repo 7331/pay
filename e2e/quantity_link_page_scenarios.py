@@ -1,17 +1,18 @@
 """Browser scenario 5 (e2e/browser_flow.py): a quantity link from the form that makes it to the page that says it is
 sold out or closed."""
 
-from browser_scenario_run import BrowserScenarioRun
-from flow_command import Scenarios
+from browser_pages import (
+    AccountFormEntry,
+    BrowserScenarioRun,
+    FrontPageForm,
+    GatewayPages,
+    InjectedBrowserWallet,
+    ScenarioInvoices,
+)
 from fork_stack import ForkStack
-from front_page_form import AccountFormEntry, FrontPageForm
-from gateway_pages import GatewayPages
 import httpx
-from injected_browser_wallet import InjectedBrowserWallet
 from json_documents import JSONDocuments
-from payer_page_steps import PayerPageSteps
 from playwright.async_api import Browser, expect
-from scenario_invoices import ScenarioInvoices
 
 
 class QuantityLinkPageScenarios:
@@ -34,9 +35,6 @@ class QuantityLinkPageScenarios:
         self.usdc_payer = stack.accounts.create()
         self.pol_payer = stack.accounts.create()
 
-    def scenarios(self) -> Scenarios:
-        return {"scenario_quantity_link_two_payers_then_sold_out": self.scenario_quantity_link_two_payers_then_sold_out}
-
     async def scenario_quantity_link_two_payers_then_sold_out(self) -> dict[str, object]:
         """The account makes a quantity-2 link on /; payer A picks USDC and pays from the wallet, payer B picks POL
         and pays; a third payer sees "Sold out" and the API answers 400 `sold_out`; /activity's Links tab says "Sold 2
@@ -44,7 +42,6 @@ class QuantityLinkPageScenarios:
         400; the page says "All taken for now"; the account closes that link from /activity and the page says "Link
         closed"."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="quantity_link")
-        steps = PayerPageSteps(run)
         await self.chain.fund_with_usdc(self.usdc_payer.address, base_units=20 * self.network.usdc_base_units)
         destination = self.stack.accounts.create().address
         destination_pol_before = await self.chain.read_native_balance(destination)
@@ -83,7 +80,7 @@ class QuantityLinkPageScenarios:
 
         # Payer A: USDC from the wallet button.
         usdc_wallet = InjectedBrowserWallet(self.chain, account=self.usdc_payer)
-        usdc_payer_page = await steps.open_page(usdc_wallet)
+        usdc_payer_page = await run.open_phone_page(wallet=usdc_wallet)
         await usdc_payer_page.goto(link_url)
         await expect(usdc_payer_page.get_by_test_id("payment_link_slots_left")).to_have_text(
             "2 of 2 left", timeout=30_000
@@ -97,7 +94,7 @@ class QuantityLinkPageScenarios:
             not await self.pages.scrolls_sideways(usdc_payer_page), message="the link page scrolls sideways at 390 px"
         )
         await run.take_screenshot(usdc_payer_page, moment="payer_link_open")
-        usdc_invoice_id = await steps.take_slot_on_link_page(usdc_payer_page, link_url=link_url, asset_symbol="USDC")
+        usdc_invoice_id = await run.take_slot_on_link_page(usdc_payer_page, link_url=link_url, asset_symbol="USDC")
         await usdc_payer_page.click("#pay_with_wallet_button")
         await self.pages.wait_for_status(usdc_payer_page, title="Paid")
         # Back on the link: the payer's own invoice again, not a second slot.
@@ -110,14 +107,14 @@ class QuantityLinkPageScenarios:
 
         # Payer B: POL, one slot left.
         pol_wallet = InjectedBrowserWallet(self.chain, account=self.pol_payer)
-        pol_payer_page = await steps.open_page(pol_wallet)
+        pol_payer_page = await run.open_phone_page(wallet=pol_wallet)
         await pol_payer_page.goto(link_url)
         await expect(pol_payer_page.get_by_test_id("payment_link_slots_left")).to_have_text(
             "1 of 2 left", timeout=30_000
         )
         await pol_payer_page.get_by_test_id("coin_option_POL").click()
         await run.take_screenshot(pol_payer_page, moment="payer_link_coin_picked")
-        pol_invoice_id = await steps.take_slot_on_link_page(
+        pol_invoice_id = await run.take_slot_on_link_page(
             pol_payer_page, link_url=link_url, asset_symbol=self.native_symbol
         )
         await pol_payer_page.click("#pay_with_wallet_button")

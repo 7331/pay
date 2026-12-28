@@ -7,14 +7,17 @@ token, which is never printed. run_live_flow.sh runs it as a command:
 """
 
 import argparse
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 
 from playwright.async_api import BrowserContext, CDPSession, Page, async_playwright, expect
 import uvloop
 
 ACCOUNT_SESSION_COOKIE_NAME = "__Host-pay_account_session"
-SIGN_IN_TIMEOUT_MILLISECONDS = 30_000
+PASSKEY_STEP_TIMEOUT_MILLISECONDS = 30_000
 # A platform authenticator that holds discoverable credentials and verifies the user on every request, with no prompt.
 VIRTUAL_AUTHENTICATOR_OPTIONS = {
     "protocol": "ctap2",
@@ -32,16 +35,17 @@ class AccountPasskeySession:
     def __init__(self, public_base_url: str) -> None:
         self.public_base_url = public_base_url
 
-    async def add_virtual_authenticator(self, page: Page) -> CDPSession:
-        """Gives the page's target a virtual authenticator; keep the returned session open while the page signs in."""
+    async def add_virtual_authenticator(self, page: Page) -> tuple[CDPSession, str]:
+        """Gives the page's target a virtual authenticator: the DevTools session it lives in, and its id."""
         cdp_session = await page.context.new_cdp_session(page)
         await cdp_session.send("WebAuthn.enable")
-        await cdp_session.send("WebAuthn.addVirtualAuthenticator", {"options": VIRTUAL_AUTHENTICATOR_OPTIONS})
-        return cdp_session
+        added = await cdp_session.send("WebAuthn.addVirtualAuthenticator", {"options": VIRTUAL_AUTHENTICATOR_OPTIONS})
+        return cdp_session, str(added["authenticatorId"])
 
     async def sign_up_on_page(self, page: Page, *, username: str, payout_address: str) -> str:
-        """Signs up in the account sheet on `/` of a page that has a virtual authenticator and waits for the top bar to
+        """Signs up in the account sheet on `/`, with a virtual authenticator, and waits for the top bar to
         show "@username" (the sheet closes once signed in); returns the session cookie's token."""
+        await self.add_virtual_authenticator(page)
         await page.goto(f"{self.public_base_url}/")
         await page.click("#account_sheet_trigger")
         await page.click("#show_sign_up_form_button")
@@ -49,7 +53,7 @@ class AccountPasskeySession:
         await page.fill("#sign_up_payout_address_input", payout_address)
         await page.click("#sign_up_button")
         await expect(page.locator("#account_sheet_trigger")).to_have_text(
-            f"@{username.lower()}", timeout=SIGN_IN_TIMEOUT_MILLISECONDS
+            f"@{username.lower()}", timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS
         )
         return await self.read_session_token(page.context)
 
@@ -57,6 +61,16 @@ class AccountPasskeySession:
         self, *, username: str, payout_address: str, through_local_caddy: bool = False
     ) -> str:
         """Signs up in a throwaway headless Chromium; returns the session cookie's token."""
+        async with self.open_new_account_page(
+            username=username, payout_address=payout_address, through_local_caddy=through_local_caddy
+        ) as page:
+            return await self.read_session_token(page.context)
+
+    @asynccontextmanager
+    async def open_new_account_page(
+        self, *, username: str, payout_address: str, through_local_caddy: bool = False
+    ) -> AsyncGenerator[Page]:
+        """The page of a throwaway headless Chromium on which a new account has just signed up."""
         host_name = urlsplit(self.public_base_url).hostname
         # Sign-up screens out data-centre addresses, and a live run's host is one. Through the host's own Caddy the API
         # sees a private peer and skips the lookup by design; the certificate served there is not publicly trusted.
@@ -66,15 +80,15 @@ class AccountPasskeySession:
             try:
                 browser_context = await browser.new_context(ignore_https_errors=through_local_caddy)
                 page = await browser_context.new_page()
-                await self.add_virtual_authenticator(page)
-                return await self.sign_up_on_page(page, username=username, payout_address=payout_address)
+                await self.sign_up_on_page(page, username=username, payout_address=payout_address)
+                yield page
             finally:
                 await browser.close()
 
     async def read_session_token(self, browser_context: BrowserContext) -> str:
         for cookie in await browser_context.cookies():
             if cookie.get("name") == ACCOUNT_SESSION_COOKIE_NAME:
-                return cookie.get("value", "")
+                return cookie["value"]
         raise AssertionError("no account session cookie after signing up")
 
     def build_request_headers(self, session_token: str) -> dict[str, str]:
@@ -91,8 +105,51 @@ class AccountPasskeySession:
         }])  # fmt: skip
 
 
+class AccountSettingsPage:
+    """/settings of a signed-in account, already open in ``page``. Each row opens a sheet of its own."""
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+
+    async def close_sheet(self) -> None:
+        """Closes the open /settings sheet (Escape closes its Dialog or Drawer) so the next row can open its own."""
+        await self.page.keyboard.press("Escape")
+        await expect(self.page.get_by_role("dialog")).to_have_count(0)
+
+    async def make_api_token(self) -> str:
+        """Opens the API tokens row's sheet and makes a token there; the sheet stays open on the list."""
+        await self.page.click("#settings_api_tokens_row")
+        await self.page.click("#settings_create_api_token_button")
+        await self.page.fill("#settings_api_token_name_input", "e2e server")
+        await self.page.click("#settings_confirm_api_token_button")
+        created_api_token = self.page.locator("#settings_created_api_token")
+        await expect(created_api_token).to_contain_text("pay_tok_", timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
+        if (token_match := re.search(r"pay_tok_[A-Za-z0-9_-]+", await created_api_token.inner_text())) is None:
+            raise AssertionError("settings showed no pay_tok_ token")
+        await self.page.click("#settings_api_token_done_button")
+        await expect(self.page.get_by_test_id("settings_api_token_row")).to_have_count(1)
+        return token_match.group(0)
+
+    async def set_webhook(self, webhook_url: str) -> str:
+        """Opens the Webhook row's sheet and sets the URL there; the sheet stays open on the webhook. Returns the
+        webhook's secret."""
+        await self.page.click("#settings_webhook_row")
+        await self.page.click("#settings_set_webhook_button")
+        await self.page.fill("#settings_webhook_url_input", webhook_url)
+        await self.page.click("#settings_confirm_webhook_button")
+        webhook_secret = self.page.locator("#settings_webhook_secret")
+        await expect(webhook_secret).to_contain_text("whsec_", timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
+        if (secret_match := re.search(r"whsec_[A-Za-z0-9+/=]+", await webhook_secret.inner_text())) is None:
+            raise AssertionError("settings showed no whsec_ secret")
+        await self.page.click("#settings_webhook_secret_done_button")
+        await expect(self.page.locator("#settings_webhook_url")).to_contain_text(str(urlsplit(webhook_url).hostname))
+        return secret_match.group(0)
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser = argparse.ArgumentParser(
+        description="Account sign-up for the e2e scripts, as a person does it: Chromium with a virtual authenticator"
+    )
     parser.add_argument("--public-base-url", required=True)
     parser.add_argument("--username", required=True)
     parser.add_argument("--payout-address", required=True)

@@ -17,7 +17,8 @@ class FlowChecks:
     async def wait_until[T](
         self, read: Callable[[], Awaitable[T | None]], *, description: str, timeout_seconds: float
     ) -> T:
-        """What ``read`` gives once that is something: None, an empty text, 0 and False are read again every 2 seconds."""
+        """What ``read`` gives once that is something: None, an empty text, 0 and False are read again every 2
+        seconds."""
         deadline = time.monotonic() + timeout_seconds
         while not (value := await read()):
             self.require(time.monotonic() < deadline, message=f"no {description} in {timeout_seconds} s")

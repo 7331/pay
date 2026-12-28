@@ -1,4 +1,4 @@
-# Added to a stack's compose files by run_all_flows.py (PAY_E2E_FORK_STATE_NETWORK is set, stack_compose.py): the Polygon
+# Added to a stack's compose files by run_all_flows.py (PAY_E2E_FORK_STATE_NETWORK is set, fork_stack.py): the Polygon
 # anvil also joins the network of the shared fork state cache (fork_state_cache.py). The stack's networks get subnets of
 # their own, because Docker's default pools hold about 30 networks for everything on the machine.
 services:

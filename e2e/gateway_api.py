@@ -5,7 +5,7 @@ from collections.abc import Callable
 import time
 
 from flow_checks import FlowChecks
-from flow_log import FlowLog
+from flow_command import FlowLog
 import httpx
 
 SCENARIO_TIMEOUT_SECONDS = 180
@@ -72,9 +72,12 @@ class GatewayAPI:
         )
         return items
 
-    async def read_invoice(self, invoice_id: str) -> dict[str, object]:
-        reply = await self.http_client.get(f"{self.url}/invoices/{invoice_id}", headers=self.account_headers)
-        reply.raise_for_status()
+    async def read_invoice(self, invoice_id: str, *, headers: dict[str, str] | None = None) -> dict[str, object]:
+        """As the stack's own account, or as the one whose ``headers`` are given."""
+        reply = await self.http_client.get(
+            f"{self.url}/invoices/{invoice_id}", headers=self.account_headers if headers is None else headers
+        )
+        self.checks.require(reply.status_code == 200, message=f"read {invoice_id}: {reply.status_code} {reply.text}")
         return reply.json()
 
     async def read_public_invoice(self, invoice_id: str) -> dict[str, object]:
@@ -91,16 +94,20 @@ class GatewayAPI:
         condition: Callable[[dict[str, object]], bool],
         timeout_seconds: float = SCENARIO_TIMEOUT_SECONDS,
         signed_out: bool = False,
+        headers: dict[str, str] | None = None,
     ) -> dict[str, object]:
+        """The invoice once ``condition`` holds: the payer's view when ``signed_out``, else what ``read_invoice``
+        answers with ``headers``."""
         deadline = time.monotonic() + timeout_seconds
-        read_any_invoice = self.read_public_invoice if signed_out else self.read_invoice
-        invoice = await read_any_invoice(invoice_id)
-        while not condition(invoice):
+        while not condition(
+            invoice := await (
+                self.read_public_invoice(invoice_id) if signed_out else self.read_invoice(invoice_id, headers=headers)
+            )
+        ):
             if time.monotonic() > deadline:
                 self.log.write("timeout", invoice_id=invoice_id, waiting_for=description, invoice=invoice)
                 raise AssertionError(f"{invoice_id}: no {description} in {timeout_seconds} s")
             await asyncio.sleep(1)
-            invoice = await read_any_invoice(invoice_id)
         return invoice
 
     def is_last_sweep_final(self, invoice: dict[str, object]) -> bool:
@@ -108,6 +115,9 @@ class GatewayAPI:
             case [*_, {"status": "final"}]:
                 return True
         return False
+
+    def is_paid_and_swept(self, invoice: dict[str, object]) -> bool:
+        return invoice["status"] == "paid" and self.is_last_sweep_final(invoice)
 
     def is_last_refund_final(self, invoice: dict[str, object]) -> bool:
         match invoice["refunds"]:
@@ -121,8 +131,7 @@ class GatewayAPI:
         """The answer to a request, sent again after a 429's Retry-After."""
         deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
         while True:
-            reply = await self.http_client.request(method, url, headers=headers, json=json)
-            if reply.status_code != 429:
+            if (reply := await self.http_client.request(method, url, headers=headers, json=json)).status_code != 429:
                 return reply
             retry_after_seconds = float(reply.headers.get("retry-after", "5"))
             self.checks.require(
