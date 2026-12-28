@@ -19,6 +19,7 @@ from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfigu
 from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
 from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
+from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.invoice_price_presenter import InvoicePricePresenter
 from app.payments.invoices.models import (
     InvoicePageResponse,
@@ -61,7 +62,10 @@ class PaymentLinkService:
 
     def get_offered_assets_by_chain(self, payment_link: PaymentLink) -> dict[str, list[str]]:
         """The link's offered chains and coins; a row from before migration 0027 offers its own chain and coins."""
-        return payment_link.offered_assets_by_chain or {payment_link.chain_key: list(payment_link.assets)}
+        return InvoiceFactsService().put_first_chain_first(
+            payment_link.offered_assets_by_chain or {payment_link.chain_key: list(payment_link.assets)},
+            first_chain_key=payment_link.chain_key,
+        )
 
     # Presenting
 
