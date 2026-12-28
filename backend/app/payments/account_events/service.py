@@ -35,8 +35,9 @@ from app.payments.accounts.models import (
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.cursors import UrlSafeBase64CursorDecoder
-from app.shared.errors import InvalidInputError
+from app.shared.enums import ApiErrorCode
 
 # An event's public id: the SSE id, `Last-Event-ID` and the page cursor (the last event of the page).
 ACCOUNT_EVENT_PUBLIC_ID_PATTERN = re.compile(r"evt_[1-9A-HJ-NP-Za-km-z]{22}")
@@ -68,11 +69,11 @@ class AccountEventService:
         try:
             cursor_text = UrlSafeBase64CursorDecoder().decode_url_safe_base64_cursor(cursor)
         except (ValueError, binascii.Error) as error:
-            raise InvalidInputError(INVALID_CURSOR_MESSAGE) from error
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=INVALID_CURSOR_MESSAGE) from error
         event_id_text = cursor_text.removeprefix(LEGACY_ACCOUNT_EVENT_CURSOR_PREFIX)
         is_event_id = event_id_text != cursor_text and event_id_text.isascii() and event_id_text.isdecimal()
         if not is_event_id or not 1 <= int(event_id_text) <= LARGEST_ACCOUNT_EVENT_ID:
-            raise InvalidInputError(INVALID_CURSOR_MESSAGE)
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=INVALID_CURSOR_MESSAGE)
         return int(event_id_text)
 
     async def resolve_account_event_cursor(self, account_id: int, *, cursor: str) -> int:
@@ -82,7 +83,7 @@ class AccountEventService:
             return self.decode_legacy_account_event_cursor(cursor)
         account_event_id = await self.repository.find_account_event_id_by_public_id(account_id, public_id=cursor)
         if account_event_id is None:
-            raise InvalidInputError(INVALID_CURSOR_MESSAGE)
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=INVALID_CURSOR_MESSAGE)
         return account_event_id
 
     async def list_account_events_page(

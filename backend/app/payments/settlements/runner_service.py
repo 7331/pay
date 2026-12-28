@@ -77,7 +77,6 @@ from app.payments.settlements.errors import (
     E2eInjectedResolveFailureError,
     PassReadUnavailableError,
     ReplacementRefusedError,
-    TreasuryNotConfiguredError,
 )
 from app.payments.settlements.models import (
     OPERATOR_GAS_SHORT_FAILURE_REASON,
@@ -321,13 +320,11 @@ class SettlementRunner:
         operator = await self.choose_signing_account(operation, chain=chain, readings=readings)
         if operator is None:
             return
-        try:
-            target_address, call_data, value = await self.transaction_builder.transaction_call_of(
-                operation, chain=chain, endpoint=endpoint
-            )
-        except TreasuryNotConfiguredError:
+        transaction_call = await self.transaction_builder.transaction_call_of(operation, chain=chain, endpoint=endpoint)
+        if transaction_call is None:
             await self.resolve(operation, status=OperationStatus.FAILED, failure_reason="treasury_not_configured")
             return
+        target_address, call_data, value = transaction_call
         max_fee_per_gas, max_priority_fee_per_gas = self.operation_fee_service.compute_fee_caps(
             chain, readings=readings
         )
@@ -622,18 +619,18 @@ class SettlementRunner:
             await self.broadcast_attempt(newest_attempt, operation=operation, endpoint=endpoint)
             return
         max_fee, priority_fee = replacement_fee_caps
-        try:
-            # A top-up sent for another key resends its first call, never a new signature (operation_transactions.py).
-            target_address, call_data, value = (
-                self.operation_attempt_signer.read_stored_call(newest_attempt)
-                if operation.kind == OperationKind.TOP_UP and operation.recipient_address != operation.operator_address
-                else await self.transaction_builder.transaction_call_of(operation, chain=chain, endpoint=endpoint)
-            )
-        except TreasuryNotConfiguredError:
+        # A top-up sent for another key resends its first call, never a new signature (operation_transactions.py).
+        transaction_call = (
+            self.operation_attempt_signer.read_stored_call(newest_attempt)
+            if operation.kind == OperationKind.TOP_UP and operation.recipient_address != operation.operator_address
+            else await self.transaction_builder.transaction_call_of(operation, chain=chain, endpoint=endpoint)
+        )
+        if transaction_call is None:
             await self.rebroadcast_instead_of_bump(
                 newest_attempt, operation=operation, endpoint=endpoint, reason="treasury_not_configured"
             )
             return
+        target_address, call_data, value = transaction_call
         try:
             gas_limit = await self.attempt_replacement_service.estimate_gas_limit(
                 operation,

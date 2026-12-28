@@ -3,7 +3,8 @@ from urllib.parse import quote, urlsplit
 
 from app.payments.accounts.enums import SupportContactKind
 from app.payments.accounts.models import SellerSupportContact
-from app.shared.errors import InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 SUPPORT_CONTACT_MAXIMUM_LENGTH = 200
 # A Telegram username: 5 to 32 of a-z, 0-9 and _.
@@ -71,5 +72,5 @@ class SupportContactParser:
             len(trimmed_support_contact) > SUPPORT_CONTACT_MAXIMUM_LENGTH
             or self.parse_support_contact(trimmed_support_contact) is None
         ):
-            raise InvalidInputError(SUPPORT_CONTACT_REFUSAL)
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=SUPPORT_CONTACT_REFUSAL)
         return trimmed_support_contact

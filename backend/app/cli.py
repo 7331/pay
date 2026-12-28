@@ -53,6 +53,7 @@ from datetime import timedelta
 import re
 from typing import Annotated
 
+from starlette.exceptions import HTTPException
 import typer
 import uvloop
 
@@ -74,7 +75,7 @@ from app.payments.chain_watcher.host_operator_alerts import (
 )
 from app.payments.invoices.logged_invoice_creation_reader import LoggedInvoiceCreationReader
 from app.payments.invoices.models import DepositRecoveryRequest
-from app.shared.errors import AppError
+from app.shared.api_refusal_reader import ApiRefusalReader
 from app.shared.logging_configurator import LoggingConfigurator
 
 cli_application = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -292,8 +293,8 @@ def retire_key_command(
                 chain, operator_address=CommandArgumentReader().read_checksum_address(address, option_name="--address")
             )
         )
-    except AppError as error:
-        typer.echo(error.message, err=True)
+    except HTTPException as error:
+        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
         raise typer.Exit(1) from error
 
 
@@ -315,8 +316,8 @@ def unfreeze_key_command(
                 reason=reason,
             )
         )
-    except AppError as error:
-        typer.echo(error.message, err=True)
+    except HTTPException as error:
+        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
         raise typer.Exit(1) from error
 
 
@@ -352,8 +353,8 @@ def create_safe_command(
                 ),
             )
         )
-    except AppError as error:
-        typer.echo(error.message, err=True)
+    except HTTPException as error:
+        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
         raise typer.Exit(1) from error
 
 
@@ -365,8 +366,8 @@ def setup_transactions_command(
     CommandArgumentReader().require_chain_with_operator_keys(chain)
     try:
         uvloop.run(TreasuryCommands().print_setup_transactions(chain))
-    except AppError as error:
-        typer.echo(error.message, err=True)
+    except HTTPException as error:
+        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
         raise typer.Exit(1) from error
 
 
@@ -383,8 +384,8 @@ def execute_setup_command(
     owner_private_key = TreasuryCommands().read_owner_private_key(owner_key_environment_variable)
     try:
         succeeded = uvloop.run(TreasuryCommands().execute_setup(chain, owner_private_key=owner_private_key))
-    except AppError as error:
-        typer.echo(error.message, err=True)
+    except HTTPException as error:
+        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
         raise typer.Exit(1) from error
     if not succeeded:
         raise typer.Exit(1)
@@ -398,8 +399,8 @@ def status_command(
     CommandArgumentReader().require_chain_with_operator_keys(chain)
     try:
         healthy = uvloop.run(TreasuryCommands().print_status(chain))
-    except AppError as error:
-        typer.echo(error.message, err=True)
+    except HTTPException as error:
+        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
         raise typer.Exit(1) from error
     if not healthy:
         raise typer.Exit(1)

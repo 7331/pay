@@ -1,6 +1,7 @@
 from app.payments.invoices.models import AccountInvoiceOffer
 from app.payments.invoices.offered_chains import FIAT_CURRENCIES
-from app.shared.errors import InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 
 class AccountInvoiceOfferResolver:
@@ -50,11 +51,11 @@ class AccountInvoiceOfferResolver:
         """``chain`` (one chain, as before) or ``chains`` (one or more), never both; with neither, the chains
         ``assets_by_chain`` names (the maker's exact per-chain ticks)."""
         if chain is not None and chains is not None:
-            raise InvalidInputError("chain: send either chain or chains")
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message="chain: send either chain or chains")
         if chain is not None:
             return [chain]
         if chains is not None:
             return list(dict.fromkeys(chains))
         if assets_by_chain:
             return list(assets_by_chain)
-        raise InvalidInputError("chain: send either chain or chains")
+        raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message="chain: send either chain or chains")

@@ -21,20 +21,18 @@ import hashlib
 
 from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException
 
 from app.payments.accounts import models
 from app.payments.accounts.enums import ChallengePurpose
-from app.payments.accounts.errors import (
-    AccountPasskeyNotFoundError,
-    LastPasskeyError,
-    PasskeyChallengeExpiredError,
-)
 from app.payments.accounts.models import AccountAccess, AccountPasskeySummary
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.service import AccountService
 from app.payments.accounts.tables import AccountPasskey
 from app.payments.chains.service import ChainsService
-from app.shared.errors import AppError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.api_refusal_reader import ApiRefusalReader
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -75,7 +73,10 @@ class AccountPasskeyService:
             account_passkey_public_id, account_id=account_access.account_id, label=label.strip()
         )
         if account_passkey is None:
-            raise AccountPasskeyNotFoundError(f"no passkey {account_passkey_public_id} on this account")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.ACCOUNT_PASSKEY_NOT_FOUND,
+                message=f"no passkey {account_passkey_public_id} on this account",
+            )
         return self.summarize_account_passkey(
             account_passkey, current_session_passkey_id=account_access.account_passkey_id
         )
@@ -97,8 +98,12 @@ class AccountPasskeyService:
                 purpose=ChallengePurpose.APPROVE_ADD_PASSKEY,
                 credential_json=approval_credential_json,
             )
-        except AppError as refusal:
-            logger.emit(models.PasskeyCeremonyRefused(ceremony="approve_passkey", reason=refusal.code))
+        except HTTPException as refusal:
+            logger.emit(
+                models.PasskeyCeremonyRefused(
+                    ceremony="approve_passkey", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                )
+            )
             raise
         challenge = await self.account_service.store_new_challenge(
             purpose=ChallengePurpose.ADD_PASSKEY, account_id=account.id
@@ -120,7 +125,10 @@ class AccountPasskeyService:
                 credential_json, purpose=ChallengePurpose.ADD_PASSKEY
             )
             if challenge_row.account_id != account_access.account_id:
-                raise PasskeyChallengeExpiredError("the passkey prompt was for another sign-in; try again")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.PASSKEY_CHALLENGE_EXPIRED,
+                    message="the passkey prompt was for another sign-in; try again",
+                )
             verified_registration = self.account_service.verify_new_passkey(credential_json, challenge=challenge)
             account_passkey = await self.account_service.insert_verified_passkey(
                 verified_registration,
@@ -128,8 +136,12 @@ class AccountPasskeyService:
                 account_id=account_access.account_id,
                 label=label,
             )
-        except AppError as refusal:
-            logger.emit(models.PasskeyCeremonyRefused(ceremony="add_passkey", reason=refusal.code))
+        except HTTPException as refusal:
+            logger.emit(
+                models.PasskeyCeremonyRefused(
+                    ceremony="add_passkey", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                )
+            )
             raise
         logger.emit(
             models.AccountPasskeyAdded(account_id=account_access.account_id, account_passkey_id=account_passkey.id),
@@ -151,9 +163,14 @@ class AccountPasskeyService:
             None,
         )
         if account_passkey_id is None:
-            raise AccountPasskeyNotFoundError(f"no passkey {account_passkey_public_id} on this account")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.ACCOUNT_PASSKEY_NOT_FOUND,
+                message=f"no passkey {account_passkey_public_id} on this account",
+            )
         if len(account_passkeys) <= 1:
-            raise LastPasskeyError("this is the account's only passkey; add another before deleting it")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.LAST_PASSKEY, message="this is the account's only passkey; add another before deleting it"
+            )
         return account_passkey_id
 
     async def create_delete_passkey_options(
@@ -165,8 +182,12 @@ class AccountPasskeyService:
             account_passkey_id = await self.refuse_passkey_deletion(
                 account_access, account_passkey_public_id=account_passkey_public_id
             )
-        except AppError as refusal:
-            logger.emit(models.PasskeyCeremonyRefused(ceremony="delete_passkey", reason=refusal.code))
+        except HTTPException as refusal:
+            logger.emit(
+                models.PasskeyCeremonyRefused(
+                    ceremony="delete_passkey", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                )
+            )
             raise
         return await self.account_service.create_fresh_passkey_check_options(
             account_access,
@@ -195,9 +216,16 @@ class AccountPasskeyService:
             if not await self.repository.delete_account_passkey(
                 account_passkey_id, account_id=account_access.account_id
             ):
-                raise AccountPasskeyNotFoundError(f"no passkey {account_passkey_public_id} on this account")
-        except AppError as refusal:
-            logger.emit(models.PasskeyCeremonyRefused(ceremony="delete_passkey", reason=refusal.code))
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.ACCOUNT_PASSKEY_NOT_FOUND,
+                    message=f"no passkey {account_passkey_public_id} on this account",
+                )
+        except HTTPException as refusal:
+            logger.emit(
+                models.PasskeyCeremonyRefused(
+                    ceremony="delete_passkey", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                )
+            )
             raise
         logger.emit(
             models.AccountPasskeyDeleted(account_id=account_access.account_id, account_passkey_id=account_passkey_id),

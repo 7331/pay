@@ -22,7 +22,8 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets.active_wallet_chains_service import ActiveMoneroWalletChainsService
-from app.shared.errors import InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -71,8 +72,9 @@ class AccountPreferencesService:
             chain = self.chains_service.get_chain(chain_key)
             match chain:
                 case MoneroChainConfiguration() if chain.key not in account_access.accepted_asset_symbols_by_chain:
-                    raise InvalidInputError(
-                        f"accepted_assets_by_chain.{chain_key}: set a Monero wallet in settings first"
+                    raise ApiRefusalBuilder().build(
+                        ApiErrorCode.VALIDATION_ERROR,
+                        message=f"accepted_assets_by_chain.{chain_key}: set a Monero wallet in settings first",
                     )
                 case _:
                     pass
@@ -80,7 +82,10 @@ class AccountPreferencesService:
                 self.chains_service.get_asset(chain.key, symbol=asset_symbol)
             normalized_symbols = ChainFactsService().order_accepted_asset_symbols(chain, asset_symbols=asset_symbols)
             if not normalized_symbols:
-                raise InvalidInputError(f"accepted_assets_by_chain.{chain_key}: tick at least one coin")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR,
+                    message=f"accepted_assets_by_chain.{chain_key}: tick at least one coin",
+                )
             normalized_by_chain[chain.key] = normalized_symbols
         if normalized_by_chain:
             await self.repository.merge_accepted_asset_symbols(
@@ -116,8 +121,9 @@ class AccountPreferencesService:
                 case MoneroChainConfiguration():
                     normalized_by_chain[chain.key] = confirmations_final
                 case _:
-                    raise InvalidInputError(
-                        f"confirmations_final_by_chain.{chain_key}: only a Monero chain takes a count"
+                    raise ApiRefusalBuilder().build(
+                        ApiErrorCode.VALIDATION_ERROR,
+                        message=f"confirmations_final_by_chain.{chain_key}: only a Monero chain takes a count",
                     )
         if normalized_by_chain:
             await self.repository.merge_confirmations_final_by_chain(

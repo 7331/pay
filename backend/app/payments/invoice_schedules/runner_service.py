@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.exceptions import HTTPException
 
 from app.payments.invoice_schedules.models import (
     ScheduledInvoiceFailed,
@@ -23,7 +24,7 @@ from app.payments.invoice_schedules.models import (
 from app.payments.invoice_schedules.service import InvoiceScheduleService
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.errors import AppError
+from app.shared.api_refusal_reader import ApiRefusalReader
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -71,8 +72,10 @@ class ScheduledInvoiceRunner:
                 await self.build_invoice_schedule_service(session).create_due_scheduled_invoice(
                     invoice_schedule_id, now=now
                 )
-        except AppError as refusal:
-            await self.record_failure(invoice_schedule_id, failure_code=refusal.code)
+        except HTTPException as refusal:
+            await self.record_failure(
+                invoice_schedule_id, failure_code=ApiRefusalReader().read_api_refusal(refusal).code
+            )
         except IntegrityError as conflict:
             if SCHEDULED_INVOICE_UNIQUE_INDEX not in str(conflict.orig):
                 logger.exception(ScheduledInvoiceFailedUnexpectedly(invoice_schedule_id=invoice_schedule_id))
@@ -83,7 +86,7 @@ class ScheduledInvoiceRunner:
             # finds the period's invoice and moves on.
             logger.emit(ScheduledInvoicePeriodAlreadyBilled(invoice_schedule_id=invoice_schedule_id))
             await self.record_failure(invoice_schedule_id, failure_code=PERIOD_ALREADY_BILLED_FAILURE_CODE)
-        # Broad on purpose: one schedule's crash (an RPC error that is not an AppError) must not stop the pass.
+        # Broad on purpose: one schedule's crash (an RPC error, not a refusal) must not stop the pass.
         except Exception:
             logger.exception(ScheduledInvoiceFailedUnexpectedly(invoice_schedule_id=invoice_schedule_id))
             await self.record_failure(invoice_schedule_id, failure_code=UNEXPECTED_FAILURE_CODE)

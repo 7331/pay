@@ -3,7 +3,7 @@
 One client fills every port: ``app.infrastructure.monero_sidecar_api.client.MoneroSidecarApiClient`` when a Monero
 chain is enabled and ``PAY_MONERO_SIDECAR_URL`` is set, else ``UnavailableMoneroSidecar``. Every port raises the
 client's ``MoneroSidecarError`` when the sidecar is not set up, does not answer or answers nonsense, and
-``MoneroSidecarInputRefusedError`` on a 400; callers turn both into ``MoneroSidecarUnavailableError`` (503) or a
+``MoneroSidecarInputRefusedError`` on a 400; callers turn both into a ``monero_sidecar_unavailable`` refusal (503) or a
 refusal of their own. No port logs a key or a body.
 
 Typed log records of the Monero wallet domain. Ids and counts only: never an address, a key or a username.

@@ -17,7 +17,6 @@ from app.infrastructure.ip_api.client import IpApiClient
 from app.infrastructure.ip_api.errors import IpApiError, IpApiFailureKind
 from app.infrastructure.ip_api.models import IpAddressReputation
 from app.payments.sign_up_screening.configuration import ScreeningSettings
-from app.payments.sign_up_screening.errors import SignUpRefusedError, SignUpScreeningUnavailableError
 from app.payments.sign_up_screening.models import (
     IpApiKeyRejectionNotMarked,
     ScreeningCacheUnavailable,
@@ -25,7 +24,9 @@ from app.payments.sign_up_screening.models import (
     SignUpScreeningLookupFailed,
 )
 from app.payments.sign_up_screening.store import ScreeningStore
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.client_network import ClientNetworkHasher
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -43,7 +44,7 @@ class SignUpScreeningService:
         )
 
     async def screen_client_ip_address(self, client_ip_address: str) -> None:
-        """Raise ``SignUpRefusedError`` for an address the flags block."""
+        """Refuse, as ``sign_up_refused``, an address the flags block."""
         try:
             address = ipaddress.ip_address(client_ip_address)
         except ValueError:
@@ -53,7 +54,10 @@ class SignUpScreeningService:
         reputation = await self.read_reputation(client_ip_address) if address is not None else None
         if reputation is None:
             if self.settings.screening_fail_closed:
-                raise SignUpScreeningUnavailableError("your network could not be checked; try again later")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.SIGN_UP_SCREENING_UNAVAILABLE,
+                    message="your network could not be checked; try again later",
+                )
             return
         blocked_country_codes = {
             code.strip().upper() for code in self.settings.screening_blocked_country_codes.split(",") if code.strip()
@@ -67,7 +71,7 @@ class SignUpScreeningService:
 
     def refuse(self, reason: str, *, message: str) -> None:
         logger.emit(SignUpRefused(reason=reason))
-        raise SignUpRefusedError(message)
+        raise ApiRefusalBuilder().build(ApiErrorCode.SIGN_UP_REFUSED, message=message)
 
     async def read_reputation(self, client_ip_address: str) -> IpAddressReputation | None:
         """ip-api's answer, cached by IP hash; None when ip-api cannot answer."""

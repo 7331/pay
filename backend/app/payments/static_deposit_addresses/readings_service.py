@@ -37,7 +37,6 @@ from app.payments.settlements.enums import OperationStatus
 from app.payments.settlements.models import StaticDepositSweepOutcome
 from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType, UncreditedReason
-from app.payments.static_deposit_addresses.errors import StaticDepositAddressNotFoundError
 from app.payments.static_deposit_addresses.models import (
     ScannedStaticDeposit,
     StaticDepositAddressSweep,
@@ -51,7 +50,8 @@ from app.payments.static_deposit_addresses.models import (
 )
 from app.payments.static_deposit_addresses.service import StaticDepositAddressService
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
-from app.shared.errors import InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -437,12 +437,17 @@ class StaticDepositReadingsService:
         a sweep without them. False when one is already active."""
         row = await self.repository.get_static_deposit_address(static_deposit_address_id, lock=True)
         if row is None:
-            raise StaticDepositAddressNotFoundError("No static deposit address with that id.")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.STATIC_DEPOSIT_ADDRESS_NOT_FOUND, message="No static deposit address with that id."
+            )
         skipped_assets = [
             self.chains_service.get_asset(row.chain_key, symbol=symbol) for symbol in skipped_asset_symbols
         ]
         if any(asset.token_address is None for asset in skipped_assets):
-            raise InvalidInputError("skip-token: the contract always forwards the native coin; it cannot be skipped")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR,
+                message="skip-token: the contract always forwards the native coin; it cannot be skipped",
+            )
         kept_symbols = set() if clears_skipped_tokens else set(row.skipped_sweep_token_symbols)
         skipped_symbols = kept_symbols | {asset.symbol for asset in skipped_assets}
         chain = self.chains_service.get_evm_chain(row.chain_key)

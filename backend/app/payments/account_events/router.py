@@ -28,7 +28,6 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import JsonValue, SecretStr
 
 from app.lifespan.dependencies import DatabaseSession, RedisDependency, ResourcesDependency
-from app.payments.account_events.errors import TooManyAccountEventStreamsError
 from app.payments.account_events.models import (
     AccountEventPageResponse,
     AccountEventResponse,
@@ -66,6 +65,8 @@ from app.payments.accounts.router import (
     present_account_session_response,
     start_session_response,
 )
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.path_params import API_PREFIX, AccountPasskeyIdPath
 
 account_events_router = APIRouter(prefix=API_PREFIX)
@@ -137,8 +138,9 @@ async def hold_account_event_stream_slot(
     stream_slot_id = secrets.token_hex(16)
     account_session_id = account_access.account_session_id
     if not await stream_slot_store.claim_stream_slot(account_session_id, stream_slot_id=stream_slot_id):
-        raise TooManyAccountEventStreamsError(
-            f"this session already has {MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION} event streams open; close one first"
+        raise ApiRefusalBuilder().build(
+            ApiErrorCode.TOO_MANY_EVENT_STREAMS,
+            message=f"this session already has {MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION} event streams open; close one first",
         )
     renewal_task = asyncio.create_task(
         renew_stream_slot_until_cancelled(

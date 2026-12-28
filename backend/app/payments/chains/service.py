@@ -1,6 +1,5 @@
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
-from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
 from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
@@ -8,6 +7,8 @@ from app.payments.chains.models import (
     EvmChainConfiguration,
     MoneroChainConfiguration,
 )
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 
 class ChainsService:
@@ -30,7 +31,9 @@ class ChainsService:
     def get_chain(self, chain_key: str) -> ChainConfiguration:
         chain = self.chains_by_key.get(chain_key)
         if chain is None:
-            raise ChainNotEnabledError(f"chain {chain_key!r} is not enabled here")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.CHAIN_NOT_ENABLED, message=f"chain {chain_key!r} is not enabled here"
+            )
         return chain
 
     def get_evm_chain(self, chain_key: str) -> EvmChainConfiguration:
@@ -40,12 +43,15 @@ class ChainsService:
             case EvmChainConfiguration():
                 return chain
             case MoneroChainConfiguration():
-                raise ChainKindNotSupportedError(
-                    f"{chain_key} is a Monero chain, which has no deposit contract, sweeps, refunds, operator keys or "
-                    "treasury"
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+                    message=f"{chain_key} is a Monero chain, which has no deposit contract, sweeps, refunds, operator keys or "
+                    "treasury",
                 )
             case _:
-                raise ChainKindNotSupportedError(f"{chain_key} is not an EVM chain")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED, message=f"{chain_key} is not an EVM chain"
+                )
 
     def get_monero_chain(self, chain_key: str) -> MoneroChainConfiguration:
         """The chain, which must be a Monero one: wallets, subaddresses and view keys exist on no other kind."""
@@ -54,12 +60,16 @@ class ChainsService:
             case MoneroChainConfiguration():
                 return chain
             case _:
-                raise ChainKindNotSupportedError(f"{chain_key} is not a Monero chain")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED, message=f"{chain_key} is not a Monero chain"
+                )
 
     def get_asset(self, chain_key: str, *, symbol: str) -> AssetConfiguration:
         asset = self.chain_facts_service.find_asset(self.get_chain(chain_key), symbol=symbol)
         if asset is None:
-            raise AssetNotSupportedError(f"asset {symbol!r} is not configured on {chain_key}")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.ASSET_NOT_SUPPORTED, message=f"asset {symbol!r} is not configured on {chain_key}"
+            )
         return asset
 
     def present_chain_list_response(self) -> ChainListResponse:

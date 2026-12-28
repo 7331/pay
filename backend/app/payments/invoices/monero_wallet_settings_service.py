@@ -19,6 +19,7 @@ import hashlib
 
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException
 
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
@@ -27,7 +28,6 @@ from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
 from app.payments.chains.enums import MoneroNetwork
-from app.payments.chains.errors import ChainNotEnabledError
 from app.payments.invoices.models import (
     MoneroChainSummary,
     MoneroWallet,
@@ -38,7 +38,9 @@ from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.lookahead_service import MoneroLookaheadService
 from app.payments.monero_wallets.models import MoneroWalletValue
 from app.payments.monero_wallets.service import MoneroWalletService
-from app.shared.errors import AppError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.api_refusal_reader import ApiRefusalReader
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
@@ -108,7 +110,7 @@ class MoneroWalletSettingsService:
         """Passkey check options approving this one wallet. No Monero chain enabled here: 400 ``chain_not_enabled``,
         and no challenge is stored."""
         if not self.chains_service.monero_chains:
-            raise ChainNotEnabledError("no Monero chain is enabled here")
+            raise ApiRefusalBuilder().build(ApiErrorCode.CHAIN_NOT_ENABLED, message="no Monero chain is enabled here")
         self.chains_service.get_monero_chain(chain_key)
         return await self.account_service.create_fresh_passkey_check_options(
             account_access,
@@ -141,9 +143,11 @@ class MoneroWalletSettingsService:
                 credential_json=credential_json,
                 requested_change_digest=self.hash_wallet_change(chain_key, primary_address=primary_address),
             )
-        except AppError as refusal:
+        except HTTPException as refusal:
             logger.emit(
-                account_models.PasskeyCeremonyRefused(ceremony="change_monero_wallet", reason=refusal.code),
+                account_models.PasskeyCeremonyRefused(
+                    ceremony="change_monero_wallet", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                ),
             )
             raise
         wallet = await self.monero_wallet_service.save_checked_wallet(

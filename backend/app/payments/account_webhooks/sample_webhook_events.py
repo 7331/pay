@@ -57,8 +57,9 @@ from app.payments.static_deposit_addresses.models import (
     StaticDepositAddressResponse,
     StaticDepositAddressSweep,
 )
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.errors import InvalidInputError
+from app.shared.enums import ApiErrorCode
 
 SAMPLE_INVOICE_EVENT_TYPES = frozenset(InvoiceEventType).intersection(WebhookTestEventType)
 SAMPLE_STATIC_DEPOSIT_ADDRESS_EVENT_TYPES = frozenset(StaticDepositAddressEventType).intersection(WebhookTestEventType)
@@ -102,7 +103,9 @@ class SampleWebhookEventBuilder:
             chain for chain in self.chains_service.evm_chains if ChainFactsService().takes_invoices(chain)
         ] or self.chains_service.evm_chains
         if not evm_chains:
-            raise InvalidInputError("event_type: no EVM chain is enabled here to make a sample on")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message="event_type: no EVM chain is enabled here to make a sample on"
+            )
         return evm_chains[0]
 
     def choose_sample_asset(self, chain: EvmChainConfiguration) -> AssetConfiguration:
@@ -112,7 +115,9 @@ class SampleWebhookEventBuilder:
     def build_sample_invoice(self, event_type: str, *, now: datetime) -> InvoiceAccountResponse:
         """The account view of the sample invoice as it stands right after ``event_type``."""
         if event_type not in SAMPLE_INVOICE_EVENT_TYPES:
-            raise InvalidInputError(f"event_type: one of {', '.join(SAMPLE_EVENT_TYPES)}")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message=f"event_type: one of {', '.join(SAMPLE_EVENT_TYPES)}"
+            )
         chain = self.choose_sample_chain()
         asset = self.choose_sample_asset(chain)
         native_asset = next(
@@ -326,7 +331,9 @@ class SampleWebhookEventBuilder:
                     )
                 }
             case _:
-                raise InvalidInputError(f"event_type: one of {', '.join(SAMPLE_EVENT_TYPES)}")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR, message=f"event_type: one of {', '.join(SAMPLE_EVENT_TYPES)}"
+                )
         return {"static_deposit_address": static_deposit_address_response.model_dump(mode="json"), **detail}
 
     def build_sample_event_data(self, event_type: str, *, now: datetime) -> JsonValue:

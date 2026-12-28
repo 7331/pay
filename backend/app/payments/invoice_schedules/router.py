@@ -7,25 +7,16 @@ from fastapi import APIRouter, Path, Response
 
 from app.lifespan.dependencies import ResourcesDependency
 from app.payments.accounts.dependencies import AccountOrApiTokenAccessDependency, AccountPreferencesServiceDependency
-from app.payments.accounts.errors import OriginMismatchError
 from app.payments.accounts.models import AccountAccess
-from app.payments.chains.errors import AssetNotSupportedError, ChainKindNotSupportedError, ChainNotEnabledError
 from app.payments.invoice_schedules.dependencies import InvoiceScheduleServiceDependency
-from app.payments.invoice_schedules.errors import (
-    InvoiceScheduleNotFoundError,
-    InvoiceScheduleStateError,
-    OrderIdPrefixTakenError,
-    TooManyInvoiceSchedulesError,
-)
 from app.payments.invoice_schedules.models import (
     CreateInvoiceScheduleRequest,
     InvoiceScheduleInvoiceListResponse,
     InvoiceScheduleListResponse,
     InvoiceScheduleResponse,
 )
-from app.payments.invoices.errors import DestinationRefusedError, FactoryNotDeployedError
 from app.payments.invoices.offered_chains import FIAT_CURRENCIES
-from app.shared.errors import InvalidInputError, ServiceUnavailableError
+from app.shared.enums import ApiErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX
 
@@ -34,9 +25,9 @@ invoice_schedules_router = APIRouter(prefix=API_PREFIX, tags=["invoice schedules
 # `sch_` and 22 base58 characters (app/shared/identifiers.py).
 InvoiceScheduleIdPath = Annotated[str, Path(pattern=r"^sch_[1-9A-HJ-NP-Za-km-z]{22}$")]
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
-INVOICE_SCHEDULE_READ_ERRORS = (InvalidInputError, InvoiceScheduleNotFoundError)
+INVOICE_SCHEDULE_READ_ERRORS = (ApiErrorCode.VALIDATION_ERROR, ApiErrorCode.INVOICE_SCHEDULE_NOT_FOUND)
 INVOICE_SCHEDULE_CHANGE_ERROR_RESPONSES = ErrorResponseDescriber().describe_error_responses(
-    *INVOICE_SCHEDULE_READ_ERRORS, OriginMismatchError, InvoiceScheduleStateError
+    *INVOICE_SCHEDULE_READ_ERRORS, ApiErrorCode.ORIGIN_MISMATCH, ApiErrorCode.INVOICE_SCHEDULE_STATE_CONFLICT
 )
 
 
@@ -44,16 +35,16 @@ INVOICE_SCHEDULE_CHANGE_ERROR_RESPONSES = ErrorResponseDescriber().describe_erro
     "/invoice-schedules",
     status_code=201,
     responses=ErrorResponseDescriber().describe_error_responses(
-        InvalidInputError,
-        DestinationRefusedError,
-        ChainNotEnabledError,
-        AssetNotSupportedError,
-        ChainKindNotSupportedError,
-        OriginMismatchError,
-        TooManyInvoiceSchedulesError,
-        OrderIdPrefixTakenError,
-        FactoryNotDeployedError,
-        ServiceUnavailableError,
+        ApiErrorCode.VALIDATION_ERROR,
+        ApiErrorCode.DESTINATION_REFUSED,
+        ApiErrorCode.CHAIN_NOT_ENABLED,
+        ApiErrorCode.ASSET_NOT_SUPPORTED,
+        ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+        ApiErrorCode.ORIGIN_MISMATCH,
+        ApiErrorCode.TOO_MANY_INVOICE_SCHEDULES,
+        ApiErrorCode.ORDER_ID_PREFIX_TAKEN,
+        ApiErrorCode.FACTORY_NOT_DEPLOYED,
+        ApiErrorCode.SERVICE_UNAVAILABLE,
     ),
 )
 async def create_invoice_schedule(

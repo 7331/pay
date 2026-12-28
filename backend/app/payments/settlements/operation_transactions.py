@@ -37,7 +37,7 @@ from app.infrastructure.safe_api.client import SafeApiClient
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperatorKeyStatus
-from app.payments.settlements.errors import PassReadUnavailableError, TreasuryNotConfiguredError
+from app.payments.settlements.errors import PassReadUnavailableError
 from app.payments.settlements.models import (
     OPERATOR_KEY_RETIRED_FAILURE_REASON,
     OPERATOR_KEY_UNUSABLE_FAILURE_REASON,
@@ -97,9 +97,9 @@ class OperationTransactionBuilder:
 
     async def transaction_call_of(
         self, operation: OutgoingOperation, *, chain: EvmChainConfiguration, endpoint: EvmRpcEndpoint
-    ) -> tuple[str, bytes, int]:
-        """Target, calldata and value of the operation's transaction. A key operation whose treasury is no longer
-        the configured one raises ``TreasuryNotConfiguredError``."""
+    ) -> tuple[str, bytes, int] | None:
+        """Target, calldata and value of the operation's transaction. None for a key operation whose treasury
+        is no longer the configured one."""
         match operation.kind:
             case OperationKind.SWEEP | OperationKind.STATIC_DEPOSIT_SWEEP:
                 if operation.invoice_salt is None or operation.destination_address is None:
@@ -119,9 +119,7 @@ class OperationTransactionBuilder:
                     chain.treasury.treasury_safe_address is None
                     or operation.recipient_address != chain.treasury.treasury_safe_address
                 ):
-                    raise TreasuryNotConfiguredError(
-                        f"treasury return {operation.id}: its recipient is not the configured treasury Safe"
-                    )
+                    return None
                 return self.build_transfer(operation)
             case OperationKind.TREASURY_SAFE_CREATION:
                 if operation.destination_address is None:
@@ -133,9 +131,10 @@ class OperationTransactionBuilder:
 
     async def top_up_call_of(
         self, operation: OutgoingOperation, *, chain: EvmChainConfiguration, endpoint: EvmRpcEndpoint
-    ) -> tuple[str, bytes, int]:
+    ) -> tuple[str, bytes, int] | None:
         """The top-up's ``executeAllowanceTransfer`` (module docstring): no signature when the key tops itself up,
-        else its delegate signature at the allowance nonce read now."""
+        else its delegate signature at the allowance nonce read now. None when its treasury Safe or the key it tops up
+        is not configured."""
         treasury = chain.treasury
         delegate_account = (
             self.operator_key_rings[chain.key].find_account(operation.recipient_address)
@@ -149,9 +148,7 @@ class OperationTransactionBuilder:
             or delegate_account is None
             or operation.amount_base_units is None
         ):
-            raise TreasuryNotConfiguredError(
-                f"top-up {operation.id}: its treasury Safe or the key it tops up is not configured"
-            )
+            return None
         delegate_signature = b""
         if delegate_account.address != operation.operator_address:
             (allowance_result,) = await endpoint.aggregate3(

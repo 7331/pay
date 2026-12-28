@@ -1,11 +1,12 @@
+from starlette.exceptions import HTTPException
 import typer
 
 from app.infrastructure.evm_rpc_api.errors import EvmRpcUnavailableError
 from app.lifespan.cli_resources_opener import CliResourcesOpener
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.settlements.service import SettlementService
+from app.shared.api_refusal_reader import ApiRefusalReader
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.errors import AppError
 
 
 class RefundCommands:
@@ -48,8 +49,8 @@ class RefundCommands:
                     paid_transaction_hash=paid_transaction_hash,
                     nonce_taking_transaction_hash=nonce_taking_transaction_hash,
                 )
-        except AppError as error:
-            typer.echo(f"refused: {error.message}", err=True)
+        except HTTPException as error:
+            typer.echo(f"refused: {ApiRefusalReader().read_api_refusal(error).message}", err=True)
             raise typer.Exit(1) from error
         except EvmRpcUnavailableError as error:
             typer.echo(f"refused: the chain did not answer ({error}); nothing changed, try again in a minute", err=True)
@@ -70,8 +71,8 @@ class RefundCommands:
                 invoice_ids = await readings_service.record_stray_payment_from_transaction(
                     transaction_hash, chain_key=chain_key
                 )
-        except AppError as error:
-            typer.echo(f"refused: {error.message}", err=True)
+        except HTTPException as error:
+            typer.echo(f"refused: {ApiRefusalReader().read_api_refusal(error).message}", err=True)
             raise typer.Exit(1) from error
         except EvmRpcUnavailableError as error:
             typer.echo(f"refused: the chain did not answer ({error}); nothing changed, try again in a minute", err=True)

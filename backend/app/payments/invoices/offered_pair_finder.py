@@ -1,4 +1,5 @@
-from app.shared.errors import InvalidInputError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 
 
 class OfferedPairFinder:
@@ -10,12 +11,14 @@ class OfferedPairFinder:
         """The one (chain key, asset symbol) the request names among the offered pairs. The coin matches
         case-insensitively; ``chain_key`` may be left out only when the coin is offered on one chain."""
         if chain_key is not None and chain_key not in offered_assets_by_chain:
-            raise InvalidInputError("chain: not one offered here")
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message="chain: not one offered here")
         candidates = self.list_matching_pairs(offered_assets_by_chain, chain_key=chain_key, asset_symbol=asset_symbol)
         if not candidates:
-            raise InvalidInputError("asset: not one accepted here")
+            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message="asset: not one accepted here")
         if len(candidates) > 1:
-            raise InvalidInputError("chain: this coin is offered on several networks; say which one")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message="chain: this coin is offered on several networks; say which one"
+            )
         return candidates[0]
 
     def list_matching_pairs(

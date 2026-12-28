@@ -8,16 +8,20 @@ link checks its destination here too when it is made.
 
 from eth_utils import is_address, to_checksum_address
 from pydantic import BaseModel, ConfigDict
+from starlette.exceptions import HTTPException
 
 from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmExecutionRevertedError, EvmRpcUnavailableError
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
-from app.payments.invoices.errors import DestinationRefusedError
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.errors import ServiceUnavailableError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.api_refusal_reader import ApiRefusalReader
+from app.shared.enums import ApiErrorCode
 
+# The refusals that say a chain could not be reached, not that the destination is wrong.
+UNREACHABLE_CHAIN_CODES = frozenset({ApiErrorCode.SERVICE_UNAVAILABLE, ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE})
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 
@@ -49,16 +53,19 @@ class EvmDepositTargets:
         the chains in (``defaulted_chains``) and another passed; otherwise it fails the whole creation."""
         checked_address = ""
         passed_chains: list[EvmChainConfiguration] = []
-        unreachable: ServiceUnavailableError | None = None
+        unreachable: HTTPException | None = None
         for chain in chains:
             try:
                 checked_address = await self.check_destination(
                     destination_address, chain=chain, allow_contract_destination=allow_contract_destination
                 )
-            except ServiceUnavailableError as error:
-                if not defaulted_chains:
+            except HTTPException as refusal:
+                if (
+                    not defaulted_chains
+                    or ApiRefusalReader().read_api_refusal(refusal).code not in UNREACHABLE_CHAIN_CODES
+                ):
                     raise
-                unreachable = error
+                unreachable = refusal
                 continue
             passed_chains.append(chain)
         if not passed_chains and unreachable is not None:
@@ -82,7 +89,9 @@ class EvmDepositTargets:
                 predict_deposit_on
             )
         except (EvmRpcUnavailableError, EvmExecutionRevertedError) as error:
-            raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.SERVICE_UNAVAILABLE, message="the chain could not be reached; try again shortly"
+            ) from error
         return PredictedDeposit(
             deposit_address=deposit_address,
             destination_address=destination_address,
@@ -94,22 +103,32 @@ class EvmDepositTargets:
     ) -> str:
         """Refuse zero, the factory, a deposit address, and one with code unless allowed (PLAN.md section 3)."""
         if not destination_address or not is_address(destination_address):
-            raise DestinationRefusedError("destination_address: a 0x address is required")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.DESTINATION_REFUSED, message="destination_address: a 0x address is required"
+            )
         address = to_checksum_address(destination_address)
         if address in {ZERO_ADDRESS, chain.factory_address}:
-            raise DestinationRefusedError("destination_address: not a destination money can be sent to")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.DESTINATION_REFUSED, message="destination_address: not a destination money can be sent to"
+            )
         if await self.wiring.gateway_deposit_address_check(self.repository.session).is_gateway_deposit_address(address):
-            raise DestinationRefusedError("destination_address: that is a deposit address of this gateway")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.DESTINATION_REFUSED,
+                message="destination_address: that is a deposit address of this gateway",
+            )
         if not allow_contract_destination:
             try:
                 with_code = await self.wiring.rpc_clients[chain.key].call_with_failover(
                     lambda endpoint: endpoint.read_addresses_with_code([address])
                 )
             except EvmRpcUnavailableError as error:
-                raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.SERVICE_UNAVAILABLE, message="the chain could not be reached; try again shortly"
+                ) from error
             if with_code:
-                raise DestinationRefusedError(
-                    f"destination_address: it is a contract on {chain.name}; set allow_contract_destination if it "
-                    f"accepts {ChainFactsService().get_native_asset(chain).symbol}"
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.DESTINATION_REFUSED,
+                    message=f"destination_address: it is a contract on {chain.name}; set allow_contract_destination if it "
+                    f"accepts {ChainFactsService().get_native_asset(chain).symbol}",
                 )
         return address

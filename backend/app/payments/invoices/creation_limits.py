@@ -17,15 +17,16 @@ from datetime import UTC, datetime
 import math
 
 from pydantic import BaseModel, ConfigDict, SecretStr
+from starlette.exceptions import HTTPException
 
 from app.payments.invoices.configuration import InvoiceSettings
 from app.payments.invoices.creation_channel_facts_service import CreationChannelFactsService
 from app.payments.invoices.creation_limit_repository import InvoiceCreationLimitRepository
 from app.payments.invoices.enums import InvoiceCreationChannel
-from app.payments.invoices.errors import PublicInvoiceCapacityReachedError, TooManyOpenInvoicesError
 from app.payments.invoices.models import NewInvoice, PublicInvoiceCapacityRefused
+from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.client_network import ClientNetworkHasher
-from app.shared.errors import InvalidInputError
+from app.shared.enums import ApiErrorCode
 from app.shared.logging import EventLogger
 
 # The watcher closes a lapsed invoice on its next tick (chains.toml `poll_interval_seconds`, 1-2 s): a little room.
@@ -65,13 +66,16 @@ class InvoiceCreationLimits:
         if CreationChannelFactsService().is_capped_per_account(creation_channel) and account_id is not None:
             maximum_open_invoices = self.invoice_settings.maximum_open_invoices_per_account
             if await self.repository.count_open_invoices_for_account(account_id) >= maximum_open_invoices:
-                raise TooManyOpenInvoicesError(
-                    f"this account already has {maximum_open_invoices} open invoices; one frees up once it is paid, "
-                    "cancelled or runs out of time"
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.TOO_MANY_OPEN_INVOICES,
+                    message=f"this account already has {maximum_open_invoices} open invoices; one frees up once it is paid, "
+                    "cancelled or runs out of time",
                 )
             return None
         if client_ip_address is None:
-            raise InvalidInputError("a web invoice is counted against the network that made it")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message="a web invoice is counted against the network that made it"
+            )
         ip_hash_salt = self.ip_hash_salt.get_secret_value()
         client_ip_hash = ClientNetworkHasher().hash_client_network(client_ip_address, salt=ip_hash_salt)
         await self.repository.lock_client_ip_hash(client_ip_hash)
@@ -110,26 +114,29 @@ class InvoiceCreationLimits:
                     chain_key=chain_key, waiting_public_invoice_count=waiting_public_invoice_count
                 ),
             )
-            raise PublicInvoiceCapacityReachedError(
-                "this gateway has as many open public invoices as it takes right now; try again in a few minutes",
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.PUBLIC_INVOICE_CAPACITY_REACHED,
+                message="this gateway has as many open public invoices as it takes right now; try again in a few minutes",
                 retry_after_seconds=PUBLIC_INVOICE_CAPACITY_RETRY_AFTER_SECONDS,
             )
 
     def build_too_many_open_invoices_error(
         self, soonest_clock_close: datetime | None, *, maximum_open_invoices: int
-    ) -> TooManyOpenInvoicesError:
+    ) -> HTTPException:
         """The cap's refusal, with ``Retry-After`` at the moment the first open invoice closes by the clock plus one
         watcher tick, so a signed-out maker (who cannot cancel) is told when a slot frees up (UX-026, 2026-10-11).
         Without such a clock there is no honest time, so no ``Retry-After`` (RFC 6585 section 4 makes it optional)."""
         if soonest_clock_close is None:
-            return TooManyOpenInvoicesError(
-                f"this network already has {maximum_open_invoices} open invoices; one frees up once it is paid, "
+            return ApiRefusalBuilder().build(
+                ApiErrorCode.TOO_MANY_OPEN_INVOICES,
+                message=f"this network already has {maximum_open_invoices} open invoices; one frees up once it is paid, "
                 "cancelled or runs out of time",
             )
         seconds_until_close = math.ceil((soonest_clock_close - datetime.now(UTC)).total_seconds())
         retry_after_seconds = max(0, seconds_until_close) + WATCHER_CLOSE_MARGIN_SECONDS
-        return TooManyOpenInvoicesError(
-            f"this network already has {maximum_open_invoices} open invoices; the next one runs out of time in "
+        return ApiRefusalBuilder().build(
+            ApiErrorCode.TOO_MANY_OPEN_INVOICES,
+            message=f"this network already has {maximum_open_invoices} open invoices; the next one runs out of time in "
             f"about {math.ceil(retry_after_seconds / 60)} min",
             retry_after_seconds=retry_after_seconds,
         )

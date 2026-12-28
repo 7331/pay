@@ -17,7 +17,6 @@ from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.chains.asset_facts_service import AssetFactsService
-from app.payments.chains.errors import ChainKindNotSupportedError
 from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
@@ -29,7 +28,6 @@ from app.payments.invoices.creation_channel_facts_service import CreationChannel
 from app.payments.invoices.creation_limits import InvoiceCreationLimits
 from app.payments.invoices.deposit_salts import InvoiceSaltDeriver
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceStatus
-from app.payments.invoices.errors import FactoryNotDeployedError, InvoiceNotRefreshableError
 from app.payments.invoices.evm_deposit_targets import EvmDepositTargets
 from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT, InvoiceAmountRules
 from app.payments.invoices.invoice_payment_terms import InvoicePaymentTermsResolver
@@ -42,7 +40,8 @@ from app.payments.invoices.tables import Invoice
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.payments.price_quotes.service import PriceQuoteService
-from app.shared.errors import InvalidInputError, ServiceUnavailableError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.enums import ApiErrorCode
 from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
 
@@ -87,7 +86,10 @@ class InvoiceCreation:
         self.refuse_monero_chain_without_account(chains, account_id=new_invoice.account_id)
         if CreationChannelFactsService().is_capped_per_account(creation_channel):
             if new_invoice.account_id is None:
-                raise InvalidInputError("an API token's or a schedule's invoice belongs to an account")
+                raise ApiRefusalBuilder().build(
+                    ApiErrorCode.VALIDATION_ERROR,
+                    message="an API token's or a schedule's invoice belongs to an account",
+                )
             await self.repository.lock_account_invoice_creation(new_invoice.account_id)
         order_invoice, refreshed_invoice = await self.find_order_invoice_or_refreshable_invoice(new_invoice)
         if order_invoice is not None:
@@ -149,8 +151,9 @@ class InvoiceCreation:
         for chain in chains:
             match chain:
                 case MoneroChainConfiguration() if account_id is None:
-                    raise ChainKindNotSupportedError(
-                        f"{chain.name} invoices need an account with a Monero wallet: sign in and set one in settings"
+                    raise ApiRefusalBuilder().build(
+                        ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+                        message=f"{chain.name} invoices need an account with a Monero wallet: sign in and set one in settings",
                     )
                 case _:
                     pass
@@ -192,11 +195,17 @@ class InvoiceCreation:
             or len(offered[first_chain.key]) != 1
             or first_asset.symbol.casefold() != new_invoice.currency.casefold()
         ):
-            raise InvalidInputError("currency: a crypto amount needs exactly one chain and that one asset")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR,
+                message="currency: a crypto amount needs exactly one chain and that one asset",
+            )
         for chain_key in offered:
             match self.chains_service.get_chain(chain_key):
                 case EvmChainConfiguration() if chain_key not in self.wiring.factory_clients:
-                    raise FactoryNotDeployedError(f"no deposit factory is configured on {chain_key} yet")
+                    raise ApiRefusalBuilder().build(
+                        ApiErrorCode.FACTORY_NOT_DEPLOYED,
+                        message=f"no deposit factory is configured on {chain_key} yet",
+                    )
                 case _:
                     pass
         if is_fiat:
@@ -231,8 +240,9 @@ class InvoiceCreation:
             or await self.repository.invoice_has_money_rows(locked.id)
             or await self.deposit_holds_sweepable_balance(locked)
         ):
-            raise InvoiceNotRefreshableError(
-                "refresh_expired: money reached this order's expired invoice; settle that invoice first"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.INVOICE_NOT_REFRESHABLE,
+                message="refresh_expired: money reached this order's expired invoice; settle that invoice first",
             )
         return locked
 
@@ -264,7 +274,9 @@ class InvoiceCreation:
         try:
             results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_latest_balances)
         except EvmRpcUnavailableError as error:
-            raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.SERVICE_UNAVAILABLE, message="the chain could not be reached; try again shortly"
+            ) from error
         return any(
             result.succeeded
             and self.multicall3_codec.decode_uint256(result.return_data)
@@ -277,7 +289,9 @@ class InvoiceCreation:
         secret to sign with (``InvoiceCallbackUrlCheck``)."""
         callback_url_check = self.wiring.invoice_callback_url_check
         if account_id is None or callback_url_check is None:
-            raise InvalidInputError("callback_url: only an account's invoice takes one")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR, message="callback_url: only an account's invoice takes one"
+            )
         await callback_url_check(self.repository.session).check_invoice_callback_url(
             account_id, callback_url=callback_url
         )
@@ -303,7 +317,9 @@ class InvoiceCreation:
         self, account_id: int | None, *, chain: MoneroChainConfiguration
     ) -> InvoicePaymentTarget:
         if account_id is None:
-            raise ChainKindNotSupportedError("a Monero invoice needs an account with a Monero wallet")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED, message="a Monero invoice needs an account with a Monero wallet"
+            )
         # The wallet is the destination: an EVM `destination_address` (the payout address default) is not used.
         return await self.monero_payment_target_allocator.allocate_payment_target(
             account_id,
@@ -401,9 +417,10 @@ class InvoiceCreation:
         same refusal a USD amount meets); 503 ``price_unavailable`` when no feed answers."""
         prices = await self.price_quote_service.read_chain_prices(chain_key)
         if amount * prices.asset_prices_usd[asset.symbol] < MINIMUM_FIAT_INVOICE_AMOUNT:
-            raise InvalidInputError(
-                f"amount: the smallest invoice is worth {MINIMUM_FIAT_INVOICE_AMOUNT} USD; "
-                f"{format(amount.normalize(), 'f')} {asset.symbol} is worth less"
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.VALIDATION_ERROR,
+                message=f"amount: the smallest invoice is worth {MINIMUM_FIAT_INVOICE_AMOUNT} USD; "
+                f"{format(amount.normalize(), 'f')} {asset.symbol} is worth less",
             )
 
     async def quote_whole_amount(self, invoice: Invoice, *, asset: AssetConfiguration) -> None:

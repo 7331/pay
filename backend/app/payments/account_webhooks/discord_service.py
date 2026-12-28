@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException
 
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.models import ClaimedAccountEvent
@@ -34,11 +35,6 @@ from app.payments.account_webhooks.enums import (
     AccountDiscordWebhookStatus,
     AccountWebhookFailureReason,
     AccountWebhookReceiverKind,
-)
-from app.payments.account_webhooks.errors import (
-    AccountDiscordWebhookInUseError,
-    AccountDiscordWebhookNotSetError,
-    AccountReceivesNoOperatorAlertsError,
 )
 from app.payments.account_webhooks.models import (
     AccountDiscordWebhookResponse,
@@ -53,7 +49,9 @@ from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
-from app.shared.errors import AppError
+from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.shared.api_refusal_reader import ApiRefusalReader
+from app.shared.enums import ApiErrorCode
 from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
 
@@ -117,9 +115,11 @@ class AccountDiscordWebhookService:
     ) -> AccountDiscordWebhookResponse:
         account_id = account_access.account_id
         if not self.is_operator_account(account_id):
-            raise AccountReceivesNoOperatorAlertsError("only the operator's account gets operator alerts")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.NOT_OPERATOR_ACCOUNT, message="only the operator's account gets operator alerts"
+            )
         if not await self.repository.update_operator_alert_repeat_hours(account_id, repeat_hours=repeat_hours):
-            raise AccountDiscordWebhookNotSetError("set a Discord webhook first")
+            raise ApiRefusalBuilder().build(ApiErrorCode.DISCORD_WEBHOOK_NOT_SET, message="set a Discord webhook first")
         logger.emit(
             models.AccountDiscordOperatorAlertRepeatSet(account_id=account_id, repeat_hours=repeat_hours),
         )
@@ -140,9 +140,11 @@ class AccountDiscordWebhookService:
             await self.account_service.verify_fresh_passkey_check(
                 account_access, purpose=ChallengePurpose.CHANGE_DISCORD_WEBHOOK, credential_json=credential_json
             )
-        except AppError as refusal:
+        except HTTPException as refusal:
             logger.emit(
-                account_models.PasskeyCeremonyRefused(ceremony="change_discord_webhook", reason=refusal.code),
+                account_models.PasskeyCeremonyRefused(
+                    ceremony="change_discord_webhook", reason=ApiRefusalReader().read_api_refusal(refusal).code
+                ),
             )
             raise
         return discord_webhook_address
@@ -169,7 +171,9 @@ class AccountDiscordWebhookService:
         except IntegrityError as conflict:
             if DISCORD_WEBHOOK_ID_UNIQUE_INDEX not in str(conflict.orig):
                 raise
-            raise AccountDiscordWebhookInUseError("another account already uses this Discord webhook") from conflict
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.DISCORD_WEBHOOK_IN_USE, message="another account already uses this Discord webhook"
+            ) from conflict
         if (
             replaced_discord_webhook_id is not None
             and replaced_discord_webhook_id != discord_webhook_address.discord_webhook_id
@@ -194,7 +198,9 @@ class AccountDiscordWebhookService:
         discord_webhooks = await self.repository.list_discord_webhooks_of_accounts([account_id], lock_for_share=True)
         discord_webhook = discord_webhooks[0] if discord_webhooks else None
         if discord_webhook is None or discord_webhook.deleted_in_discord_at is not None:
-            raise AccountDiscordWebhookNotSetError("set a Discord webhook URL first")
+            raise ApiRefusalBuilder().build(
+                ApiErrorCode.DISCORD_WEBHOOK_NOT_SET, message="set a Discord webhook URL first"
+            )
         delivery = await self.repository.insert_delivery(
             account_id,
             receiver_kind=AccountWebhookReceiverKind.DISCORD,

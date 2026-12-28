@@ -1,4 +1,5 @@
-from app.shared.errors import AppError
+from app.shared.api_refusal_builder import STATUS_BY_API_ERROR_CODE
+from app.shared.enums import ApiErrorCode
 
 ERROR_RESPONSE_SCHEMA_NAME = "ErrorResponse"
 RETRY_AFTER_HEADER_NAME = "RetryAfter"
@@ -17,17 +18,18 @@ RATE_LIMITED_STATUS = 429
 
 
 class ErrorResponseDescriber:
-    """A route's ``responses=``: each error status it can answer with and the codes behind it, read from the error
-    classes it raises, so the OpenAPI document names the real refusals (404, 409, 503 ...) and never a hand-copied code.
+    """A route's ``responses=``: each error status it can answer with and the codes behind it, from the
+    codes it refuses with, so the OpenAPI document names the real refusals (404, 409, 503 ...) and never a hand-copied
+    status.
     The components referenced here are installed by ``app.openapi_contract``."""
 
-    def describe_error_responses(self, *error_classes: type[AppError]) -> dict[int | str, dict[str, object]]:
+    def describe_error_responses(self, *error_codes: ApiErrorCode) -> dict[int | str, dict[str, object]]:
         """One response per status, in status order, listing every code of that status in the order given."""
-        codes_by_status: dict[int, list[str]] = {}
-        for error_class in error_classes:
-            codes_of_status = codes_by_status.setdefault(error_class.status, [])
-            if error_class.code not in codes_of_status:
-                codes_of_status.append(error_class.code)
+        codes_by_status: dict[int, list[ApiErrorCode]] = {}
+        for error_code in error_codes:
+            codes_of_status = codes_by_status.setdefault(STATUS_BY_API_ERROR_CODE[error_code].value, [])
+            if error_code not in codes_of_status:
+                codes_of_status.append(error_code)
         error_responses: dict[int | str, dict[str, object]] = {}
         for status, codes in sorted(codes_by_status.items()):
             error_response: dict[str, object] = {

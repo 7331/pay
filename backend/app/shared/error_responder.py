@@ -4,9 +4,9 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import iter_route_contexts
 from fastapi.utils import is_body_allowed_for_status_code
-from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.exceptions import HTTPException
 
-from app.shared.errors import AppError
+from app.shared.api_refusal_reader import ApiRefusalReader
 
 NO_STORE: dict[str, str] = {"Cache-Control": "no-store"}
 # The code of a router error whose status the standard library does not name.
@@ -16,16 +16,19 @@ UNNAMED_HTTP_ERROR_CODE = "http_error"
 class ErrorResponder:
     """Builds the one JSON shape of every error answer."""
 
-    def app_error_response(self, error: AppError) -> JSONResponse:
+    def api_refusal_response(self, refusal: HTTPException) -> JSONResponse:
         """The one error wire shape, shared by the handlers and the rate limit middleware."""
-        headers = dict(NO_STORE) | dict(error.response_headers)
-        if error.retry_after_seconds is not None:
-            headers["Retry-After"] = str(error.retry_after_seconds)
+        api_refusal = ApiRefusalReader().read_api_refusal(refusal)
         return JSONResponse(
-            status_code=error.status, content={"code": error.code, "message": error.message}, headers=headers
+            status_code=refusal.status_code,
+            content={"code": api_refusal.code, "message": api_refusal.message},
+            headers=dict(NO_STORE) | dict(refusal.headers or {}),
         )
 
-    def http_exception_response(self, error: StarletteHTTPException, *, request: Request) -> Response:
+    def http_exception_response(self, error: HTTPException, *, request: Request) -> Response:
+        """A refusal as it says; the router's own error under the name of its status."""
+        if ApiRefusalReader().find_api_refusal(error) is not None:
+            return self.api_refusal_response(error)
         headers = dict(NO_STORE) | dict(error.headers or {})
         if error.status_code == 405:
             headers["Allow"] = self.list_allowed_methods(request)
