@@ -10,7 +10,7 @@ from pay_7331.invoices.invoice_checker import InvoiceChecker
 from pay_7331.models import Invoice
 
 
-class SyncSdkClientChecks:
+class SyncSDKClientChecks:
     """Drives one account through the sync client, which blocks on purpose: it is what the flow tests, and nothing else
     has to run meanwhile."""
 
