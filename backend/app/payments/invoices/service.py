@@ -264,14 +264,7 @@ class InvoiceService:
 
     async def count_payment_link_invoices(self, payment_link_ids: list[str]) -> dict[str, PaymentLinkInvoiceCounts]:
         """Every listed link's counts, zero for a link with no invoice yet."""
-        counts = await self.repository.count_payment_link_invoices(payment_link_ids)
-        counts_by_link: dict[str, PaymentLinkInvoiceCounts] = {}
-        for payment_link_id in payment_link_ids:
-            slots_held, slots_held_for_good, paid = counts.get(payment_link_id, (0, 0, 0))
-            counts_by_link[payment_link_id] = PaymentLinkInvoiceCounts(
-                slots_held=slots_held, slots_held_for_good=slots_held_for_good, paid=paid
-            )
-        return counts_by_link
+        return await self.repository.count_payment_link_invoices(payment_link_ids)
 
     async def list_payment_link_invoices(
         self, payment_link_id: str, *, account_id: int, page_limit: int, cursor: str | None
@@ -664,44 +657,38 @@ class InvoiceService:
             return set()
         snapshot = await self.load_snapshot(invoice)
         deferred_asset_symbols: set[str] = set()
-        for stray_refundable in RefundableAmountsService().compute_stray_refundables(snapshot):
-            sender = stray_refundable.sender
+        for asset, refundable in RefundableAmountsService().compute_stray_refundables(snapshot):
             # A mint's 0x0 sender is the owner's to settle; rows stored before 2026-10-13 say it has no code.
-            if (
-                sender is None
-                or sender == ZERO_ADDRESS
-                or stray_refundable.sender_has_code
-                or stray_refundable.refundable_base_units <= 0
-            ):
+            if refundable.sender == ZERO_ADDRESS or refundable.sender_has_code or refundable.refundable_base_units <= 0:
                 continue
             refunds_not_final = [
                 operation
                 for operation in RefundableAmountsService().list_refunds_in_asset(
-                    snapshot.operations, asset_symbol=stray_refundable.asset.symbol
+                    snapshot.operations, asset_symbol=asset.symbol
                 )
-                if operation.recipient_address == sender and operation.status != OperationStatus.FINAL
+                if operation.recipient_address == refundable.sender and operation.status != OperationStatus.FINAL
             ]
             if refunds_not_final:
                 continue
-            if not RefundEligibilityService().has_usd_price(stray_refundable.asset, snapshot=snapshot):
-                deferred_asset_symbols.add(stray_refundable.asset.symbol)
+            if not RefundEligibilityService().has_usd_price(asset, snapshot=snapshot):
+                deferred_asset_symbols.add(asset.symbol)
                 continue
             if not RefundEligibilityService().is_asset_amount_at_least_minimum(
-                stray_refundable.refundable_base_units, asset=stray_refundable.asset, snapshot=snapshot
+                refundable.refundable_base_units, asset=asset, snapshot=snapshot
             ):
                 continue
             operation = await self.settlement_service.record_refund(
                 invoice.id,
                 chain_key=invoice.chain_key,
-                asset=stray_refundable.asset,
-                recipient_address=sender,
-                amount_base_units=stray_refundable.refundable_base_units,
+                asset=asset,
+                recipient_address=refundable.sender,
+                amount_base_units=refundable.refundable_base_units,
             )
             logger.info(
                 "Money in an asset the invoice did not ask for sent back to its sender automatically once final",
                 invoice_id=invoice.id,
                 operation_id=operation.operation_id,
-                asset_symbol=stray_refundable.asset.symbol,
+                asset_symbol=asset.symbol,
             )
         return deferred_asset_symbols
 

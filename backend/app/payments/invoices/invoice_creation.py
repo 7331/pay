@@ -21,10 +21,14 @@ from app.payments.chains.models import (
     MoneroChainConfiguration,
 )
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.creation_channel_facts_service import CreationChannelFactsService
 from app.payments.invoices.creation_limits import InvoiceCreationLimits
 from app.payments.invoices.deposit_salts import InvoiceSaltDeriver
-from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceErrorCode, InvoiceStatus
+from app.payments.invoices.enums import (
+    CHANNELS_CAPPED_PER_ACCOUNT,
+    InvoiceCreationChannel,
+    InvoiceErrorCode,
+    InvoiceStatus,
+)
 from app.payments.invoices.evm_deposit_targets import EVMDepositTargets
 from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT, InvoiceAmountRules
 from app.payments.invoices.invoice_payment_terms import InvoicePaymentTermsResolver
@@ -77,7 +81,7 @@ class InvoiceCreation:
         are made one at a time, so a repeated one in a burst finds the first."""
         chains = [self.chains_service.get_chain(chain_key) for chain_key in dict.fromkeys(new_invoice.chain_keys)]
         self.raise_if_monero_chain_has_no_account(chains, account_id=new_invoice.account_id)
-        is_capped_per_account = CreationChannelFactsService().is_capped_per_account(creation_channel)
+        is_capped_per_account = creation_channel in CHANNELS_CAPPED_PER_ACCOUNT
         if is_capped_per_account and new_invoice.account_id is None:
             raise ValueError("an API token's or a schedule's invoice belongs to an account")
         if new_invoice.account_id is not None and (

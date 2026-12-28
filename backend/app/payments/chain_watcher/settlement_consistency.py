@@ -78,7 +78,7 @@ class SettlementConsistencyFinder:
     ) -> ReconciliationFinding | None:
         """An underpaid invoice whose final refunds in its own asset moved at least what it received: the refund's
         cancel looks missed. None otherwise."""
-        if state is None or state.status != InvoiceStatus.UNDERPAID.value or state.received_base_units <= 0:
+        if state is None or state.status != InvoiceStatus.UNDERPAID or state.received_base_units <= 0:
             return None
         refunded_base_units = sum(
             operation.moved_base_units if operation.moved_base_units is not None else operation.amount_base_units or 0

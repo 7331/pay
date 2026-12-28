@@ -11,9 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.payments.accounts.enums import SupportContactKind
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
-from app.payments.chains.models import AssetConfiguration, ChainAsset, InvoiceChain
+from app.payments.chains.models import ChainAsset, InvoiceChain
 from app.payments.invoices.enums import (
-    ChainTransactionState,
     FiatCurrency,
     InvoiceStatus,
     InvoiceSweepStatus,
@@ -163,26 +162,9 @@ class DepositBalances(BaseModel):
 
 
 class AttributedPayment(BaseModel):
-    """A transfer into a watched deposit found in a token Transfer log or a native transaction."""
-
-    model_config = ConfigDict(frozen=True)
-
-    invoice_id: str
-    transaction_hash: str
-    log_index: int
-    transaction_index: int
-    sender: str
-    # A sender with contract code is never refunded automatically.
-    sender_has_code: bool
-    amount_base_units: int
-    block_number: int
-    block_hash: str
-    block_timestamp: int
-
-
-class AttributedStrayPayment(BaseModel):
-    """Money into a live deposit in an asset its invoice did not ask for (INC-001, 2026-10-11): a token Transfer log,
-    a native transaction, or (no transaction, no sender) a native rise no transaction explains. Never a payment."""
+    """Money into a watched deposit found on chain: a token Transfer log, a native transaction, or (no transaction, no
+    sender) a native rise no transaction explains. A payment when it is in the invoice's coin, else stray money, which is
+    never counted (INC-001, 2026-10-11)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -192,19 +174,9 @@ class AttributedStrayPayment(BaseModel):
     log_index: int
     transaction_index: int
     sender: str | None
-    # False when there is no sender.
+    # False when there is no sender. One with contract code is never refunded automatically.
     sender_has_code: bool
     amount_base_units: int
-    block_number: int
-    block_hash: str
-    block_timestamp: int
-
-
-class FinalPaymentBlock(BaseModel):
-    """Where a payment row ends up once its block is final (possibly moved there by a reorg)."""
-
-    model_config = ConfigDict(frozen=True)
-
     block_number: int
     block_hash: str
     block_timestamp: int
@@ -242,15 +214,6 @@ class CanonicalTransactionPayments(BaseModel):
     asset_symbol: str
     transaction_hash: str
     payments: list[AttributedPayment]
-
-
-class RescannedDeposit(BaseModel):
-    """Every configured asset's finalized balance of one deposit, from the rescan."""
-
-    model_config = ConfigDict(frozen=True)
-
-    invoice_id: str
-    balances_by_symbol: dict[str, int]
 
 
 class DepositOnChain(BaseModel):
@@ -304,21 +267,19 @@ class TransactionTransfer(BaseModel):
 
 
 class ChainTransactionReading(BaseModel):
-    """A transaction hash as the chain shows it (``ChainTransactionReader.read_chain_transaction``). The block fields
-    and transfers are set only for a mined, successful one; ``final`` when its block is at or below the finalized head
+    """A mined, successful transaction as the chain shows it; ``final`` when its block is at or below the finalized head
     and still canonical."""
 
     model_config = ConfigDict(frozen=True)
 
     transaction_hash: str
-    state: ChainTransactionState
-    final: bool = False
-    block_number: int = 0
-    block_hash: str = ""
-    block_timestamp: int = 0
-    transaction_index: int = 0
-    finalized_block_number: int = 0
-    transfers: list[TransactionTransfer] = []
+    final: bool
+    block_number: int
+    block_hash: str
+    block_timestamp: int
+    transaction_index: int
+    finalized_block_number: int
+    transfers: list[TransactionTransfer]
 
 
 class PaymentCheckResult(BaseModel):
@@ -383,7 +344,7 @@ class InvoiceSettlementState(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     invoice_id: str
-    status: str
+    status: InvoiceStatus
     # Closed, or paid, overpaid, expired or cancelled: money in its deposit should be on its way out.
     payment_window_over: bool
     sweep_blocked: bool
@@ -404,24 +365,6 @@ class SenderLessStrayPayment(BaseModel):
     amount_base_units: int
     block_number: int
     final: bool
-
-
-class StraySenderRefundable(BaseModel):
-    """What one sender may get back in one stray asset: its final stray money minus refunds that moved or may move."""
-
-    model_config = ConfigDict(frozen=True)
-
-    sender: str | None
-    sender_has_code: bool
-    asset: AssetConfiguration
-    refundable_base_units: int
-
-
-class DeferredAutomaticRefund(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    invoice_id: str
-    deferred_since: datetime
 
 
 ADDRESS_PATTERN = r"^0x[0-9a-fA-F]{40}$"

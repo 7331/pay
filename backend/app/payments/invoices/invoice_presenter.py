@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 from app.payments.accounts.models import SellerSupportContact
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import AssetConfiguration
+from app.payments.invoices.accounting_service import InvoiceAccountingService
 from app.payments.invoices.enums import InvoiceStatus
-from app.payments.invoices.invoice_amount_due_calculator import InvoiceAmountDueCalculator
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.invoice_movements_presenter import InvoiceMovementsPresenter
 from app.payments.invoices.invoice_price_presenter import InvoicePricePresenter
@@ -34,7 +34,7 @@ class InvoicePresenter:
         self.chain_presenter = ChainPresenter()
         self.payment_option_presenter = PaymentOptionPresenter()
         self.payment_uri_builder = PaymentURIBuilder()
-        self.invoice_amount_due_calculator = InvoiceAmountDueCalculator()
+        self.invoice_accounting_service = InvoiceAccountingService()
         self.invoice_price_presenter = InvoicePricePresenter()
         self.invoice_movements_presenter = InvoiceMovementsPresenter()
         self.refund_offer_presenter = RefundOfferPresenter()
@@ -46,7 +46,7 @@ class InvoicePresenter:
         invoice = snapshot.invoice
         asset = snapshot.asset
         chain = snapshot.chain
-        amount_due, remaining = self.invoice_amount_due_calculator.compute_amount_due_and_remaining(snapshot)
+        amount_due, remaining = self.invoice_accounting_service.compute_amount_due_and_remaining(snapshot)
         quote = snapshot.latest_quote
         show_payment = asset is not None and invoice.status != InvoiceStatus.AWAITING_ASSET
         payment_asset = asset if show_payment else None

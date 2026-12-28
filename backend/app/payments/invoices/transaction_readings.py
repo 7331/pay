@@ -33,14 +33,14 @@ class ChainTransactionReader:
 
     async def read_transaction_on_endpoint(
         self, endpoint: EVMRPCEndpoint, *, transaction_hash: str, chain: EVMChainConfiguration
-    ) -> ChainTransactionReading | None:
+    ) -> ChainTransactionState | ChainTransactionReading | None:
         """What one endpoint shows of the hash; None when it does not know it, so the next endpoint is asked."""
         transaction = await endpoint.read_transaction_by_hash(transaction_hash)
         match transaction:
             case None:
                 return None
             case PendingTransaction():
-                return ChainTransactionReading(transaction_hash=transaction_hash, state=ChainTransactionState.NOT_MINED)
+                return ChainTransactionState.NOT_MINED
             case MinedTransaction():
                 return await self.read_mined_transaction_on_endpoint(
                     endpoint, transaction_hash=transaction_hash, transaction=transaction, chain=chain
@@ -53,21 +53,18 @@ class ChainTransactionReader:
         transaction_hash: str,
         transaction: MinedTransaction,
         chain: EVMChainConfiguration,
-    ) -> ChainTransactionReading:
+    ) -> ChainTransactionState | ChainTransactionReading:
         """A transaction in a block: its receipt's outcome, whether its block is final, and its transfers."""
         (receipt,) = await endpoint.read_transaction_receipts([transaction_hash])
         if receipt is None:
             # Mined a moment ago and the receipt not indexed yet: as good as not mined for the payer.
-            return ChainTransactionReading(transaction_hash=transaction_hash, state=ChainTransactionState.NOT_MINED)
+            return ChainTransactionState.NOT_MINED
         if not receipt.succeeded:
-            return ChainTransactionReading(
-                transaction_hash=receipt.transaction_hash, state=ChainTransactionState.FAILED
-            )
+            return ChainTransactionState.FAILED
         block_heads = await endpoint.read_block_heads()
         (block,) = await endpoint.read_block_heads_by_number([receipt.block_number])
         return ChainTransactionReading(
             transaction_hash=receipt.transaction_hash,
-            state=ChainTransactionState.SUCCEEDED,
             final=receipt.block_number <= block_heads.finalized.number and block.hash == receipt.block_hash,
             block_number=receipt.block_number,
             block_hash=receipt.block_hash,
@@ -117,12 +114,10 @@ class ChainTransactionReader:
 
     async def read_chain_transaction(
         self, transaction_hash: str, *, rpc_client: EVMRPCClient, chain: EVMChainConfiguration
-    ) -> ChainTransactionReading:
+    ) -> ChainTransactionState | ChainTransactionReading:
         """The hash on the first endpoint that knows it; ``unknown`` when none does. Raises (``unavailable``)
         only when no endpoint answered at all."""
         reading = await rpc_client.call_on_each_endpoint_until_found(
             lambda endpoint: self.read_transaction_on_endpoint(endpoint, transaction_hash=transaction_hash, chain=chain)
         )
-        if reading is None:
-            return ChainTransactionReading(transaction_hash=transaction_hash, state=ChainTransactionState.UNKNOWN)
-        return reading
+        return ChainTransactionState.UNKNOWN if reading is None else reading

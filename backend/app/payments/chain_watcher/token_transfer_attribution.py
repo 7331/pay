@@ -1,7 +1,7 @@
 from eth_utils import to_checksum_address
 
 from app.infrastructure.evm_rpc_api.models import LogEntry
-from app.payments.invoices.models import AttributedPayment, AttributedStrayPayment
+from app.payments.invoices.models import AttributedPayment
 
 
 class TokenTransferAttributionService:
@@ -35,15 +35,16 @@ class TokenTransferAttributionService:
         senders_with_code: set[str],
         invoice_and_own_token_by_deposit: dict[str, tuple[str, str | None]],
         asset_symbol_by_token: dict[str, str],
-    ) -> tuple[list[AttributedPayment], list[AttributedStrayPayment]]:
+    ) -> tuple[list[AttributedPayment], list[AttributedPayment]]:
         """A transfer in the deposit's own token is a payment, one in any other configured token a stray payment
         (INC-001)."""
         payments: list[AttributedPayment] = []
-        stray_payments: list[AttributedStrayPayment] = []
+        stray_payments: list[AttributedPayment] = []
         for invoice_id, amount, entry in transfer_entries:
             sender = to_checksum_address("0x" + entry.topics[1][-40:])
             transfer = AttributedPayment(
                 invoice_id=invoice_id,
+                asset_symbol=asset_symbol_by_token[entry.address.lower()],
                 transaction_hash=entry.transaction_hash,
                 log_index=entry.log_index,
                 transaction_index=entry.transaction_index,
@@ -58,9 +59,5 @@ class TokenTransferAttributionService:
             if entry.address.lower() == invoice_and_own_token_by_deposit[recipient][1]:
                 payments.append(transfer)
             else:
-                stray_payments.append(
-                    AttributedStrayPayment(
-                        asset_symbol=asset_symbol_by_token[entry.address.lower()], **transfer.model_dump()
-                    )
-                )
+                stray_payments.append(transfer)
         return payments, stray_payments

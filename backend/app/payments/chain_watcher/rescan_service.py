@@ -27,7 +27,6 @@ from app.payments.invoices.models import (
     DepositCreationPosition,
     DepositCreationRange,
     DepositInCreationOrder,
-    RescannedDeposit,
 )
 from app.payments.invoices.wiring import InvoiceWiring
 
@@ -206,12 +205,12 @@ class DepositRescanService:
         if rescanned:
             async with self.session_factory() as session, session.begin():
                 await self.readings_on(session).apply_rescan(
-                    rescanned=rescanned, finalized_block_number=block_heads.finalized.number
+                    balances_by_invoice=rescanned, finalized_block_number=block_heads.finalized.number
                 )
         rescan_pass.position = next_position
         rescan_pass.ticks_taken += 1
         rescan_pass.deposits_read += len(deposits)
-        rescan_pass.deposits_with_money += sum(1 for deposit in rescanned if any(deposit.balances_by_symbol.values()))
+        rescan_pass.deposits_with_money += sum(1 for balances in rescanned.values() if any(balances.values()))
         pass_ended = next_position.creation_range_index >= len(rescan_pass.creation_ranges)
         if pass_ended:
             del self.rescan_pass_by_tier[rescan_pass.tier]
@@ -282,7 +281,8 @@ class DepositRescanService:
 
     async def read_rescan_balances(
         self, endpoint: EVMRPCEndpoint, *, deposits: list[DepositInCreationOrder], block_heads: BlockHeads
-    ) -> list[RescannedDeposit]:
+    ) -> dict[str, dict[str, int]]:
+        """Each deposit's finalized balance per coin, by invoice id."""
         calls = [
             self.multicall3_codec.encode_native_balance_call(deposit.deposit_address)
             if asset.token_address is None
@@ -293,19 +293,16 @@ class DepositRescanService:
             for asset in self.chain.assets
         ]
         if not calls:
-            return []
+            return {}
         # aggregate3 sends MULTICALL3_CHUNK_SIZE calls per eth_call.
         results = await endpoint.aggregate3(calls, block_hash=block_heads.finalized.hash)
         asset_count = len(self.chain.assets)
-        return [
-            RescannedDeposit(
-                invoice_id=deposit.invoice_id,
-                balances_by_symbol={
-                    asset.symbol: self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else 0
-                    for asset, result in zip(
-                        self.chain.assets, results[index * asset_count : (index + 1) * asset_count], strict=True
-                    )
-                },
-            )
+        return {
+            deposit.invoice_id: {
+                asset.symbol: self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else 0
+                for asset, result in zip(
+                    self.chain.assets, results[index * asset_count : (index + 1) * asset_count], strict=True
+                )
+            }
             for index, deposit in enumerate(deposits)
-        ]
+        }

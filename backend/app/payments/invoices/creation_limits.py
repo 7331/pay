@@ -11,9 +11,8 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 import structlog
 
 from app.payments.invoices.configuration import InvoiceSettings
-from app.payments.invoices.creation_channel_facts_service import CreationChannelFactsService
 from app.payments.invoices.creation_limit_repository import InvoiceCreationLimitRepository
-from app.payments.invoices.enums import InvoiceCreationChannel
+from app.payments.invoices.enums import CHANNELS_CAPPED_PER_ACCOUNT, InvoiceCreationChannel
 from app.payments.invoices.models import NewInvoice
 from app.shared.client_network import ClientNetworkHasher
 from app.shared.enums import RequestErrorCode
@@ -52,7 +51,7 @@ class InvoiceCreationLimits:
     ) -> AdmittedClientNetwork | None:
         """Refuses past the cap that applies; answers the client network hashes a web invoice keeps (None for an API
         token's or a schedule's: no payer's network made it)."""
-        if CreationChannelFactsService().is_capped_per_account(creation_channel) and account_id is not None:
+        if creation_channel in CHANNELS_CAPPED_PER_ACCOUNT and account_id is not None:
             maximum_open_invoices = self.invoice_settings.maximum_open_invoices_per_account
             if await self.repository.count_open_invoices_for_account(account_id) >= maximum_open_invoices:
                 raise HTTPException(

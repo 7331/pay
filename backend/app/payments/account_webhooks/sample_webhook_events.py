@@ -19,13 +19,13 @@ from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.models import DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS
 from app.payments.invoices.enums import (
+    SETTLED_BY_PAYMENT_STATUSES,
     InvoiceEventType,
     InvoiceStatus,
     InvoiceSweepStatus,
     RefundUnavailableReason,
     StrayRefundHandling,
 )
-from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
 from app.payments.invoices.models import (
     EstimatedValue,
     InvoiceAccountResponse,
@@ -126,7 +126,7 @@ class SampleWebhookEventBuilder:
             "invoice.stray_payment": InvoiceStatus.AWAITING_PAYMENT,
             "schedule.invoice_created": InvoiceStatus.AWAITING_PAYMENT,
         }.get(event_type, InvoiceStatus.PAID)
-        is_paid = InvoiceStatusFactsService().is_settled_by_payment(status)
+        is_paid = status in SETTLED_BY_PAYMENT_STATUSES
         # As compute_remaining_base_units: 0 once paid, else the rest of the 5 USD (an expired or cancelled one's too).
         remaining = Decimal(0) if is_paid else max(amount_due - received, Decimal(0))
         created_at = now - timedelta(minutes=12)

@@ -11,9 +11,8 @@ import structlog
 
 from app.payments.chains.models import AssetConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
+from app.payments.invoices.enums import SETTLED_BY_PAYMENT_STATUSES, InvoiceEventType, InvoiceStatus
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
-from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
 from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
@@ -131,7 +130,7 @@ class MoneroReadingsService:
         if held and invoice.status == InvoiceStatus.AWAITING_PAYMENT:
             invoice.status = InvoiceStatus.CONFIRMING
         invoice.latest_gross_base_units = max(gross_latest, invoice.received_base_units)
-        if InvoiceStatusFactsService().is_settled_by_payment(invoice.status):
+        if invoice.status in SETTLED_BY_PAYMENT_STATUSES:
             # The payer paid the receiver's own wallet: nothing to sweep, so a settled invoice is done.
             invoice.closed_at = datetime.now(UTC)
         await self.record_seen_event(invoice, invoice_rows=invoice_rows)

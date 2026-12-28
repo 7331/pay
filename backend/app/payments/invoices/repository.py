@@ -8,12 +8,15 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
+from app.infrastructure.evm_rpc_api.models import BlockHead
 from app.payments.invoices.enums import InvoiceStatus, MoneroCrossCheckState
 from app.payments.invoices.models import (
     AttributedPayment,
-    AttributedStrayPayment,
     DepositCreationPosition,
     DepositCreationRange,
+    DepositInCreationOrder,
+    DepositOnChain,
+    PaymentLinkInvoiceCounts,
 )
 from app.payments.invoices.tables import (
     DepositSweepEvent,
@@ -97,8 +100,8 @@ class InvoiceRepository:
             select(func.pg_advisory_xact_lock(func.hashtextextended(f"account_invoice_creation:{account_id}", 0)))
         )
 
-    async def count_payment_link_invoices(self, payment_link_ids: list[str]) -> dict[str, tuple[int, int, int]]:
-        """(slots held, slots held for good, paid) per quantity link. A slot is held by every invoice but one that ended
+    async def count_payment_link_invoices(self, payment_link_ids: list[str]) -> dict[str, PaymentLinkInvoiceCounts]:
+        """Every listed link's counts, zero for a link with no invoice yet. A slot is held by every invoice but one that ended
         with nothing paid: `expired` or `cancelled` without a late payment. It is held for good once that invoice is
         paid or closed."""
         if not payment_link_ids:
@@ -117,8 +120,11 @@ class InvoiceRepository:
             .where(Invoice.payment_link_id.in_(payment_link_ids))
             .group_by(Invoice.payment_link_id)
         )
-        return {
-            payment_link_id: (slots_held, slots_held_for_good, paid)
+        no_invoices = PaymentLinkInvoiceCounts(slots_held=0, slots_held_for_good=0, paid=0)
+        return dict.fromkeys(payment_link_ids, no_invoices) | {
+            payment_link_id: PaymentLinkInvoiceCounts(
+                slots_held=slots_held, slots_held_for_good=slots_held_for_good, paid=paid
+            )
             for payment_link_id, slots_held, slots_held_for_good, paid in rows
             if payment_link_id
         }
@@ -295,8 +301,8 @@ class InvoiceRepository:
         creation_range: DepositCreationRange,
         after_position: DepositCreationPosition | None,
         limit: int,
-    ) -> list[tuple[str, str, datetime]]:
-        """(invoice id, deposit address, created at) of up to ``limit`` invoices on the chain in ``creation_range``,
+    ) -> list[DepositInCreationOrder]:
+        """Up to ``limit`` invoices on the chain in ``creation_range``,
         in (created_at, id) order after ``after_position`` (keyset on ``ix_invoices_created_at_id``; an unclosed-only
         range reads ``ix_invoices_chain_key_open``; None starts at the first)."""
         query = select(Invoice.id, Invoice.deposit_address, Invoice.created_at).where(
@@ -308,15 +314,15 @@ class InvoiceRepository:
             )
         rows = await self.session.execute(query.order_by(Invoice.created_at, Invoice.id).limit(limit))
         return [
-            (invoice_id, deposit_address, created_at)
+            DepositInCreationOrder(invoice_id=invoice_id, deposit_address=deposit_address, created_at=created_at)
             for invoice_id, deposit_address, created_at in rows
             if deposit_address is not None
         ]
 
     async def list_deposits_after(
         self, chain_key: str, *, after_invoice_id: str | None, limit: int
-    ) -> list[tuple[str, str]]:
-        """(invoice id, deposit address) of up to ``limit`` invoices on the chain in id order, after
+    ) -> list[DepositOnChain]:
+        """Up to ``limit`` invoices on the chain in id order, after
         ``after_invoice_id`` (keyset on the primary key; None starts at the first)."""
         query = select(Invoice.id, Invoice.deposit_address).where(
             Invoice.chain_key == chain_key, Invoice.deposit_address.is_not(None)
@@ -324,7 +330,11 @@ class InvoiceRepository:
         if after_invoice_id is not None:
             query = query.where(Invoice.id > after_invoice_id)
         rows = await self.session.execute(query.order_by(Invoice.id).limit(limit))
-        return [(invoice_id, deposit_address) for invoice_id, deposit_address in rows if deposit_address is not None]
+        return [
+            DepositOnChain(invoice_id=invoice_id, deposit_address=deposit_address)
+            for invoice_id, deposit_address in rows
+            if deposit_address is not None
+        ]
 
     async def list_invoices_by_deposit(self, chain_key: str, *, deposit_addresses: list[str]) -> list[Invoice]:
         if not deposit_addresses:
@@ -335,6 +345,10 @@ class InvoiceRepository:
             )
         )
 
+    def build_payment_row(self, payment: AttributedPayment, *, final: bool) -> dict[str, object]:
+        """The payment without its coin, which a row of ``invoice_payments`` leaves to its invoice."""
+        return {name: value for name, value in payment if name != "asset_symbol"} | {"final": final}
+
     async def insert_payments(self, payments: list[AttributedPayment], *, finalized_block_number: int) -> list[str]:
         """Insert each payment once, final when its block (read by number this tick) is; the ids of the invoices that
         got a new row."""
@@ -344,7 +358,7 @@ class InvoiceRepository:
             insert(InvoicePayment)
             .values(
                 [
-                    {**payment.model_dump(), "final": payment.block_number <= finalized_block_number}
+                    self.build_payment_row(payment, final=payment.block_number <= finalized_block_number)
                     for payment in payments
                 ]
             )
@@ -368,13 +382,11 @@ class InvoiceRepository:
             )
         )
 
-    async def mark_payment_final(
-        self, payment_id: int, *, block_number: int, block_hash: str, block_timestamp: int
-    ) -> None:
+    async def mark_payment_final(self, payment_id: int, *, block: BlockHead) -> None:
         await self.session.execute(
             update(InvoicePayment)
             .where(InvoicePayment.id == payment_id)
-            .values(block_number=block_number, block_hash=block_hash, block_timestamp=block_timestamp, final=True)
+            .values(block_number=block.number, block_hash=block.hash, block_timestamp=block.timestamp, final=True)
         )
 
     async def replace_transaction_payments(
@@ -395,7 +407,7 @@ class InvoiceRepository:
         )
         if not payments:
             return
-        statement = insert(InvoicePayment).values([{**payment.model_dump(), "final": True} for payment in payments])
+        statement = insert(InvoicePayment).values([self.build_payment_row(payment, final=True) for payment in payments])
         await self.session.execute(
             statement.on_conflict_do_update(
                 index_elements=[InvoicePayment.invoice_id, InvoicePayment.transaction_hash, InvoicePayment.log_index],
@@ -429,7 +441,7 @@ class InvoiceRepository:
     # Stray payments: money in an asset the invoice did not ask for (INC-001, 2026-10-11)
 
     async def insert_stray_payments(
-        self, stray_payments: list[AttributedStrayPayment], *, finalized_block_number: int
+        self, stray_payments: list[AttributedPayment], *, finalized_block_number: int
     ) -> list[str]:
         """Insert each stray payment once, final when its block is; the ids of the invoices that got a new final
         row."""
@@ -466,14 +478,12 @@ class InvoiceRepository:
             (stray_payment, deposit_address) for stray_payment, deposit_address in rows if deposit_address is not None
         ]
 
-    async def mark_stray_payment_final(
-        self, stray_payment_id: int, *, block_number: int, block_hash: str, block_timestamp: int
-    ) -> str | None:
+    async def mark_stray_payment_final(self, stray_payment_id: int, *, block: BlockHead) -> str | None:
         """The row's invoice id, or None when another transaction already settled it."""
         return await self.session.scalar(
             update(InvoiceStrayPayment)
             .where(InvoiceStrayPayment.id == stray_payment_id, InvoiceStrayPayment.final.is_(False))
-            .values(block_number=block_number, block_hash=block_hash, block_timestamp=block_timestamp, final=True)
+            .values(block_number=block.number, block_hash=block.hash, block_timestamp=block.timestamp, final=True)
             .returning(InvoiceStrayPayment.invoice_id)
         )
 
@@ -487,7 +497,7 @@ class InvoiceRepository:
         *,
         asset_symbol: str,
         transaction_hash: str,
-        stray_payments: list[AttributedStrayPayment],
+        stray_payments: list[AttributedPayment],
     ) -> bool:
         """Make the invoice's stray rows of one transaction and asset exactly ``stray_payments``, all final (as
         ``replace_transaction_payments``); True when any row is left."""

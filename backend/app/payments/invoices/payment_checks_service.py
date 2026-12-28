@@ -183,11 +183,13 @@ class PaymentChecksService:
         transaction_hash = self.chain_transaction_reader.normalize_transaction_hash(transaction_hash_text)
         if transaction_hash is None:
             return PaymentCheckResult(outcome=PaymentCheckOutcome.HASH_MALFORMED)
-        reading = await self.chain_transaction_reader.read_chain_transaction(
+        match await self.chain_transaction_reader.read_chain_transaction(
             transaction_hash, rpc_client=self.invoice_service.wiring.rpc_clients[chain.key], chain=chain
-        )
-        if reading.state != ChainTransactionState.SUCCEEDED:
-            return PaymentCheckResult(outcome=TRANSACTION_STATE_OUTCOMES[reading.state])
+        ):
+            case ChainTransactionState() as state:
+                return PaymentCheckResult(outcome=TRANSACTION_STATE_OUTCOMES[state])
+            case ChainTransactionReading() as reading:
+                pass
         deposit_address = self.invoice_facts_service.require_deposit_address(invoice).lower()
         into_deposit = [transfer for transfer in reading.transfers if transfer.recipient.lower() == deposit_address]
         in_invoice_coin = [transfer for transfer in into_deposit if transfer.asset_symbol == invoice.asset_symbol]

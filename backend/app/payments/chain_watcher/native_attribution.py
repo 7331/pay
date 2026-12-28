@@ -10,7 +10,6 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.models import (
     AttributedPayment,
-    AttributedStrayPayment,
     DepositBalances,
     UnfinalPayment,
     WatchedDeposit,
@@ -72,8 +71,12 @@ class NativeAttributionService:
         senders_with_code = await endpoint.read_addresses_with_code(
             sorted({transfer.sender for _, _, transfer in (new_transfers or []) + (late_transfers or [])})
         )
-        new_payments = self.build_payments(new_transfers or [], senders_with_code=senders_with_code)
-        late_payments = self.build_payments(late_transfers or [], senders_with_code=senders_with_code)
+        new_payments = self.build_payments(
+            new_transfers or [], native_symbol=native_symbol, senders_with_code=senders_with_code
+        )
+        late_payments = self.build_payments(
+            late_transfers or [], native_symbol=native_symbol, senders_with_code=senders_with_code
+        )
         oldest_useful_block = block_heads.finalized.number - ChainFactsService().count_blocks_in_seconds(
             chain, seconds=NATIVE_ATTRIBUTION_GIVE_UP_SECONDS
         )
@@ -85,21 +88,13 @@ class NativeAttributionService:
                 payment for payment in new_payments + late_payments if payment.invoice_id not in stray_invoice_ids
             ],
             stray_payments=self.add_unexplained_stray_native_rises(
-                [
-                    AttributedStrayPayment(asset_symbol=native_symbol, **payment.model_dump())
-                    for payment in new_payments
-                    if payment.invoice_id in stray_invoice_ids
-                ],
+                [payment for payment in new_payments if payment.invoice_id in stray_invoice_ids],
                 stray_deposit_by_invoice=selection.stray_deposit_by_invoice,
                 balance_by_invoice=balance_by_invoice,
                 native_symbol=native_symbol,
                 block_heads=block_heads,
             ),
-            late_stray_payments=[
-                AttributedStrayPayment(asset_symbol=native_symbol, **payment.model_dump())
-                for payment in late_payments
-                if payment.invoice_id in stray_invoice_ids
-            ],
+            late_stray_payments=[payment for payment in late_payments if payment.invoice_id in stray_invoice_ids],
             unfinished_ranges=[
                 scan_range
                 for scan_range in unfinished_ranges + new_ranges
@@ -249,11 +244,12 @@ class NativeAttributionService:
         return transfers
 
     def build_payments(
-        self, transfers: list[tuple[str, int, NativeTransfer]], *, senders_with_code: set[str]
+        self, transfers: list[tuple[str, int, NativeTransfer]], *, native_symbol: str, senders_with_code: set[str]
     ) -> list[AttributedPayment]:
         return [
             AttributedPayment(
                 invoice_id=invoice_id,
+                asset_symbol=native_symbol,
                 transaction_hash=transfer.transaction_hash,
                 log_index=-1,
                 transaction_index=transfer.transaction_index,
@@ -286,13 +282,13 @@ class NativeAttributionService:
 
     def add_unexplained_stray_native_rises(
         self,
-        stray_payments: list[AttributedStrayPayment],
+        stray_payments: list[AttributedPayment],
         *,
         stray_deposit_by_invoice: dict[str, WatchedDeposit],
         balance_by_invoice: dict[str, DepositBalances],
         native_symbol: str,
         block_heads: BlockHeads,
-    ) -> list[AttributedStrayPayment]:
+    ) -> list[AttributedPayment]:
         """The stray payments, plus one row with no sender at ``latest`` for each token invoice's native rise its stray
         transactions since the last reading leave unexplained. A sender found by a later tick takes its part of that row
         over."""
@@ -304,7 +300,7 @@ class NativeAttributionService:
             if rise > explained:
                 # A contract's internal transfer, or a transaction in a block not read yet: no sender.
                 stray_payments.append(
-                    AttributedStrayPayment(
+                    AttributedPayment(
                         invoice_id=invoice_id,
                         asset_symbol=native_symbol,
                         transaction_hash=None,

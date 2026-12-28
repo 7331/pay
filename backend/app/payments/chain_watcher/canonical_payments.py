@@ -28,6 +28,7 @@ class CanonicalPaymentFinder:
         return [
             AttributedPayment(
                 invoice_id=rows[0].invoice_id,
+                asset_symbol=rows[0].asset_symbol,
                 transaction_hash=receipt.transaction_hash,
                 log_index=log_index,
                 transaction_index=receipt.transaction_index,

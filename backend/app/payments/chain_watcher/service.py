@@ -41,10 +41,8 @@ from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
     AttributedPayment,
-    AttributedStrayPayment,
     CanonicalTransactionPayments,
     DepositBalances,
-    FinalPaymentBlock,
     UnfinalPayment,
     WatchedDeposit,
 )
@@ -281,7 +279,7 @@ class ChainWatcherService:
         self,
         readings: ChainReadingsService,
         *,
-        stray_payments: list[AttributedStrayPayment],
+        stray_payments: list[AttributedPayment],
         finalized_block_number: int,
     ) -> None:
         """Stray native coin whose sender turned up after its money was recorded with none: the sender's row takes its
@@ -648,7 +646,7 @@ class ChainWatcherService:
         finalized_number: int,
     ) -> ResolvedFinality:
         rows_by_transaction: dict[tuple[str, str, str], list[UnfinalPayment]] = {}
-        confirmed: dict[int, FinalPaymentBlock] = {}
+        confirmed: dict[int, BlockHead] = {}
         rows_off_chain: list[int] = []
 
         def is_at_canonical_block(payment: UnfinalPayment) -> bool:
@@ -656,10 +654,7 @@ class ChainWatcherService:
             return head is not None and head.hash == payment.block_hash
 
         def confirm_in_place(payment: UnfinalPayment) -> None:
-            head = canonical_heads[payment.block_number]
-            confirmed[payment.payment_id] = FinalPaymentBlock(
-                block_number=head.number, block_hash=head.hash, block_timestamp=head.timestamp
-            )
+            confirmed[payment.payment_id] = canonical_heads[payment.block_number]
 
         for payment in unfinal:
             if payment.transaction_hash is None:

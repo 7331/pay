@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.models import (
-    DeferredAutomaticRefund,
     DepositOnChain,
     InvoiceSettlementState,
     SenderLessStrayPayment,
@@ -29,12 +28,7 @@ class InvoiceReconciliationService:
     async def list_deposits_after(
         self, chain_key: str, *, after_invoice_id: str | None, limit: int
     ) -> list[DepositOnChain]:
-        return [
-            DepositOnChain(invoice_id=invoice_id, deposit_address=deposit_address)
-            for invoice_id, deposit_address in await self.repository.list_deposits_after(
-                chain_key, after_invoice_id=after_invoice_id, limit=limit
-            )
-        ]
+        return await self.repository.list_deposits_after(chain_key, after_invoice_id=after_invoice_id, limit=limit)
 
     async def list_settlement_states(self, invoice_ids: list[str]) -> list[InvoiceSettlementState]:
         # An invoice still waiting for its payer's pick of a chain has no deposit to settle.
@@ -79,19 +73,20 @@ class InvoiceReconciliationService:
 
     async def list_automatic_refunds_deferred_before(
         self, chain_key: str, *, deferred_before: datetime
-    ) -> list[DeferredAutomaticRefund]:
-        return [
-            DeferredAutomaticRefund(invoice_id=invoice.id, deferred_since=invoice.automatic_refund_deferred_since)
+    ) -> dict[str, datetime]:
+        """Each such invoice's id and since when its refund waits."""
+        return {
+            invoice.id: invoice.automatic_refund_deferred_since
             for invoice in await self.repository.list_invoices_deferred_before(
                 chain_key, deferred_before=deferred_before
             )
             if invoice.automatic_refund_deferred_since is not None
-        ]
+        }
 
     def present_settlement_state(self, invoice: Invoice) -> InvoiceSettlementState:
         return InvoiceSettlementState(
             invoice_id=invoice.id,
-            status=invoice.status.value,
+            status=invoice.status,
             payment_window_over=invoice.closed_at is not None or invoice.status in PAYMENT_WINDOW_OVER_STATUSES,
             sweep_blocked=invoice.sweep_blocked,
             deposit_address=InvoiceFactsService().require_deposit_address(invoice),

@@ -7,53 +7,28 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 from pydantic import BaseModel, ConfigDict
 
-from app.payments.invoices.enums import InvoiceStatus
-from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
+from app.payments.chains.models import AssetConfiguration
+from app.payments.invoices.enums import SETTLED_BY_PAYMENT_STATUSES, InvoiceStatus
+from app.payments.invoices.invoice_snapshot import InvoiceSnapshot
+from app.payments.invoices.tables import Invoice, InvoicePayment
+from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.shared.base_unit_converter import BaseUnitConverter
 
 HUNDRED = Decimal(100)
 
 
-class AccountingState(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    status: InvoiceStatus
-    received_base_units: int
-    credited_fiat_amount: Decimal
-    excess_base_units: int
-
-
-class InvoiceTerms(BaseModel):
-    """What the invoice asks: a fiat amount, or a crypto amount in base units."""
-
-    model_config = ConfigDict(frozen=True)
-
-    fiat_amount: Decimal | None
-    crypto_amount_base_units: int | None
-    accuracy_percent: Decimal
-    decimals: int
-    quote_decimals: int
-    minimum_refund_usd: Decimal
-
-
 class CreditPrices(BaseModel):
-    """Prices a credit is valued at: fiat units per whole asset unit (fiat invoices) and USD per whole unit."""
+    """Prices a credit is valued at: fiat units (of the invoice's currency) and USD, each per whole asset unit."""
 
     model_config = ConfigDict(frozen=True)
 
-    asset_price_in_fiat: Decimal | None
+    asset_price_in_fiat: Decimal
     asset_price_usd: Decimal
 
 
-class PaymentShare(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    sender: str | None
-    sender_has_code: bool
-    amount_base_units: int
-
-
 class SenderRefundable(BaseModel):
+    """What one sender may get back in one coin: its final money less the refunds that moved or may still move."""
+
     model_config = ConfigDict(frozen=True)
 
     sender: str
@@ -74,77 +49,80 @@ class InvoiceAccountingService:
     def convert_to_whole_units(self, base_units: int, *, decimals: int) -> Decimal:
         return Decimal(base_units).scaleb(-decimals)
 
-    def apply_credit(
-        self, state: AccountingState, *, gross_received_base_units: int, terms: InvoiceTerms, prices: CreditPrices
-    ) -> AccountingState:
-        """The state after crediting the rise from ``state.received_base_units`` to ``gross_received_base_units``."""
-        credit_base_units = gross_received_base_units - state.received_base_units
-        if credit_base_units <= 0:
-            return state
-        received = gross_received_base_units
-        credited_fiat = state.credited_fiat_amount
-        excess = state.excess_base_units
-        already_paid = InvoiceStatusFactsService().is_settled_by_payment(state.status)
-        paid = already_paid
-        if terms.fiat_amount is not None:
-            price_in_fiat = prices.asset_price_in_fiat
-            if price_in_fiat is None:
-                raise ValueError("a fiat invoice's credit needs a fiat price")
-            credited_fiat += self.convert_to_whole_units(credit_base_units, decimals=terms.decimals) * price_in_fiat
-            if already_paid:
-                excess += credit_base_units
-            elif credited_fiat >= terms.fiat_amount * (1 - terms.accuracy_percent / HUNDRED):
-                paid = True
-                over_fiat = credited_fiat - terms.fiat_amount
-                if over_fiat > 0:
-                    over_base_units = int(
-                        (over_fiat / price_in_fiat).scaleb(terms.decimals).to_integral_value(ROUND_FLOOR)
-                    )
-                    excess += min(credit_base_units, over_base_units)
-        else:
-            due = terms.crypto_amount_base_units or 0
-            if already_paid:
-                excess += credit_base_units
-            else:
-                threshold = (Decimal(due) * (1 - terms.accuracy_percent / HUNDRED)).to_integral_value(ROUND_CEILING)
-                if received >= threshold:
-                    paid = True
-                    excess = max(0, received - due)
-        if not paid:
-            status = InvoiceStatus.UNDERPAID
-        elif (
-            self.convert_to_whole_units(excess, decimals=terms.decimals) * prices.asset_price_usd
-            >= terms.minimum_refund_usd
-        ):
-            status = InvoiceStatus.OVERPAID
-        else:
-            status = InvoiceStatus.PAID
-        if state.status == InvoiceStatus.OVERPAID:
-            status = InvoiceStatus.OVERPAID
-        return AccountingState(
-            status=status, received_base_units=received, credited_fiat_amount=credited_fiat, excess_base_units=excess
-        )
+    def get_crypto_amount(self, invoice: Invoice) -> int:
+        if invoice.crypto_amount_base_units is None:
+            raise ValueError(f"invoice {invoice.id} asks for neither a fiat nor a crypto amount")
+        return invoice.crypto_amount_base_units
 
-    def compute_remaining_base_units(
-        self, state: AccountingState, *, terms: InvoiceTerms, asset_price_in_fiat: Decimal | None
-    ) -> int | None:
-        """What is still to pay, in base units at ``asset_price_in_fiat`` for a fiat invoice; 0 once paid."""
-        if InvoiceStatusFactsService().is_settled_by_payment(state.status):
-            return 0
-        if terms.fiat_amount is not None:
-            if asset_price_in_fiat is None:
-                return None
-            remaining_fiat = terms.fiat_amount - state.credited_fiat_amount
-            if remaining_fiat <= 0:
-                return 0
-            return BaseUnitConverter().ceil_to_base_units(
-                remaining_fiat / asset_price_in_fiat, decimals=terms.decimals, quote_decimals=terms.quote_decimals
+    def apply_credit(
+        self,
+        invoice: Invoice,
+        *,
+        asset: AssetConfiguration,
+        gross_received_base_units: int,
+        minimum_refund_usd: Decimal,
+        prices: CreditPrices,
+    ) -> None:
+        """Credits the rise from what the invoice received so far to ``gross_received_base_units``."""
+        if (credit_base_units := gross_received_base_units - invoice.received_base_units) <= 0:
+            return
+        was_paid = invoice.status in SETTLED_BY_PAYMENT_STATUSES
+        share_to_pay = 1 - invoice.accuracy_percent / HUNDRED
+        if invoice.fiat_amount is not None:
+            credited_fiat = invoice.credited_fiat_amount + (
+                self.convert_to_whole_units(credit_base_units, decimals=asset.decimals) * prices.asset_price_in_fiat
             )
-        return max(0, (terms.crypto_amount_base_units or 0) - state.received_base_units)
+            is_paid = was_paid or credited_fiat >= invoice.fiat_amount * share_to_pay
+            invoice.credited_fiat_amount = credited_fiat
+            if was_paid:
+                invoice.excess_base_units += credit_base_units
+            elif is_paid and (over_fiat := credited_fiat - invoice.fiat_amount) > 0:
+                over_base_units = (over_fiat / prices.asset_price_in_fiat).scaleb(asset.decimals)
+                invoice.excess_base_units += min(credit_base_units, int(over_base_units.to_integral_value(ROUND_FLOOR)))
+        else:
+            due = self.get_crypto_amount(invoice)
+            threshold = (Decimal(due) * share_to_pay).to_integral_value(ROUND_CEILING)
+            is_paid = was_paid or gross_received_base_units >= threshold
+            if was_paid:
+                invoice.excess_base_units += credit_base_units
+            elif is_paid:
+                invoice.excess_base_units = max(0, gross_received_base_units - due)
+        invoice.received_base_units = gross_received_base_units
+        excess_usd = (
+            self.convert_to_whole_units(invoice.excess_base_units, decimals=asset.decimals) * prices.asset_price_usd
+        )
+        if not is_paid:
+            invoice.status = InvoiceStatus.UNDERPAID
+        elif invoice.status == InvoiceStatus.OVERPAID or excess_usd >= minimum_refund_usd:
+            invoice.status = InvoiceStatus.OVERPAID
+        else:
+            invoice.status = InvoiceStatus.PAID
+
+    def compute_amount_due_and_remaining(self, snapshot: InvoiceSnapshot) -> tuple[int | None, int | None]:
+        """(amount due, remaining) in base units, a fiat invoice's at its last quote (one that ended still shows what was
+        asked); both None until a coin is picked."""
+        invoice = snapshot.invoice
+        if (asset := snapshot.asset) is None:
+            return None, None
+        if invoice.status in SETTLED_BY_PAYMENT_STATUSES:
+            return invoice.amount_due_base_units, 0
+        if invoice.fiat_amount is None:
+            remaining = max(0, self.get_crypto_amount(invoice) - invoice.received_base_units)
+        elif snapshot.latest_quote is None:
+            return None, None
+        elif (remaining_fiat := invoice.fiat_amount - invoice.credited_fiat_amount) <= 0:
+            remaining = 0
+        else:
+            remaining = BaseUnitConverter().ceil_to_base_units(
+                remaining_fiat / QuoteFactsService().get_asset_price_in_fiat(snapshot.latest_quote),
+                decimals=asset.decimals,
+                quote_decimals=asset.quote_decimals,
+            )
+        return invoice.received_base_units + remaining, remaining
 
     def split_refundable(
         self,
-        final_payments_in_chain_order: Sequence[PaymentShare],
+        final_payments_in_chain_order: Sequence[InvoicePayment],
         *,
         received_base_units: int,
         filled_base_units: int,
@@ -152,26 +130,17 @@ class InvoiceAccountingService:
     ) -> RefundableSplit:
         """Each sender's own unrefunded part after ``filled_base_units`` filled the amount due.
         Only ``received_base_units`` is shared out: rows past it (attributed but not yet credited) get nothing."""
-        attributed = 0
-        shares: list[PaymentShare] = []
-        for payment in final_payments_in_chain_order:
-            share = min(payment.amount_base_units, max(0, received_base_units - attributed))
-            attributed += share
-            shares.append(
-                PaymentShare(sender=payment.sender, sender_has_code=payment.sender_has_code, amount_base_units=share)
-            )
-        shares.append(
-            PaymentShare(sender=None, sender_has_code=False, amount_base_units=received_base_units - attributed)
-        )
+        left_to_share = received_base_units
         left_to_fill = filled_base_units
         by_sender: dict[str, int] = {}
         has_code: dict[str, bool] = {}
         unknown = 0
-        for payment in shares:
-            filling = min(payment.amount_base_units, left_to_fill)
+        for payment in final_payments_in_chain_order:
+            share = min(payment.amount_base_units, left_to_share)
+            filling = min(share, left_to_fill)
+            left_to_share -= share
             left_to_fill -= filling
-            leftover = payment.amount_base_units - filling
-            if leftover <= 0:
+            if (leftover := share - filling) <= 0:
                 continue
             if payment.sender is None:
                 unknown += leftover
@@ -187,5 +156,6 @@ class InvoiceAccountingService:
                 )
                 for sender, amount in by_sender.items()
             ],
-            unknown_sender_base_units=unknown,
+            # What no payment explains comes last.
+            unknown_sender_base_units=unknown + max(0, left_to_share - left_to_fill),
         )

@@ -15,21 +15,21 @@ from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.accounting_service import CreditPrices, InvoiceAccountingService
-from app.payments.invoices.enums import ChainTransactionState, InvoiceEventType, InvoiceStatus
-from app.payments.invoices.invoice_accounting_reader import InvoiceAccountingReader
+from app.payments.invoices.enums import (
+    SETTLED_BY_PAYMENT_STATUSES,
+    ChainTransactionState,
+    InvoiceEventType,
+    InvoiceStatus,
+)
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
-from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
 from app.payments.invoices.models import (
     AttributedPayment,
-    AttributedStrayPayment,
     CanonicalTransactionPayments,
     ChainTransactionReading,
     DepositBalances,
     DepositCreationPosition,
     DepositCreationRange,
     DepositInCreationOrder,
-    FinalPaymentBlock,
-    RescannedDeposit,
     UnfinalPayment,
     WatchedDeposit,
 )
@@ -107,12 +107,9 @@ class ChainReadingsService:
         limit: int,
     ) -> list[DepositInCreationOrder]:
         """One page of a rescan tier's pass (chain_watcher/rescan_service.py), in (created_at, id) order."""
-        return [
-            DepositInCreationOrder(invoice_id=invoice_id, deposit_address=deposit_address, created_at=created_at)
-            for invoice_id, deposit_address, created_at in await self.repository.list_deposits_in_creation_order(
-                chain_key, creation_range=creation_range, after_position=after_position, limit=limit
-            )
-        ]
+        return await self.repository.list_deposits_in_creation_order(
+            chain_key, creation_range=creation_range, after_position=after_position, limit=limit
+        )
 
     # Payments
 
@@ -149,19 +146,14 @@ class ChainReadingsService:
     async def settle_payment_finality(
         self,
         *,
-        confirmed: dict[int, FinalPaymentBlock],
+        confirmed: dict[int, BlockHead],
         canonical_transactions: list[CanonicalTransactionPayments],
     ) -> None:
         """Mark payments still at their block final, with the canonical header's timestamp; a transaction that moved
         or vanished has its rows replaced by what its canonical receipt shows, so one transfer is one row at its
         canonical block and log index."""
         for payment_id, final_block in confirmed.items():
-            await self.repository.mark_payment_final(
-                payment_id,
-                block_number=final_block.block_number,
-                block_hash=final_block.block_hash,
-                block_timestamp=final_block.block_timestamp,
-            )
+            await self.repository.mark_payment_final(payment_id, block=final_block)
         for transaction in canonical_transactions:
             await self.repository.replace_transaction_payments(
                 transaction.invoice_id,
@@ -173,7 +165,7 @@ class ChainReadingsService:
     # with the rest, never credited: nothing here touches the invoice's status or amounts.
 
     async def record_stray_payments(
-        self, stray_payments: list[AttributedStrayPayment], *, finalized_block_number: int
+        self, stray_payments: list[AttributedPayment], *, finalized_block_number: int
     ) -> None:
         invoice_ids = await self.repository.insert_stray_payments(
             stray_payments, finalized_block_number=finalized_block_number
@@ -198,13 +190,15 @@ class ChainReadingsService:
         the invoices it went to. The transaction must be final. It never credits an invoice, and the automatic refund
         rules apply to it."""
         chain = self.chains_service.get_evm_chain(chain_key)
-        reading = await ChainTransactionReader().read_chain_transaction(
+        match await ChainTransactionReader().read_chain_transaction(
             transaction_hash, rpc_client=self.invoice_service.wiring.rpc_clients[chain_key], chain=chain
-        )
-        if reading.state in {ChainTransactionState.UNKNOWN, ChainTransactionState.NOT_MINED}:
-            raise ValueError("the chain does not show that transaction as mined")
-        if reading.state == ChainTransactionState.FAILED:
-            raise ValueError("that transaction reverted; it moved nothing")
+        ):
+            case ChainTransactionState.UNKNOWN | ChainTransactionState.NOT_MINED:
+                raise ValueError("the chain does not show that transaction as mined")
+            case ChainTransactionState.FAILED:
+                raise ValueError("that transaction reverted; it moved nothing")
+            case ChainTransactionReading() as reading:
+                pass
         if not reading.final:
             raise ValueError("that transaction is not final yet; try again in a minute")
         invoice_ids = await self.list_invoice_ids_paid_by_transaction(reading, chain_key=chain_key)
@@ -264,7 +258,7 @@ class ChainReadingsService:
             read_senders_with_code
         )
         stray_payments = [
-            AttributedStrayPayment(
+            AttributedPayment(
                 invoice_id=invoice.id,
                 asset_symbol=asset_symbol,
                 transaction_hash=reading.transaction_hash,
@@ -291,7 +285,7 @@ class ChainReadingsService:
         return sorted({payment.invoice_id for payment in stray_payments})
 
     async def absorb_sender_less_stray_rows(
-        self, stray_payments: list[AttributedStrayPayment], *, existing_stray_rows: list[InvoiceStrayPayment]
+        self, stray_payments: list[AttributedPayment], *, existing_stray_rows: list[InvoiceStrayPayment]
     ) -> None:
         """A native rise the watcher could not match (its block scan reads at most ``NATIVE_ATTRIBUTION_MAXIMUM_SECONDS``
         back, so a watcher stalled longer misses the transaction) is a row with no sender at the head it was read at.
@@ -352,7 +346,7 @@ class ChainReadingsService:
     async def settle_stray_payment_finality(
         self,
         *,
-        confirmed: dict[int, FinalPaymentBlock],
+        confirmed: dict[int, BlockHead],
         canonical_transactions: list[CanonicalTransactionPayments],
         dropped_stray_payment_ids: list[int],
     ) -> None:
@@ -360,12 +354,7 @@ class ChainReadingsService:
         dropped (the rise it stood for was reorged away)."""
         newly_final_invoice_ids: list[str] = []
         for stray_payment_id, final_block in confirmed.items():
-            invoice_id = await self.repository.mark_stray_payment_final(
-                stray_payment_id,
-                block_number=final_block.block_number,
-                block_hash=final_block.block_hash,
-                block_timestamp=final_block.block_timestamp,
-            )
+            invoice_id = await self.repository.mark_stray_payment_final(stray_payment_id, block=final_block)
             if invoice_id is not None:
                 newly_final_invoice_ids.append(invoice_id)
         for transaction in canonical_transactions:
@@ -373,10 +362,7 @@ class ChainReadingsService:
                 transaction.invoice_id,
                 asset_symbol=transaction.asset_symbol,
                 transaction_hash=transaction.transaction_hash,
-                stray_payments=[
-                    AttributedStrayPayment(asset_symbol=transaction.asset_symbol, **payment.model_dump())
-                    for payment in transaction.payments
-                ],
+                stray_payments=transaction.payments,
             )
             if rows_left:
                 newly_final_invoice_ids.append(transaction.invoice_id)
@@ -481,7 +467,7 @@ class ChainReadingsService:
         invoice.latest_gross_base_units = max(gross_latest, invoice.received_base_units)
         # Final money no readable price could value yet: a later tick credits it, so the invoice stays open until then.
         awaits_credit = gross_finalized > invoice.received_base_units
-        if InvoiceStatusFactsService().is_settled_by_payment(invoice.status) and not invoice.sweep_blocked:
+        if invoice.status in SETTLED_BY_PAYMENT_STATUSES and not invoice.sweep_blocked:
             # The gateway's first sweep moves whatever was paid; once its own sweep is final, the deposit is swept
             # again only for more than dust. A third party's sweep does not count (2026-10-09, live: after one, a
             # payer's 0.3 POL top-up, under the 0.5 floor, was left in the deposit).
@@ -557,22 +543,17 @@ class ChainReadingsService:
             # No price to value the credit at: it is credited on a later tick, nothing is lost.
             return
         previous_status = invoice.status
-        state = InvoiceAccountingService().apply_credit(
-            InvoiceAccountingReader().read_accounting_state(invoice),
+        InvoiceAccountingService().apply_credit(
+            invoice,
+            asset=asset,
             gross_received_base_units=gross_received,
-            terms=InvoiceAccountingReader().read_terms(
-                invoice, asset=asset, minimum_refund_usd=self.invoice_service.wiring.invoice_settings.minimum_refund_usd
-            ),
+            minimum_refund_usd=self.invoice_service.wiring.invoice_settings.minimum_refund_usd,
             prices=prices,
         )
-        invoice.received_base_units = state.received_base_units
-        invoice.credited_fiat_amount = state.credited_fiat_amount
-        invoice.excess_base_units = state.excess_base_units
-        invoice.status = state.status
-        if InvoiceStatusFactsService().is_settled_by_payment(state.status) and invoice.paid_at is None:
+        if invoice.status in SETTLED_BY_PAYMENT_STATUSES and invoice.paid_at is None:
             invoice.paid_at = datetime.now(UTC)
-        if state.status != previous_status or state.status == InvoiceStatus.UNDERPAID:
-            await self.invoice_service.record_invoice_event(invoice, event_type=STATUS_EVENTS[state.status])
+        if invoice.status != previous_status or invoice.status == InvoiceStatus.UNDERPAID:
+            await self.invoice_service.record_invoice_event(invoice, event_type=STATUS_EVENTS[invoice.status])
 
     # The clock
 
@@ -602,14 +583,16 @@ class ChainReadingsService:
 
     # The rescan, one slice of deposits per call (late and stray money)
 
-    async def apply_rescan(self, *, rescanned: list[RescannedDeposit], finalized_block_number: int) -> None:
-        """Money on a closed invoice is swept; it is late (``late_payment`` and its event) unless the invoice already
+    async def apply_rescan(
+        self, *, balances_by_invoice: dict[str, dict[str, int]], finalized_block_number: int
+    ) -> None:
+        """Takes each deposit's finalized balance per coin. Money on a closed invoice is swept; it is late (``late_payment`` and its event) unless the invoice already
         counted it: its own asset's credited payments, or stray money the watcher recorded while it was live (INC-001:
         the payer and the account were told then). Money in another asset on a live invoice is the watcher's, every
         tick (stray payments), not the rescan's."""
-        with_money = [deposit for deposit in rescanned if any(deposit.balances_by_symbol.values())]
-        balances_by_invoice = {deposit.invoice_id: deposit.balances_by_symbol for deposit in with_money}
-        for invoice in await self.repository.lock_invoices(sorted(balances_by_invoice)):
+        for invoice in await self.repository.lock_invoices(
+            sorted(invoice_id for invoice_id, balances in balances_by_invoice.items() if any(balances.values()))
+        ):
             if invoice.closed_at is None or invoice.sweep_blocked:
                 continue
             chain = self.chains_service.get_chain(invoice.chain_key)
