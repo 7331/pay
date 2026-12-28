@@ -2,7 +2,10 @@
 
 from enum import StrEnum
 
-from app.payments.account_events.webhook_event_scope import DEPOSIT_ADDRESS_EVENT_PREFIX
+# Every static deposit address event's type starts with it; that domain's enums reuse it.
+DEPOSIT_ADDRESS_EVENT_PREFIX = "deposit_address."
+# Event types the webhook sends though they name no invoice; a new kind of event joins by its type prefix here.
+WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE: tuple[str, ...] = (DEPOSIT_ADDRESS_EVENT_PREFIX,)
 
 
 # The invoice, refund, schedule and deposit address types are the values of InvoiceEventType and

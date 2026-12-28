@@ -20,22 +20,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
-from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, MinedTransaction, NativeTransfer, TransactionReceipt
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
-from app.payments.settlements.enums import OperationKind, OperationStatus, SettlementErrorCode
+from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus, SettlementErrorCode
 from app.payments.settlements.models import (
     OperationCount,
     OperationValue,
     RefundNeedingOwner,
-    RefundOfferDraft,
     RefundOfferValue,
     UnresolvedStaticDepositSweep,
 )
 from app.payments.settlements.moved_amount_reader import MovedAmountReader
 from app.payments.settlements.operation_value_builder import OperationValueBuilder
 from app.payments.settlements.operator_key_service import OperatorKeyService
-from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation, RefundOffer
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -49,26 +48,28 @@ OWNER_SETTLEABLE_REFUND_STATUSES = (OperationStatus.NEEDS_OWNER, OperationStatus
 # A live offer with this much left is handed back instead of a new one, so a caller cannot void the nonce a payer is
 # signing; a newer one never deletes it either (2026-10-09).
 REFUND_OFFER_REUSE_MINIMUM_REMAINING = timedelta(minutes=5)
-ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 
 class SettlementService:
-    def __init__(self, session: AsyncSession, *, operator_key_addresses: dict[str, OperatorKeyAddresses]) -> None:
+    def __init__(self, session: AsyncSession, *, operator_key_addresses: dict[str, dict[str, OperatorKeyRole]]) -> None:
         self.repository = SettlementRepository(session=session)
         self.operator_key_service = OperatorKeyService(session)
         self.operation_value_builder = OperationValueBuilder()
         self.moved_amount_reader = MovedAmountReader()
-        # The operator keys per chain key; only the addresses are needed here (the watcher alone signs).
+        # Each chain's operator keys, address to role (the watcher alone signs).
         self.operator_key_addresses = operator_key_addresses
 
     async def choose_sweep_key_address(self, chain_key: str) -> str:
-        """The sweeper a new sweep goes to (``OperatorKeyFactsService.choose_sweep_key_address``). The zero address when
+        """The sweeper a new sweep goes to (``OperatorKeyService.choose_sweep_key_address``). The zero address when
         this process has no key for the chain or none is usable: the runner then picks one when it signs."""
-        addresses = self.operator_key_addresses.get(chain_key)
-        if addresses is None:
+        if (addresses := self.operator_key_addresses.get(chain_key)) is None:
             return ZERO_ADDRESS
-        chosen = await self.operator_key_service.choose_sweep_key_address(chain_key, addresses=addresses)
-        return chosen or ZERO_ADDRESS
+        chosen_address = await self.operator_key_service.choose_sweep_key_address(
+            chain_key,
+            addresses=addresses,
+            unusable_addresses=await self.operator_key_service.find_unusable_addresses(chain_key),
+        )
+        return chosen_address or ZERO_ADDRESS
 
     async def request_sweep(
         self,
@@ -84,13 +85,11 @@ class SettlementService:
         lists its ``skipped_token_addresses``, even when the deposit holds them (``sweep-invoice --skip-token``)."""
         if await self.repository.find_active_operation(invoice_id, kind=OperationKind.SWEEP) is not None:
             return False
-        await self.repository.insert_operation(
+        await self.insert_sweep(
             OutgoingOperation(
                 kind=OperationKind.SWEEP,
-                status=OperationStatus.PENDING,
                 invoice_id=invoice_id,
                 chain_key=chain_key,
-                operator_address=await self.choose_sweep_key_address(chain_key),
                 deposit_address=deposit_address,
                 invoice_salt=invoice_salt,
                 destination_address=destination_address,
@@ -113,13 +112,11 @@ class SettlementService:
         a new one was recorded. It is signed and sent exactly as an invoice's sweep."""
         if await self.repository.find_active_static_deposit_sweep(static_deposit_address_id) is not None:
             return False
-        await self.repository.insert_operation(
+        await self.insert_sweep(
             OutgoingOperation(
                 kind=OperationKind.STATIC_DEPOSIT_SWEEP,
-                status=OperationStatus.PENDING,
                 static_deposit_address_id=static_deposit_address_id,
                 chain_key=chain_key,
-                operator_address=await self.choose_sweep_key_address(chain_key),
                 deposit_address=deposit_address,
                 invoice_salt=deposit_salt,
                 destination_address=destination_address,
@@ -128,6 +125,11 @@ class SettlementService:
         )
         return True
 
+    async def insert_sweep(self, sweep: OutgoingOperation) -> None:
+        sweep.status = OperationStatus.PENDING
+        sweep.operator_address = await self.choose_sweep_key_address(sweep.chain_key)
+        await self.repository.insert_operation(sweep)
+
     async def list_static_deposit_address_ids_with_active_sweep(
         self, static_deposit_address_ids: list[str]
     ) -> set[str]:
@@ -135,9 +137,10 @@ class SettlementService:
             return set()
         return await self.repository.list_static_deposit_address_ids_with_active_sweep(static_deposit_address_ids)
 
-    def refund_key_address_of(self, chain_key: str) -> str:
-        addresses = self.operator_key_addresses.get(chain_key)
-        return addresses.refund_key_address if addresses is not None else ZERO_ADDRESS
+    def get_refund_key_address(self, chain_key: str) -> str:
+        """The zero address when this process has no key for the chain."""
+        addresses = self.operator_key_addresses.get(chain_key, {})
+        return next((address for address, role in addresses.items() if role == OperatorKeyRole.REFUND), ZERO_ADDRESS)
 
     async def has_active_sweep(self, invoice_id: str) -> bool:
         return await self.repository.find_active_operation(invoice_id, kind=OperationKind.SWEEP) is not None
@@ -156,7 +159,7 @@ class SettlementService:
         amount_base_units: int,
     ) -> OperationValue:
         """A pending refund of ``amount_base_units`` to ``recipient_address``. Never to the zero address (a mint's
-        sender, which no token takes a transfer to; 2026-10-13): every caller filters it, and this refuses it too."""
+        sender, which no token takes a transfer to; 2026-10-13): every caller filters it, and this rejects it too."""
         if recipient_address.lower() == ZERO_ADDRESS:
             raise ValueError("a refund cannot go to the zero address")
         operation = await self.repository.insert_operation(
@@ -165,7 +168,7 @@ class SettlementService:
                 status=OperationStatus.PENDING,
                 invoice_id=invoice_id,
                 chain_key=chain_key,
-                operator_address=self.refund_key_address_of(chain_key),
+                operator_address=self.get_refund_key_address(chain_key),
                 recipient_address=recipient_address,
                 asset_symbol=asset.symbol,
                 token_address=asset.token_address,
@@ -281,7 +284,7 @@ class SettlementService:
         chain: EVMChainConfiguration,
         deposit_address: str,
         asset: AssetConfiguration,
-        drafts: list[RefundOfferDraft],
+        amount_by_sender: dict[str, int],
     ) -> list[RefundOfferValue]:
         """The sender's live offer while it has time left and the amount still holds, else a new one; a live offer is
         never deleted, so another caller cannot void the one a payer is signing. Two live offers
@@ -289,16 +292,14 @@ class SettlementService:
         now = datetime.now(UTC)
         expires_at = (now + REFUND_OFFER_LIFETIME).replace(microsecond=0)
         offers: list[RefundOfferValue] = []
-        for draft in drafts:
-            await self.repository.delete_expired_unconsumed_offers(
-                invoice_id, sender_address=draft.sender_address, now=now
-            )
+        for sender_address, amount_base_units in amount_by_sender.items():
+            await self.repository.delete_expired_unconsumed_offers(invoice_id, sender_address=sender_address, now=now)
             live_offer = await self.repository.find_newest_live_offer(
-                invoice_id, sender_address=draft.sender_address, now=now
+                invoice_id, sender_address=sender_address, now=now
             )
             if (
                 live_offer is not None
-                and live_offer.amount_base_units == draft.amount_base_units
+                and live_offer.amount_base_units == amount_base_units
                 and live_offer.asset_symbol == asset.symbol
                 and live_offer.expires_at - now >= REFUND_OFFER_REUSE_MINIMUM_REMAINING
             ):
@@ -309,17 +310,17 @@ class SettlementService:
                 RefundOffer(
                     invoice_id=invoice_id,
                     nonce=nonce,
-                    sender_address=draft.sender_address,
+                    sender_address=sender_address,
                     asset_symbol=asset.symbol,
-                    amount_base_units=draft.amount_base_units,
+                    amount_base_units=amount_base_units,
                     message=self.build_refund_message(
                         public_base_url=public_base_url,
                         chain=chain,
                         invoice_id=invoice_id,
                         deposit_address=deposit_address,
                         asset=asset,
-                        amount_base_units=draft.amount_base_units,
-                        recipient_address=draft.sender_address,
+                        amount_base_units=amount_base_units,
+                        recipient_address=sender_address,
                         nonce=nonce,
                         expires_at=expires_at,
                     ),
@@ -332,11 +333,9 @@ class SettlementService:
     async def consume_signed_refund_offer(self, invoice_id: str, *, nonce: str, signature: str) -> RefundOfferValue:
         """Check the signature against the offer's text and sender, then consume the nonce on this session's
         transaction. The caller rechecks the refundable amount and records the refund in the same transaction."""
-        refund_offer = await self.repository.find_refund_offer(nonce, invoice_id=invoice_id)
-        if refund_offer is None:
+        if (refund_offer := await self.repository.find_refund_offer(nonce, invoice_id=invoice_id)) is None:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=SettlementErrorCode.REFUND_OFFER_NOT_FOUND)
-        signer_address = self.recover_personal_sign_signer(refund_offer.message, signature=signature)
-        if signer_address != refund_offer.sender_address:
+        if self.recover_personal_sign_signer(refund_offer.message, signature=signature) != refund_offer.sender_address:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SettlementErrorCode.REFUND_SIGNATURE_INVALID)
         consumed = await self.repository.consume_refund_offer(
             nonce, invoice_id=invoice_id, consumed_at=datetime.now(UTC)
@@ -355,19 +354,25 @@ class SettlementService:
             for operation in await self.repository.list_operations_with_status(status, kind=OperationKind.REFUND)
         ]
         for operation in operations:
-            attempts = await self.repository.list_attempts(operation.id)
+            if (
+                operation.invoice_id is None
+                or operation.recipient_address is None
+                or operation.asset_symbol is None
+                or operation.amount_base_units is None
+            ):
+                raise ValueError(f"refund {operation.id} lacks its invoice, recipient, asset or amount")
+            attempts = await self.repository.list_attempts_of_operations([operation.id])
             refunds.append(
                 RefundNeedingOwner(
                     operation_id=operation.id,
-                    # A refund always has its invoice (``OperationFactsService.has_invoice``).
-                    invoice_id=operation.invoice_id or "",
+                    invoice_id=operation.invoice_id,
                     status=operation.status.value,
                     chain_key=operation.chain_key,
                     operator_address=operation.operator_address,
                     nonce=operation.nonce,
-                    recipient_address=operation.recipient_address or "",
-                    asset_symbol=operation.asset_symbol or "",
-                    amount_base_units=operation.amount_base_units or 0,
+                    recipient_address=operation.recipient_address,
+                    asset_symbol=operation.asset_symbol,
+                    amount_base_units=operation.amount_base_units,
                     attempt_transaction_hashes=[attempt.transaction_hash for attempt in attempts],
                     created_at=operation.created_at,
                 )
@@ -375,7 +380,7 @@ class SettlementService:
         return refunds
 
     async def lock_refund_needing_owner(self, operation_id: int) -> OutgoingOperation:
-        operation = await self.repository.find_operation(operation_id, lock=True)
+        operation = await self.repository.find_and_lock_operation(operation_id)
         if (
             operation is None
             or operation.kind != OperationKind.REFUND
@@ -456,8 +461,9 @@ class SettlementService:
         that took its nonce, because nodes forget old transactions and a missing receipt proves nothing. A refund that
         never signed used no nonce and needs no proof, and the row lock keeps the watcher from signing one meanwhile."""
         operation = await self.lock_refund_needing_owner(operation_id)
-        rpc_client = rpc_clients[operation.chain_key]
-        attempt_hashes = [attempt.transaction_hash for attempt in await self.repository.list_attempts(operation.id)]
+        attempt_hashes = [
+            attempt.transaction_hash for attempt in await self.repository.list_attempts_of_operations([operation.id])
+        ]
         if operation.nonce is None and not attempt_hashes:
             if nonce_taking_transaction_hash is not None:
                 raise ValueError(
@@ -469,39 +475,14 @@ class SettlementService:
                 "operator transaction that used that nonce"
             )
         else:
-            await self.prove_nonce_taken_by_other_transaction(
+            await self.prove_refund_unpaid(
                 operation,
                 transaction_hash=nonce_taking_transaction_hash,
                 attempt_hashes=attempt_hashes,
-                rpc_client=rpc_client,
-            )
-        if operation.nonce is not None:
-            latest_nonce = await rpc_client.call_with_failover(
-                lambda endpoint: endpoint.read_transaction_count(operation.operator_address, block_tag="latest")
-            )
-            if latest_nonce <= operation.nonce:
-                raise ValueError(f"nonce {operation.nonce} is not used yet; an attempt may still mine")
-        # An endpoint that does not answer is no proof the refund did not pay, so it is skipped and two must answer
-        # (one on a one-endpoint chain), the runner's rule; a dead endpoint no longer blocks it (2026-10-09, live).
-        endpoints_without_receipt = 0
-        for endpoint in rpc_client.endpoints if attempt_hashes else []:
-            try:
-                receipts = await endpoint.read_transaction_receipts(attempt_hashes)
-            except httpx.HTTPError:
-                continue
-            for receipt in receipts:
-                if receipt is not None:
-                    raise ValueError(
-                        f"attempt {receipt.transaction_hash} mined in block {receipt.block_number}; "
-                        "settle it with mark-paid"
-                    )
-            endpoints_without_receipt += 1
-        if attempt_hashes and endpoints_without_receipt < min(2, len(rpc_client.endpoints)):
-            raise ValueError(
-                f"only {endpoints_without_receipt} RPC endpoints answered the receipt check; try again in a minute"
+                rpc_client=rpc_clients[operation.chain_key],
             )
         operation.status = OperationStatus.FAILED
-        operation.failure_reason = "owner_marked_unpaid"
+        operation.failure_reason = OperationFailureReason.OWNER_MARKED_UNPAID
         await self.repository.session.flush()
         logger.warning(
             "A needs_owner refund was settled by the owner",
@@ -512,7 +493,7 @@ class SettlementService:
         )
         return self.operation_value_builder.build_operation_value(operation)
 
-    async def prove_nonce_taken_by_other_transaction(
+    async def prove_refund_unpaid(
         self,
         operation: OutgoingOperation,
         *,
@@ -521,8 +502,8 @@ class SettlementService:
         rpc_client: EVMRPCClient,
     ) -> None:
         """Raises unless a finalized transaction from the operator took the refund's nonce and is none of its attempts,
-        because then no attempt can ever be mined. That transaction may have reverted, but it must not have paid the
-        recipient, since that could be the owner's own payment of this refund."""
+        because then no attempt can ever be mined, and no node has a receipt of an attempt. That transaction may have
+        reverted, but it must not have paid the recipient, since that could be the owner's own payment of this refund."""
         if operation.nonce is None:
             raise ValueError("this refund has signed attempts but no recorded nonce; settle it by hand")
         if transaction_hash in attempt_hashes:
@@ -560,4 +541,28 @@ class SettlementService:
             raise ValueError(
                 f"that transaction moved {moved} base units to {operation.recipient_address}; if it paid this refund, "
                 "settle it with mark-paid"
+            )
+        latest_nonce = await rpc_client.call_with_failover(
+            lambda endpoint: endpoint.read_transaction_count(operation.operator_address, block_tag="latest")
+        )
+        if latest_nonce <= operation.nonce:
+            raise ValueError(f"nonce {operation.nonce} is not used yet; an attempt may still mine")
+        # An endpoint that does not answer is no proof the refund did not pay, so it is skipped and two must answer
+        # (one on a one-endpoint chain), the runner's rule; a dead endpoint no longer blocks it (2026-10-09, live).
+        endpoints_without_receipt = 0
+        for endpoint in rpc_client.endpoints:
+            try:
+                receipts = await endpoint.read_transaction_receipts(attempt_hashes)
+            except httpx.HTTPError:
+                continue
+            for attempt_receipt in receipts:
+                if attempt_receipt is not None:
+                    raise ValueError(
+                        f"attempt {attempt_receipt.transaction_hash} mined in block {attempt_receipt.block_number}; "
+                        "settle it with mark-paid"
+                    )
+            endpoints_without_receipt += 1
+        if endpoints_without_receipt < min(2, len(rpc_client.endpoints)):
+            raise ValueError(
+                f"only {endpoints_without_receipt} RPC endpoints answered the receipt check; try again in a minute"
             )

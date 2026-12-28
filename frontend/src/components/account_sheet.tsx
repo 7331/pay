@@ -3,10 +3,10 @@
 // HttpOnly session cookie are the only way in.
 import { Fingerprint, LogOut } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
-import { useState, type FormEvent, type ReactNode } from "react"
+import { useState, type FormEvent } from "react"
 
+import { ErrorAlert } from "@/components/error_alert"
 import { ReceiverAddressField } from "@/components/receiver_address_field"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Drawer, DrawerContent, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer"
@@ -14,8 +14,8 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { useMediaQuery } from "@/hooks/use_media_query"
-import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
+import { useScreenIsWide } from "@/hooks/use_media_query"
+import { addressPattern, shortenMiddle } from "@/lib/amount_formatting"
 import { sessionHasEnded } from "@/lib/api_client"
 import type { AccountSession } from "@/lib/api_types"
 import {
@@ -30,18 +30,17 @@ import {
 import { cn } from "@/lib/class_names"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 
-// shadcn's `md` breakpoint, as in its responsive Dialog/Drawer example.
-const wideScreenMediaQuery = "(min-width: 768px)"
-
 export function AccountSheetTrigger() {
-  const { accountSession, sessionIsLoading, accountSheetIsOpen, setAccountSheetIsOpen } = useAccountSession()
-  const isWideScreen = useMediaQuery(wideScreenMediaQuery)
+  const { accountSession, sessionReadState, accountSheetState, setAccountSheetState } = useAccountSession()
+  const screenIsWide = useScreenIsWide()
+  const sheetIsOpen = accountSheetState !== "closed"
+  const changeSheetOpenState = (nextIsOpen: boolean) => setAccountSheetState(nextIsOpen ? "open" : "closed")
   const triggerButton = (
     <Button
       id="account_sheet_trigger"
       data-testid="account_sheet_trigger"
       variant={accountSession ? "secondary" : "ghost"}
-      disabled={sessionIsLoading}
+      disabled={sessionReadState === "loading"}
       className={cn(touchTargetButtonClassName, "max-w-[11rem] truncate", !accountSession && "-mr-2")}
     >
       {accountSession ? `@${accountSession.username}` : "Sign in"}
@@ -50,11 +49,11 @@ export function AccountSheetTrigger() {
   // The title is for screen readers: the sheet's buttons say what it is for. No description, on purpose
   // (https://www.radix-ui.com/primitives/docs/components/dialog#description).
   const sheetTitle = accountSession ? "Your account" : "Sign in or create an account"
-  const sheetBody = accountSession ? <SignedInAccountSummary /> : <PasskeySignInOrSignUp />
+  const sheetBody = accountSession ? <SignedInAccountSummary accountSession={accountSession} /> : <PasskeySignInOrSignUp />
 
-  if (isWideScreen) {
+  if (screenIsWide) {
     return (
-      <Dialog open={accountSheetIsOpen} onOpenChange={setAccountSheetIsOpen}>
+      <Dialog open={sheetIsOpen} onOpenChange={changeSheetOpenState}>
         <DialogTrigger asChild>{triggerButton}</DialogTrigger>
         <DialogContent aria-describedby={undefined} className="max-h-[90dvh] gap-0 overflow-y-auto rounded-3xl p-7 pt-12 sm:max-w-[400px]">
           <DialogTitle className="sr-only">{sheetTitle}</DialogTitle>
@@ -64,7 +63,7 @@ export function AccountSheetTrigger() {
     )
   }
   return (
-    <Drawer open={accountSheetIsOpen} onOpenChange={setAccountSheetIsOpen}>
+    <Drawer open={sheetIsOpen} onOpenChange={changeSheetOpenState}>
       <DrawerTrigger asChild>{triggerButton}</DrawerTrigger>
       <DrawerContent aria-describedby={undefined}>
         <DrawerTitle className="sr-only">{sheetTitle}</DrawerTitle>
@@ -76,17 +75,9 @@ export function AccountSheetTrigger() {
   )
 }
 
-function SheetErrorAlert({ children }: { children: ReactNode }) {
-  return (
-    <Alert variant="destructive" className="mb-4">
-      <AlertDescription>{children}</AlertDescription>
-    </Alert>
-  )
-}
-
 function PasskeySignInOrSignUp() {
-  const { setAccountSession, setAccountSheetIsOpen, accountSheetStartsOnSignUp, signUpPayoutAddressSuggestion } = useAccountSession()
-  const [showsSignUpForm, setShowsSignUpForm] = useState(accountSheetStartsOnSignUp)
+  const { setAccountSession, accountSheetState, setAccountSheetState, signUpPayoutAddressSuggestion } = useAccountSession()
+  const [showsSignUpForm, setShowsSignUpForm] = useState(accountSheetState === "open_on_sign_up")
   const [username, setUsername] = useState("")
   const [usernameError, setUsernameError] = useState("")
   const [payoutAddress, setPayoutAddress] = useState(signUpPayoutAddressSuggestion)
@@ -104,7 +95,7 @@ function PasskeySignInOrSignUp() {
     setOpenPasskeyStep(passkeyStepName)
     try {
       setAccountSession(await passkeyStep())
-      setAccountSheetIsOpen(false)
+      setAccountSheetState("closed")
     } catch (passkeyError) {
       setPasskeyErrorMessage(describePasskeyError(passkeyError))
     } finally {
@@ -141,8 +132,8 @@ function PasskeySignInOrSignUp() {
 
   return (
     <div className="flex flex-col">
-      {!supported ? <SheetErrorAlert>This browser can't use passkeys here. Open this page in one that can.</SheetErrorAlert> : null}
-      {passkeyErrorMessage && !showsSignUpForm ? <SheetErrorAlert>{passkeyErrorMessage}</SheetErrorAlert> : null}
+      {supported ? null : <ErrorAlert className="mb-4">This browser can't use passkeys here. Open this page in one that can.</ErrorAlert>}
+      {showsSignUpForm ? null : <ErrorAlert className="mb-4">{passkeyErrorMessage}</ErrorAlert>}
       <Button
         id="passkey_sign_in_button"
         type="button"
@@ -204,11 +195,7 @@ function PasskeySignInOrSignUp() {
                   onErrorTextChange={setPayoutAddressError}
                 />
               </FieldGroup>
-              {passkeyErrorMessage ? (
-                <Alert variant="destructive" className="mt-4">
-                  <AlertDescription>{passkeyErrorMessage}</AlertDescription>
-                </Alert>
-              ) : null}
+              <ErrorAlert className="mt-4">{passkeyErrorMessage}</ErrorAlert>
               <Button id="sign_up_button" type="submit" className={cn(primaryActionButtonClassName, "mt-6 w-full")} disabled={!supported || openPasskeyStep !== null}>
                 {passkeyButtonContent("sign_up", "Create account with passkey")}
               </Button>
@@ -235,11 +222,10 @@ function PasskeySignInOrSignUp() {
   )
 }
 
-function SignedInAccountSummary() {
-  const { accountSession, setAccountSession, setAccountSheetIsOpen } = useAccountSession()
+function SignedInAccountSummary({ accountSession }: { accountSession: AccountSession }) {
+  const { setAccountSession, setAccountSheetState } = useAccountSession()
   const [signingOut, setSigningOut] = useState(false)
   const [signOutErrorMessage, setSignOutErrorMessage] = useState("")
-  if (!accountSession) return null
 
   async function signOut() {
     setSigningOut(true)
@@ -255,7 +241,7 @@ function SignedInAccountSummary() {
       }
     }
     setAccountSession(null)
-    setAccountSheetIsOpen(false)
+    setAccountSheetState("closed")
   }
 
   return (
@@ -264,13 +250,9 @@ function SignedInAccountSummary() {
         Signed in as @{accountSession.username}
       </p>
       <p className="mt-1 text-[15px] text-muted-foreground">
-        Paid to <span className="font-mono whitespace-nowrap">{shortenHexString(accountSession.payout_address, 6)}</span>
+        Paid to <span className="font-mono whitespace-nowrap">{shortenMiddle(accountSession.payout_address, { keptAtStart: 8, keptAtEnd: 6 })}</span>
       </p>
-      {signOutErrorMessage ? (
-        <Alert variant="destructive" className="mt-4">
-          <AlertDescription>{signOutErrorMessage}</AlertDescription>
-        </Alert>
-      ) : null}
+      <ErrorAlert className="mt-4">{signOutErrorMessage}</ErrorAlert>
       <Button
         id="sign_out_button"
         variant="outline"

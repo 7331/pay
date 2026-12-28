@@ -1,4 +1,4 @@
-"""Outgoing operation kinds and statuses, and operator key roles and states."""
+"""The closed sets of the settlements domain."""
 
 from enum import StrEnum
 
@@ -17,6 +17,10 @@ class OperationKind(StrEnum):
     STATIC_DEPOSIT_SWEEP = "static_deposit_sweep"
 
 
+# The factory's ``sweepToDestination``, for an invoice's deposit or a static deposit address.
+DEPOSIT_SWEEP_KINDS = frozenset({OperationKind.SWEEP, OperationKind.STATIC_DEPOSIT_SWEEP})
+
+
 class OperationStatus(StrEnum):
     PENDING = "pending"
     WAITING_FOR_FLOAT = "waiting_for_float"
@@ -29,13 +33,6 @@ class OperationStatus(StrEnum):
     NEEDS_OWNER = "needs_owner"
 
 
-class OperatorKeyRole(StrEnum):
-    # PAY_OPERATOR_PRIVATE_KEY_<CHAIN>: refunds and their float, and sweeps when no sweeper key is set.
-    REFUND = "refund"
-    # PAY_SWEEPER_PRIVATE_KEYS_<CHAIN>: sweeps only, gas only.
-    SWEEPER = "sweeper"
-
-
 class OperatorKeyStatus(StrEnum):
     ACTIVE = "active"
     # Used outside this system (its nonce passed what the allocator handed out): never signs or gets work again
@@ -43,6 +40,39 @@ class OperatorKeyStatus(StrEnum):
     FROZEN = "frozen"
     # The owner's ``operator retire-key``: no new work; what it holds goes back to the treasury Safe.
     RETIRED = "retired"
+
+
+class OperationFailureReason(StrEnum):
+    """Why an operation failed (``outgoing_operations.failure_reason``), beside ``<kind>_reverts`` when its first
+    estimate reverts and ``<kind>_reverted`` when the transaction did."""
+
+    # A frozen key's unmined sweep or top-up, ended so another key sends it: the invoice asks for a new sweep instead of
+    # blocking (2026-10-13).
+    OPERATOR_KEY_FROZEN = "operator_key_frozen"
+    # A top-up or treasury return its key cannot sign.
+    OPERATOR_KEY_UNUSABLE = "operator_key_unusable"
+    OPERATOR_KEY_RETIRED = "operator_key_retired"
+    OPERATOR_GAS_SHORT = "operator_gas_short"
+    TOP_UP_RECIPIENT_UNUSABLE = "top_up_recipient_unusable"
+    # A key's own top-up that would wait behind the key's unmined transactions: nobody's fault, so it is not alerted and
+    # the next look decides again.
+    TOP_UP_BEHIND_UNMINED_NONCE = "top_up_behind_unmined_nonce"
+    # The reserve a native return left no longer pays its gas.
+    TREASURY_RETURN_GAS_ABOVE_RESERVE = "treasury_return_gas_above_reserve"
+    TREASURY_NOT_CONFIGURED = "treasury_not_configured"
+    # Our nonce is used and no node has a receipt of ours.
+    NONCE_TAKEN_ELSEWHERE = "nonce_taken_elsewhere"
+    # The owner's ``mark-unpaid``.
+    OWNER_MARKED_UNPAID = "owner_marked_unpaid"
+
+
+class TreasurySafeCreationState(StrEnum):
+    # There is code at the address already.
+    DEPLOYED = "deployed"
+    # A new operation creates it.
+    RECORDED = "recorded"
+    # An operation recorded before is still active.
+    UNDER_WAY = "under_way"
 
 
 class SettlementErrorCode(StrEnum):

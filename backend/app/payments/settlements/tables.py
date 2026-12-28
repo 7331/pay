@@ -19,7 +19,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, BaseUnits
 from app.infrastructure.postgres.enum_type_builder import PostgresEnumTypeBuilder
-from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
+from app.payments.chains.enums import OperatorKeyRole
+from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 
 ADDRESS_LENGTH = 42
 HASH_LENGTH = 66
@@ -62,7 +63,7 @@ class OutgoingOperation(Base):
     status: Mapped[OperationStatus] = mapped_column(
         PostgresEnumTypeBuilder().build(OperationStatus, name="operation_status")
     )
-    # None for the key operations and static deposit sweeps (OperationFactsService.has_invoice).
+    # None for the key operations and static deposit sweeps.
     invoice_id: Mapped[str | None] = mapped_column(String(26), index=True)
     # A static deposit sweep's address (migration 0033); None for every other operation. No ORM
     # foreign key: settlements sits below static_deposit_addresses.

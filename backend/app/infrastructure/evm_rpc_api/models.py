@@ -48,14 +48,6 @@ class MinedTransaction(NativeTransfer):
     nonce: int
 
 
-class PendingTransaction(BaseModel):
-    """A transaction the endpoint knows by its hash but has not seen in a block (``blockNumber`` null)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    transaction_hash: str
-
-
 class BlockTransactions(BaseModel):
     model_config = ConfigDict(frozen=True)
 

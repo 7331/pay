@@ -11,7 +11,6 @@ from fastapi import HTTPException
 from pydantic import JsonValue
 
 from app.payments.account_webhooks.enums import AccountWebhookErrorCode, WebhookTestEventType
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.enums import ChainErrorCode
@@ -19,13 +18,14 @@ from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.models import DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS
 from app.payments.invoices.enums import (
+    SETTLED_BY_PAYMENT_STATUSES,
     InvoiceEventType,
     InvoiceStatus,
     InvoiceSweepStatus,
     RefundUnavailableReason,
     StrayRefundHandling,
 )
-from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
+from app.payments.invoices.invoice_presenter import InvoicePresenter
 from app.payments.invoices.models import (
     EstimatedValue,
     InvoiceAccountResponse,
@@ -36,7 +36,6 @@ from app.payments.invoices.models import (
     InvoiceRefundOffer,
     InvoiceSweep,
 )
-from app.payments.invoices.payment_uris import PaymentURIBuilder
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType
 from app.payments.static_deposit_addresses.models import (
     DepositAddressPayment,
@@ -78,7 +77,6 @@ class SampleWebhookEventBuilder:
         self.public_base_url = public_base_url
         self.destination_address = destination_address
         self.chain_presenter = ChainPresenter()
-        self.asset_facts_service = AssetFactsService()
         self.decimal_amount_formatter = DecimalAmountFormatter()
 
     def choose_sample_chain(self) -> EVMChainConfiguration:
@@ -102,9 +100,7 @@ class SampleWebhookEventBuilder:
             )
         chain = self.choose_sample_chain()
         asset = self.choose_sample_asset(chain)
-        native_asset = next(
-            (coin for coin in chain.assets if self.asset_facts_service.is_native(coin)), chain.assets[0]
-        )
+        native_asset = ChainFactsService().get_native_asset(chain)
         amount_due = SAMPLE_FIAT_AMOUNT
         received = {
             "invoice.payment_detected": Decimal(0),
@@ -126,7 +122,7 @@ class SampleWebhookEventBuilder:
             "invoice.stray_payment": InvoiceStatus.AWAITING_PAYMENT,
             "schedule.invoice_created": InvoiceStatus.AWAITING_PAYMENT,
         }.get(event_type, InvoiceStatus.PAID)
-        is_paid = InvoiceStatusFactsService().is_settled_by_payment(status)
+        is_paid = status in SETTLED_BY_PAYMENT_STATUSES
         # As compute_remaining_base_units: 0 once paid, else the rest of the 5 USD (an expired or cancelled one's too).
         remaining = Decimal(0) if is_paid else max(amount_due - received, Decimal(0))
         created_at = now - timedelta(minutes=12)
@@ -222,7 +218,7 @@ class SampleWebhookEventBuilder:
             success_url=None,
             expires_at=expires_at,
             underpaid_open_until=None,
-            payment_uri=PaymentURIBuilder().build_payment_uri(
+            payment_uri=InvoicePresenter().build_payment_uri(
                 chain=chain,
                 asset=asset,
                 deposit_address=SAMPLE_DEPOSIT_ADDRESS,
@@ -268,9 +264,7 @@ class SampleWebhookEventBuilder:
         is native coin, which no Transfer log explains, so it has no sender or transaction hash."""
         chain = self.choose_sample_chain()
         asset = self.choose_sample_asset(chain)
-        native_asset = next(
-            (coin for coin in chain.assets if self.asset_facts_service.is_native(coin)), chain.assets[0]
-        )
+        native_asset = ChainFactsService().get_native_asset(chain)
         is_stray = event_type == StaticDepositAddressEventType.STRAY_PAYMENT
         paid_at = now - timedelta(minutes=2)
         deposit_address_response = DepositAddressResponse(

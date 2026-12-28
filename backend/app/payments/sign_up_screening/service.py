@@ -28,48 +28,43 @@ class SignUpScreeningService:
         self.store = ScreeningStore(client=redis)
         self.settings = settings
 
-    def hash_client_ip(self, client_ip_address: str) -> str:
-        return ClientNetworkHasher().hash_client_network(
-            client_ip_address, salt=self.settings.ip_hash_salt.get_secret_value()
-        )
-
     async def screen_client_ip_address(self, client_ip_address: str) -> None:
         """A 400 with a ``SignUpErrorCode`` for an address the flags block."""
         try:
             address = ipaddress.ip_address(client_ip_address)
         except ValueError:
-            address = None
-        if address is not None and not address.is_global:
-            return
-        reputation = await self.read_reputation(client_ip_address) if address is not None else None
+            reputation = None
+        else:
+            if not address.is_global:
+                return
+            reputation = await self.read_reputation(client_ip_address)
         if reputation is None:
             if self.settings.screening_fail_closed:
                 raise HTTPException(
                     status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SIGN_UP_SCREENING_UNAVAILABLE
                 )
             return
-        blocked_country_codes = {
-            code.strip().upper() for code in self.settings.screening_blocked_country_codes.split(",") if code.strip()
-        }
         if self.settings.screening_block_proxy and reputation.proxy:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SignUpErrorCode.SIGN_UP_VPN_NOT_ALLOWED)
         if self.settings.screening_block_hosting and reputation.hosting:
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=SignUpErrorCode.SIGN_UP_DATA_CENTRE_NOT_ALLOWED
             )
-        if reputation.country_code.upper() in blocked_country_codes:
+        if reputation.country_code.upper() in {
+            code.strip().upper() for code in self.settings.screening_blocked_country_codes.split(",") if code.strip()
+        }:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SignUpErrorCode.SIGN_UP_COUNTRY_NOT_ALLOWED)
 
     async def read_reputation(self, client_ip_address: str) -> IPAddressReputation | None:
         """ip-api's answer, cached by IP hash; None when ip-api cannot answer."""
-        client_ip_hash = self.hash_client_ip(client_ip_address)
+        client_ip_hash = ClientNetworkHasher().hash_client_network(
+            client_ip_address, salt=self.settings.ip_hash_salt.get_secret_value()
+        )
         try:
-            cached = await self.store.find_reputation(client_ip_hash)
+            if (cached := await self.store.find_reputation(client_ip_hash)) is not None:
+                return cached
         except RedisError:
             logger.warning("The screening verdict cache in Redis is unavailable")
-            cached = None
-        if cached is not None:
-            return cached
         if self.ip_api_client is None:
             logger.warning(
                 "ip-api lookup failed during sign-up screening",
@@ -103,3 +98,8 @@ class SignUpScreeningService:
             logger.warning(
                 "ip-api rejected the screening key, and Redis did not take the marker the operator alert reads"
             )
+
+    async def find_recent_ip_api_key_rejection(self) -> str | None:
+        """For the operator alert: ip-api's message of a rejection within the marker's lifetime ("" when it sent none),
+        else None. Raises ``RedisError``."""
+        return await self.store.find_ip_api_key_rejection()

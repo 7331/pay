@@ -9,7 +9,13 @@ class QuoteFactsService:
     whether the quote is live at a moment."""
 
     def get_fiat_price_usd(self, prices: ChainPrices, *, fiat_currency: str) -> Decimal:
-        return Decimal(1) if fiat_currency == "USD" else prices.eur_price_usd
+        match fiat_currency:
+            case "USD":
+                return Decimal(1)
+            case "EUR":
+                return prices.eur_price_usd
+            case _:
+                raise ValueError(f"no price for the fiat currency {fiat_currency!r}")
 
     def get_asset_price_in_fiat(self, quote: QuoteValue) -> Decimal:
         """Fiat units per whole asset unit."""

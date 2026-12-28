@@ -2,10 +2,10 @@
 open invoices get a pass often and old ones rarely, each in small slices, because one pass over everything grew too
 slow. The old pass is saved in Redis, so a deploy resumes it and does not start over."""
 
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import math
 
+from pydantic import ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,34 +13,28 @@ import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
-from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
+from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
+from app.infrastructure.postgres.client import SessionFactory
+from app.infrastructure.redis.keys import RedisKeyBuilder
 from app.payments.chain_watcher.enums import RescanTier
-from app.payments.chain_watcher.models import (
-    OldRescanTierState,
-    RescanPass,
-    RescanPassPosition,
-)
-from app.payments.chain_watcher.old_rescan_tier_state_store import OldRescanTierStateStore
+from app.payments.chain_watcher.models import OldRescanTierState, RescanPass, RescanPassPosition
+from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
     DepositCreationPosition,
     DepositCreationRange,
     DepositInCreationOrder,
-    RescannedDeposit,
 )
 from app.payments.invoices.wiring import InvoiceWiring
 
 logger = structlog.get_logger(__name__)
 
-# A tier spreads one pass over this share of its interval worth of ticks: a tick takes longer than
-# `poll_interval_seconds`, so pacing for the whole interval would overrun it (2026-10-09).
-RESCAN_PASS_SHARE_OF_INTERVAL = 0.5
 # At most this many balance calls a tick, both tiers together (6 aggregate3 eth_calls of 500, read one after
 # another), so no tick does unbounded work whatever the asset count: every deposit is read in every configured asset,
 # so Polygon's 10 assets (2026-10-11) make it 300 deposits a tick. Past about 37,000 recent deposits on Polygon (150
 # ticks of 250 while an old pass runs) a recent pass takes longer than half its interval; one longer than the whole
-# interval logs `RescanSlowerThanInterval` with its tier.
+# interval logs a warning with its tier.
 RESCAN_MAXIMUM_BALANCE_CALLS_PER_TICK = 3_000
 # The recent tier has priority, but while an old pass runs it leaves the old tier one aggregate3 eth_call a tick
 # (50 deposits with 10 assets), so a busy day that fills the budget with recent deposits slows the old pass instead of
@@ -48,8 +42,6 @@ RESCAN_MAXIMUM_BALANCE_CALLS_PER_TICK = 3_000
 RESCAN_OLD_TIER_RESERVED_BALANCE_CALLS_PER_TICK = MULTICALL3_CHUNK_SIZE
 # The old tier's Redis copy outlives one interval with no write (a watcher stopped that long) before it expires.
 OLD_RESCAN_TIER_STATE_TTL_SHARE_OF_INTERVAL = 2
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class DepositRescanService:
@@ -60,12 +52,11 @@ class DepositRescanService:
         self.session_factory = session_factory
         self.redis = redis
         self.wiring = wiring
-        self.old_rescan_tier_state_store = OldRescanTierStateStore(client=redis)
         self.rescan_pass_by_tier: dict[RescanTier, RescanPass] = {}
         self.last_pass_started_at_timestamp_by_tier: dict[RescanTier, float] = {}
         # The old tier's Redis copy is read once, on this process's first rescan.
         self.old_rescan_tier_state_restored = False
-        self.multicall3_codec = Multicall3Codec()
+        self.holder_balance_reader = HolderBalanceReader()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
         return ChainReadingsService(session, redis=self.redis, wiring=self.wiring)
@@ -95,23 +86,21 @@ class DepositRescanService:
                 limit=min(
                     recent_pass.deposits_per_tick,
                     max(
-                        self.deposits_per_aggregate3_chunk(),
+                        self.holder_balance_reader.count_holders_per_chunk(self.chain),
                         (balance_calls_left - reserved_balance_calls) // asset_count,
                     ),
                 ),
             )
             balance_calls_left -= deposits_read * asset_count
-        if old_pass is not None:
-            old_limit = min(old_pass.deposits_per_tick, balance_calls_left // asset_count)
-            if old_limit > 0:
-                await self.rescan_slice(
-                    endpoint, rescan_pass=old_pass, block_heads=block_heads, now=now, limit=old_limit
-                )
+        if (
+            old_pass is not None
+            and (old_limit := min(old_pass.deposits_per_tick, balance_calls_left // asset_count)) > 0
+        ):
+            await self.rescan_slice(endpoint, rescan_pass=old_pass, block_heads=block_heads, now=now, limit=old_limit)
 
     async def find_or_start_pass(self, tier: RescanTier, *, now: float) -> RescanPass | None:
         """The tier's running pass, a new one when its interval has passed since the last started, else None."""
-        running_pass = self.rescan_pass_by_tier.get(tier)
-        if running_pass is not None:
+        if (running_pass := self.rescan_pass_by_tier.get(tier)) is not None:
             return running_pass
         last_started = self.last_pass_started_at_timestamp_by_tier.get(tier)
         interval_seconds = self.interval_seconds_of(tier)
@@ -130,27 +119,33 @@ class DepositRescanService:
         started_pass = RescanPass(
             tier=tier,
             started_at_timestamp=now,
-            deposits_per_tick=self.rescan_deposits_per_tick(deposit_count, interval_seconds=interval_seconds),
+            deposits_per_tick=self.holder_balance_reader.count_holders_per_tick(
+                self.chain, holder_count=deposit_count, interval_seconds=interval_seconds
+            ),
             creation_ranges=creation_ranges,
         )
         self.rescan_pass_by_tier[tier] = started_pass
         self.last_pass_started_at_timestamp_by_tier[tier] = now
         return started_pass
 
+    def build_old_rescan_tier_state_key(self) -> str:
+        return RedisKeyBuilder().build("watcher", "v1", "old_rescan_tier_state", self.chain.key)
+
     async def restore_old_rescan_tier_state(self) -> None:
-        """The old tier's running pass and last start from Redis; nothing kept (or Redis down) leaves both unset, so
-        a fresh pass starts now."""
+        """The old tier's running pass and last start from Redis. Nothing kept, a copy this code no longer reads or a
+        Redis that is down leaves both unset, so a fresh pass starts now."""
         self.old_rescan_tier_state_restored = True
         try:
-            state = await self.old_rescan_tier_state_store.find_old_rescan_tier_state(self.chain.key)
+            if (stored := await self.redis.get(self.build_old_rescan_tier_state_key())) is None:
+                return
+            state = OldRescanTierState.model_validate_json(stored)
+        except ValidationError:
+            return
         except RedisError:
             logger.warning(
                 "The old rescan tier's pass could not be read from or written to Redis; it goes on in memory, and a restart now would start it afresh",
-                chain_key=self.chain.key,
                 redis_operation="read",
             )
-            return
-        if state is None:
             return
         self.last_pass_started_at_timestamp_by_tier[RescanTier.OLD] = state.last_pass_started_at_timestamp
         if state.running_pass is not None:
@@ -159,8 +154,7 @@ class DepositRescanService:
     async def keep_old_rescan_tier_state(self) -> None:
         """The old tier's running pass (None between passes) and last start, copied to Redis; a failed write is
         logged and the pass goes on in memory."""
-        last_started = self.last_pass_started_at_timestamp_by_tier.get(RescanTier.OLD)
-        if last_started is None:
+        if (last_started := self.last_pass_started_at_timestamp_by_tier.get(RescanTier.OLD)) is None:
             return
         state = OldRescanTierState(
             chain_key=self.chain.key,
@@ -168,16 +162,16 @@ class DepositRescanService:
             last_pass_started_at_timestamp=last_started,
         )
         try:
-            await self.old_rescan_tier_state_store.write_old_rescan_tier_state(
-                state,
-                ttl_seconds=math.ceil(
+            await self.redis.set(
+                self.build_old_rescan_tier_state_key(),
+                state.model_dump_json(),
+                ex=math.ceil(
                     self.chain.old_deposit_rescan_interval_seconds * OLD_RESCAN_TIER_STATE_TTL_SHARE_OF_INTERVAL
                 ),
             )
         except RedisError:
             logger.warning(
                 "The old rescan tier's pass could not be read from or written to Redis; it goes on in memory, and a restart now would start it afresh",
-                chain_key=self.chain.key,
                 redis_operation="write",
             )
 
@@ -202,16 +196,15 @@ class DepositRescanService:
         """Reads the pass's next ``limit`` deposits, applies them and returns how many it read. The position moves only
         after they are applied, so a slice that fails is read again next tick."""
         deposits, next_position = await self.list_next_deposits(rescan_pass, limit=limit)
-        rescanned = await self.read_rescan_balances(endpoint, deposits=deposits, block_heads=block_heads)
-        if rescanned:
+        if rescanned := await self.read_rescan_balances(endpoint, deposits=deposits, block_heads=block_heads):
             async with self.session_factory() as session, session.begin():
                 await self.readings_on(session).apply_rescan(
-                    rescanned=rescanned, finalized_block_number=block_heads.finalized.number
+                    balances_by_invoice=rescanned, finalized_block_number=block_heads.finalized.number
                 )
         rescan_pass.position = next_position
         rescan_pass.ticks_taken += 1
         rescan_pass.deposits_read += len(deposits)
-        rescan_pass.deposits_with_money += sum(1 for deposit in rescanned if any(deposit.balances_by_symbol.values()))
+        rescan_pass.deposits_with_money += sum(1 for balances in rescanned.values() if any(balances.values()))
         pass_ended = next_position.creation_range_index >= len(rescan_pass.creation_ranges)
         if pass_ended:
             del self.rescan_pass_by_tier[rescan_pass.tier]
@@ -223,7 +216,6 @@ class DepositRescanService:
         interval_seconds = self.interval_seconds_of(rescan_pass.tier)
         logger.info(
             "Every deposit of a rescan tier rescanned in every asset",
-            chain_key=self.chain.key,
             rescan_tier=rescan_pass.tier.value,
             deposit_count=rescan_pass.deposits_read,
             deposits_with_money=rescan_pass.deposits_with_money,
@@ -233,7 +225,6 @@ class DepositRescanService:
         if pass_seconds > interval_seconds:
             logger.warning(
                 "A rescan tier's pass took longer than its interval; raise RESCAN_MAXIMUM_BALANCE_CALLS_PER_TICK or shorten recent_deposit_window_seconds",
-                chain_key=self.chain.key,
                 rescan_tier=rescan_pass.tier.value,
                 pass_seconds=round(pass_seconds, 1),
                 tier_interval_seconds=interval_seconds,
@@ -269,43 +260,20 @@ class DepositRescanService:
                     )
         return deposits, position
 
-    def deposits_per_aggregate3_chunk(self) -> int:
-        return max(1, MULTICALL3_CHUNK_SIZE // len(self.chain.assets))
-
-    def rescan_deposits_per_tick(self, deposit_count: int, *, interval_seconds: float) -> int:
-        """Deposits a tick so a pass ends in about half its interval, at least one aggregate3 chunk's worth (fewer
-        saves nothing); the tick's budget may cut it (``rescan_when_due``)."""
-        ticks_per_pass = max(
-            1, math.floor(interval_seconds * RESCAN_PASS_SHARE_OF_INTERVAL / self.chain.poll_interval_seconds)
-        )
-        return max(self.deposits_per_aggregate3_chunk(), math.ceil(deposit_count / ticks_per_pass))
-
     async def read_rescan_balances(
         self, endpoint: EVMRPCEndpoint, *, deposits: list[DepositInCreationOrder], block_heads: BlockHeads
-    ) -> list[RescannedDeposit]:
-        calls = [
-            self.multicall3_codec.encode_native_balance_call(deposit.deposit_address)
-            if asset.token_address is None
-            else self.multicall3_codec.encode_token_balance_call(
-                asset.token_address, holder_address=deposit.deposit_address
-            )
-            for deposit in deposits
-            for asset in self.chain.assets
-        ]
-        if not calls:
-            return []
-        # aggregate3 sends MULTICALL3_CHUNK_SIZE calls per eth_call.
-        results = await endpoint.aggregate3(calls, block_hash=block_heads.finalized.hash)
-        asset_count = len(self.chain.assets)
-        return [
-            RescannedDeposit(
-                invoice_id=deposit.invoice_id,
-                balances_by_symbol={
-                    asset.symbol: self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else 0
-                    for asset, result in zip(
-                        self.chain.assets, results[index * asset_count : (index + 1) * asset_count], strict=True
-                    )
-                },
-            )
-            for index, deposit in enumerate(deposits)
-        ]
+    ) -> dict[str, dict[str, int]]:
+        """Each deposit's finalized balance per coin, by invoice id; a coin whose read failed is left out and read again
+        next pass."""
+        balances_by_symbol_per_deposit = await self.holder_balance_reader.read_holder_balances(
+            endpoint,
+            holder_addresses=[deposit.deposit_address for deposit in deposits],
+            assets=self.chain.assets,
+            block_hash=block_heads.finalized.hash,
+        )
+        return {
+            deposit.invoice_id: {
+                symbol: balance for symbol, balance in balances_by_symbol.items() if balance is not None
+            }
+            for deposit, balances_by_symbol in zip(deposits, balances_by_symbol_per_deposit, strict=True)
+        }

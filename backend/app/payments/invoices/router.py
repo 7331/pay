@@ -2,58 +2,58 @@
 cookie or its API token, and the payer's public, rate-limited routes. Refunds stay session only: they pay from the
 operator float."""
 
-from datetime import UTC, datetime
-from http import HTTPStatus
-
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Query, Response
+from fastapi.responses import StreamingResponse
+from pydantic import JsonValue
 
 from app.lifespan.dependencies import ClientIPAddressDependency
 from app.payments.accounts.dependencies import (
     AccountAccessDependency,
     AccountOrAPITokenAccessDependency,
-    AccountPreferencesServiceDependency,
     OptionalAccountAccessDependency,
 )
 from app.payments.accounts.enums import AccountErrorCode
-from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.chains.enums import ChainErrorCode
-from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
-from app.payments.invoices.csv_streaming_response import CSVStreamingResponse
 from app.payments.invoices.dependencies import (
     InvoiceExportServiceDependency,
     InvoiceServiceDependency,
+    MoneroWalletSettingsServiceDependency,
     PaymentChecksServiceDependency,
 )
-from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceErrorCode, InvoiceStatus, QRKind
+from app.payments.invoices.enums import InvoiceErrorCode, InvoiceStatus, QRKind
 from app.payments.invoices.models import (
     AccountRefundRequest,
     ChoosePaymentOptionRequest,
+    ConfirmMoneroLookaheadRequest,
     CreateInvoiceRequest,
     CreatePublicInvoiceRequest,
     InvoiceAccountResponse,
     InvoicePageResponse,
     InvoicePublicResponse,
-    NewInvoice,
+    MoneroWalletChangeOptionsRequest,
+    MoneroWalletSettingsResponse,
     PaymentCheckRequest,
     PaymentCheckResponse,
     RefundOfferListResponse,
     RefundRequestRequest,
+    SetMoneroWalletRequest,
 )
-from app.payments.invoices.offered_chains import OfferedChainsResolver
-from app.payments.invoices.svg_image_response import SVGImageResponse
+from app.payments.invoices.request_value_bounds import UTCTime
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.settlements.enums import SettlementErrorCode
-from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.enums import RequestErrorCode
 from app.shared.models import SINGLE_LINE_PATTERN
 from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX, DEFAULT_PAGE_LIMIT, InvoiceIDPath, PageCursor, PageLimit
 
 invoices_router = APIRouter(prefix=API_PREFIX, tags=["invoices"])
+# The account's Monero wallet routes, session only. Here, not in accounts or monero_wallets: the view reads this
+# domain's Monero payments, and the change needs the accounts domain's passkey check and records an account event.
+monero_wallet_router = APIRouter(prefix=API_PREFIX, tags=["monero wallet"])
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 
-# Every refusal of making an invoice that the request alone can cause, with or without an account.
+# Every error of making an invoice that the request alone can cause, with or without an account.
 INVOICE_CREATION_ERRORS = (
     RequestErrorCode.VALIDATION_ERROR,
     RequestErrorCode.AMOUNT_INVALID,
@@ -77,6 +77,24 @@ INVOICE_CREATION_ERRORS = (
 )
 # The payer's routes on an invoice another party made.
 PUBLIC_INVOICE_ERRORS = (RequestErrorCode.VALIDATION_ERROR, InvoiceErrorCode.INVOICE_NOT_FOUND)
+MONERO_CHAIN_ERRORS = (
+    RequestErrorCode.VALIDATION_ERROR,
+    ChainErrorCode.CHAIN_NOT_ENABLED,
+    ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+)
+
+
+class CSVStreamingResponse(StreamingResponse):
+    """CSV text, streamed; Starlette adds ``charset=utf-8`` to the header of a ``text/`` type."""
+
+    media_type = "text/csv"
+
+
+class SVGImageResponse(Response):
+    """An SVG image: its media type set on the class, so the OpenAPI document names it
+    (https://fastapi.tiangolo.com/advanced/custom-response/)."""
+
+    media_type = "image/svg+xml"
 
 
 @invoices_router.post(
@@ -95,46 +113,15 @@ async def create_public_invoice(
     account_access: OptionalAccountAccessDependency,
     client_ip_address: ClientIPAddressDependency,
     invoice_service: InvoiceServiceDependency,
-    account_preferences_service: AccountPreferencesServiceDependency,
 ) -> InvoicePublicResponse:
     """Makes a USD invoice, signed in or not, and the payer picks the network and coin from ``accepted_assets``, or from
     every coin of every enabled EVM network when you leave it out. Signed out ``destination_address`` is required, and
     each network has a 30 minute payment window and a 1% accepted shortfall. Signed in it defaults to your payout
     address, the invoice is yours, its coins become your starting coins, and each network takes the window and shortfall
     you saved for it, if any."""
-    destination_address = invoice_request.destination_address or (
-        account_access.payout_address if account_access is not None else None
+    return await invoice_service.create_public_invoice(
+        invoice_request, account_access=account_access, client_ip_address=client_ip_address
     )
-    if destination_address is None:
-        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.DESTINATION_REQUIRED)
-    amount = BaseUnitConverter().parse_decimal_amount(invoice_request.price.amount)
-    offer = OfferedChainsResolver(invoice_service.chains_service).resolve_public_invoice_offer(
-        invoice_request.accepted_assets,
-        invoiceable_evm_chain_keys=invoice_service.list_invoiceable_evm_chain_keys()
-        if invoice_request.accepted_assets is None
-        else [],
-    )
-    invoice = await invoice_service.create_invoice(
-        NewInvoice(
-            chain_keys=offer.chain_keys,
-            defaulted_chains=offer.defaulted_chains,
-            amount=amount,
-            currency=invoice_request.price.currency.value,
-            assets=offer.assets,
-            assets_by_chain=offer.assets_by_chain,
-            destination_address=destination_address,
-            account_id=account_access.account_id if account_access is not None else None,
-            note=invoice_request.note,
-            # Signed in, each chain's payment window and shortfall are the account's saved ones for it, else the
-            # server's; signed out, the server's.
-        ),
-        client_ip_address=client_ip_address,
-    )
-    if account_access is not None:
-        await account_preferences_service.save_accepted_asset_symbols(
-            account_access, accepted_asset_symbols_by_chain=invoice_service.offered_assets_of_invoice(invoice)
-        )
-    return await invoice_service.read_public_invoice(invoice.id)
 
 
 @invoices_router.post(
@@ -159,60 +146,15 @@ async def create_account_invoice(
     account_access: AccountOrAPITokenAccessDependency,
     client_ip_address: ClientIPAddressDependency,
     invoice_service: InvoiceServiceDependency,
-    account_preferences_service: AccountPreferencesServiceDependency,
 ) -> InvoiceAccountResponse:
     """Makes an invoice on your account, by session or API token, and a repeated ``order_id`` answers the invoice
     already made with it. Left out, ``accepted_assets`` offers every enabled EVM network with your saved coins there
     (or, for a price in a coin, that coin), and ``lifetime_seconds`` and ``underpayment_tolerance_percent`` take your
     saved default for each network, else 30 minutes and 1%. In the browser a fiat invoice's coins become your starting
     coins, while an API token changes no setting."""
-    match account_access:
-        case AccountAPITokenAccess():
-            creation_channel = InvoiceCreationChannel.API_TOKEN
-        case AccountAccess():
-            creation_channel = InvoiceCreationChannel.WEB
-    currency = invoice_request.price.currency.upper()
-    offer = AccountInvoiceOfferResolver().resolve_account_invoice_offer(
-        invoice_request.accepted_assets,
-        invoiceable_evm_chain_keys=invoice_service.list_invoiceable_evm_chain_keys()
-        if invoice_request.accepted_assets is None
-        else [],
-        currency=currency,
-        accepted_asset_symbols_by_chain=account_access.accepted_asset_symbols_by_chain,
+    return await invoice_service.create_account_invoice(
+        invoice_request, account_access=account_access, client_ip_address=client_ip_address
     )
-    invoice = await invoice_service.create_invoice(
-        NewInvoice(
-            chain_keys=offer.chain_keys,
-            defaulted_chains=offer.defaulted_chains,
-            amount=BaseUnitConverter().parse_decimal_amount(invoice_request.price.amount),
-            currency=currency,
-            assets=offer.assets,
-            assets_by_chain=offer.assets_by_chain,
-            destination_address=invoice_request.destination_address or account_access.payout_address,
-            account_id=account_access.account_id,
-            allow_contract_destination=invoice_request.allow_contract_destination,
-            note=invoice_request.note,
-            order_id=invoice_request.order_id,
-            lifetime_seconds=invoice_request.lifetime_seconds,
-            accuracy_percent=invoice_request.underpayment_tolerance_percent,
-            underpaid_open_until=invoice_request.underpaid_open_until,
-            return_url=invoice_request.return_url,
-            success_url=invoice_request.success_url,
-            callback_url=invoice_request.callback_url,
-            metadata=invoice_request.metadata,
-            replace_expired=invoice_request.replace_expired,
-        ),
-        client_ip_address=client_ip_address,
-        creation_channel=creation_channel,
-    )
-    match account_access:
-        case AccountAccess() if invoice.fiat_currency is not None:
-            await account_preferences_service.save_accepted_asset_symbols(
-                account_access, accepted_asset_symbols_by_chain=invoice_service.offered_assets_of_invoice(invoice)
-            )
-        case _:
-            pass
-    return await invoice_service.read_account_invoice(invoice.id, account_id=account_access.account_id)
 
 
 @invoices_router.get(
@@ -229,7 +171,7 @@ async def list_account_invoices(
     status: InvoiceStatus | None = None,
     order_id: str | None = Query(default=None, min_length=1, max_length=128, pattern=SINGLE_LINE_PATTERN),
     order_id_prefix: str | None = Query(default=None, min_length=1, max_length=128, pattern=SINGLE_LINE_PATTERN),
-    paid_from: datetime | None = None,
+    paid_from: UTCTime | None = None,
     limit: PageLimit = DEFAULT_PAGE_LIMIT,
     cursor: PageCursor = None,
 ) -> InvoicePageResponse:
@@ -237,8 +179,6 @@ async def list_account_invoices(
     ``order_id_prefix`` to those whose ``order_id`` starts with it (paged); not both. ``paid_from`` leaves only those paid
     then or later, whenever they were made; a time without a zone is UTC."""
     response.headers.update(NO_STORE_HEADERS)
-    if paid_from is not None and paid_from.tzinfo is None:
-        paid_from = paid_from.replace(tzinfo=UTC)
     return await invoice_service.list_account_invoices(
         account_access.account_id,
         status=status,
@@ -262,25 +202,18 @@ async def export_account_invoices_csv(
     account_access: AccountOrAPITokenAccessDependency,
     invoice_export_service: InvoiceExportServiceDependency,
     status: InvoiceStatus | None = None,
-    created_from: datetime | None = None,
-    created_before: datetime | None = None,
+    created_from: UTCTime | None = None,
+    created_before: UTCTime | None = None,
 ) -> CSVStreamingResponse:
     """The account's invoices and their payments, wrong-coin payments, sweeps and refunds as CSV, by session or API
     token, oldest first, streamed. ``created_from`` (inclusive) and ``created_before`` (exclusive) bound the invoices'
     creation time; a time without a zone is UTC."""
     # Declared before ``/invoices/{invoice_id}``, which would otherwise match the path.
-    if created_from is not None and created_from.tzinfo is None:
-        created_from = created_from.replace(tzinfo=UTC)
-    if created_before is not None and created_before.tzinfo is None:
-        created_before = created_before.replace(tzinfo=UTC)
-    if created_from is not None and created_before is not None and created_from >= created_before:
-        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
-    file_name = f"pay-7331-invoices-{datetime.now(UTC):%Y%m%d}.csv"
+    file_name, csv_text = invoice_export_service.export_account_invoices(
+        account_access.account_id, status=status, created_from=created_from, created_before=created_before
+    )
     return CSVStreamingResponse(
-        invoice_export_service.stream_account_invoices_csv(
-            account_access.account_id, status=status, created_from=created_from, created_before=created_before
-        ),
-        headers={**NO_STORE_HEADERS, "Content-Disposition": f'attachment; filename="{file_name}"'},
+        csv_text, headers={**NO_STORE_HEADERS, "Content-Disposition": f'attachment; filename="{file_name}"'}
     )
 
 
@@ -511,4 +444,96 @@ async def request_refund(
     """A refund of an offer, signed by the sender it names."""
     return await invoice_service.request_signed_refund(
         invoice_id, nonce=refund_request.nonce, signature=refund_request.signature
+    )
+
+
+# The account's Monero wallet
+
+
+@monero_wallet_router.get(
+    "/account/monero-wallet", responses=ErrorResponseDescriber().describe_error_responses(*MONERO_CHAIN_ERRORS)
+)
+async def read_account_monero_wallet(
+    *,
+    response: Response,
+    account_access: AccountAccessDependency,
+    monero_wallet_settings_service: MoneroWalletSettingsServiceDependency,
+    chain_id: str | None = Query(default=None, max_length=32),
+) -> MoneroWalletSettingsResponse:
+    """The enabled Monero chains and the account's wallet of ``chain_id`` (the first Monero chain when left out), or
+    null; never the view key."""
+    response.headers.update(NO_STORE_HEADERS)
+    return await monero_wallet_settings_service.read_wallet_settings(account_access.account_id, chain_key=chain_id)
+
+
+@monero_wallet_router.post(
+    "/account/monero-wallet/change-options",
+    responses=ErrorResponseDescriber().describe_error_responses(*MONERO_CHAIN_ERRORS, AccountErrorCode.ORIGIN_MISMATCH),
+)
+async def create_account_monero_wallet_change_options(
+    options_request: MoneroWalletChangeOptionsRequest,
+    *,
+    response: Response,
+    account_access: AccountAccessDependency,
+    monero_wallet_settings_service: MoneroWalletSettingsServiceDependency,
+) -> dict[str, JsonValue]:
+    """WebAuthn request options for the passkey check a wallet change needs, bound to the wallet in the body."""
+    response.headers.update(NO_STORE_HEADERS)
+    return await monero_wallet_settings_service.create_change_options(
+        account_access, chain_key=options_request.chain_id, primary_address=options_request.primary_address
+    )
+
+
+@monero_wallet_router.put(
+    "/account/monero-wallet",
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *MONERO_CHAIN_ERRORS,
+        MoneroWalletErrorCode.MONERO_ADDRESS_INVALID,
+        MoneroWalletErrorCode.MONERO_VIEW_KEY_MISMATCH,
+        AccountErrorCode.PASSKEY_RESPONSE_INVALID,
+        AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED,
+        AccountErrorCode.ORIGIN_MISMATCH,
+        AccountErrorCode.PASSKEY_NOT_FOR_THIS_ACCOUNT,
+        MoneroWalletErrorCode.MONERO_WALLET_UNCHANGED,
+        MoneroWalletErrorCode.MONERO_ADDRESS_TAKEN,
+        MoneroWalletErrorCode.MONERO_WALLET_CHANGE_CONFLICT,
+        RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE,
+    ),
+)
+async def set_account_monero_wallet(
+    set_request: SetMoneroWalletRequest,
+    *,
+    response: Response,
+    account_access: AccountAccessDependency,
+    monero_wallet_settings_service: MoneroWalletSettingsServiceDependency,
+) -> MoneroWalletSettingsResponse:
+    """Sets the account's wallet of ``chain_id`` once the scanner accepts the address and view key and the passkey
+    check made for this wallet verifies. Invoices already made keep their wallet."""
+    response.headers.update(NO_STORE_HEADERS)
+    return await monero_wallet_settings_service.set_wallet(
+        account_access,
+        chain_key=set_request.chain_id,
+        primary_address=set_request.primary_address,
+        private_view_key=set_request.private_view_key,
+        credential_json=set_request.credential,
+    )
+
+
+@monero_wallet_router.post(
+    "/account/monero-wallet/lookahead-confirmations",
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *MONERO_CHAIN_ERRORS, AccountErrorCode.ORIGIN_MISMATCH, MoneroWalletErrorCode.MONERO_WALLET_MISSING
+    ),
+)
+async def confirm_account_monero_wallet_lookahead(
+    confirmation_request: ConfirmMoneroLookaheadRequest,
+    *,
+    response: Response,
+    account_access: AccountAccessDependency,
+    monero_wallet_settings_service: MoneroWalletSettingsServiceDependency,
+) -> MoneroWalletSettingsResponse:
+    """The receiver ran ``set subaddress-lookahead 50:1000``: the wallet's gap guard trusts 1000 minors."""
+    response.headers.update(NO_STORE_HEADERS)
+    return await monero_wallet_settings_service.confirm_lookahead(
+        account_access, chain_key=confirmation_request.chain_id
     )

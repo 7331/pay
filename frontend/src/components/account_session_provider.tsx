@@ -2,15 +2,15 @@
 // GET /api/v1/sessions/current once at start and after every sign-in, sign-up or sign-out.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
-import { AccountSessionContext } from "@/hooks/use_account_session"
-import type { AccountSession } from "@/lib/api_types"
+import { AccountSessionContext, type AccountSessionReadState, type AccountSheetState } from "@/hooks/use_account_session"
+import { fetchApiJson, sessionHasEnded } from "@/lib/api_client"
+import type { AccountSession, UpdateAccountRequest } from "@/lib/api_types"
 import { readCurrentAccountSession } from "@/lib/passkey_access"
 
 export function AccountSessionProvider({ children }: { children: ReactNode }) {
   const [accountSession, setAccountSession] = useState<AccountSession | null>(null)
-  const [sessionIsLoading, setSessionIsLoading] = useState(true)
-  const [accountSheetIsOpen, setAccountSheetIsOpen] = useState(false)
-  const [accountSheetStartsOnSignUp, setAccountSheetStartsOnSignUp] = useState(false)
+  const [sessionReadState, setSessionReadState] = useState<AccountSessionReadState>("loading")
+  const [accountSheetState, setAccountSheetState] = useState<AccountSheetState>("closed")
   const [signUpPayoutAddressSuggestion, setSignUpPayoutAddressSuggestion] = useState("")
 
   // Reads are numbered as they leave: one that left before the newest known session (a later read's, or a sign-in's,
@@ -20,6 +20,7 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
 
   const applyAccountSession = useCallback((nextAccountSession: AccountSession | null) => {
     setAccountSession(nextAccountSession)
+    setSessionReadState("known")
     // The address typed before signing in is this account's now, never the next sign-up's.
     if (nextAccountSession) setSignUpPayoutAddressSuggestion("")
   }, [])
@@ -36,67 +37,78 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
   const refreshAccountSession = useCallback(() => {
     newestReadNumber.current += 1
     const readNumber = newestReadNumber.current
-    return readCurrentAccountSession()
-      .then(
-        (currentAccountSession) => {
-          if (readNumber <= newestKnownReadNumber.current) return
-          newestKnownReadNumber.current = readNumber
-          applyAccountSession(currentAccountSession)
-        },
-        (readFailure: unknown) => {
-          // Only the API's own "signed out" signs the page out; without an answer it keeps the session it has.
-          console.warn("Couldn't read the current session.", readFailure)
-        },
-      )
-      .finally(() => setSessionIsLoading(false))
+    return readCurrentAccountSession().then(
+      (currentAccountSession) => {
+        if (readNumber <= newestKnownReadNumber.current) return
+        newestKnownReadNumber.current = readNumber
+        applyAccountSession(currentAccountSession)
+      },
+      (readFailure: unknown) => {
+        // Only the API's own "signed out" signs the page out; without an answer it keeps the session it has.
+        console.warn("Couldn't read the current session.", readFailure)
+        setSessionReadState((readState) => (readState === "known" ? "known" : "unanswered"))
+      },
+    )
   }, [applyAccountSession])
 
   useEffect(() => {
     void refreshAccountSession()
   }, [refreshAccountSession])
 
-  // Another tab may have signed in as someone else: the cookie is shared, so this page would act for that account.
-  const isSignedIn = accountSession !== null
+  // Another tab may have signed in as someone else: the cookie is shared, so this page would act for that account. A
+  // session never answered is asked for again the same way.
+  const rereadsWhenShown = accountSession !== null || sessionReadState === "unanswered"
   useEffect(() => {
-    if (!isSignedIn) return
+    if (!rereadsWhenShown) return
     function refreshWhenShown() {
       if (document.visibilityState === "visible") void refreshAccountSession()
     }
     document.addEventListener("visibilitychange", refreshWhenShown)
     return () => document.removeEventListener("visibilitychange", refreshWhenShown)
-  }, [isSignedIn, refreshAccountSession])
+  }, [rereadsWhenShown, refreshAccountSession])
 
-  const changeAccountSheetIsOpen = useCallback((isOpen: boolean) => {
-    setAccountSheetIsOpen(isOpen)
-    if (!isOpen) setAccountSheetStartsOnSignUp(false)
-  }, [])
-  const openAccountSheetOnSignUp = useCallback(() => {
-    setAccountSheetStartsOnSignUp(true)
-    setAccountSheetIsOpen(true)
-  }, [])
+  const refreshSessionIfEnded = useCallback(
+    async (failure: unknown) => {
+      if (!sessionHasEnded(failure)) return false
+      await refreshAccountSession()
+      return true
+    },
+    [refreshAccountSession],
+  )
+
+  const saveAccountSettings = useCallback(
+    async (changedSettings: UpdateAccountRequest) => {
+      try {
+        changeAccountSession(await fetchApiJson<AccountSession>("/api/v1/account", { method: "PATCH", body: changedSettings }))
+      } catch (saveFailure) {
+        await refreshSessionIfEnded(saveFailure)
+        throw saveFailure
+      }
+    },
+    [changeAccountSession, refreshSessionIfEnded],
+  )
 
   const contextValue = useMemo(
     () => ({
       accountSession,
-      sessionIsLoading,
+      sessionReadState,
       setAccountSession: changeAccountSession,
       refreshAccountSession,
-      accountSheetIsOpen,
-      setAccountSheetIsOpen: changeAccountSheetIsOpen,
-      accountSheetStartsOnSignUp,
-      openAccountSheetOnSignUp,
+      refreshSessionIfEnded,
+      saveAccountSettings,
+      accountSheetState,
+      setAccountSheetState,
       signUpPayoutAddressSuggestion,
       setSignUpPayoutAddressSuggestion,
     }),
     [
       accountSession,
-      sessionIsLoading,
+      sessionReadState,
       changeAccountSession,
       refreshAccountSession,
-      accountSheetIsOpen,
-      changeAccountSheetIsOpen,
-      accountSheetStartsOnSignUp,
-      openAccountSheetOnSignUp,
+      refreshSessionIfEnded,
+      saveAccountSettings,
+      accountSheetState,
       signUpPayoutAddressSuggestion,
     ],
   )

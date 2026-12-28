@@ -117,14 +117,14 @@ class Invoice(Base):
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
     # Every offered chain and the coins it accepts, in the maker's order; fixed at creation, so
     # the pick is checked against it. ``{}`` on a row the release before migration 0027 wrote: read it through
-    # ``InvoiceFactsService.get_offered_assets_by_chain``.
+    # ``InvoiceRules.get_offered_assets_by_chain``.
     offered_assets_by_chain: Mapped[dict[str, list[str]]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     # None while awaiting_asset.
     asset_symbol: Mapped[str | None] = mapped_column(String(16))
     invoice_salt: Mapped[bytes] = mapped_column(LargeBinary(32))
     # None until the payer picks a (chain, asset) pair on an invoice offering several chains: the deposit is that
     # chain's factory's clone for the salt and destination. Never set to a placeholder, never shown
-    # or scanned while None; read it through ``InvoiceFactsService.require_deposit_address`` wherever a coin is picked.
+    # or scanned while None; read it through ``InvoiceRules.require_deposit_address`` wherever a coin is picked.
     deposit_address: Mapped[str | None] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH), unique=True)
     destination_address: Mapped[str] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH))
     # A Monero invoice's subaddress minor of its wallet (major index 1, minors from 1, never reused) and the wallet it
@@ -135,7 +135,7 @@ class Invoice(Base):
     # The confirmations an XMR invoice's outputs count final at, taken from the receiver's setting or the chain
     # default when the deposit was allocated, and read by the watcher and the scanner sidecar after that
     # (migration 0028). Null on EVM invoices, on Monero invoices of the previous release (they stand at the
-    # chain default) and while the pick is open; read it through ``MoneroPaymentRules.get_invoice_confirmations_final``.
+    # chain default) and while the pick is open; read it through ``InvoiceRules.get_invoice_confirmations_final``.
     confirmations_final: Mapped[int | None] = mapped_column(Integer)
     # A fiat invoice has currency and amount; a crypto one has crypto_amount_base_units instead.
     fiat_currency: Mapped[str | None] = mapped_column(String(3))

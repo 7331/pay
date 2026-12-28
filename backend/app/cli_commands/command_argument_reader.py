@@ -6,15 +6,13 @@ from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 
 
 class CommandArgumentReader:
-    """Reads the arguments several commands take; a refused one ends the command with a usage error naming its option."""
+    """Reads the arguments several commands take; a wrong one ends the command with a usage error naming its option."""
 
     def get_enabled_chain(self, chain_key: str) -> ChainConfiguration:
-        enabled_chains = {
-            enabled_chain.key: enabled_chain for enabled_chain in EnabledChainsReader().read_enabled_chains()
-        }
-        if chain_key not in enabled_chains:
-            raise typer.BadParameter(f"{chain_key} is not an enabled chain (PAY_ENABLED_CHAINS)", param_hint="--chain")
-        return enabled_chains[chain_key]
+        for enabled_chain in EnabledChainsReader().read_enabled_chains():
+            if enabled_chain.key == chain_key:
+                return enabled_chain
+        raise typer.BadParameter(f"{chain_key} is not an enabled chain (PAY_ENABLED_CHAINS)", param_hint="--chain")
 
     def require_chain_with_operator_keys(self, chain_key: str) -> None:
         match self.get_enabled_chain(chain_key):

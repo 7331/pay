@@ -17,8 +17,7 @@ const payerStringLoaders: Record<Exclude<PayerLanguageTag, "en">, () => Promise<
   fr: async () => (await import("@/lib/payer_strings/payer_strings_french")).frenchPayerStrings,
 }
 
-let activePayerLanguageTag: PayerLanguageTag = "en"
-let activePayerStrings: PayerStrings = englishPayerStrings
+let activeLanguage: { tag: PayerLanguageTag; strings: PayerStrings } = { tag: "en", strings: englishPayerStrings }
 let payerLanguageLoading: Promise<void> | null = null
 
 function maximizeBrowserLocale(browserLanguageTag: string): Intl.Locale | null {
@@ -74,33 +73,26 @@ function pickPayerLanguageTag(browserLanguageTags: readonly string[]): PayerLang
   return "en"
 }
 
-function readBrowserLanguageTags(): readonly string[] {
-  if (typeof navigator === "undefined") return []
-  return navigator.languages?.length ? navigator.languages : [navigator.language]
-}
-
 // Called by the `/i/` and `/l/` routes before their page renders; once per page load. A language chunk that fails to
 // load leaves the page in English rather than blank (main.tsx's preload-error reload skips these chunks, except in
 // Safari, whose error does not name the chunk).
 export function loadPayerLanguage(): Promise<void> {
   payerLanguageLoading ??= (async () => {
-    const payerLanguageTag = pickPayerLanguageTag(readBrowserLanguageTags())
+    const payerLanguageTag = pickPayerLanguageTag(navigator.languages)
     if (payerLanguageTag === "en") return
     try {
-      activePayerStrings = await payerStringLoaders[payerLanguageTag]()
-      activePayerLanguageTag = payerLanguageTag
-    } catch {
-      activePayerStrings = englishPayerStrings
-      activePayerLanguageTag = "en"
+      activeLanguage = { tag: payerLanguageTag, strings: await payerStringLoaders[payerLanguageTag]() }
+    } catch (loadFailure) {
+      console.error(`The ${payerLanguageTag} texts didn't load, so the page stays in English.`, loadFailure)
     }
   })()
   return payerLanguageLoading
 }
 
 export function readPayerStrings(): PayerStrings {
-  return activePayerStrings
+  return activeLanguage.strings
 }
 
 export function readPayerLanguageTag(): PayerLanguageTag {
-  return activePayerLanguageTag
+  return activeLanguage.tag
 }

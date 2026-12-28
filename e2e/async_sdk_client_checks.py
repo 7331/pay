@@ -7,11 +7,11 @@ from flow_checks import FlowChecks
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
 import httpx
 from pay_7331.async_client import AsyncPayClient
-from pay_7331.invoices.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import InvoiceChecker
 from pay_7331.models import Invoice
 
 
-class AsyncSdkClientChecks:
+class AsyncSDKClientChecks:
     """Reads one account through the async client."""
 
     def __init__(self, async_client: AsyncPayClient) -> None:

@@ -1,25 +1,27 @@
 import { ArrowUpRight } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link } from "react-router"
+import "./developer_docs.css"
 
 import { BrandMark } from "@/components/brand_mark"
 import { SandboxBanner } from "@/components/sandbox_banner"
 import { Button } from "@/components/ui/button"
 import { deploymentIsSandbox } from "@/lib/deployment_mode"
 import { CodeLanguageContext } from "@/pages/developer_docs/code_language_context"
-import { CSVExportSection } from "@/pages/developer_docs/csv_export_section"
-import { CustomerAddressesSection } from "@/pages/developer_docs/customer_addresses_section"
-import { ExchangeRatesSection } from "@/pages/developer_docs/exchange_rates_section"
-import { InvoicesSection } from "@/pages/developer_docs/invoices_section"
-import { NetworksSection } from "@/pages/developer_docs/networks_section"
-import { PaymentStatusSection } from "@/pages/developer_docs/payment_status_section"
-import { QuantityLinksSection } from "@/pages/developer_docs/quantity_links_section"
-import { QuickstartSection } from "@/pages/developer_docs/quickstart_section"
+import {
+  CSVExportSection,
+  CustomerAddressesSection,
+  ExchangeRatesSection,
+  InvoicesSection,
+  NetworksSection,
+  PaymentStatusSection,
+  QuantityLinksSection,
+  QuickstartSection,
+  SandboxSection,
+  ScheduledInvoicesSection,
+  WebhooksSection,
+} from "@/pages/developer_docs/documentation_sections"
 import type { CodeLanguage } from "@/pages/developer_docs/request_example_builder"
-import { SandboxSection } from "@/pages/developer_docs/sandbox_section"
-import { ScheduledInvoicesSection } from "@/pages/developer_docs/scheduled_invoices_section"
-import { WebhooksSection } from "@/pages/developer_docs/webhooks_section"
-import "./developer_docs.css"
 
 const documentationSections = [
   { id: "quickstart", title: "Quickstart", Content: QuickstartSection },

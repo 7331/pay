@@ -13,103 +13,64 @@ function describeWaitTime(errorSentences: PayerErrorSentences, retryAfterSeconds
 }
 
 // Codes whose describeError sentence is for the maker ("Set a Monero wallet in Settings first."), in every language.
-function describeMakerWordedApiErrorForPayer(payerStrings: PayerStrings, apiError: APIError): string | null {
-  switch (apiError.code) {
-    case "too_many_open_invoices":
-      return payerStrings.tooManyOpenInvoices
-    case "public_invoice_capacity_reached":
-      return payerStrings.tooManyPeoplePayingNow
-    case "monero_wallet_missing":
-    case "monero_lookahead_exhausted":
-    case "monero_wallet_change_conflict":
-      return payerStrings.linkCantTakePaymentsNow
-    case "amount_below_asset_minimum":
-      return payerStrings.amountTooSmallForCoin
-    default:
-      return null
+function describeMakerWordedApiErrorForPayer(code: string, payerStrings: PayerStrings): string | undefined {
+  const sentences: Record<string, string> = {
+    too_many_open_invoices: payerStrings.tooManyOpenInvoices,
+    public_invoice_capacity_reached: payerStrings.tooManyPeoplePayingNow,
+    monero_wallet_missing: payerStrings.linkCantTakePaymentsNow,
+    monero_lookahead_exhausted: payerStrings.linkCantTakePaymentsNow,
+    monero_wallet_change_conflict: payerStrings.linkCantTakePaymentsNow,
+    amount_below_asset_minimum: payerStrings.amountTooSmallForCoin,
   }
+  return sentences[code]
 }
 
-function describePayerApiError(errorSentences: PayerErrorSentences, apiError: APIError): string | null {
-  switch (apiError.code) {
-    case "network_error":
-      return errorSentences.cantReachServer
-    case "rate_limited":
-      return errorSentences.tooManyTries(describeWaitTime(errorSentences, apiError.retryAfterSeconds))
-    case "validation_error":
-      return errorSentences.requestNotValid
-    case "invoice_not_found":
-      return errorSentences.invoiceNotFound
-    case "asset_already_picked":
-      return errorSentences.coinAlreadyPicked
-    case "invoice_expired":
-      return errorSentences.expiredBeforeCoinPicked
-    case "invoice_cancelled":
-      return errorSentences.invoiceWasCancelled
-    case "quote_blocked_by_refund":
-      return errorSentences.refundUnderwayNoMorePayments
-    case "quote_not_refreshable":
-      return errorSentences.cantGetNewPrice
-    case "asset_not_picked":
-      return errorSentences.pickCoinFirst
-    case "payment_link_not_found":
-      return errorSentences.paymentLinkNotFound
-    case "sold_out":
-      return errorSentences.soldOut
-    case "payment_link_closed":
-      return errorSentences.paymentLinkClosed
-    case "refund_receiver_paid_directly":
-      return errorSentences.refundReceiverPaidDirectly
-    case "refund_too_early":
-      return errorSentences.refundOnceTimeToPayIsUp
-    case "refund_underway":
-      return errorSentences.refundAlreadyUnderway
-    case "invoice_payment_underway":
-      return errorSentences.paymentStillConfirming
-    case "refund_amount_too_large":
-      return errorSentences.refundAmountTooLarge
-    case "nothing_to_refund":
-      return errorSentences.nothingToRefund
-    case "refund_offer_not_found":
-      return errorSentences.refundOfferGone
-    case "refund_offer_used":
-      return errorSentences.refundOfferUsed
-    case "refund_signature_invalid":
-      return errorSentences.refundSignatureNotFromPayer
-    case "price_unavailable":
-      return errorSentences.pricesUnavailable
-    case "service_unavailable":
-    case "answer_unreadable":
-      return errorSentences.serverCantFinish
-    case "factory_not_deployed":
-      return errorSentences.paymentsNotSetUp
-    case "chain_not_enabled":
-      return errorSentences.networkNotAvailable
-    case "asset_not_supported":
-      return errorSentences.coinNotAvailable
-    case "monero_sidecar_unavailable":
-      return errorSentences.moneroUnavailable
-    case "chain_kind_not_supported":
-      return errorSentences.networkCantDoThis
-    case "not_found":
-      return errorSentences.notHereAnymore
-    case "internal_error":
-      return errorSentences.somethingBrokeOnOurSide
-    default:
-      return null
+function describePayerApiError(code: string, apiError: APIError, errorSentences: PayerErrorSentences): string | undefined {
+  const sentences: Record<string, string> = {
+    network_error: errorSentences.cantReachServer,
+    rate_limited: errorSentences.tooManyTries(describeWaitTime(errorSentences, apiError.retryAfterSeconds)),
+    validation_error: errorSentences.requestNotValid,
+    invoice_not_found: errorSentences.invoiceNotFound,
+    asset_already_picked: errorSentences.coinAlreadyPicked,
+    invoice_expired: errorSentences.expiredBeforeCoinPicked,
+    invoice_cancelled: errorSentences.invoiceWasCancelled,
+    quote_blocked_by_refund: errorSentences.refundUnderwayNoMorePayments,
+    quote_not_refreshable: errorSentences.cantGetNewPrice,
+    asset_not_picked: errorSentences.pickCoinFirst,
+    payment_link_not_found: errorSentences.paymentLinkNotFound,
+    sold_out: errorSentences.soldOut,
+    payment_link_closed: errorSentences.paymentLinkClosed,
+    refund_receiver_paid_directly: errorSentences.refundReceiverPaidDirectly,
+    refund_too_early: errorSentences.refundOnceTimeToPayIsUp,
+    refund_underway: errorSentences.refundAlreadyUnderway,
+    invoice_payment_underway: errorSentences.paymentStillConfirming,
+    refund_amount_too_large: errorSentences.refundAmountTooLarge,
+    nothing_to_refund: errorSentences.nothingToRefund,
+    refund_offer_not_found: errorSentences.refundOfferGone,
+    refund_offer_used: errorSentences.refundOfferUsed,
+    refund_signature_invalid: errorSentences.refundSignatureNotFromPayer,
+    price_unavailable: errorSentences.pricesUnavailable,
+    service_unavailable: errorSentences.serverCantFinish,
+    answer_unreadable: errorSentences.serverCantFinish,
+    factory_not_deployed: errorSentences.paymentsNotSetUp,
+    chain_not_enabled: errorSentences.networkNotAvailable,
+    asset_not_supported: errorSentences.coinNotAvailable,
+    monero_sidecar_unavailable: errorSentences.moneroUnavailable,
+    chain_kind_not_supported: errorSentences.networkCantDoThis,
+    not_found: errorSentences.notHereAnymore,
+    internal_error: errorSentences.somethingBrokeOnOurSide,
   }
+  return sentences[code]
 }
 
 export function describePayerError(error: unknown): string {
   const payerStrings = readPayerStrings()
   const apiError = findApiError(error)
-  if (apiError) {
-    const payerSentence = describeMakerWordedApiErrorForPayer(payerStrings, apiError)
-    if (payerSentence) return payerSentence
-  }
+  const code = apiError?.code
+  const makerWordedSentence = code && describeMakerWordedApiErrorForPayer(code, payerStrings)
+  if (makerWordedSentence) return makerWordedSentence
   const errorSentences = payerStrings.errors
   if (!errorSentences) return describeError(error)
-  if (apiError) return describePayerApiError(errorSentences, apiError) ?? describeError(error)
-  if (error instanceof Error && error.message) return error.message
-  return errorSentences.somethingWentWrong
+  if (apiError && code) return describePayerApiError(code, apiError, errorSentences) ?? describeError(error)
+  return apiError || (error instanceof Error && error.message) ? describeError(error) : errorSentences.somethingWentWrong
 }

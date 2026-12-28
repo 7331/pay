@@ -12,17 +12,22 @@ export function AccountSettingsRow({
   title,
   valueText,
   valueIsMonospace = false,
-  valueTone = "default",
+  valueIsProblem = false,
+  loadError = "",
   onOpen,
 }: {
   id: string
   title: string
+  // Undefined until its first read answers.
   valueText: ReactNode
   valueIsMonospace?: boolean
-  // "problem": something stopped (a webhook gone or refused), in the destructive colour.
-  valueTone?: "default" | "problem"
+  // Something stopped, like a webhook that is gone: the destructive colour.
+  valueIsProblem?: boolean
+  loadError?: string
   onOpen(): void
 }) {
+  const valueIsUnread = valueText === undefined
+  const unreadText = loadError ? "Can't load" : "…"
   return (
     <Item asChild size="sm" className="min-h-14 rounded-none border-b-border first:rounded-t-2xl last:rounded-b-2xl last:border-b-transparent">
       <button id={id} type="button" onClick={onOpen} className="w-full text-left">
@@ -35,10 +40,10 @@ export function AccountSettingsRow({
             className={cn(
               "min-w-0 truncate text-[15px]",
               valueIsMonospace && "font-mono",
-              valueTone === "problem" ? "text-destructive" : "text-muted-foreground",
+              valueIsProblem || (valueIsUnread && loadError) ? "text-destructive" : "text-muted-foreground",
             )}
           >
-            {valueText}
+            {valueIsUnread ? unreadText : valueText}
           </span>
           <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         </ItemActions>

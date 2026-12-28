@@ -23,7 +23,7 @@ DISCORD_TEST_MESSAGE_EVENT_TYPE = "discord.test"
 # Discord markdown: emphasis, code, strike, spoiler, quote, heading, list, masked link and escape characters.
 DISCORD_MARKDOWN_CHARACTER_PATTERN = re.compile(r"([\\*_~`|>#\-\[\]()<:@])")
 # An operator alert is our own sentence, not a maker's (ip-api's quoted words lose their brackets and backticks first,
-# ip_api_key_alert_service.py): only bold, strike, spoiler and the escape itself are escaped, so its `commands` show
+# api_alert_checks.py): only bold, strike, spoiler and the escape itself are escaped, so its `commands` show
 # as code and a copied alert has no backslashes in its words. An inner ``_`` is safe while the
 # next ``_`` is followed by a letter or digit (``inv_...``, ``PAY_IP_API_KEY``); a name like ``PAY_X_<CHAIN>`` goes in
 # backticks. Mentions are off (``allowed_mentions``).

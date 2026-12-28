@@ -5,26 +5,17 @@
 import { animate, motion, useMotionValue, useReducedMotion } from "motion/react"
 import { useEffect, useRef } from "react"
 
-import { isPlainDecimalString } from "@/lib/amount_formatting"
+import { countDecimalPlaces } from "@/lib/amount_formatting"
 import { numberCountDurationSeconds, numberCountEase } from "@/lib/motion_presets"
-
-function countFractionDigits(decimalText: string | null): number {
-  return decimalText?.trim().split(".")[1]?.length ?? 0
-}
-
-// null for anything that is not a plain decimal (a missing amount shows as the formatter shows it, without rolling).
-function readRollableNumber(decimalText: string | null): number | null {
-  return decimalText != null && isPlainDecimalString(decimalText) ? Number(decimalText) : null
-}
 
 export function RollingNumberText({
   decimalText,
   formatDisplayText,
   className,
 }: {
-  decimalText: string | null
+  decimalText: string
   // Turns a plain decimal string ("12.5") into what the page shows ("12.50", "$12.50"); must accept any decimal.
-  formatDisplayText(decimalText: string | null): string
+  formatDisplayText(decimalText: string): string
   className?: string
 }) {
   const prefersReducedMotion = useReducedMotion()
@@ -39,14 +30,14 @@ export function RollingNumberText({
   })
 
   useEffect(() => {
-    const targetNumber = readRollableNumber(decimalText)
+    const targetNumber = Number(decimalText)
     const fromNumber = shownNumber.current
-    if (prefersReducedMotion || fromNumber === null || targetNumber === null || fromNumber === targetNumber) {
+    if (prefersReducedMotion || fromNumber === null || fromNumber === targetNumber) {
       shownNumber.current = targetNumber
       shownText.set(finalDisplayText)
       return
     }
-    const fractionDigits = countFractionDigits(decimalText)
+    const fractionDigits = countDecimalPlaces(decimalText)
     const runningRoll = animate(fromNumber, targetNumber, {
       duration: numberCountDurationSeconds,
       ease: numberCountEase,

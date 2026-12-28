@@ -1,18 +1,24 @@
 import logging
+import re
 import sys
 
+from asgi_correlation_id import correlation_id
 import structlog
-from structlog.typing import Processor
-
-from app.shared.log_entry_cleaner import LogEntryCleaner
+from structlog.typing import EventDict, Processor, WrappedLogger
 
 # Loggers uvicorn's own dictConfig gives a plain-text handler and ``propagate: False``; their records go to the
 # root handler instead.
 UVICORN_LOGGERS: tuple[str, ...] = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
 # Library loggers pinned to WARNING. ``uvicorn.access`` logs the request target verbatim;
-# ``app.request_log_middleware`` writes the one line per request instead.
+# ``app.request_middleware`` writes the one line per request instead.
 NOISY_LOGGERS: tuple[str, ...] = ("sqlalchemy.engine", "watchfiles", "httpx", "httpcore", "asyncio", "uvicorn.access")
+
+DATABASE_DETAIL = re.compile(r"^DETAIL: .*$", re.MULTILINE)
+# A quoted literal anywhere on a line: an exception message quoting its input.
+QUOTED_VALUE = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
+# The traceback's own frame lines, whose quoted string is a source path, not a value.
+FRAME_LINE = re.compile(r'^\s*File "')
 
 
 class LoggingConfigurator:
@@ -30,6 +36,22 @@ class LoggingConfigurator:
             structlog.processors.StackInfoRenderer(),
         ]
 
+    def clean_log_entry(
+        self, _: WrappedLogger, __: str, event_dict: EventDict
+    ) -> EventDict:  # structlog's processor call
+        """The last step of every log line: adds the request's id and takes quoted values and Postgres DETAIL lines out
+        of a traceback. The level is written ``INFO``, and uvicorn's ``color_message``, the message again, goes."""
+        event_dict["level"] = event_dict["level"].upper()
+        event_dict["correlation_id"] = correlation_id.get() or "-"
+        event_dict.pop("color_message", None)
+        match event_dict.get("exception"):
+            case str() as traceback_text:
+                event_dict["exception"] = "\n".join(
+                    line if FRAME_LINE.match(line) else QUOTED_VALUE.sub("'[redacted]'", line)
+                    for line in DATABASE_DETAIL.sub("DETAIL:  [redacted]", traceback_text).split("\n")
+                )
+        return event_dict
+
     def configure_logging(self, log_level: str) -> None:
         """JSON on stderr, or a readable console renderer when stderr is a terminal."""
         interactive = sys.stderr.isatty()
@@ -41,7 +63,7 @@ class LoggingConfigurator:
         )
         # Refill the configured list in place: a logger cached on first use keeps a reference to it.
         configured = structlog.get_config()["processors"]
-        configured[:] = [*processors, LogEntryCleaner(), structlog.stdlib.ProcessorFormatter.wrap_for_formatter]
+        configured[:] = [*processors, self.clean_log_entry, structlog.stdlib.ProcessorFormatter.wrap_for_formatter]
         structlog.configure(
             processors=configured,
             logger_factory=structlog.stdlib.LoggerFactory(),
@@ -50,7 +72,7 @@ class LoggingConfigurator:
         )
         formatter = structlog.stdlib.ProcessorFormatter(
             # Foreign records run the shared chain plus ExtraAdder, so a library's ``extra={...}`` fields survive.
-            foreign_pre_chain=[*processors, structlog.stdlib.ExtraAdder(), LogEntryCleaner()],
+            foreign_pre_chain=[*processors, structlog.stdlib.ExtraAdder(), self.clean_log_entry],
             processors=[
                 structlog.stdlib.ProcessorFormatter.remove_processors_meta,
                 structlog.processors.EventRenamer("message"),

@@ -27,7 +27,7 @@ from app.shared.identifiers import PublicIDGenerator
 
 ADDRESS_LENGTH = 42
 HASH_LENGTH = 66
-CUSTOMER_REFERENCE_LENGTH = 128
+CUSTOMER_REFERENCE_MAXIMUM_LENGTH = 128
 
 
 class StaticDepositAddress(Base):
@@ -66,7 +66,7 @@ class StaticDepositAddress(Base):
     # None only once its account is deleted: still scanned and swept, but no events.
     account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="SET NULL"))
     chain_key: Mapped[str] = mapped_column(String(32))
-    customer_reference: Mapped[str] = mapped_column(String(CUSTOMER_REFERENCE_LENGTH))
+    customer_reference: Mapped[str] = mapped_column(String(CUSTOMER_REFERENCE_MAXIMUM_LENGTH))
     # The coins it credits, in the chain's order; any other configured coin is wrong-coin money.
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
     deposit_salt: Mapped[bytes] = mapped_column(LargeBinary(32))

@@ -13,7 +13,7 @@ export function useLinkSharing({ linkUrl, amountText }: { linkUrl: string; amoun
       } catch (shareError) {
         // The person closed the share sheet.
         if (shareError instanceof DOMException && shareError.name === "AbortError") return
-        console.warn("The browser refused to share, so the link is copied.", shareError)
+        console.warn("The browser didn't share the link, so it is copied.", shareError)
       }
     }
     await copyText(linkUrl)

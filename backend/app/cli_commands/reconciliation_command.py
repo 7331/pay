@@ -1,11 +1,9 @@
 import typer
 
-from app.cli_commands.operator_key_report_formatter import OperatorKeyReportFormatter
-from app.cli_commands.operator_key_report_reader import OperatorKeyReportReader
+from app.cli_commands.operator_key_report import OperatorKeyReporter
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
-from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chain_watcher.monero_reconciliation import MoneroReconciliationService
+from app.payments.chain_watcher.monero_scanner_health import MoneroScannerHealthService
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
 from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 
@@ -28,20 +26,18 @@ class ReconciliationCommand:
                 case MoneroChainConfiguration():
                     check_results.insert(
                         0,
-                        await MoneroReconciliationService(
-                            scanner_reader=resources.invoice_wiring.monero_sidecar,
-                            heartbeat_service=WatcherHeartbeatService(resources.redis_client.client),
-                            sidecar_is_configured=resources.invoice_wiring.monero_sidecar_is_configured,
+                        await MoneroScannerHealthService(
+                            resources.redis_client.client, wiring=resources.invoice_wiring
                         ).check_monero_scanner(chain),
                     )
                 case EVMChainConfiguration() if chain.key in resources.invoice_wiring.operator_key_addresses:
-                    operator_key_report = await OperatorKeyReportReader().read_report(resources, chain=chain)
+                    operator_key_report = await OperatorKeyReporter().read_report(resources, chain=chain)
         for check_result in check_results:
             self.print_check_result(check_result)
         if operator_key_report is not None:
             verdict = f"{len(operator_key_report.findings)} need attention" if operator_key_report.findings else "clean"
             typer.echo(f"== operator_keys: {verdict}")
-            for line in OperatorKeyReportFormatter().format_lines(operator_key_report):
+            for line in OperatorKeyReporter().format_lines(operator_key_report):
                 typer.echo(f"  {line}")
         return not any(check_result.findings for check_result in check_results) and not (
             operator_key_report is not None and operator_key_report.findings

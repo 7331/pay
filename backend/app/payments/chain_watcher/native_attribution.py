@@ -4,13 +4,12 @@ import httpx
 import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.models import BlockHeads, BlockTransactions
-from app.payments.chain_watcher.models import NativeAttribution, NativeRiseSelection, NativeScanRange
+from app.infrastructure.evm_rpc_api.models import BlockHeads, BlockTransactions, NativeTransfer
+from app.payments.chain_watcher.models import NativeAttribution, NativeScanRange
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.models import (
     AttributedPayment,
-    AttributedStrayPayment,
     DepositBalances,
     UnfinalPayment,
     WatchedDeposit,
@@ -52,7 +51,7 @@ class NativeAttributionService:
         maximum_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=NATIVE_ATTRIBUTION_MAXIMUM_SECONDS)
         balance_by_invoice = {balance.invoice_id: balance for balance in balances}
         native_symbol = ChainFactsService().get_native_asset(chain).symbol
-        selection = self.select_deposits_with_native_rises(
+        selected_ranges = self.select_ranges_of_native_rises(
             watched,
             balance_by_invoice=balance_by_invoice,
             explained_by_invoice=self.sum_unfinal_native_payments_by_invoice(
@@ -65,44 +64,38 @@ class NativeAttributionService:
         # The short ranges first: a payment just seen gets its sender now, not after a long look back. What earlier ticks
         # left is read apart, so blocks no node serves cannot hold up a new payment's sender.
         new_ranges = sorted(
-            selection.ranges, key=lambda scan_range: scan_range.last_block_number - scan_range.next_block_number
+            selected_ranges, key=lambda scan_range: scan_range.last_block_number - scan_range.next_block_number
         )
-        new_transfers = await self.read_next_blocks(endpoint, ranges=new_ranges)
-        late_transfers = await self.read_next_blocks(endpoint, ranges=unfinished_ranges)
+        new_payments = await self.read_next_blocks(endpoint, ranges=new_ranges, native_symbol=native_symbol)
+        late_payments = await self.read_next_blocks(endpoint, ranges=unfinished_ranges, native_symbol=native_symbol)
         oldest_useful_block = block_heads.finalized.number - ChainFactsService().count_blocks_in_seconds(
             chain, seconds=NATIVE_ATTRIBUTION_GIVE_UP_SECONDS
         )
-        stray_invoice_ids = {
-            scan_range.invoice_id for scan_range in unfinished_ranges + new_ranges if scan_range.is_stray
+        newly_stray_invoice_ids = {scan_range.invoice_id for scan_range in new_ranges if scan_range.is_stray}
+        stray_invoice_ids = newly_stray_invoice_ids | {
+            scan_range.invoice_id for scan_range in unfinished_ranges if scan_range.is_stray
         }
         return NativeAttribution(
             payments=[
-                transfer
-                for transfer in (new_transfers or []) + (late_transfers or [])
-                if transfer.invoice_id not in stray_invoice_ids
+                payment
+                for payment in [*(new_payments or []), *(late_payments or [])]
+                if payment.invoice_id not in stray_invoice_ids
             ],
             stray_payments=self.add_unexplained_stray_native_rises(
-                [
-                    AttributedStrayPayment(asset_symbol=native_symbol, **transfer.model_dump())
-                    for transfer in new_transfers or []
-                    if transfer.invoice_id in stray_invoice_ids
-                ],
-                stray_deposit_by_invoice=selection.stray_deposit_by_invoice,
+                [payment for payment in new_payments or [] if payment.invoice_id in stray_invoice_ids],
+                watched=watched,
+                newly_stray_invoice_ids=newly_stray_invoice_ids,
                 balance_by_invoice=balance_by_invoice,
                 native_symbol=native_symbol,
                 block_heads=block_heads,
             ),
-            late_stray_payments=[
-                AttributedStrayPayment(asset_symbol=native_symbol, **transfer.model_dump())
-                for transfer in late_transfers or []
-                if transfer.invoice_id in stray_invoice_ids
-            ],
+            late_stray_payments=[payment for payment in late_payments or [] if payment.invoice_id in stray_invoice_ids],
             unfinished_ranges=[
                 scan_range
                 for scan_range in unfinished_ranges + new_ranges
                 if oldest_useful_block < scan_range.last_block_number >= scan_range.next_block_number
             ],
-            blocks_were_read=new_transfers is not None and late_transfers is not None,
+            blocks_were_read=new_payments is not None and late_payments is not None,
         )
 
     def choose_block_numbers(self, ranges: list[NativeScanRange]) -> set[int]:
@@ -116,18 +109,20 @@ class NativeAttributionService:
         return block_numbers
 
     async def read_next_blocks(
-        self, endpoint: EVMRPCEndpoint, *, ranges: list[NativeScanRange]
+        self, endpoint: EVMRPCEndpoint, *, ranges: list[NativeScanRange], native_symbol: str
     ) -> list[AttributedPayment] | None:
-        """The transfers into the deposits in the next blocks of the ranges, which then start past those blocks. None when
-        the node does not serve them in time: the money is credited all the same and a later tick reads them."""
+        """The payments into the deposits in the next blocks of the ranges, which then start past those blocks. None when
+        the node does not serve the blocks, the receipts and the senders' code in time: the money is credited all the
+        same and a later tick reads them."""
         block_numbers = self.choose_block_numbers(ranges)
         try:
             async with asyncio.timeout(NATIVE_ATTRIBUTION_TIMEOUT_SECONDS):
+                blocks = await endpoint.read_blocks_with_transactions(sorted(block_numbers))
                 transfers = await self.keep_succeeded_native_transfers(
-                    endpoint,
-                    transfers=self.collect_native_transfers_into_ranges(
-                        await endpoint.read_blocks_with_transactions(sorted(block_numbers)), ranges=ranges
-                    ),
+                    endpoint, transfers=self.list_native_transfers_into_ranges(blocks, ranges=ranges)
+                )
+                senders_with_code = await endpoint.read_addresses_with_code(
+                    sorted({transfer.sender for transfer in transfers})
                 )
         except (httpx.HTTPError, TimeoutError) as error:
             logger.warning(
@@ -139,7 +134,25 @@ class NativeAttributionService:
         for scan_range in ranges:
             while scan_range.next_block_number in block_numbers:
                 scan_range.next_block_number += 1
-        return transfers
+        timestamp_by_block_number = {block.head.number: block.head.timestamp for block in blocks}
+        return [
+            AttributedPayment(
+                invoice_id=next(
+                    scan_range.invoice_id for scan_range in ranges if scan_range.deposit_address == transfer.recipient
+                ),
+                asset_symbol=native_symbol,
+                transaction_hash=transfer.transaction_hash,
+                log_index=-1,
+                transaction_index=transfer.transaction_index,
+                sender=transfer.sender,
+                sender_has_code=transfer.sender in senders_with_code,
+                amount_base_units=transfer.value,
+                block_number=transfer.block_number,
+                block_hash=transfer.block_hash,
+                block_timestamp=timestamp_by_block_number[transfer.block_number],
+            )
+            for transfer in transfers
+        ]
 
     def sum_unfinal_native_payments_by_invoice(
         self, unfinal_payments: list[UnfinalPayment], *, native_symbol: str
@@ -153,7 +166,7 @@ class NativeAttributionService:
                 )
         return explained_by_invoice
 
-    def select_deposits_with_native_rises(
+    def select_ranges_of_native_rises(
         self,
         watched: list[WatchedDeposit],
         *,
@@ -162,12 +175,11 @@ class NativeAttributionService:
         last_finalized: int | None,
         block_heads: BlockHeads,
         maximum_blocks: int,
-    ) -> NativeRiseSelection:
-        """The deposits whose native balance rose at ``latest`` (a token invoice's as stray money), or whose finalized
-        gross rose past what was credited and what unfinal payments explain, each with the blocks since the last
-        reading, at most ``maximum_blocks`` back."""
+    ) -> list[NativeScanRange]:
+        """The blocks since the last reading, at most ``maximum_blocks`` back, of each deposit whose native balance rose
+        at ``latest`` (a token invoice's as stray money), or whose finalized gross rose past what was credited and what
+        unfinal payments explain."""
         ranges: list[NativeScanRange] = []
-        stray_deposit_by_invoice: dict[str, WatchedDeposit] = {}
 
         def add_range(deposit: WatchedDeposit, *, read_up_to: int | None, last_block_number: int) -> None:
             oldest_block = last_block_number - maximum_blocks + 1
@@ -191,8 +203,7 @@ class NativeAttributionService:
             )
 
         for deposit in watched:
-            balance = balance_by_invoice.get(deposit.invoice_id)
-            if balance is None:
+            if (balance := balance_by_invoice.get(deposit.invoice_id)) is None:
                 continue
             if deposit.token_address is not None:
                 if (
@@ -205,7 +216,6 @@ class NativeAttributionService:
                         read_up_to=deposit.latest_reading_block_number,
                         last_block_number=block_heads.latest.number,
                     )
-                    stray_deposit_by_invoice[deposit.invoice_id] = deposit
                 continue
             if balance.latest_balance_base_units > deposit.latest_balance_base_units:
                 add_range(
@@ -221,45 +231,27 @@ class NativeAttributionService:
             )
             if unexplained_finalized_rise > 0:
                 add_range(deposit, read_up_to=last_finalized, last_block_number=block_heads.finalized.number)
-        return NativeRiseSelection(ranges=ranges, stray_deposit_by_invoice=stray_deposit_by_invoice)
+        return ranges
 
-    def collect_native_transfers_into_ranges(
+    def list_native_transfers_into_ranges(
         self, blocks: list[BlockTransactions], *, ranges: list[NativeScanRange]
-    ) -> list[AttributedPayment]:
-        """Every native transfer whose ``tx.to`` is a range's deposit and whose block is in that range, in block order. A
-        block read for one deposit can hold an older transfer into another, which an earlier tick already counted."""
-        transfers: list[AttributedPayment] = []
-        for block in blocks:
-            for transfer in block.transfers:
-                invoice_id = next(
-                    (
-                        scan_range.invoice_id
-                        for scan_range in ranges
-                        if scan_range.deposit_address == transfer.recipient
-                        and scan_range.next_block_number <= transfer.block_number <= scan_range.last_block_number
-                    ),
-                    None,
-                )
-                if invoice_id is None:
-                    continue
-                transfers.append(
-                    AttributedPayment(
-                        invoice_id=invoice_id,
-                        transaction_hash=transfer.transaction_hash,
-                        log_index=-1,
-                        transaction_index=transfer.transaction_index,
-                        sender=transfer.sender,
-                        amount_base_units=transfer.value,
-                        block_number=transfer.block_number,
-                        block_hash=transfer.block_hash,
-                        block_timestamp=block.head.timestamp,
-                    )
-                )
-        return transfers
+    ) -> list[NativeTransfer]:
+        """Every native transfer whose ``tx.to`` is a range's deposit and whose block is in that range, in block order.
+        A block read for one deposit can hold an older transfer into another, which an earlier tick already counted."""
+        return [
+            transfer
+            for block in blocks
+            for transfer in block.transfers
+            if any(
+                scan_range.deposit_address == transfer.recipient
+                and scan_range.next_block_number <= transfer.block_number <= scan_range.last_block_number
+                for scan_range in ranges
+            )
+        ]
 
     async def keep_succeeded_native_transfers(
-        self, endpoint: EVMRPCEndpoint, *, transfers: list[AttributedPayment]
-    ) -> list[AttributedPayment]:
+        self, endpoint: EVMRPCEndpoint, *, transfers: list[NativeTransfer]
+    ) -> list[NativeTransfer]:
         """The transfers whose transaction succeeded; no read when there are none."""
         if not transfers:
             return transfers
@@ -276,31 +268,35 @@ class NativeAttributionService:
 
     def add_unexplained_stray_native_rises(
         self,
-        stray_payments: list[AttributedStrayPayment],
+        stray_payments: list[AttributedPayment],
         *,
-        stray_deposit_by_invoice: dict[str, WatchedDeposit],
+        watched: list[WatchedDeposit],
+        newly_stray_invoice_ids: set[str],
         balance_by_invoice: dict[str, DepositBalances],
         native_symbol: str,
         block_heads: BlockHeads,
-    ) -> list[AttributedStrayPayment]:
+    ) -> list[AttributedPayment]:
         """The stray payments, plus one row with no sender at ``latest`` for each token invoice's native rise its stray
         transactions since the last reading leave unexplained. A sender found by a later tick takes its part of that row
         over."""
         stray_payments = list(stray_payments)
-        for invoice_id, deposit in stray_deposit_by_invoice.items():
+        for deposit in watched:
+            if (invoice_id := deposit.invoice_id) not in newly_stray_invoice_ids:
+                continue
             latest_native_balance = balance_by_invoice[invoice_id].latest_native_balance_base_units or 0
             rise = latest_native_balance - (deposit.latest_native_balance_base_units or 0)
             explained = sum(stray.amount_base_units for stray in stray_payments if stray.invoice_id == invoice_id)
             if rise > explained:
                 # A contract's internal transfer, or a transaction in a block not read yet: no sender.
                 stray_payments.append(
-                    AttributedStrayPayment(
+                    AttributedPayment(
                         invoice_id=invoice_id,
                         asset_symbol=native_symbol,
                         transaction_hash=None,
                         log_index=-1,
                         transaction_index=0,
                         sender=None,
+                        sender_has_code=False,
                         amount_base_units=rise - explained,
                         block_number=block_heads.latest.number,
                         block_hash=block_heads.latest.hash,

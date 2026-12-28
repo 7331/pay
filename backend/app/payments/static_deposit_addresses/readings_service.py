@@ -25,7 +25,6 @@ from app.payments.static_deposit_addresses.models import (
     ScannedStaticDeposit,
     StaticDepositReading,
     StaticDepositRise,
-    StaticDepositRiseSearch,
     StaticDepositTransfer,
 )
 from app.payments.static_deposit_addresses.service import StaticDepositAddressService
@@ -47,10 +46,19 @@ class StaticDepositReadingsService:
         self.chains_service = self.invoice_service.chains_service
         self.settlement_service = self.invoice_service.settlement_service
         self.account_event_service = self.invoice_service.account_event_service
-        self.presenter = StaticDepositAddressService(session, invoice_service=self.invoice_service)
-        self.repository = self.presenter.repository
+        self.static_deposit_address_service = StaticDepositAddressService(session, invoice_service=self.invoice_service)
+        self.repository = self.static_deposit_address_service.repository
 
     # The scan's pages
+
+    def describe_scanned_static_deposit(self, row: StaticDepositAddress) -> ScannedStaticDeposit:
+        return ScannedStaticDeposit(
+            static_deposit_address_id=row.id,
+            deposit_address=row.deposit_address,
+            created_at=row.created_at,
+            last_scanned_block_number=row.last_scanned_block_number,
+            skipped_sweep_token_symbols=tuple(row.skipped_sweep_token_symbols),
+        )
 
     async def count_chain_static_deposit_addresses(self, chain_key: str, *, hot: bool, hot_since: datetime) -> int:
         return await self.repository.count_chain_static_deposit_addresses(chain_key, hot=hot, hot_since=hot_since)
@@ -59,12 +67,7 @@ class StaticDepositReadingsService:
         self, chain_key: str, *, hot: bool, hot_since: datetime, after: ScannedStaticDeposit | None, limit: int
     ) -> list[ScannedStaticDeposit]:
         return [
-            ScannedStaticDeposit(
-                static_deposit_address_id=row.id,
-                deposit_address=row.deposit_address,
-                created_at=row.created_at,
-                last_scanned_block_number=row.last_scanned_block_number,
-            )
+            self.describe_scanned_static_deposit(row)
             for row in await self.repository.list_chain_static_deposit_addresses_in_creation_order(
                 chain_key,
                 hot=hot,
@@ -83,24 +86,11 @@ class StaticDepositReadingsService:
         self, chain_key: str, *, after_static_deposit_address_id: str | None, limit: int
     ) -> list[ScannedStaticDeposit]:
         return [
-            ScannedStaticDeposit(
-                static_deposit_address_id=row.id,
-                deposit_address=row.deposit_address,
-                created_at=row.created_at,
-                last_scanned_block_number=row.last_scanned_block_number,
-                skipped_sweep_token_symbols=tuple(row.skipped_sweep_token_symbols),
-            )
+            self.describe_scanned_static_deposit(row)
             for row in await self.repository.list_chain_static_deposit_addresses_after(
                 chain_key, after_id=after_static_deposit_address_id, limit=limit
             )
         ]
-
-    async def list_static_deposit_address_ids_with_active_sweep(
-        self, static_deposit_address_ids: list[str]
-    ) -> set[str]:
-        return await self.settlement_service.list_static_deposit_address_ids_with_active_sweep(
-            static_deposit_address_ids
-        )
 
     # Rises
 
@@ -109,10 +99,11 @@ class StaticDepositReadingsService:
         chain: EVMChainConfiguration,
         *,
         static_deposit_addresses: Sequence[StaticDepositAddress],
-        readings: list[StaticDepositReading],
+        readings_by_id: dict[str, StaticDepositReading],
         finalized_block_number: int,
-    ) -> StaticDepositRiseSearch:
-        readings_by_id = {reading.static_deposit_address_id: reading for reading in readings}
+    ) -> tuple[list[StaticDepositRise], frozenset[tuple[str, str]]]:
+        """The slice's new money, and the (address id, coin) pairs whose gross fell below what their rows hold (nothing
+        recorded for those; the scan logs a pair when it enters that state, not every pass)."""
         swept_by_deposit_and_token = await self.invoice_service.sum_finalized_deposit_sweeps(
             chain.key,
             deposit_addresses=[row.deposit_address for row in static_deposit_addresses],
@@ -124,12 +115,10 @@ class StaticDepositReadingsService:
         rises: list[StaticDepositRise] = []
         gross_below_recorded_keys: set[tuple[str, str]] = set()
         for row in static_deposit_addresses:
-            reading = readings_by_id.get(row.id)
-            if reading is None:
+            if (reading := readings_by_id.get(row.id)) is None:
                 continue
             for asset in chain.assets:
-                balance = reading.balances_by_symbol.get(asset.symbol)
-                if balance is None:
+                if (balance := reading.balances_by_symbol.get(asset.symbol)) is None:
                     continue
                 token_key = asset.token_address.lower() if asset.token_address else None
                 gross = balance + swept_by_deposit_and_token.get((row.deposit_address.lower(), token_key), 0)
@@ -148,19 +137,17 @@ class StaticDepositReadingsService:
                             last_scanned_block_number=row.last_scanned_block_number,
                         )
                     )
-        return StaticDepositRiseSearch(rises=rises, gross_below_recorded_keys=frozenset(gross_below_recorded_keys))
+        return rises, frozenset(gross_below_recorded_keys)
 
     async def find_rises(
         self, chain_key: str, *, readings: list[StaticDepositReading], finalized_block_number: int
-    ) -> StaticDepositRiseSearch:
-        """New money per address and coin, read without locks: which addresses' Transfer logs to read."""
-        static_deposit_addresses = await self.repository.list_static_deposit_addresses(
-            [reading.static_deposit_address_id for reading in readings]
-        )
+    ) -> tuple[list[StaticDepositRise], frozenset[tuple[str, str]]]:
+        """``compute_rises``, read without locks: which addresses' Transfer logs to read."""
+        readings_by_id = {reading.static_deposit_address_id: reading for reading in readings}
         return await self.compute_rises(
             self.chains_service.get_evm_chain(chain_key),
-            static_deposit_addresses=static_deposit_addresses,
-            readings=readings,
+            static_deposit_addresses=await self.repository.list_static_deposit_addresses(list(readings_by_id)),
+            readings_by_id=readings_by_id,
             finalized_block_number=finalized_block_number,
         )
 
@@ -177,16 +164,18 @@ class StaticDepositReadingsService:
         """Records the slice's new money and asks for sweeps; answers the (address id, coin) pairs left for want of a
         price."""
         chain = self.chains_service.get_evm_chain(chain_key)
-        locked = await self.repository.lock_static_deposit_addresses(
-            sorted(reading.static_deposit_address_id for reading in readings)
-        )
-        rise_search = await self.compute_rises(
-            chain, static_deposit_addresses=locked, readings=readings, finalized_block_number=finalized_block_number
+        readings_by_id = {reading.static_deposit_address_id: reading for reading in readings}
+        locked = await self.repository.lock_static_deposit_addresses(sorted(readings_by_id))
+        rises, _ = await self.compute_rises(
+            chain,
+            static_deposit_addresses=locked,
+            readings_by_id=readings_by_id,
+            finalized_block_number=finalized_block_number,
         )
         rises_by_id: dict[str, list[StaticDepositRise]] = {}
-        for rise in rise_search.rises:
+        for rise in rises:
             rises_by_id.setdefault(rise.static_deposit_address_id, []).append(rise)
-        prices = await self.invoice_service.find_chain_prices(chain.key) if rise_search.rises else None
+        prices = await self.invoice_service.price_quote_service.find_chain_prices(chain.key) if rises else None
         transfers_by_deposit_and_token: dict[tuple[str, str], list[StaticDepositTransfer]] = {}
         for transfer in sorted(transfers, key=lambda transfer: (transfer.block_number, transfer.log_index)):
             key = (transfer.deposit_address.lower(), transfer.token_address.lower())
@@ -195,19 +184,16 @@ class StaticDepositReadingsService:
             [row.id for row in locked],
             transaction_hashes=sorted({transfer.transaction_hash for transfer in transfers}),
         )
-        readings_by_id = {reading.static_deposit_address_id: reading for reading in readings}
         credit_deferred_keys: set[tuple[str, str]] = set()
         for row in locked:
             address_rises = rises_by_id.get(row.id, [])
-            unpriced_symbols = self.find_unpriced_credited_symbols(row, rises=address_rises, prices=prices)
-            if unpriced_symbols:
+            if unpriced_symbols := self.find_unpriced_credited_symbols(row, rises=address_rises, prices=prices):
                 credit_deferred_keys.update((row.id, symbol) for symbol in unpriced_symbols)
                 continue
             for rise in address_rises:
                 await self.record_rise(
                     row,
                     rise=rise,
-                    asset=self.chains_service.get_asset(chain.key, symbol=rise.asset_symbol),
                     prices=prices,
                     transfers=self.select_unrecorded_transfers(
                         row,
@@ -266,13 +252,13 @@ class StaticDepositReadingsService:
         row: StaticDepositAddress,
         *,
         rise: StaticDepositRise,
-        asset: AssetConfiguration,
         prices: ChainPrices | None,
         transfers: list[StaticDepositTransfer],
         finalized_block_number: int,
     ) -> None:
         """The rise as rows: the Transfer logs that fit in chain order, then one row with no sender for the rest."""
-        uncredited_reason = None if rise.asset_symbol in row.assets else UncreditedReason.WRONG_COIN
+        asset = self.chains_service.get_asset(row.chain_key, symbol=rise.asset_symbol)
+        uncredited_reason = None if asset.symbol in row.assets else UncreditedReason.WRONG_COIN
         asset_price_usd = prices.asset_prices_usd.get(asset.symbol) if prices is not None else None
         unexplained_base_units = rise.amount_base_units
         payment_parts: list[tuple[int, StaticDepositTransfer | None]] = []
@@ -320,7 +306,7 @@ class StaticDepositReadingsService:
                     else StaticDepositAddressEventType.STRAY_PAYMENT
                 ),
                 detail={
-                    "payment": self.presenter.present_payment(
+                    "payment": self.static_deposit_address_service.present_payment(
                         payment, chain=self.chains_service.get_chain(row.chain_key)
                     ).model_dump(mode="json")
                 },
@@ -338,7 +324,7 @@ class StaticDepositReadingsService:
         if row.account_id is None:
             return
         await self.repository.session.flush()
-        deposit_address_response = await self.presenter.present_with_totals(row, with_payments=False)
+        deposit_address_response = await self.static_deposit_address_service.present_with_totals(row)
         await self.account_event_service.record_account_event(
             None,
             account_id=row.account_id,
@@ -361,26 +347,31 @@ class StaticDepositReadingsService:
             if asset.symbol not in skipped_symbols
         )
         if holds_sweepable_money:
-            await self.settlement_service.request_static_deposit_sweep(
-                row.id,
-                chain_key=row.chain_key,
-                deposit_address=row.deposit_address,
-                deposit_salt=row.deposit_salt,
-                destination_address=row.destination_address,
-                skipped_token_addresses=[
-                    asset.token_address
-                    for asset in chain.assets
-                    if asset.symbol in skipped_symbols and asset.token_address is not None
-                ],
-            )
+            await self.request_sweep(row, chain=chain)
+
+    async def request_sweep(self, row: StaticDepositAddress, *, chain: EVMChainConfiguration) -> bool:
+        """A sweep that leaves the address's skipped tokens where they are; False when one is already active."""
+        return await self.settlement_service.request_static_deposit_sweep(
+            row.id,
+            chain_key=row.chain_key,
+            deposit_address=row.deposit_address,
+            deposit_salt=row.deposit_salt,
+            destination_address=row.destination_address,
+            skipped_token_addresses=[
+                asset.token_address
+                for asset in chain.assets
+                if asset.symbol in row.skipped_sweep_token_symbols and asset.token_address is not None
+            ],
+        )
 
     # Sweeps
 
     async def apply_sweep_outcome(self, outcome: StaticDepositSweepOutcome) -> None:
         """On the runner's resolving transaction: ``final`` tells the account it was swept;
         a failure that was not only a frozen key's blocks further sweeps and tells the account."""
-        row = await self.repository.get_static_deposit_address(outcome.static_deposit_address_id, lock=True)
-        if row is None or OperationFactsService().is_static_deposit_sweep_for_another_key(outcome):
+        if (
+            row := await self.repository.find_static_deposit_address(outcome.static_deposit_address_id, lock=True)
+        ) is None or OperationFactsService().is_static_deposit_sweep_for_another_key(outcome):
             return
         deposit_address_sweep = DepositAddressSweep(
             transaction_hash=outcome.transaction_hash, status=outcome.status.value
@@ -414,8 +405,7 @@ class StaticDepositReadingsService:
         """The operator's ``sweep-static-deposit-address``: clears ``sweep_blocked``, adds the ``--skip-token`` coins to
         the tokens every later sweep of it leaves out (``--clear-skipped-tokens`` empties that list first), and asks for
         a sweep without them. False when one is already active."""
-        row = await self.repository.get_static_deposit_address(static_deposit_address_id, lock=True)
-        if row is None:
+        if (row := await self.repository.find_static_deposit_address(static_deposit_address_id, lock=True)) is None:
             raise ValueError("No deposit address with that id.")
         skipped_assets = [
             self.chains_service.get_asset(row.chain_key, symbol=symbol) for symbol in skipped_asset_symbols
@@ -427,18 +417,7 @@ class StaticDepositReadingsService:
         chain = self.chains_service.get_evm_chain(row.chain_key)
         row.skipped_sweep_token_symbols = [asset.symbol for asset in chain.assets if asset.symbol in skipped_symbols]
         row.sweep_blocked = False
-        recorded = await self.settlement_service.request_static_deposit_sweep(
-            row.id,
-            chain_key=row.chain_key,
-            deposit_address=row.deposit_address,
-            deposit_salt=row.deposit_salt,
-            destination_address=row.destination_address,
-            skipped_token_addresses=[
-                asset.token_address
-                for asset in chain.assets
-                if asset.symbol in skipped_symbols and asset.token_address is not None
-            ],
-        )
+        recorded = await self.request_sweep(row, chain=chain)
         logger.info(
             "Static deposit address sweep requested by the operator",
             static_deposit_address_id=row.id,

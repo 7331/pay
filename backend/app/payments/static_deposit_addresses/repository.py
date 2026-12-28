@@ -67,7 +67,7 @@ class StaticDepositAddressRepository:
             is not None
         )
 
-    async def get_static_deposit_address(
+    async def find_static_deposit_address(
         self, static_deposit_address_id: str, *, lock: bool = False
     ) -> StaticDepositAddress | None:
         statement = select(StaticDepositAddress).where(StaticDepositAddress.id == static_deposit_address_id)

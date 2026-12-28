@@ -105,7 +105,7 @@ class FrozenTokenScenarios:
                 "sweep-invoice", invoice_id, "--skip-token", "NOPE"
             )
             self.checks.require(
-                unknown_exit_code == 1 and "refused" in unknown_output,
+                unknown_exit_code == 1 and "asset_not_supported" in unknown_output,
                 message=f"--skip-token NOPE: {unknown_output[-500:]}",
             )
             exit_code, skip_output = await self.compose.run_operator_cli(

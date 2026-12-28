@@ -12,11 +12,11 @@ from starlette.exceptions import HTTPException
 import structlog
 
 from app.shared.enums import RequestErrorCode
+from app.shared.path_params import NO_STORE_HEADERS
 from app.shared.request import RequestReader
 
 logger = structlog.get_logger(__name__)
 
-NO_STORE = {"Cache-Control": "no-store"}
 # The request fields whose inner fields are named too, and how many names deep: `price.amount`, `accepted_assets.polygon`,
 # `chain_settings.polygon.required_confirmations`. Any other field is named alone: what lies inside it is the caller's own
 # (a metadata key) or a position in a list.
@@ -25,7 +25,7 @@ FIELD_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 
 class ExceptionHandlers:
-    """Answers every error as ``{"detail": "<code>"}``; ``app.unhandled_error_middleware`` does it for a crash."""
+    """Answers every error as ``{"detail": "<code>"}``; ``app.request_middleware`` does it for a crash."""
 
     def name_invalid_field(self, location: Sequence[str | int]) -> str:
         """``price.amount`` for ``("body", "price", "amount")``; ``body`` for the body as a whole."""
@@ -44,8 +44,11 @@ class ExceptionHandlers:
         matched the path, and here one path is often several routes, one per method."""
         allowed_methods: set[str] = set()
         for route_context in iter_route_contexts(request.app.routes):
-            path_regex = getattr(route_context, "path_regex", None)
-            if path_regex is not None and route_context.methods and path_regex.match(request.url.path):
+            if (
+                route_context.methods
+                and (path_regex := getattr(route_context, "path_regex", None)) is not None
+                and path_regex.match(request.url.path)
+            ):
                 allowed_methods.update(route_context.methods)
         return ", ".join(sorted(allowed_methods))
 
@@ -54,7 +57,7 @@ class ExceptionHandlers:
         # (https://fastapi.tiangolo.com/tutorial/handling-errors/#override-the-httpexception-error-handler).
         @app.exception_handler(HTTPException)
         async def handle_http_exception(request: Request, error: HTTPException) -> JSONResponse:  # noqa: PLR0917
-            headers = NO_STORE | dict(error.headers or {})
+            headers = NO_STORE_HEADERS | dict(error.headers or {})
             match error.detail:
                 case StrEnum() as code:
                     route = RequestReader().route_template(request)
@@ -68,11 +71,13 @@ class ExceptionHandlers:
 
         @app.exception_handler(RequestValidationError)
         async def handle_validation_error(_request: Request, error: RequestValidationError) -> JSONResponse:
-            field = self.name_invalid_field(error.errors()[0]["loc"])
+            first_error = error.errors()[0]
+            # A body that is not JSON: its location is a character position, not a field.
+            field = "body" if first_error["type"] == "json_invalid" else self.name_invalid_field(first_error["loc"])
             return JSONResponse(
                 {"detail": RequestErrorCode.VALIDATION_ERROR, "field": field},
                 status_code=HTTPStatus.BAD_REQUEST,
-                headers=NO_STORE,
+                headers=NO_STORE_HEADERS,
             )
 
         @app.exception_handler(RedisError)
@@ -83,5 +88,5 @@ class ExceptionHandlers:
             return JSONResponse(
                 {"detail": RequestErrorCode.SERVICE_UNAVAILABLE},
                 status_code=HTTPStatus.SERVICE_UNAVAILABLE,
-                headers=NO_STORE,
+                headers=NO_STORE_HEADERS,
             )

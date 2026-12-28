@@ -8,19 +8,14 @@ from typing import Annotated
 from fastapi import Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.types import Scope
 
 from app.lifespan.resources import APIResources
 from app.shared.request import RequestReader
 
 
-def resources_of(connection_scope: Scope) -> APIResources:
-    """The API process's resources, from the lifespan state the server copies into each connection's scope."""
-    return connection_scope["state"]["resources"]
-
-
 def get_resources(request: Request) -> APIResources:
-    return resources_of(request.scope)
+    """The API process's resources, from the lifespan state the server copies into each connection's scope."""
+    return request.scope["state"]["resources"]
 
 
 ResourcesDependency = Annotated[APIResources, Depends(get_resources)]

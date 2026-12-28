@@ -5,7 +5,7 @@ from app.payments.account_webhooks.repository import AccountWebhookRepository
 
 class OperatorAlertRepeatReader:
     """The operator account's alert repeat, for the watcher's operator alert recorder in its own transaction. Its own
-    class, not a method of ``AccountDiscordWebhookService``: the recorder runs in the host's CLI too, and that service's
+    class, not a method of ``AccountWebhookService``: the recorder runs in the host's CLI too, and that service's
     constructor derives the token key it does not need."""
 
     def __init__(self, session: AsyncSession) -> None:

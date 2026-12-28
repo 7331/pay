@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-from app.payments.account_events.webhook_event_scope import DEPOSIT_ADDRESS_EVENT_PREFIX
+from app.payments.account_events.enums import DEPOSIT_ADDRESS_EVENT_PREFIX
 
 
 class UncreditedReason(StrEnum):

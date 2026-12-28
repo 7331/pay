@@ -19,13 +19,18 @@ from app.payments.static_deposit_addresses.models import (
 )
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, DEFAULT_PAGE_LIMIT, PageCursor, PageLimit
+from app.shared.path_params import (
+    API_PREFIX,
+    DEFAULT_PAGE_LIMIT,
+    NO_STORE_HEADERS,
+    PUBLIC_ID_RANDOM_PART,
+    PageCursor,
+    PageLimit,
+)
 
 static_deposit_addresses_router = APIRouter(prefix=API_PREFIX, tags=["deposit addresses"])
 
-NO_STORE_HEADERS = {"Cache-Control": "no-store"}
-# Public ids: ``sda_`` and 22 base58 characters (app/shared/identifiers.py).
-DepositAddressIDPath = Annotated[str, Path(pattern=r"^sda_[1-9A-HJ-NP-Za-km-z]{22}$")]
+DepositAddressIDPath = Annotated[str, Path(pattern=rf"^sda_{PUBLIC_ID_RANDOM_PART}$")]
 
 
 @static_deposit_addresses_router.post(

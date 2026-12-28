@@ -2,7 +2,7 @@
 an advisory lock for the single watcher, and a side transaction engine for the API.
 """
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -26,6 +26,8 @@ DATABASE_LOCK_TIMEOUT_SECONDS = 10
 
 # The key under which a session made by ``Database.session_factory`` finds the side transaction engine.
 SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY = "side_transaction_engine"
+
+type SessionFactory = Callable[[], AsyncSession]
 
 
 class Database:
@@ -88,7 +90,7 @@ class Database:
         )
 
     async def assert_at_head(self) -> None:
-        """Refuse to serve unless the schema is at this build's Alembic head (the deploy runs the migration)."""
+        """Raise unless the schema is at this build's Alembic head (the deploy runs the migration)."""
         async with self.engine.connect() as connection:
             revision = await connection.run_sync(
                 lambda sync_connection: MigrationContext.configure(sync_connection).get_current_revision()

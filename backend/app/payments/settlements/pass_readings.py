@@ -133,3 +133,8 @@ class SettlementPassReader:
         if transaction_hash not in readings.receipts_by_transaction_hash:
             raise httpx.TransportError(f"the pass could not read the receipt of {transaction_hash}")
         return readings.receipts_by_transaction_hash[transaction_hash]
+
+    def get_suggested_priority_fee(self, readings: SettlementPassReadings) -> int:
+        if readings.suggested_max_priority_fee_per_gas is None:
+            raise ValueError("the pass read no priority fee suggestion")
+        return readings.suggested_max_priority_fee_per_gas

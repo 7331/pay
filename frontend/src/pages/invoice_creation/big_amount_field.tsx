@@ -3,25 +3,25 @@
 // centered under it. A tapped chip counts the number up or down to its value; typing stops the
 // count. Up to 9 whole digits and the currency's decimals; anything typed beyond them is dropped and the field says
 // why under itself.
-import { useLayoutEffect, useRef, type ChangeEvent } from "react"
+import { animate, type AnimationPlaybackControls, motion, useReducedMotion } from "motion/react"
+import { type ChangeEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 
-import { SlidingSelectionPill } from "@/components/sliding_selection_pill"
 import { FieldError } from "@/components/ui/field"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { useCountingNumberText } from "@/hooks/use_counting_number_text"
 import { cn } from "@/lib/class_names"
-import type { AmountUnit } from "@/pages/invoice_creation/amount_unit"
+import { numberCountDurationSeconds, numberCountEase, settleSpring } from "@/lib/motion_presets"
+import type { AmountUnit } from "@/pages/invoice_creation/invoice_options"
 
 // Up to 9 whole digits (under a billion), so "1234567.89" fits.
 const maximumWholeDigits = 9
 // The page's own commas group digits ("1,234.50"), so commas in the field are dropped, except a "," or "." just typed,
 // which is the decimal point, and a pasted or filled "12,50" (one comma, one or two digits after, no dot), a decimal
-// comma. `insertedText` is the InputEvent's `data` (null for a paste in Chrome), `caretPosition` the caret after it.
-function readTypedAmountText(typedText: string, inputType: string, insertedText: string | null, caretPosition: number | null): string {
+// comma. The event's `data` is null for a paste in Chrome, and autofill sends an event without either field.
+function readTypedAmountText(typedText: string, { inputType, data: insertedText }: Partial<InputEvent>, caretPosition: number | null): string {
   if (inputType === "insertText" && (insertedText === "," || insertedText === ".") && caretPosition !== null) {
     return typedText.slice(0, caretPosition - 1).replace(/,/g, "") + "." + typedText.slice(caretPosition).replace(/,/g, "")
   }
-  const isWholeInsertion = inputType.startsWith("insert") && (insertedText === null || insertedText.length > 1)
+  const isWholeInsertion = inputType?.startsWith("insert") && (!insertedText || insertedText.length > 1)
   if (isWholeInsertion && /^\s*\d+,\d{1,2}\s*$/.test(typedText)) return typedText.trim().replace(",", ".")
   return typedText.replace(/,/g, "")
 }
@@ -100,9 +100,8 @@ export function BigAmountField({
 
   function changeTypedAmount(changeEvent: ChangeEvent<HTMLInputElement>) {
     stopCounting()
-    const inputEvent = changeEvent.nativeEvent as InputEvent
     const caretPosition = changeEvent.target.selectionStart
-    const typedAmountText = readTypedAmountText(changeEvent.target.value, inputEvent.inputType ?? "", inputEvent.data ?? null, caretPosition)
+    const typedAmountText = readTypedAmountText(changeEvent.target.value, changeEvent.nativeEvent as Partial<InputEvent>, caretPosition)
     const { amountText: sanitizedAmountText, wasCut } = sanitizeTypedAmount(typedAmountText, amountUnit.fractionDigits)
     if (caretPosition !== null) {
       const typedCharactersBeforeCaret = changeEvent.target.value.slice(0, caretPosition).replace(/,/g, "").length
@@ -193,7 +192,18 @@ export function BigAmountField({
                 "hover:bg-muted data-[state=on]:bg-transparent data-[state=on]:text-background",
               )}
             >
-              {pickedQuickAmount === quickAmount ? <SlidingSelectionPill layoutId="quick_amount_selected_pill" borderRadius={999} className="inset-0" /> : null}
+              {/* One `layoutId` for the row, so Motion slides the pill from the old chip to the new one
+                  (https://motion.dev/docs/react-layout-animations). The radius sits in `style`, where Motion keeps it
+                  undistorted while the pill stretches. */}
+              {pickedQuickAmount === quickAmount ? (
+                <motion.span
+                  layoutId="quick_amount_selected_pill"
+                  aria-hidden="true"
+                  transition={settleSpring}
+                  style={{ borderRadius: 999 }}
+                  className="absolute inset-0 bg-foreground"
+                />
+              ) : null}
               <span className="relative">
                 {amountUnit.sign}
                 {quickAmount}
@@ -204,4 +214,46 @@ export function BigAmountField({
       ) : null}
     </section>
   )
+}
+
+// For a typed amount (an <input>): counts the shown number from one value to another in whole steps, then hands the
+// field back to the real state. Focusing or typing calls stopCounting first, so a count never fights the caret. Reduced
+// motion skips the count. Motion's animate() for numbers (https://motion.dev/docs/react-animation); not AnimateNumber,
+// which is Motion+ (https://motion.dev/docs/react-animate-number).
+function useCountingNumberText() {
+  // null while not counting: the field shows its real value.
+  const [countingText, setCountingText] = useState<string | null>(null)
+  const runningCount = useRef<AnimationPlaybackControls | null>(null)
+  const prefersReducedMotion = useReducedMotion()
+
+  const stopCounting = useCallback(() => {
+    runningCount.current?.stop()
+    runningCount.current = null
+    setCountingText(null)
+  }, [])
+
+  const countBetweenNumbers = useCallback(
+    (fromNumber: number, toNumber: number) => {
+      runningCount.current?.stop()
+      runningCount.current = null
+      if (prefersReducedMotion || !Number.isFinite(fromNumber) || !Number.isFinite(toNumber) || fromNumber === toNumber) {
+        setCountingText(null)
+        return
+      }
+      runningCount.current = animate(fromNumber, toNumber, {
+        duration: numberCountDurationSeconds,
+        ease: numberCountEase,
+        onUpdate: (shownNumber) => setCountingText(String(Math.round(shownNumber))),
+        onComplete: () => {
+          runningCount.current = null
+          setCountingText(null)
+        },
+      })
+    },
+    [prefersReducedMotion],
+  )
+
+  useEffect(() => () => runningCount.current?.stop(), [])
+
+  return { countingText, countBetweenNumbers, stopCounting }
 }

@@ -7,7 +7,6 @@ import { createBrowserRouter, redirect, RouterProvider } from "react-router"
 
 import { AccountSessionProvider } from "@/components/account_session_provider"
 import { AppToaster } from "@/components/app_toaster"
-import { PageChunkLoadingFallback } from "@/components/page_chunk_loading_fallback"
 import "./index.css"
 
 // The payer's words load only on the payer routes, so the account pages never carry them.
@@ -27,10 +26,10 @@ window.addEventListener("vite:preloadError", (preloadErrorEvent) => {
 // Each page is its own chunk, so a payer on /i/... never downloads the account pages
 // (https://reactrouter.com/start/data/route-object#lazy); the payer routes load the payer's language beside the page.
 // The pathless root route only carries the HydrateFallback, what shows until the matched page's chunk has loaded
-// (https://reactrouter.com/explanation/hydration); without one the router renders nothing and warns.
+// (https://reactrouter.com/explanation/hydration): the page background, with no spinner to flash on a fast load.
 const applicationRouter = createBrowserRouter([
   {
-    HydrateFallback: PageChunkLoadingFallback,
+    HydrateFallback: () => <div aria-busy="true" className="min-h-dvh bg-background" />,
     children: [
       { path: "/", lazy: async () => ({ Component: (await import("@/pages/invoice_creation/invoice_creation_page")).InvoiceCreationPage }) },
       { path: "/docs", lazy: async () => ({ Component: (await import("@/pages/developer_docs/developer_docs_page")).DeveloperDocsPage }) },

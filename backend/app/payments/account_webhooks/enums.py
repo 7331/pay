@@ -9,8 +9,7 @@ from app.payments.static_deposit_addresses.enums import StaticDepositAddressEven
 # Every invoice and deposit address event is stored as an account event, and reading one whose type is not an
 # AccountEventType fails. Those enums sit in domains above account_events, so the cover is checked here, the first
 # domain that sees all three.
-UNCOVERED_ACCOUNT_EVENT_TYPES = {*InvoiceEventType, *StaticDepositAddressEventType} - set(AccountEventType)
-if UNCOVERED_ACCOUNT_EVENT_TYPES:
+if UNCOVERED_ACCOUNT_EVENT_TYPES := {*InvoiceEventType, *StaticDepositAddressEventType} - set(AccountEventType):
     raise RuntimeError(f"AccountEventType lacks {sorted(UNCOVERED_ACCOUNT_EVENT_TYPES)}")
 
 

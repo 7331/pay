@@ -6,12 +6,8 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Response
 
 from app.lifespan.dependencies import ClientIPAddressDependency
-from app.payments.accounts.dependencies import (
-    AccountOrAPITokenAccessDependency,
-    AccountPreferencesServiceDependency,
-)
+from app.payments.accounts.dependencies import AccountOrAPITokenAccessDependency
 from app.payments.accounts.enums import AccountErrorCode
-from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import InvoicePageResponse, InvoicePublicResponse
@@ -27,13 +23,18 @@ from app.payments.payment_links.models import (
 )
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, DEFAULT_PAGE_LIMIT, PageCursor, PageLimit
+from app.shared.path_params import (
+    API_PREFIX,
+    DEFAULT_PAGE_LIMIT,
+    NO_STORE_HEADERS,
+    PUBLIC_ID_RANDOM_PART,
+    PageCursor,
+    PageLimit,
+)
 
 payment_links_router = APIRouter(prefix=API_PREFIX, tags=["payment links"])
 
-# `lnk_` and 22 base58 characters (app/shared/identifiers.py).
-PaymentLinkIDPath = Annotated[str, Path(pattern=r"^lnk_[1-9A-HJ-NP-Za-km-z]{22}$")]
-NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+PaymentLinkIDPath = Annotated[str, Path(pattern=rf"^lnk_{PUBLIC_ID_RANDOM_PART}$")]
 PAYMENT_LINK_READ_ERRORS = (RequestErrorCode.VALIDATION_ERROR, PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND)
 
 
@@ -67,21 +68,10 @@ async def create_payment_link(
     *,
     account_access: AccountOrAPITokenAccessDependency,
     payment_link_service: PaymentLinkServiceDependency,
-    account_preferences_service: AccountPreferencesServiceDependency,
 ) -> PaymentLinkAccountResponse:
     """The account's quantity link, by session or API token. Made in the browser, each offered chain's coins become
     the account's starting coins there, as a fiat invoice's do; a server's links change no setting."""
-    payment_link, offered_assets_by_chain = await payment_link_service.create_payment_link(
-        link_request, account_access=account_access
-    )
-    match account_access:
-        case AccountAccess():
-            await account_preferences_service.save_accepted_asset_symbols(
-                account_access, accepted_asset_symbols_by_chain=offered_assets_by_chain
-            )
-        case AccountAPITokenAccess():
-            pass
-    return payment_link
+    return await payment_link_service.create_payment_link(link_request, account_access=account_access)
 
 
 @payment_links_router.get(

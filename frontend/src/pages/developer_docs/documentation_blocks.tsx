@@ -42,12 +42,16 @@ export function DocumentationCodeBlock({ title, code }: { title: string; code: s
 export function DocumentationRequest({ example, response }: { example: APIRequestExample; response?: DocumentationExampleResponse }) {
   const { codeLanguage, chooseCodeLanguage } = useContext(CodeLanguageContext)
   const { route, codeByLanguage } = example
-  const shownLanguage = codeByLanguage[codeLanguage] === undefined ? "requests" : codeLanguage
-  const shownLanguages = codeLanguages.filter((language) => codeByLanguage[language] !== undefined)
+  const codeSamples = codeLanguages.flatMap((language) => {
+    const code = codeByLanguage[language]
+    return code === undefined ? [] : [{ language, code }]
+  })
+  // The SDK has no call for a payer's own requests: `requests` shows then.
+  const shownSample = codeSamples.find(({ language }) => language === codeLanguage) ?? codeSamples[0]
   return (
-    <DocumentationCard title={route} textToCopy={codeByLanguage[shownLanguage] ?? ""} copyLabel={`Copy ${route} (${shownLanguage})`}>
+    <DocumentationCard title={route} textToCopy={shownSample.code} copyLabel={`Copy ${route} (${shownSample.language})`}>
       <Tabs
-        value={shownLanguage}
+        value={shownSample.language}
         onValueChange={(value) => {
           const pickedLanguage = codeLanguages.find((language) => language === value)
           if (pickedLanguage) chooseCodeLanguage(pickedLanguage)
@@ -55,16 +59,16 @@ export function DocumentationRequest({ example, response }: { example: APIReques
         className="gap-0"
       >
         <TabsList variant="line" aria-label={`${route}: language`} className="w-full justify-start gap-0 border-b px-2 group-data-horizontal/tabs:h-11">
-          {shownLanguages.map((language) => (
+          {codeSamples.map(({ language }) => (
             <TabsTrigger key={language} value={language} className="h-11 flex-none px-3 text-xs group-data-horizontal/tabs:after:bottom-0">
               {language}
             </TabsTrigger>
           ))}
         </TabsList>
-        {shownLanguages.map((language) => (
+        {codeSamples.map(({ language, code }) => (
           // The code inside takes the keyboard focus, so the panel does not.
           <TabsContent key={language} value={language} tabIndex={-1}>
-            <DocumentationCode label={`${route} in ${language}`} code={codeByLanguage[language] ?? ""} />
+            <DocumentationCode label={`${route} in ${language}`} code={code} />
           </TabsContent>
         ))}
       </Tabs>

@@ -341,8 +341,7 @@ class AccountWebhookRepository:
             .order_by(AccountWebhookDelivery.account_event_id.asc().nulls_last(), AccountWebhookDelivery.id)
             .with_for_update()
         )
-        locked_ids = list(await self.session.scalars(pending_ids_in_record_order))
-        if not locked_ids:
+        if not (locked_ids := list(await self.session.scalars(pending_ids_in_record_order))):
             return
         await self.session.execute(
             update(AccountWebhookDelivery)
@@ -469,8 +468,7 @@ class AccountWebhookRepository:
             .limit(limit)
             .scalar_subquery()
         )
-        claimed = await self.lease_deliveries(due_delivery_ids, now=now, lease=lease)
-        if not claimed:
+        if not (claimed := await self.lease_deliveries(due_delivery_ids, now=now, lease=lease)):
             return [], {}
         leased_accounts = await self.session.execute(
             update(AccountDiscordWebhook)
@@ -508,7 +506,7 @@ class AccountWebhookRepository:
         )
 
     async def record_delivery_success(
-        self, delivery_id: int, *, lease_ends_at: datetime, response_status: int, delivered_at: datetime
+        self, delivery_id: int, *, lease_ends_at: datetime, response_status: int | None, delivered_at: datetime
     ) -> None:
         await self.session.execute(
             update(AccountWebhookDelivery)
@@ -547,7 +545,7 @@ class AccountWebhookRepository:
         )
 
     async def record_delivery_rate_limited(
-        self, delivery_id: int, *, lease_ends_at: datetime, response_status: int, next_attempt_at: datetime
+        self, delivery_id: int, *, lease_ends_at: datetime, response_status: int | None, next_attempt_at: datetime
     ) -> None:
         """Discord's 429: pending until ``next_attempt_at`` (its ``retry_after``), the retry schedule untouched."""
         await self.session.execute(
@@ -572,9 +570,9 @@ class AccountWebhookRepository:
         )
 
     async def release_attempted_delivery(
-        self, delivery_id: int, *, lease_ends_at: datetime, next_attempt_at: datetime, response_status: int
+        self, delivery_id: int, *, lease_ends_at: datetime, next_attempt_at: datetime, response_status: int | None
     ) -> None:
-        """A message Discord refused for a webhook the account has since replaced: due again at ``next_attempt_at``
+        """A message Discord did not take for a webhook the account has since replaced: due again at ``next_attempt_at``
         (to the new one), the attempt counted, the retry schedule untouched."""
         await self.session.execute(
             update(AccountWebhookDelivery)

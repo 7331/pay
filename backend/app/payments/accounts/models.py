@@ -5,13 +5,13 @@ Wire bodies of the account, passkey and session routes.
 
 from collections.abc import Callable
 from datetime import datetime
-from decimal import Decimal
 from typing import Annotated, Protocol
 
-from pydantic import AliasPath, BaseModel, ConfigDict, Field, JsonValue, SecretStr, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts.enums import SupportContactKind
+from app.payments.accounts.tables import SUPPORT_CONTACT_MAXIMUM_LENGTH
 from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
 from app.shared.models import APIRequest, APIResponse, SingleLineText
 
@@ -33,18 +33,9 @@ class GatewayDepositAddressChecker(Protocol):
 GatewayDepositAddressCheck = Callable[[AsyncSession], GatewayDepositAddressChecker]
 
 
-class RelyingParty(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    relying_party_id: str
-    # scheme://host[:port], exactly as a browser writes it in clientDataJSON and the Origin header.
-    expected_origin: str
-
-
 class AccountAccess(BaseModel):
-    """The signed-in account a request came with."""
-
-    model_config = ConfigDict(frozen=True)
+    """The signed-in account a request came with. A change the request saves is written here too, so its answer shows
+    the account as it is now."""
 
     account_id: int
     username: str
@@ -79,62 +70,6 @@ class AccountAPITokenAccess(BaseModel):
     accepted_asset_symbols_by_chain: dict[str, list[str]]
 
 
-class AccountAPITokenSummary(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    # `tok_...`: the id the API sends; the integer one stays internal.
-    account_api_token_public_id: str
-    name: str
-    created_at: datetime
-    last_used_at: datetime | None
-
-
-class CreatedAccountAPIToken(BaseModel):
-    """A token just made: the plaintext goes out once in this answer and is never stored."""
-
-    model_config = ConfigDict(frozen=True)
-
-    summary: AccountAPITokenSummary
-    token: SecretStr
-
-
-class AccountPasskeySummary(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    # `pk_...`: the id the API sends; the integer one stays internal.
-    account_passkey_public_id: str
-    label: str
-    created_at: datetime
-    last_used_at: datetime | None
-    # The passkey the asking session signed in with (`account_sessions.account_passkey_id`): the one in hand.
-    is_current_session: bool
-
-
-class StartedAccountSession(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    account_session_id: int
-    # Set as the cookie once; only its SHA-256 is stored.
-    session_token: SecretStr
-    username: str
-    payout_address: str
-    accepted_asset_symbols_by_chain: dict[str, list[str]]
-    confirmations_final_by_chain: dict[str, int]
-    invoice_lifetime_seconds_by_chain: dict[str, int]
-    accuracy_percent_by_chain: dict[str, str]
-    support_contact: str | None
-
-
-class SavedInvoicePaymentTerms(BaseModel):
-    """An account's saved payment window and shortfall per chain key, as a new invoice of its reads them; a chain left
-    out takes the server's default."""
-
-    model_config = ConfigDict(frozen=True)
-
-    lifetime_seconds_by_chain: dict[str, int]
-    accuracy_percent_by_chain: dict[str, Decimal]
-
-
 class PayoutAddressChange(BaseModel):
     """A payout address change a fresh passkey check approved: both addresses checksummed."""
 
@@ -154,34 +89,6 @@ class SellerSupportContact(BaseModel):
     display_text: str
     # `mailto:...`, `https://t.me/name` or the https link itself; never another scheme.
     href: str
-
-
-class SignedPasskeyCredential(BaseModel):
-    """The one part of a browser's credential read before py_webauthn verifies it: the clientDataJSON, whose challenge
-    finds the stored one."""
-
-    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
-
-    client_data_json: StrictStr = Field(validation_alias=AliasPath("response", "clientDataJSON"))
-
-
-class MintedPasskeyEnrollmentLink(BaseModel):
-    """A new enrollment link: the whole link carries its token, so it is shown once and never logged."""
-
-    model_config = ConfigDict(frozen=True)
-
-    passkey_enrollment_link_id: int
-    link: SecretStr
-    expires_at: datetime
-
-
-class PasskeyEnrollment(BaseModel):
-    """What an enrollment through a link made: the passkey and the signed-in session it opened."""
-
-    model_config = ConfigDict(frozen=True)
-
-    account_id: int
-    started_session: StartedAccountSession
 
 
 ADDRESS_PATTERN = r"^0x[0-9a-fA-F]{40}$"
@@ -306,7 +213,7 @@ class UpdateAccountRequest(APIRequest):
     chain_settings: dict[str, AccountChainSettingsRequest] | None = Field(default=None, max_length=8)
     # An email address, a Telegram handle (`@name`, 5 to 32 of A-Z, a-z, 0-9, _) or an https link; "" or null clears
     # it. Left out, it stays.
-    support_contact: SingleLineText | None = Field(default=None, max_length=200)
+    support_contact: SingleLineText | None = Field(default=None, max_length=SUPPORT_CONTACT_MAXIMUM_LENGTH)
 
 
 class PayoutAddressChangeOptionsRequest(APIRequest):

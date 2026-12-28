@@ -6,16 +6,15 @@ import time
 
 import typer
 
-from app.cli_commands.operator_key_report_formatter import OperatorKeyReportFormatter
-from app.cli_commands.operator_key_report_reader import OperatorKeyReportReader
+from app.cli_commands.operator_key_report import OperatorKeyReporter
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.lifespan.resources import CLIInvoiceResources
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.abandoned_nonce_service import AbandonedNonceService
 from app.payments.settlements.configuration import SettlementConfigurationReader
-from app.payments.settlements.enums import OperatorKeyRole
 from app.payments.settlements.operator_key_service import OperatorKeyService
 
 # How long ``fill-abandoned-nonces`` waits for its transfers to mine: a few Polygon blocks with room for a slow pool.
@@ -29,8 +28,8 @@ class OperatorKeyCommands:
         """False when a key needs the operator."""
         async with CLIResourcesOpener().open_cli_invoice_resources() as resources:
             chain = resources.invoice_wiring.chains_service.get_evm_chain(chain_key)
-            report = await OperatorKeyReportReader().read_report(resources, chain=chain)
-        for line in OperatorKeyReportFormatter().format_lines(report):
+            report = await OperatorKeyReporter().read_report(resources, chain=chain)
+        for line in OperatorKeyReporter().format_lines(report):
             typer.echo(line)
         return not report.findings
 
@@ -50,7 +49,7 @@ class OperatorKeyCommands:
             if ChainFactsService().has_enabled_treasury(chain)
             else "no treasury Safe is configured: move what it holds by hand"
         )
-        typer.echo(f"operator key {key_state.key_id} ({key_state.role.value}) retired; {returns}")
+        typer.echo(f"operator key {key_state.id} ({key_state.role.value}) retired; {returns}")
         if key_state.role == OperatorKeyRole.REFUND:
             typer.echo(
                 f"no refund on {chain.name} is paid until PAY_OPERATOR_PRIVATE_KEY_{chain_key.upper()} is a new key: "
@@ -80,15 +79,14 @@ class OperatorKeyCommands:
                     pending_transaction_count=pending_transaction_count,
                 )
         typer.echo(
-            f"operator key {key_state.key_id} ({key_state.role.value}) active again; "
+            f"operator key {key_state.id} ({key_state.role.value}) active again; "
             f"its next nonce is at least {pending_transaction_count}"
         )
 
     async def fill_abandoned_nonces(self, chain_key: str, *, operator_address: str) -> bool:
         """True once every abandoned nonce is used (the key's ``latest`` count passed the last one)."""
         key_ring = SettlementConfigurationReader().read_operator_key_ring(chain_key)
-        account = key_ring.find_account(operator_address) if key_ring is not None else None
-        if account is None:
+        if key_ring is None or (account := key_ring.accounts_by_address.get(operator_address)) is None:
             raise typer.BadParameter(
                 "not a key configured here: run the CLI in the watcher container, or send the key's 0-value transfers "
                 "to itself by hand",
@@ -97,8 +95,7 @@ class OperatorKeyCommands:
         async with CLIResourcesOpener().open_cli_invoice_resources() as resources:
             chain = resources.invoice_wiring.chains_service.get_evm_chain(chain_key)
             abandoned_nonce_service = self.build_abandoned_nonce_service(resources, chain=chain)
-            fills = await abandoned_nonce_service.fill_abandoned_nonces(account)
-            if not fills:
+            if not (fills := await abandoned_nonce_service.fill_abandoned_nonces(account)):
                 typer.echo(f"{operator_address} has no abandoned nonce")
                 return True
             for fill in fills:

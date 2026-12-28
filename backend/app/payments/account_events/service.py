@@ -11,19 +11,17 @@ from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.account_events.account_event_presenter import AccountEventPresenter
-from app.payments.account_events.enums import AccountEventType
+from app.payments.account_events.enums import WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE, AccountEventType
 from app.payments.account_events.models import AccountEventPageResponse, ClaimedAccountEvent
 from app.payments.account_events.repository import AccountEventRepository
 from app.payments.account_events.tables import OperatorAlertProblem
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
 from app.payments.accounts.models import (
     AccountAccess,
-    AccountPasskeySummary,
+    AccountAPITokenAccess,
+    AccountPasskeyResponse,
     GatewayDepositAddressCheck,
-    PasskeyEnrollment,
-    PayoutAddressChange,
 )
-from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
 from app.shared.enums import RequestErrorCode
@@ -36,12 +34,7 @@ class AccountEventService:
     def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
         self.repository = AccountEventRepository(session=session)
         self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
-        self.account_passkey_service = AccountPasskeyService(
-            session, public_base_url=public_base_url, chains_service=chains_service
-        )
-        self.passkey_enrollment_link_service = PasskeyEnrollmentLinkService(
-            session, public_base_url=public_base_url, chains_service=chains_service
-        )
+        self.account_passkey_service = AccountPasskeyService(self.account_service)
         self.account_event_presenter = AccountEventPresenter()
 
     async def record_account_event(
@@ -52,20 +45,30 @@ class AccountEventService:
     async def resolve_account_event_cursor(self, account_id: int, *, cursor: str) -> int:
         """The internal id the page starts below: that of one of this account's events; 400 for anything else, an unknown
         or another account's event included."""
-        account_event_id = (
-            await self.repository.find_account_event_id_by_public_id(account_id, public_id=cursor)
-            if ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(cursor)
-            else None
-        )
-        if account_event_id is None:
+        if (
+            not ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(cursor)
+            or (
+                account_event_id := await self.repository.find_account_event_id_by_public_id(
+                    account_id, public_id=cursor
+                )
+            )
+            is None
+        ):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CURSOR_INVALID)
         return account_event_id
 
     async def list_account_events_page(
-        self, account_id: int, *, cursor: str | None, page_size: int, webhook_events_only: bool = False
+        self, account_access: AccountAccess | AccountAPITokenAccess, *, cursor: str | None, page_size: int
     ) -> AccountEventPageResponse:
-        """The account's events, newest first, paged by id so new ones never shift a page. With ``webhook_events_only``
-        (an API token) you get only the events the webhook sends."""
+        """The account's events, newest first, paged by id so new ones never shift a page. With an API token you get
+        only the events the webhook sends: ``operator.alert`` and ``account.*`` name the operator's problems or the
+        account's addresses."""
+        account_id = account_access.account_id
+        match account_access:
+            case AccountAccess():
+                webhook_events_only = False
+            case AccountAPITokenAccess():
+                webhook_events_only = True
         account_events = await self.repository.list_account_events_page(
             account_id,
             before_event_id=await self.resolve_account_event_cursor(account_id, cursor=cursor) if cursor else None,
@@ -119,6 +122,9 @@ class AccountEventService:
                 account_id=account_event.account_id,
                 account_event_id=account_event.id,
                 account_event_response=self.account_event_presenter.present_account_event(account_event),
+                # The same rule in SQL: ``AccountEventRepository.list_account_events_page``.
+                is_webhook_event=account_event.invoice_id is not None
+                or account_event.event_type.startswith(WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE),
             )
             for account_event in claimed_events
             if account_event.account_id is not None
@@ -131,7 +137,7 @@ class AccountEventService:
         payout_address: str,
         credential_json: dict[str, JsonValue],
         gateway_deposit_address_check: GatewayDepositAddressCheck,
-    ) -> PayoutAddressChange:
+    ) -> None:
         """``AccountService.change_payout_address`` plus its account event, one transaction."""
         payout_address_change = await self.account_service.change_payout_address(
             account_access,
@@ -145,28 +151,27 @@ class AccountEventService:
             event_type=AccountEventType.PAYOUT_ADDRESS_CHANGED,
             data=payout_address_change.model_dump(mode="json"),
         )
-        return payout_address_change
 
     async def enroll_passkey_by_link(
         self, token: SecretStr, *, credential_json: dict[str, JsonValue], label: str
-    ) -> PasskeyEnrollment:
-        """``PasskeyEnrollmentLinkService.enroll_passkey`` plus its account event, one transaction."""
-        passkey_enrollment = await self.passkey_enrollment_link_service.enroll_passkey(
+    ) -> tuple[AccountAccess, SecretStr]:
+        """``AccountPasskeyService.enroll_passkey`` plus its account event, one transaction."""
+        account_access, session_token = await self.account_passkey_service.enroll_passkey(
             token, credential_json=credential_json, label=label
         )
         await self.record_account_event(
             None,
-            account_id=passkey_enrollment.account_id,
+            account_id=account_access.account_id,
             event_type=AccountEventType.PASSKEY_ENROLLED_BY_LINK,
             data={},
         )
-        return passkey_enrollment
+        return account_access, session_token
 
     async def add_passkey(
         self, account_access: AccountAccess, *, credential_json: dict[str, JsonValue], label: str
-    ) -> AccountPasskeySummary:
+    ) -> AccountPasskeyResponse:
         """``AccountPasskeyService.add_passkey`` plus its account event, one transaction."""
-        account_passkey_summary = await self.account_passkey_service.add_passkey(
+        added_passkey = await self.account_passkey_service.add_passkey(
             account_access, credential_json=credential_json, label=label
         )
         await self.record_account_event(
@@ -175,7 +180,7 @@ class AccountEventService:
             event_type=AccountEventType.PASSKEY_ADDED,
             data={},
         )
-        return account_passkey_summary
+        return added_passkey
 
     async def delete_passkey(
         self, account_access: AccountAccess, *, account_passkey_public_id: str, credential_json: dict[str, JsonValue]

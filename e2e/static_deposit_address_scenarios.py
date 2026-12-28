@@ -26,7 +26,7 @@ from json_documents import JSONDocuments
 from static_deposit_addresses import StaticDepositAddresses
 from webhook_signature_check import WebhookSignatureCheck
 
-# backend/app/payments/static_deposit_addresses/deposit_salts.py's domain prefix.
+# The domain prefix in backend/app/payments/static_deposit_addresses/service.py.
 STATIC_DEPOSIT_SALT_DOMAIN = b"pay-7331 static deposit address v1\x00"
 STATIC_DEPOSIT_ADDRESS_ID_PATTERN = re.compile(r"sda_[1-9A-HJ-NP-Za-km-z]{22}")
 # Older than the hot window (chains.toml's default ``static_deposit_hot_window_seconds``, one day).
@@ -210,8 +210,8 @@ class StaticDepositAddressScenarios:
         return static_deposit_address
 
     def derive_salt_hex(self, seed_hex: str, *, account_id: int, chain_key: str, customer_reference: str) -> str:
-        """backend/app/payments/static_deposit_addresses/deposit_salts.py, written out again so the scenario checks
-        it."""
+        """``derive_static_deposit_salt`` in backend/app/payments/static_deposit_addresses/service.py, written out again
+        so the scenario checks it."""
         message = STATIC_DEPOSIT_SALT_DOMAIN
         for field in (str(account_id), chain_key, customer_reference):
             encoded = field.encode("utf-8")
