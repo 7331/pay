@@ -1409,7 +1409,8 @@ pay-7331/
   e2e/                the fork stack (fork_stack.py and the helper modules it is made of) and its flows:
                       polygon_fork_flow.py with its scenario modules, browser_flow.py, mixed_network_flow.py,
                       arbitrum_sequencer_flow.py, python_sdk_flow.py; the live runs polygon_live_flow.py and
-                      arbitrum_live_flow.py with their run_*.sh wrappers (section 12)
+                      arbitrum_live_flow.py with the polygon_live_*, arbitrum_live_* and live_* modules they are made
+                      of and their run_*.sh wrappers, which copy those modules into the container (section 12)
   backend/
     chains.toml       public chain facts: ids, RPC URLs, assets, feeds, factory, finality, poll interval
     migrations/       Alembic, forward only

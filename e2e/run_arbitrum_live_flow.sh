@@ -20,7 +20,8 @@ readable_copy="$(mktemp -d)"
 session_folder="$(mktemp -d)"
 trap 'rm -r "${readable_copy}" "${session_folder}"' EXIT
 chmod 755 "${readable_copy}"
-install -m 644 "${repository_root}/e2e/arbitrum_live_flow.py" "${readable_copy}/arbitrum_live_flow.py"
+# The flow and every module it imports: a new one is copied by its name or must be added here.
+install -m 644 "${repository_root}"/e2e/{arbitrum_live_*,live_*,flow_checks,json_documents}.py "${readable_copy}/"
 # Only from the file: a token inherited from the caller's environment is dropped.
 unset PAY_LIVE_OPERATOR_API_TOKEN
 operator_token_options=()
