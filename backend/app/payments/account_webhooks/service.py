@@ -203,15 +203,7 @@ class AccountWebhookService:
         """An invoice's ``callback_url``: the webhook URL's rules (https, no user info or fragment, no address off the
         public internet), and an account webhook whose secret signs it. The invoices domain's
         ``InvoiceCallbackUrlChecker``, wired by app/lifespan (this domain sits above invoices)."""
-        try:
-            self.receiver_address_resolver.split_webhook_url(callback_url)
-        except HTTPException as refusal:
-            api_refusal = ApiRefusalReader().read_api_refusal(refusal)
-            if api_refusal.code is not ApiErrorCode.VALIDATION_ERROR:
-                raise
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR, message=api_refusal.message.replace("url:", "callback_url:", 1)
-            ) from refusal
+        self.receiver_address_resolver.split_webhook_url(callback_url, field_name="callback_url")
         if await self.repository.find_endpoint(account_id) is None:
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.WEBHOOK_NOT_SET,
