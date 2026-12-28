@@ -50,7 +50,9 @@ class InvoicePresenter:
         quote = snapshot.latest_quote
         show_payment = asset is not None and invoice.status != InvoiceStatus.AWAITING_ASSET
         payment_asset = asset if show_payment else None
-        monero_confirmations = self.monero_invoice_presenter.find_confirmations(snapshot)
+        monero_confirmations = (
+            self.monero_invoice_presenter.find_confirmations(snapshot) if payment_asset is not None else None
+        )
         return InvoicePublicResponse(
             id=invoice.id,
             url=f"{snapshot.public_base_url}/i/{invoice.id}",

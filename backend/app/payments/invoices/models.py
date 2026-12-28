@@ -684,7 +684,7 @@ class InvoicePublicResponse(ApiResponse):
     # Never credited; false on every EVM invoice.
     is_payment_seen: bool
     # A Monero invoice's confirmations of its best payment (its newest credited one, 0 while nothing is credited) and
-    # the count at which money moves; both null on every EVM invoice.
+    # the count at which money moves; both null on every EVM invoice, and until the payer picks.
     confirmations: int | None
     required_confirmations: int | None
     # The invoice's account's support contact; null for a signed-out invoice or an account that set none.
