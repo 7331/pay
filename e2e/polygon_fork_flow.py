@@ -859,7 +859,9 @@ def scenario_accept_partial_after_a_third_party_sweep(context: FlowContext) -> d
 def scenario_paid_inside_the_quote_final_after_it(context: FlowContext) -> dict[str, object]:
     """Mined while the quote is live, final after it lapsed: valued at the quote (the payment's block time), not the
     feed at the finalized head's time (2026-10-09). The fork's feeds never move, so the quote's POL price is doubled
-    and its amount halved in the database: at the quote that pays the invoice, at the feed it is half short."""
+    and its amount halved in the database: at the quote that pays the invoice, at the feed it is half short.
+    The fork's clock falls behind the real one (69 s seen late in a long run), so the quote is backdated an hour:
+    otherwise the payment's block could be older than the quote."""
     payer = HARNESS_ACCOUNTS[14].address
     invoice = create_invoice(
         context, amount="2", currency="USD", assets=[NATIVE_SYMBOL], destination_address=Account.create().address,
@@ -870,7 +872,7 @@ def scenario_paid_inside_the_quote_final_after_it(context: FlowContext) -> dict[
     run_sql(
         context,
         f"UPDATE price_quotes SET asset_price_usd = asset_price_usd * 2, amount_base_units = {halved_amount_due_wei}, "
-        f"created_at = now() - interval '1 minute' WHERE invoice_id = '{invoice_id}'",
+        f"created_at = now() - interval '1 hour' WHERE invoice_id = '{invoice_id}'",
     )
     run_sql(context, f"UPDATE invoices SET amount_due_base_units = {halved_amount_due_wei} WHERE id = '{invoice_id}'")
     pause_mining(context.http_client)
