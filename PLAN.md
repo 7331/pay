@@ -827,12 +827,15 @@ Times are ISO 8601 UTC strings; asset and fiat amounts are decimal strings. `GET
   invoice names no network until the payer's pick. `amount_remaining` is "0" once paid. `payment_uri` asks for
   `amount_remaining`.
 - `payment_options` is filled only while `awaiting_asset` on a fiat invoice, `[{"chain": {...}, "asset": {...},
-  "amount": "5.00"}]`: each offered coin on each chain, in the maker's order, with what picking it would ask right now
-  (the quote's own rounding at the live feed price; null when the chain's feeds do not answer), for the coin picker; not
-  a quote.
-- `price` is what the maker asked: a USD or EUR amount, or a coin amount with the coin's symbol as `currency`.
+  "amount": "5.00"}]`: each offered coin on each chain, the maker's first chain first and each chain's coins in the
+  maker's order (two or more further chains can come in another order, as jsonb sorts its keys), with what picking it
+  would ask right now (the quote's own rounding at the live feed price; null when the chain's feeds do not answer), for
+  the coin picker; not a quote.
+- `price` is what the maker asked: a USD or EUR amount, or a coin amount with the coin's symbol as `currency`
+  (`amount` is null once the gateway no longer lists that coin, as its decimals are unknown).
   `estimated_value` is always an object: what the price is worth in USD and EUR, for a coin price the live equivalents
-  of `amount_due` (feed price, cached about 30 s); a value is null only when no feed answers.
+  of `amount_due` (feed price, cached about 30 s); a value is null only when no feed answers or
+  the coin is no longer listed.
 - `refund_offer.senders` is `[{"from_address": "0x99...", "amount": "12.5"}]` when `is_available`; else
   `unavailable_reason` is one of `not_overpaid`, `receiver_settles` (not an operator-destination invoice, section 6),
   `payment_window_open`, `below_minimum`, `price_unavailable`, `unknown_sender`, `contract_sender`,
