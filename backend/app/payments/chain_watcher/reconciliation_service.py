@@ -98,9 +98,7 @@ class ReconciliationService:
         self.wal_archiving_check_service = WalArchivingCheckService(session)
         self.static_deposit_reconciliation_service = StaticDepositReconciliationService(
             settlement_service=self.settlement_service,
-            static_deposit_readings_service=StaticDepositReadingsService.on_session(
-                session, redis=redis, wiring=wiring
-            ),
+            static_deposit_readings_service=StaticDepositReadingsService(session, redis=redis, wiring=wiring),
         )
         self.price_feed_reconciliation_service = PriceFeedReconciliationService()
         self.settlement_consistency_finder = SettlementConsistencyFinder()

@@ -98,7 +98,7 @@ class EvmDepositTargets:
         address = to_checksum_address(destination_address)
         if address in {ZERO_ADDRESS, chain.factory_address}:
             raise DestinationRefusedError("destination_address: not a destination money can be sent to")
-        if await self.wiring.gateway_deposit_address_check(self.repository.session, address):
+        if await self.wiring.gateway_deposit_address_check(self.repository.session).is_gateway_deposit_address(address):
             raise DestinationRefusedError("destination_address: that is a deposit address of this gateway")
         if not allow_contract_destination:
             try:

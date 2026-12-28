@@ -24,23 +24,15 @@ from app.payments.invoices.models import (
     PaymentOption,
 )
 from app.payments.payment_links.enums import PaymentLinkStatus
+from app.payments.payment_links.uppercase_text_reader import UppercaseTextReader
 from app.shared.logging import LogEvent
 from app.shared.models import ApiRequest, ApiResponse, MultilineText, WebPageUrl
 
 MAXIMUM_PAYMENT_LINK_QUANTITY = 1000
 
 
-def uppercase_text(value: object) -> object:
-    """``usd`` reads as ``USD``, as it always has; anything not text is left for the enum to refuse."""
-    match value:
-        case str():
-            return value.upper()
-        case _:
-            return value
-
-
 # USD or EUR, in any case: a coin-priced link is not offered.
-CaseInsensitiveFiatCurrency = Annotated[FiatCurrency, BeforeValidator(uppercase_text)]
+CaseInsensitiveFiatCurrency = Annotated[FiatCurrency, BeforeValidator(UppercaseTextReader().uppercase_text)]
 
 
 class CreatePaymentLinkRequest(ApiRequest):

@@ -12,7 +12,7 @@ from app.payments.invoices.dependencies import InvoiceServiceDependency
 def get_invoice_schedule_service(
     session: DatabaseSession, *, invoice_service: InvoiceServiceDependency
 ) -> InvoiceScheduleService:
-    return InvoiceScheduleService.on_session(session, invoice_service=invoice_service)
+    return InvoiceScheduleService(session, invoice_service=invoice_service)
 
 
 InvoiceScheduleServiceDependency = Annotated[InvoiceScheduleService, Depends(get_invoice_schedule_service)]

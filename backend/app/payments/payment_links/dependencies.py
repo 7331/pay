@@ -12,7 +12,7 @@ from app.payments.payment_links.service import PaymentLinkService
 def get_payment_link_service(
     session: DatabaseSession, *, invoice_service: InvoiceServiceDependency
 ) -> PaymentLinkService:
-    return PaymentLinkService.on_session(session, invoice_service=invoice_service)
+    return PaymentLinkService(session, invoice_service=invoice_service)
 
 
 PaymentLinkServiceDependency = Annotated[PaymentLinkService, Depends(get_payment_link_service)]

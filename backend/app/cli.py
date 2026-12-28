@@ -148,7 +148,7 @@ async def sweep_static_deposit_address(
             resources.database.session_factory() as session,
             session.begin(),
         ):
-            readings_service = StaticDepositReadingsService.on_session(
+            readings_service = StaticDepositReadingsService(
                 session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
             )
             recorded = await readings_service.sweep_by_hand(

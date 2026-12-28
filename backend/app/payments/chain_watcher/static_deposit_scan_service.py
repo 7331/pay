@@ -114,7 +114,7 @@ class StaticDepositScanService:
         self.address_topic_encoder = AddressTopicEncoder()
 
     def readings_on(self, session: AsyncSession) -> StaticDepositReadingsService:
-        return StaticDepositReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
+        return StaticDepositReadingsService(session, redis=self.redis, wiring=self.wiring)
 
     def name_scan_tier(self, *, is_hot_tier: bool) -> str:
         return "hot" if is_hot_tier else "cold"

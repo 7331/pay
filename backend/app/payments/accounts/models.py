@@ -6,11 +6,11 @@ Typed log records of accounts, passkeys and sessions. Ids only: never a username
 credential or a client IP.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 import logging
-from typing import Annotated
+from typing import Annotated, Protocol
 
 from pydantic import AliasPath, BaseModel, ConfigDict, Field, JsonValue, SecretStr, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,11 +25,17 @@ from app.shared.models import ApiRequest, ApiResponse, SingleLineText
 ACCOUNT_SESSION_COOKIE_NAME = "__Host-pay_account_session"
 
 
-# (session, checksummed address): True when it is one of this gateway's deposit addresses, an invoice's or a static
-# one; never a payout address or an invoice destination, since money sent there would only be swept back to it
-# (2026-10-21). Built in the static deposit addresses domain and handed down by app/lifespan, as the domains below it
-# cannot import it. A plain Callable, as ``InvoiceCallbackUrlCheck``: InvoiceWiring (a pydantic model) holds it.
-GatewayDepositAddressCheck = Callable[[AsyncSession, str], Awaitable[bool]]
+class GatewayDepositAddressChecker(Protocol):
+    """Whether a checksummed address is one of this gateway's deposit addresses, an invoice's or a static one; never a
+    payout address or an invoice destination, since money sent there would only be swept back to it (2026-10-21)."""
+
+    async def is_gateway_deposit_address(self, address: str) -> bool: ...
+
+
+# Makes the checker on a session. Built in the static deposit addresses domain and handed down by app/lifespan, as the
+# domains below it cannot import it. A plain Callable, as ``InvoiceCallbackUrlCheck``: InvoiceWiring (a pydantic model)
+# holds it.
+GatewayDepositAddressCheck = Callable[[AsyncSession], GatewayDepositAddressChecker]
 
 
 class RelyingParty(BaseModel):
