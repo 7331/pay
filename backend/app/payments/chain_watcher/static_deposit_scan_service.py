@@ -34,7 +34,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 import math
-import time
 
 from eth_utils import to_checksum_address
 from pydantic import JsonValue
@@ -45,7 +44,7 @@ from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
 from app.infrastructure.evm_rpc_api.errors import EvmLogRangeRefusedError, EvmRpcUnavailableError
 from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
-from app.payments.chain_watcher.canonical_payments import address_topic
+from app.payments.chain_watcher.address_topic_encoder import AddressTopicEncoder
 from app.payments.chain_watcher.models import (
     ReconciliationFinding,
     StaticDepositAttributionSkipped,
@@ -53,6 +52,7 @@ from app.payments.chain_watcher.models import (
     StaticDepositScanSlowerThanInterval,
     StaticDepositsScanned,
 )
+from app.payments.chain_watcher.static_deposit_log_calls_spent_error import StaticDepositLogCallsSpentError
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EvmChainConfiguration
@@ -90,16 +90,7 @@ ADDRESSES_PER_LOG_FILTER = 100
 # The most eth_getLogs one slice's attribution makes; past it the slice's new money is recorded with no sender.
 STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE = 50
 
-
-class StaticDepositLogCallsSpentError(Exception):
-    """A slice's attribution needs more than ``STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE`` eth_getLogs."""
-
-
 type SessionFactory = Callable[[], AsyncSession]
-
-
-def name_scan_tier(*, is_hot_tier: bool) -> str:
-    return "hot" if is_hot_tier else "cold"
 
 
 class StaticDepositScanService:
@@ -120,9 +111,13 @@ class StaticDepositScanService:
         # in time.
         self.slow_pass_by_tier: dict[bool, tuple[float, float]] = {}
         self.multicall3_codec = Multicall3Codec()
+        self.address_topic_encoder = AddressTopicEncoder()
 
     def readings_on(self, session: AsyncSession) -> StaticDepositReadingsService:
         return StaticDepositReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
+
+    def name_scan_tier(self, *, is_hot_tier: bool) -> str:
+        return "hot" if is_hot_tier else "cold"
 
     def addresses_per_aggregate3_chunk(self) -> int:
         return max(1, MULTICALL3_CHUNK_SIZE // len(self.chain.assets))
@@ -144,7 +139,7 @@ class StaticDepositScanService:
         budget_addresses = max(1, STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK // len(self.chain.assets))
         hot_tier_addresses = (
             max(1, math.floor(budget_addresses * STATIC_DEPOSIT_HOT_TIER_SHARE_OF_BUDGET))
-            if self.is_pass_running_or_due(is_hot_tier=False, now=time.time())
+            if self.is_pass_running_or_due(is_hot_tier=False, now=datetime.now(UTC).timestamp())
             else budget_addresses
         )
         hot_addresses_read = await self.scan_tier_slice(
@@ -160,15 +155,15 @@ class StaticDepositScanService:
         """A ``static_deposit_scan_slow`` alert per tier whose last pass ran over its interval."""
         return [
             ReconciliationFinding(
-                problem_key=f"static_deposit_scan_slow:{self.chain.key}:{name_scan_tier(is_hot_tier=is_hot_tier)}",
+                problem_key=f"static_deposit_scan_slow:{self.chain.key}:{self.name_scan_tier(is_hot_tier=is_hot_tier)}",
                 alert_kind="static_deposit_scan_slow",
                 invoice_id=None,
-                message=f"The {name_scan_tier(is_hot_tier=is_hot_tier)} static deposit address scan on "
+                message=f"The {self.name_scan_tier(is_hot_tier=is_hot_tier)} static deposit address scan on "
                 f"{self.chain.name} took {pass_seconds:.0f} s for a {interval_seconds:.0f} s interval: raise "
                 "STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK or cap PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT "
                 "lower (watcher log `chain_watcher_static_deposit_scan`).",
                 columns={
-                    "scan tier": name_scan_tier(is_hot_tier=is_hot_tier),
+                    "scan tier": self.name_scan_tier(is_hot_tier=is_hot_tier),
                     "pass seconds": f"{pass_seconds:.0f}",
                     "interval seconds": f"{interval_seconds:.0f}",
                 },
@@ -180,7 +175,7 @@ class StaticDepositScanService:
         self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads, is_hot_tier: bool, maximum_addresses: int
     ) -> int:
         """One slice of the tier's pass when one is due or running; how many addresses it read."""
-        now = time.time()
+        now = datetime.now(UTC).timestamp()
         scan_pass = await self.find_or_start_pass(is_hot_tier=is_hot_tier, now=now)
         if scan_pass is None:
             return 0
@@ -232,7 +227,7 @@ class StaticDepositScanService:
         self.running_pass_by_tier[scan_pass.is_hot_tier] = None
         if scan_pass.addresses_read == 0:
             return
-        scan_tier = name_scan_tier(is_hot_tier=scan_pass.is_hot_tier)
+        scan_tier = self.name_scan_tier(is_hot_tier=scan_pass.is_hot_tier)
         interval_seconds = self.tier_interval_seconds(is_hot_tier=scan_pass.is_hot_tier)
         pass_seconds = now - scan_pass.started_at_timestamp
         logger.emit(
@@ -435,7 +430,11 @@ class StaticDepositScanService:
         range_blocks = STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS
         calls_made = 0
         for deposit_chunk in batched(deposit_addresses, ADDRESSES_PER_LOG_FILTER, strict=False):
-            topics: list[JsonValue] = [TRANSFER_TOPIC, None, [address_topic(address) for address in deposit_chunk]]
+            topics: list[JsonValue] = [
+                TRANSFER_TOPIC,
+                None,
+                [self.address_topic_encoder.encode_address_topic(address) for address in deposit_chunk],
+            ]
             range_from_block = from_block
             while range_from_block <= to_block:
                 if calls_made >= STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE:

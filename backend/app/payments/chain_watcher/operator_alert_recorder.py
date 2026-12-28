@@ -92,7 +92,7 @@ class OperatorAlertRecorder:
             if account_id is None:
                 for finding in due_findings:
                     self.last_recorded_monotonic_by_problem_key[finding.problem_key] = now_monotonic
-                    log_operator_alert(finding, chain_key=chain_key, recorded_on_account=False)
+                    self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=False)
                 return OperatorAlertRecording(
                     alerted_problem_keys=[finding.problem_key for finding in due_findings], operator_account_found=False
                 )
@@ -147,7 +147,7 @@ class OperatorAlertRecorder:
         account_id: int,
         service: AccountEventService,
     ) -> None:
-        log_operator_alert(finding, chain_key=chain_key, recorded_on_account=True)
+        self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=True)
         await service.record_account_event(
             None,
             account_id=account_id,
@@ -163,13 +163,14 @@ class OperatorAlertRecorder:
             },
         )
 
-
-def log_operator_alert(finding: ReconciliationFinding, *, chain_key: str | None, recorded_on_account: bool) -> None:
-    logger.emit(
-        OperatorAlertRaised(
-            chain_key=chain_key,
-            alert_kind=finding.alert_kind or "",
-            problem_key=finding.problem_key,
-            recorded_on_account=recorded_on_account,
-        ),
-    )
+    def log_operator_alert(
+        self, finding: ReconciliationFinding, *, chain_key: str | None, recorded_on_account: bool
+    ) -> None:
+        logger.emit(
+            OperatorAlertRaised(
+                chain_key=chain_key,
+                alert_kind=finding.alert_kind or "",
+                problem_key=finding.problem_key,
+                recorded_on_account=recorded_on_account,
+            ),
+        )

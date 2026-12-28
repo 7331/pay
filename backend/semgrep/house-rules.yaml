@@ -282,7 +282,6 @@ rules:
         - app/lifespan/composition.py
         - app/payments/account_events/router.py
         - app/payments/accounts/preferences_service.py
-        - app/payments/chain_watcher/reconciliation_service.py
         - app/payments/invoice_schedules/router.py
         - app/payments/invoice_schedules/service.py
         - app/payments/invoices/invoice_creation.py
