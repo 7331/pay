@@ -9,7 +9,7 @@ check from ``POST /account-webhook/change-options``.
 - ``POST /account-webhook/secret-rotation`` (``{"credential"}``): a new secret, answered once.
 - ``DELETE /account-webhook``: removes it; pending deliveries fail.
 - ``POST /account-webhook/test-events`` (``{"event_type"}``, optional): queues a test (202): ``webhook.test`` with a
-  message, or a sample invoice in the state that event type leaves one in, marked ``"is_test": true`` (2026-10-21).
+  message, or a sample invoice in the state that event type leaves one in, marked ``"test": true`` (2026-10-21).
 - ``POST /account-webhook/deliveries/{id}/resend``: queues that message again, same ``webhook-id`` and body.
 - Both are 409 ``webhook_disabled`` while a 410 keeps the webhook disabled.
 

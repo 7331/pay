@@ -30,9 +30,9 @@ class OfferedChainsResolver:
         assets_by_chain: dict[str, list[str]] | None,
         defaulted_chains: bool,
     ) -> dict[str, list[AssetConfiguration]]:
-        """Each offered chain's coins, in the order of ``chain_keys``. A chain named in ``assets_by_chain`` takes exactly that list (each coin must exist there, at
-        least one); any other takes the coins of ``asset_symbols`` it lists (case-insensitive, a repeat dropped, first
-        mention kept)."""
+        """Each offered chain's coins, in the order of ``chain_keys``. A chain named in ``assets_by_chain`` takes exactly
+        that list (each coin must exist there, at least one); any other takes the coins of ``asset_symbols`` it lists
+        (case-insensitive, a repeat dropped, first mention kept)."""
         if not asset_symbols and not assets_by_chain:
             raise ApiRefusalBuilder().build(
                 ApiErrorCode.VALIDATION_ERROR, message="accepted_assets: tick at least one coin"
