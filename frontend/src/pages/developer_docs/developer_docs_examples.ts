@@ -18,7 +18,7 @@ export const createInvoiceExample = buildRequestExample({
 export const readInvoiceExample = buildRequestExample({
   method: "GET", path: "/invoices/{invoice_id}", pathVariables: { invoice_id: "PAY_INVOICE_ID" }, authenticated: true,
   resultName: "invoice", aiohttpFunctionName: "read_invoice",
-  sdkImports: ["from pay_7331.invoices.invoice_checker import InvoiceChecker"],
+  sdkImports: ["from pay_7331.invoice_checker import InvoiceChecker"],
   sdkLines: ["invoice = pay.invoices.get(PAY_INVOICE_ID)", "if InvoiceChecker().is_paid(invoice):", "    ...  # fulfil the order"],
 })
 
@@ -257,19 +257,16 @@ export const listDepositAddressesExample = buildRequestExample({
 })
 
 export const receiveWebhookExample = `from aiohttp import web
-from pay_7331.invoices.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import InvoiceChecker
 from pay_7331.webhook_verifier import WebhookVerifier
 
 webhook_verifier = WebhookVerifier("whsec_...")
 
 
 async def receive_pay_webhook(request: web.Request) -> web.Response:
-    try:
-        event = webhook_verifier.verify(
-            await request.read(), headers=request.headers, accept_tests=True
-        )
-    except ValueError:  # not from us
-        return web.Response(status=400)
+    body = await request.read()
+    if (event := webhook_verifier.verify(body, headers=request.headers, accept_tests=True)) is None:
+        return web.Response(status=400)  # not from us
     invoice = event.invoice
     if invoice and not event.is_test and InvoiceChecker().is_paid(invoice):
         ...  # fulfil invoice.order_id, once: an event can come twice

@@ -6,10 +6,11 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, SecretStr
 
-from pay_7331.transport.models import APIRequest
+from pay_7331.models import RequestFields
 
 PRODUCTION_BASE_URL = "https://pay.7331.org"
 SANDBOX_BASE_URL = "https://pay-sandbox.7331.org"
+DEFAULT_TIMEOUT_SECONDS = 30
 # What a token made in Settings looks like. Checked before the token goes into a header, so that one with a stray
 # newline or space fails at once and shows up in no message.
 API_TOKEN_PATTERN = re.compile(r"pay_tok_[A-Za-z0-9_-]{43,128}")
@@ -39,21 +40,28 @@ class APIProtocol:
         self.timeout = timeout
 
     def build_http_request(
-        self, api_request: APIRequest, *, http_client: httpx.Client | httpx.AsyncClient
+        self,
+        method: str,
+        *,
+        path: tuple[str, ...],
+        query: RequestFields | None,
+        body: RequestFields | None,
+        http_client: httpx.Client | httpx.AsyncClient,
     ) -> httpx.Request:
+        """``path`` is what comes after ``/api/v1``, its parts not escaped yet."""
         headers = {
             "Authorization": f"Bearer {self.api_token.get_secret_value()}",
             "Accept": "application/json, text/csv",
             "User-Agent": f"pay-7331-python/{SDK_VERSION}",
         }
         content: str | None = None
-        if api_request.body is not None:
+        if body is not None:
             headers["Content-Type"] = "application/json"
-            content = api_request.body.model_dump_json(exclude_none=True)
+            content = body.model_dump_json(exclude_none=True)
         return http_client.build_request(
-            api_request.method,
-            "/".join([self.api_url, *(quote(part, safe="") for part in api_request.path)]),
-            params=api_request.query.model_dump(mode="json", exclude_none=True) if api_request.query else None,
+            method,
+            "/".join([self.api_url, *(quote(part, safe="") for part in path)]),
+            params=query.model_dump(mode="json", exclude_none=True) if query else None,
             headers=headers,
             content=content,
             # None: the caller's own client keeps the timeouts it was made with.
@@ -65,8 +73,7 @@ class APIProtocol:
         return response_model.model_validate_json(response.content)
 
     def require_csv(self, response: httpx.Response) -> None:
-        content_type = response.headers.get("content-type", "")
-        if not content_type.startswith("text/csv"):
+        if not (content_type := response.headers.get("content-type", "")).startswith("text/csv"):
             raise ValueError(f"the answer is {content_type or 'untyped'}, not CSV")
 
     def raise_for_status(self, response: httpx.Response) -> None:

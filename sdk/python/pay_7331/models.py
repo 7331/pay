@@ -1,4 +1,4 @@
-"""What the API answers, field for field (https://pay.7331.org/docs).
+"""What the API answers, field for field (https://pay.7331.org/docs), and at the end what it takes.
 
 Amounts are ``Decimal``, never a float, times are timezone-aware, and fields this release does not know are ignored. An
 event holds its invoice or deposit address as it stood back then, so a field added to those later needs a default.
@@ -9,7 +9,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Generic, TypeAlias, TypedDict, TypeVar
 
-from pydantic import AliasPath, BaseModel, ConfigDict, Field, JsonValue
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, JsonValue, PlainSerializer, Strict, StrictInt, StrictStr
 
 from pay_7331.enums import (
     ChainKind,
@@ -26,8 +26,12 @@ from pay_7331.enums import (
     UncreditedReason,
 )
 
-# A str, Decimal or int. A float is refused: it could not be exact.
-Amount: TypeAlias = str | Decimal | int
+# A str, Decimal or int, sent as the plain decimal string the API takes, never with an exponent. Strict, so that pydantic
+# turns no float into a Decimal: it could not be exact.
+Amount: TypeAlias = Annotated[
+    StrictStr | Annotated[Decimal, Strict()] | StrictInt,
+    PlainSerializer(lambda amount: f"{amount:f}" if type(amount) is Decimal else str(amount), return_type=str),
+]
 # The networks a payer picks from, in order, each with its coins, or None for the network's default coins.
 AcceptedAssets: TypeAlias = Mapping[str, Sequence[str] | None]
 
@@ -354,36 +358,112 @@ class Schedule(PayModel):
     updated_at: datetime
 
 
-class Event(PayModel):
+class EventContent(PayModel):
     """Something that happened to an invoice or a deposit address, as it stood then. ``invoice`` is set on
     ``invoice.*``, ``refund.*`` and ``schedule.*`` events; ``deposit_address`` on ``deposit_address.*`` ones, with the
     ``payment`` or the ``sweep`` the event is about."""
 
-    # The same id a webhook delivers the event under.
+    # The same on every delivery and in ``pay.events``, so store it and skip an event you have seen.
     id: str
     type: Annotated[EventType | str, Field(union_mode="left_to_right")]
+    invoice: Invoice | None = Field(default=None, validation_alias=AliasPath("data", "invoice"))
+    deposit_address: DepositAddress | None = Field(default=None, validation_alias=AliasPath("data", "deposit_address"))
+    payment: DepositAddressPayment | None = Field(default=None, validation_alias=AliasPath("data", "payment"))
+    sweep: DepositAddressSweep | None = Field(default=None, validation_alias=AliasPath("data", "sweep"))
+    # The same as sent, for what this release has no field for.
+    data: JsonValue = Field(repr=False)
+
+
+class Event(EventContent):
     created_at: datetime
     # None on an event about a deposit address.
     invoice_id: str | None
-    invoice: Invoice | None = Field(default=None, validation_alias=AliasPath("data", "invoice"))
-    deposit_address: DepositAddress | None = Field(default=None, validation_alias=AliasPath("data", "deposit_address"))
-    payment: DepositAddressPayment | None = Field(default=None, validation_alias=AliasPath("data", "payment"))
-    sweep: DepositAddressSweep | None = Field(default=None, validation_alias=AliasPath("data", "sweep"))
-    # The same as sent, for what this release has no field for.
-    data: JsonValue = Field(repr=False)
 
 
-class WebhookEvent(PayModel):
-    """A verified webhook delivery. ``id`` is the same on every retry, so store it and skip one you have seen. Never
-    fulfil one with ``is_test``: "Send test event" in Settings sent it and its invoice does not exist."""
+class WebhookEvent(EventContent):
+    """A verified webhook delivery. Never fulfil one with ``is_test``: "Send test event" in Settings sent it and its
+    invoice does not exist."""
 
-    is_test: bool
-    id: str
-    type: Annotated[EventType | str, Field(union_mode="left_to_right")]
     timestamp: datetime
-    invoice: Invoice | None = Field(default=None, validation_alias=AliasPath("data", "invoice"))
-    deposit_address: DepositAddress | None = Field(default=None, validation_alias=AliasPath("data", "deposit_address"))
-    payment: DepositAddressPayment | None = Field(default=None, validation_alias=AliasPath("data", "payment"))
-    sweep: DepositAddressSweep | None = Field(default=None, validation_alias=AliasPath("data", "sweep"))
-    # The same as sent, for what this release has no field for.
-    data: JsonValue = Field(repr=False)
+    # Only a test delivery has the key.
+    is_test: bool = False
+
+
+class RequestFields(PayModel):
+    """The base of every JSON body and query string. A field left at None is not sent, so the API's own default
+    applies."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PriceBody(RequestFields):
+    amount: Amount
+    currency: str
+
+
+class InvoiceTermsBody(RequestFields):
+    """What an invoice, a payment link and a schedule are all made with."""
+
+    price: PriceBody
+    accepted_assets: AcceptedAssets | None
+    destination_address: str | None
+    allow_contract_destination: bool
+    note: str | None
+    lifetime_seconds: int | None
+    underpayment_tolerance_percent: Amount | None
+    return_url: str | None
+
+
+class CreateInvoiceBody(InvoiceTermsBody):
+    order_id: str | None
+    metadata: Mapping[str, JsonValue] | None
+    underpaid_open_until: datetime | None
+    success_url: str | None
+    callback_url: str | None
+    replace_expired: bool
+
+
+class CreatePaymentLinkBody(InvoiceTermsBody):
+    quantity: int
+
+
+class CreateScheduleBody(InvoiceTermsBody):
+    interval: str
+    starts_at: datetime | None
+    ends_after_invoice_count: int | None
+    ends_at: datetime | None
+    order_id_prefix: str | None
+    metadata: Mapping[str, JsonValue] | None
+    success_url: str | None
+    callback_url: str | None
+
+
+class CreateDepositAddressBody(RequestFields):
+    customer_reference: str
+    chain_id: str | None
+    asset_symbols: Sequence[str] | None
+    allow_contract_destination: bool
+
+
+class PageQuery(RequestFields):
+    limit: int | None = None
+    cursor: str | None = None
+
+
+class InvoiceListQuery(PageQuery):
+    order_id: str | None = None
+    status: str | None = None
+    order_id_prefix: str | None = None
+    paid_from: datetime | None = None
+
+
+class InvoiceExportQuery(RequestFields):
+    status: str | None
+    created_from: datetime | None
+    created_before: datetime | None
+
+
+class DepositAddressListQuery(PageQuery):
+    customer_reference: str | None
+    customer_reference_prefix: str | None
+    chain_id: str | None
