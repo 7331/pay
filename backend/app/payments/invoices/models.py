@@ -5,13 +5,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts.enums import SupportContactKind
+from app.payments.accounts.models import SellerSupportContact
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
-from app.payments.chains.models import ChainAsset, InvoiceChain
+from app.payments.chains.models import AssetConfiguration, ChainAsset, ChainConfiguration, InvoiceChain
 from app.payments.invoices.enums import (
     FiatCurrency,
     InvoiceStatus,
@@ -20,12 +21,18 @@ from app.payments.invoices.enums import (
     RefundUnavailableReason,
     StrayRefundHandling,
 )
-from app.payments.invoices.metadata_bounds import MetadataBounds
-from app.payments.invoices.private_view_key_requirement import PrivateViewKeyRequirement
-from app.payments.invoices.request_time_bounds import RequestTimeBounds
+from app.payments.invoices.request_value_bounds import InvoiceMetadata, MoneroPrivateViewKey, RequestTime
+from app.payments.invoices.tables import (
+    DepositSweepEvent,
+    Invoice,
+    InvoicePayment,
+    InvoiceStrayPayment,
+    MoneroPayment,
+)
+from app.payments.price_quotes.models import ChainPrices, QuoteValue
 from app.payments.settlements.enums import OperationStatus
+from app.payments.settlements.models import OperationValue
 from app.shared.models import (
-    SINGLE_LINE_PATTERN,
     APIRequest,
     APIResponse,
     IdentifierText,
@@ -34,26 +41,35 @@ from app.shared.models import (
 )
 
 
-class NewInvoice(BaseModel):
-    """An invoice to make, as the public or the account route describes it (amounts already parsed)."""
+class InvoiceOffer(BaseModel):
+    """The chains and coins an invoice, quantity link or schedule offers, read from its request's
+    ``accepted_assets``."""
 
     model_config = ConfigDict(frozen=True)
 
     # One chain, or several EVM chains the payer picks from; the first prices the invoice until the
     # pick.
     chain_keys: list[str]
-    # True when the gateway chose ``chain_keys`` (every enabled EVM chain, when the request names no network): a chain
-    # with none of ``assets``, or one whose RPC cannot be reached to check the destination, is left out instead of
-    # refusing the invoice.
-    defaulted_chains: bool = False
-    amount: Decimal
-    # USD, EUR or an asset symbol.
-    currency: str
     # Each chain takes the ones it lists, except a chain in ``assets_by_chain``.
     assets: list[str]
     # The maker's exact coins per chain: a chain named here takes this list, whatever ``assets``
     # says; its keys are among ``chain_keys``.
     assets_by_chain: dict[str, list[str]] | None = None
+    # True when the gateway chose ``chain_keys`` (every enabled EVM chain, when the request names no network): a chain
+    # with none of ``assets``, or one whose RPC cannot be reached to check the destination, is left out instead of
+    # failing the invoice.
+    defaulted_chains: bool = False
+
+
+class NewInvoice(BaseModel):
+    """An invoice to make, as the public or the account route describes it (amounts already parsed)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    offer: InvoiceOffer
+    amount: Decimal
+    # USD, EUR or an asset symbol.
+    currency: str
     # Required: the public route has the payer paste it, the account route defaults it to the payout address.
     destination_address: str
     # The signed-in account making it; None when made signed out.
@@ -63,7 +79,7 @@ class NewInvoice(BaseModel):
     order_id: str | None = None
     # The maker's payment window and accepted shortfall for every offered chain; None: each chain takes the account's
     # saved default for it, else the server's 30 minutes and 1%, resolved once when the
-    # invoice is made (``invoice_payment_terms.py``).
+    # invoice is made (``offered_chains.py``).
     lifetime_seconds: int | None = None
     accuracy_percent: Decimal | None = None
     underpaid_open_until: datetime | None = None
@@ -93,20 +109,27 @@ class InvoicePaymentTerms(BaseModel):
     accuracy_percent: Decimal
 
 
-class InvoiceOffer(BaseModel):
-    """The chains and coins an invoice, quantity link or schedule offers, read from its request's
-    ``accepted_assets``: ``NewInvoice``'s ``chain_keys``, ``defaulted_chains``, ``assets`` and ``assets_by_chain``."""
+class InvoicePaymentTarget(BaseModel):
+    """Where a new invoice is paid: an EVM deposit clone and its destination, or a Monero subaddress and its wallet's
+    primary address with the wallet and minor it was derived from. An invoice offering several chains has only its
+    destination until the payer picks (``deposit_address`` None)."""
 
     model_config = ConfigDict(frozen=True)
 
-    chain_keys: list[str]
-    defaulted_chains: bool
-    assets: list[str]
-    assets_by_chain: dict[str, list[str]] | None
+    deposit_address: str | None
+    destination_address: str
+    # The `latest` block when the deposit was predicted (EVM); None on Monero until the watcher reads the tip, and
+    # while the deposit waits for the pick.
+    latest_block_number: int | None
+    monero_wallet_id: int | None = None
+    subaddress_minor: int | None = None
+    # The confirmations this Monero invoice counts final at (the receiver's setting or the chain default); None on
+    # EVM.
+    confirmations_final: int | None = None
 
 
 class InvoiceCallbackURLChecker(Protocol):
-    """Refuses a ``callback_url`` the account's webhooks could not send to, by the account webhook URL's rules (https, a
+    """Raises for a ``callback_url`` the account's webhooks could not send to, by the account webhook URL's rules (https, a
     public host) and with no account webhook, whose secret signs the callbacks."""
 
     async def check_invoice_callback_url(self, account_id: int, *, callback_url: str) -> None: ...
@@ -387,23 +410,6 @@ ACCEPTED_ASSETS_DESCRIPTION = (
     " account's saved ones, or on a coin-priced invoice that coin. Left out or null, every enabled EVM network with its"
     " default coins. A coin-priced invoice takes exactly one network and that one coin."
 )
-
-# Room for an order's ids and a few short labels, near Stripe's metadata limits
-# (https://docs.stripe.com/api/metadata): every key and value travels in each webhook of the invoice. ``MetadataBounds``
-# holds the limits on the values.
-MAXIMUM_METADATA_KEYS = 50
-MAXIMUM_METADATA_KEY_LENGTH = 40
-
-MetadataKey = Annotated[str, Field(min_length=1, max_length=MAXIMUM_METADATA_KEY_LENGTH, pattern=SINGLE_LINE_PATTERN)]
-# The account's own keys and values, sent back on its reads and webhooks only; never shown to the payer.
-InvoiceMetadata = Annotated[
-    dict[MetadataKey, JsonValue],
-    Field(max_length=MAXIMUM_METADATA_KEYS),
-    MetadataBounds(),
-]
-
-# A time a request sets (an underpaid invoice's last day, a schedule's start or end).
-RequestTime = Annotated[datetime, RequestTimeBounds()]
 
 
 class InvoicePriceRequest(APIRequest):
@@ -741,7 +747,7 @@ class SetMoneroWalletRequest(APIRequest):
     # A standard primary address is 95 base58 characters. Only bounded here: the sidecar judges length, checksum and
     # network, so every wrong address is one refusal, `monero_address_invalid`.
     primary_address: str = Field(min_length=1, max_length=106)
-    private_view_key: Annotated[SecretStr, PrivateViewKeyRequirement()]
+    private_view_key: MoneroPrivateViewKey
     credential: dict[str, JsonValue]
 
 
@@ -750,3 +756,39 @@ class ConfirmMoneroLookaheadRequest(APIRequest):
     in this chain's wallet."""
 
     chain_id: str = Field(min_length=1, max_length=32)
+
+
+# What the Invoice resource is built from
+
+
+class InvoiceSnapshot(BaseModel):
+    """Everything the resource is built from, read in one go."""
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    invoice: Invoice
+    # None while the operator has the invoice's chain switched off: its coins and their decimals are unknown then.
+    chain: ChainConfiguration | None
+    # The picked coin as the chain configures it; None until a coin is picked.
+    asset: AssetConfiguration | None
+    payments: list[InvoicePayment]
+    # Money in assets the invoice did not ask for (INC-001); never counted.
+    stray_payments: list[InvoiceStrayPayment]
+    sweep_events: list[DepositSweepEvent]
+    operations: list[OperationValue]
+    latest_quote: QuoteValue | None
+    # None when no feed answered.
+    prices: ChainPrices | None
+    # While the invoice awaits its pick: every offered chain still switched on and, of those, the ones whose feeds
+    # answered; empty otherwise.
+    offered_chains: dict[str, ChainConfiguration]
+    option_prices_by_chain: dict[str, ChainPrices]
+    minimum_refund_usd: Decimal
+    public_base_url: str
+    # True only on the operator accounts' own invoices paying the operator's own address
+    # (``RefundRules.pays_the_operator``): the float refunds only money that went to the operator.
+    float_refunds_allowed: bool
+    # The invoice's account's support contact; None signed out or unset.
+    seller_support_contact: SellerSupportContact | None
+    # A Monero invoice's outputs as the scanner sidecar wrote them; empty on every EVM invoice.
+    monero_payments: list[MoneroPayment]

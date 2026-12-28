@@ -5,14 +5,36 @@
 ``PAY_INVOICE_SALT_SEED``)."""
 
 from decimal import Decimal
+from typing import Annotated
 
 from eth_utils import is_address, to_checksum_address
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
+from pydantic import Field, GetCoreSchemaHandler, SecretStr
+from pydantic_core import core_schema
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 INVOICE_SALT_SEED_BYTES = 32
+# accounts.id is a bigint identity, so an id outside 1 .. 2**63 - 1 names no account.
+MAXIMUM_ACCOUNT_ID = 2**63 - 1
+
+
+class OperatorAccountIDsFormat:
+    """Annotates ``PAY_OPERATOR_ACCOUNT_IDS``: account ids, comma-separated, read in their order."""
+
+    def __get_pydantic_core_schema__(  # noqa: PLR0917  # pydantic's hook
+        self, source_type: type[tuple[int, ...]], handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_before_validator_function(self.parse, schema=handler(source_type))
+
+    def parse(self, operator_account_ids_text: str) -> tuple[int, ...]:
+        account_id_texts = [text for part in operator_account_ids_text.split(",") if (text := part.strip())]
+        if not all(
+            text.isascii() and text.isdecimal() and 1 <= int(text) <= MAXIMUM_ACCOUNT_ID for text in account_id_texts
+        ):
+            raise ValueError("PAY_OPERATOR_ACCOUNT_IDS must be comma-separated account ids from 1 to 2**63 - 1")
+        account_ids = tuple(int(text) for text in account_id_texts)
+        if len(set(account_ids)) != len(account_ids):
+            raise ValueError("PAY_OPERATOR_ACCOUNT_IDS lists an account id twice")
+        return account_ids
 
 
 class InvoiceSettings(BaseSettings):
@@ -24,8 +46,10 @@ class InvoiceSettings(BaseSettings):
     # The operator's own accounts, by id, comma-separated; order matters. Operator alerts go to the first, and only
     # these accounts' own invoices paying ``default_destination_address`` get float refunds: payout addresses are not
     # verified, so anyone can sign up with the operator's address or make a signed-out invoice paying it. Empty: no
-    # account gets operator alerts and no invoice gets float refunds. Read through ``OperatorAccountIDsParser``.
-    operator_account_ids_text: str = Field(default="", validation_alias="PAY_OPERATOR_ACCOUNT_IDS")
+    # account gets operator alerts and no invoice gets float refunds.
+    operator_account_ids: Annotated[tuple[int, ...], NoDecode, OperatorAccountIDsFormat()] = Field(
+        default=(), validate_default=False
+    )
     # An excess below this is kept, and a refund below it is not offered.
     minimum_refund_usd: Decimal = Decimal("1.00")
     # Unclosed invoices one client network may have made at once, signed in or not.
@@ -46,23 +70,26 @@ class InvoiceSettings(BaseSettings):
     # (app/rate_limit_middleware.py).
     public_writes_per_minute_per_ipv6_48: int = 60
     # 32 bytes as 64 hex digits (`openssl rand -hex 32`). Each new invoice's CREATE2 salt is HMAC-SHA256 of its id
-    # under this key (deposit_salts.py), so a deposit can be swept again from the id, its destination and this seed
-    # if Postgres is lost. Required, with no default and no random fallback: the API, watcher and CLI refuse to start
-    # without it (2026-10-12). Never logged.
+    # under this key (evm_deposit_service.py), so a deposit can be swept again from the id, its destination and this seed
+    # if Postgres is lost. Required, with no default and no random fallback: the API, watcher and CLI do not
+    # start without it (2026-10-12). Never logged.
     invoice_salt_seed: SecretStr
 
 
 class InvoiceConfigurationReader:
-    """Reads the invoice settings from the environment and refuses a value the process must not start with."""
+    """Reads the invoice settings from the environment and raises for a value the process must not start with."""
 
     def read_invoice_settings(self) -> InvoiceSettings:
         invoice_settings = InvoiceSettings()
         invoice_settings.default_destination_address = self.checksum_default_destination_address(
             invoice_settings.default_destination_address
         )
-        OperatorAccountIDsParser().raise_if_operator_account_ids_are_invalid(invoice_settings.operator_account_ids_text)
         self.raise_if_invoice_salt_seed_is_invalid(invoice_settings.invoice_salt_seed)
         return invoice_settings
+
+    def find_operator_alert_account_id(self, invoice_settings: InvoiceSettings) -> int | None:
+        """The account operator alerts go to: the first of ``PAY_OPERATOR_ACCOUNT_IDS``."""
+        return next(iter(invoice_settings.operator_account_ids), None)
 
     def checksum_default_destination_address(self, default_destination_address: str) -> str:
         if not default_destination_address:

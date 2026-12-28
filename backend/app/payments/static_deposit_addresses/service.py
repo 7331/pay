@@ -15,7 +15,6 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import ChainConfiguration
-from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
 from app.payments.invoices.service import InvoiceService
 from app.payments.static_deposit_addresses.deposit_salts import StaticDepositSaltDeriver
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressErrorCode, UncreditedReason
@@ -31,6 +30,7 @@ from app.payments.static_deposit_addresses.tables import StaticDepositAddress, S
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import PublicIDGenerator
+from app.shared.page_cursor_codec import PageCursorCodec
 
 logger = structlog.get_logger(__name__)
 
@@ -118,7 +118,9 @@ class StaticDepositAddressService:
         maximum_addresses: int,
     ) -> DepositAddressResponse:
         """The account's address for the customer on the chain: the one already made, or a new one."""
-        chain_key = creation_request.chain_id or self.invoice_service.list_invoiceable_evm_chain_keys()[0]
+        chain_key = (
+            creation_request.chain_id or self.invoice_service.invoice_offers.list_invoiceable_evm_chain_keys()[0]
+        )
         chain = self.chains_service.get_evm_chain(chain_key)
         if chain.key not in self.invoice_service.wiring.factory_clients:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.FACTORY_NOT_DEPLOYED)
@@ -143,10 +145,12 @@ class StaticDepositAddressService:
             asset_symbols = account_access.accepted_asset_symbols_by_chain.get(
                 chain.key, ChainFactsService().list_default_accepted_asset_symbols(chain)
             )
-        destination_address = await self.invoice_service.evm_deposit_targets.check_destination(
+        destination_address, _ = await self.invoice_service.evm_deposit_service.check_destination(
             account_access.payout_address,
-            chain=chain,
+            chains=[chain],
             allow_contract_destination=creation_request.allow_contract_destination,
+            defaulted_chains=False,
+            session=self.repository.session,
         )
         deposit_salt = StaticDepositSaltDeriver().derive_static_deposit_salt(
             account_id=account_id,
@@ -154,7 +158,7 @@ class StaticDepositAddressService:
             customer_reference=creation_request.customer_reference,
             invoice_salt_seed=self.invoice_service.wiring.invoice_settings.invoice_salt_seed,
         )
-        predicted = await self.invoice_service.evm_deposit_targets.predict_deposit(
+        predicted = await self.invoice_service.evm_deposit_service.predict_deposit(
             destination_address, chain=chain, invoice_salt=deposit_salt
         )
         static_deposit_address = StaticDepositAddress(
@@ -216,14 +220,14 @@ class StaticDepositAddressService:
             chain_key=chain_key,
             customer_reference=customer_reference,
             customer_reference_prefix=customer_reference_prefix,
-            after=InvoiceCursorCodec().decode_cursor(cursor) if cursor else None,
+            after=PageCursorCodec().decode_cursor(cursor) if cursor else None,
             limit=page_limit + 1,
         )
         page = static_deposit_addresses[:page_limit]
         totals_by_id = await self.repository.read_totals([row.id for row in page])
         return DepositAddressPageResponse(
             items=[self.present(row, totals=totals_by_id.get(row.id, NO_TOTALS)) for row in page],
-            next_cursor=InvoiceCursorCodec().encode_next_cursor(
+            next_cursor=PageCursorCodec().encode_next_cursor(
                 [(row.created_at, row.id) for row in static_deposit_addresses], page_limit=page_limit
             ),
         )

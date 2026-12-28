@@ -18,8 +18,8 @@ from app.payments.chain_watcher.models import (
 from app.payments.chain_watcher.monero_scanner_health import MoneroScannerHealthService
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chains.models import MoneroChainConfiguration
+from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.monero_readings_service import MoneroReadingsService
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 from app.payments.invoices.wiring import InvoiceWiring
 
 logger = structlog.get_logger(__name__)
@@ -47,8 +47,8 @@ class MoneroChainWatcherService:
         self.heartbeat_service = WatcherHeartbeatService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
-            operator_alert_account_id=OperatorAccountIDsParser().find_operator_alert_account_id(
-                wiring.invoice_settings.operator_account_ids_text
+            operator_alert_account_id=InvoiceConfigurationReader().find_operator_alert_account_id(
+                wiring.invoice_settings
             ),
             public_base_url=wiring.public_base_url,
             chains_service=wiring.chains_service,

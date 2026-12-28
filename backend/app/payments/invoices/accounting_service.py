@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.enums import SETTLED_BY_PAYMENT_STATUSES, InvoiceStatus
-from app.payments.invoices.invoice_snapshot import InvoiceSnapshot
+from app.payments.invoices.models import InvoiceSnapshot
 from app.payments.invoices.tables import Invoice, InvoicePayment
 from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.shared.base_unit_converter import BaseUnitConverter

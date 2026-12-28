@@ -11,8 +11,7 @@ from app.payments.account_webhooks.router import account_webhooks_router
 from app.payments.accounts.router import accounts_router
 from app.payments.chains.router import chains_router
 from app.payments.invoice_schedules.router import invoice_schedules_router
-from app.payments.invoices.monero_wallet_router import monero_wallet_router
-from app.payments.invoices.router import invoices_router
+from app.payments.invoices.router import invoices_router, monero_wallet_router
 from app.payments.pages.revalidated_static_files import RevalidatedStaticFiles
 from app.payments.pages.router import pages_router
 from app.payments.pages.sandbox_page_reader import FRONTEND_BUILD_DIRECTORY

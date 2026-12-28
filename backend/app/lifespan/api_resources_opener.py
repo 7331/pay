@@ -16,7 +16,7 @@ from app.payments.chain_watcher.ip_api_key_alert_service import IPAPIKeyAlertSer
 from app.payments.chain_watcher.watcher_liveness_service import WatcherLivenessService
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
+from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.pages.sandbox_page_reader import SandboxPageReader
 from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.static_deposit_addresses.configuration import StaticDepositAddressSettings
@@ -67,8 +67,8 @@ class APIResourcesOpener:
                 webhook_allow_private_hosts=webhook_switches.allow_private_hosts,
                 application_settings=application_settings,
             )
-            operator_alert_account_id = OperatorAccountIDsParser().find_operator_alert_account_id(
-                invoice_wiring.invoice_settings.operator_account_ids_text
+            operator_alert_account_id = InvoiceConfigurationReader().find_operator_alert_account_id(
+                invoice_wiring.invoice_settings
             )
             # Webhooks: no redirects (Standard Webhooks treats a 3xx as a failure) and no proxy from the environment. Each
             # request goes to the receiver's checked IP with its hostname as TLS SNI, and httpcore 1.0 reuses a pooled

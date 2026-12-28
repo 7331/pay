@@ -112,6 +112,15 @@ class PriceQuoteService:
             logger.warning("The price cache in Redis is unavailable; reading the feeds")
         return prices
 
+    async def find_chain_prices(self, chain_key: str) -> ChainPrices | None:
+        """None when the chain's feeds do not answer (stale, sequencer down, unreachable)."""
+        try:
+            return await self.read_chain_prices(chain_key)
+        except HTTPException as error:
+            if error.detail != RequestErrorCode.PRICE_UNAVAILABLE:
+                raise
+            return None
+
     async def read_feeds(self, chain: ChainConfiguration) -> ChainPrices:
         feed_addresses = [asset.usd_feed for asset in chain.assets] + [chain.eur_usd_feed]
         # Each asset feed's own limit (XMR/USD is a 24 h feed), EUR/USD the chain's.
@@ -160,12 +169,7 @@ class PriceQuoteService:
         for chain in self.chains_service.chains:
             if not ChainFactsService().takes_invoices(chain):
                 continue
-            try:
-                prices: ChainPrices | None = await self.read_chain_prices(chain.key)
-            except HTTPException as error:
-                if error.detail != RequestErrorCode.PRICE_UNAVAILABLE:
-                    raise
-                prices = None
+            prices = await self.find_chain_prices(chain.key)
             for asset in chain.assets:
                 price_usd = prices.asset_prices_usd.get(asset.symbol) if prices is not None else None
                 price_eur = (

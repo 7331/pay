@@ -9,11 +9,11 @@ from fastapi import HTTPException
 from app.shared.enums import RequestErrorCode
 
 # Only the base64url alphabet and its padding: Python 3.15 drops (with a FutureWarning, an untyped stderr line) the
-# characters ``urlsafe_b64decode`` used to refuse, so anything else is refused here first.
+# characters ``urlsafe_b64decode`` used to reject, so anything else is rejected here first.
 URL_SAFE_BASE64_TEXT_PATTERN = re.compile(r"[A-Za-z0-9_-]+=*")
 
 
-class InvoiceCursorCodec:
+class PageCursorCodec:
     """The opaque (time, id) cursor of a list that reads newest first: an account's invoices, quantity links, schedules
     and deposit addresses by when they were made, a schedule's invoices by the period they bill."""
 
@@ -36,7 +36,6 @@ class InvoiceCursorCodec:
         """``ValueError`` (``binascii.Error`` is one) for anything ``encode_next_cursor`` did not write."""
         if URL_SAFE_BASE64_TEXT_PATTERN.fullmatch(text) is None:
             raise ValueError("not base64url")
-        decoded_text = base64.urlsafe_b64decode(text.encode()).decode()
-        if "\x00" in decoded_text:
+        if "\x00" in (decoded_text := base64.urlsafe_b64decode(text.encode()).decode()):
             raise ValueError("a cursor holds no NUL character, which Postgres text cannot store")
         return decoded_text

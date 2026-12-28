@@ -213,7 +213,6 @@ rules:
         - app/payments/account_webhooks/discord_messages.py
         - app/payments/account_webhooks/service.py
         - app/payments/accounts/service.py
-        - app/payments/invoices/deposit_recovery_service.py
     patterns:
       - pattern-either:
           - pattern: isinstance($VALUE, $TYPE)

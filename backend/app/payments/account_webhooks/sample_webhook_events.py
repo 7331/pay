@@ -26,6 +26,7 @@ from app.payments.invoices.enums import (
     RefundUnavailableReason,
     StrayRefundHandling,
 )
+from app.payments.invoices.invoice_presenter import InvoicePresenter
 from app.payments.invoices.models import (
     EstimatedValue,
     InvoiceAccountResponse,
@@ -36,7 +37,6 @@ from app.payments.invoices.models import (
     InvoiceRefundOffer,
     InvoiceSweep,
 )
-from app.payments.invoices.payment_uris import PaymentURIBuilder
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressEventType
 from app.payments.static_deposit_addresses.models import (
     DepositAddressPayment,
@@ -222,7 +222,7 @@ class SampleWebhookEventBuilder:
             success_url=None,
             expires_at=expires_at,
             underpaid_open_until=None,
-            payment_uri=PaymentURIBuilder().build_payment_uri(
+            payment_uri=InvoicePresenter().build_payment_uri(
                 chain=chain,
                 asset=asset,
                 deposit_address=SAMPLE_DEPOSIT_ADDRESS,

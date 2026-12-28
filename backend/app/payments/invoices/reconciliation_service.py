@@ -1,12 +1,12 @@
-"""InvoiceReconciliationService: the invoice reads of the operator's ``reconcile`` and the watcher's operator alerts
-(2026-10-12). Read only: it never locks or changes an invoice."""
+"""InvoiceReconciliationService: the invoice reads of the operator's ``reconcile``, the watcher's operator alerts and the
+gateway's deposit address check (2026-10-12). Read only: it never locks or changes an invoice."""
 
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.invoices.enums import InvoiceStatus
-from app.payments.invoices.invoice_facts_service import InvoiceFactsService
+from app.payments.invoices.invoice_rules import InvoiceRules
 from app.payments.invoices.models import (
     DepositOnChain,
     InvoiceSettlementState,
@@ -24,6 +24,10 @@ PAYMENT_WINDOW_OVER_STATUSES = frozenset(
 class InvoiceReconciliationService:
     def __init__(self, session: AsyncSession) -> None:
         self.repository = InvoiceRepository(session=session)
+
+    async def is_invoice_deposit_address(self, address: str) -> bool:
+        """Half of the gateway's deposit address check (``GatewayDepositAddressCheck``)."""
+        return await self.repository.exists_deposit_address(address)
 
     async def list_deposits_after(
         self, chain_key: str, *, after_invoice_id: str | None, limit: int
@@ -89,7 +93,7 @@ class InvoiceReconciliationService:
             status=invoice.status,
             payment_window_over=invoice.closed_at is not None or invoice.status in PAYMENT_WINDOW_OVER_STATUSES,
             sweep_blocked=invoice.sweep_blocked,
-            deposit_address=InvoiceFactsService().require_deposit_address(invoice),
+            deposit_address=InvoiceRules().require_deposit_address(invoice),
             asset_symbol=invoice.asset_symbol,
             received_base_units=invoice.received_base_units,
         )

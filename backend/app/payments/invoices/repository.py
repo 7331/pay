@@ -3,7 +3,7 @@ decisions."""
 
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, delete, func, select, tuple_, update
+from sqlalchemy import ColumnElement, case, delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -98,6 +98,48 @@ class InvoiceRepository:
         and a repeated ``order_id`` finds the first invoice instead of hitting the unique constraint."""
         await self.session.execute(
             select(func.pg_advisory_xact_lock(func.hashtextextended(f"account_invoice_creation:{account_id}", 0)))
+        )
+
+    # The caps on open invoices
+
+    async def lock_client_ip_hash(self, client_ip_hash: str) -> None:
+        """Serialize one client network's invoice creations until the transaction ends, so the open-invoice cap holds
+        in a burst."""
+        await self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(client_ip_hash, 0))))
+
+    async def count_open_invoices(self, condition: ColumnElement[bool]) -> int:
+        return await self.session.scalar(select(func.count()).where(condition, Invoice.closed_at.is_(None))) or 0
+
+    async def count_open_public_invoices_by_chain(self, chain_keys: list[str]) -> dict[str, int]:
+        """Invoices per chain that a public route made (signed out, or by a quantity link's payer) and that still
+        wait for a coin or a payment, so each closes on its own clock: an underpaid public one stays open for top-ups
+        with no end, and dust would hold the cap shut for good. Over ``ix_invoices_chain_key_open``."""
+        rows = await self.session.execute(
+            select(Invoice.chain_key, func.count())
+            .where(
+                Invoice.chain_key.in_(chain_keys),
+                Invoice.closed_at.is_(None),
+                Invoice.status.in_([InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT]),
+                or_(Invoice.account_id.is_(None), Invoice.payment_link_id.is_not(None)),
+            )
+            .group_by(Invoice.chain_key)
+        )
+        return dict(rows.tuples().all())
+
+    async def find_soonest_clock_close(self, client_network_condition: ColumnElement[bool]) -> datetime | None:
+        """When the first of the network's open invoices closes by the clock alone: an unpaid one at ``expires_at``,
+        an underpaid one at ``underpaid_open_until``. None when none of them has a clock (confirming, paid and not yet
+        swept, or underpaid and open for top-ups without an end)."""
+        clock_close_time = case(
+            (
+                Invoice.status.in_([InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT]),
+                Invoice.expires_at,
+            ),
+            (Invoice.status == InvoiceStatus.UNDERPAID, Invoice.underpaid_open_until),
+            else_=None,
+        )
+        return await self.session.scalar(
+            select(func.min(clock_close_time)).where(client_network_condition, Invoice.closed_at.is_(None))
         )
 
     async def count_payment_link_invoices(self, payment_link_ids: list[str]) -> dict[str, PaymentLinkInvoiceCounts]:

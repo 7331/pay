@@ -17,9 +17,8 @@ from app.payments.invoice_schedules.models import (
     SchedulePageResponse,
     ScheduleResponse,
 )
-from app.payments.invoices.enums import InvoiceErrorCode
+from app.payments.invoices.enums import FiatCurrency, InvoiceErrorCode
 from app.payments.invoices.models import InvoicePageResponse
-from app.payments.invoices.offered_chains import FIAT_CURRENCIES
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX, DEFAULT_PAGE_LIMIT, PageCursor, PageLimit
@@ -87,7 +86,7 @@ async def create_schedule(
         maximum_schedules=resources.maximum_invoice_schedules_per_account,
     )
     match account_access:
-        case AccountAccess() if schedule.price.currency in FIAT_CURRENCIES:
+        case AccountAccess() if schedule.price.currency in FiatCurrency:
             await account_preferences_service.save_accepted_asset_symbols(
                 account_access, accepted_asset_symbols_by_chain=offered_asset_symbols_by_chain
             )

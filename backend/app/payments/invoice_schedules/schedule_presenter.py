@@ -8,9 +8,9 @@ from app.payments.invoice_schedules.enums import ScheduleStatus
 from app.payments.invoice_schedules.models import ScheduleResponse
 from app.payments.invoice_schedules.schedule_facts_service import InvoiceScheduleFactsService
 from app.payments.invoice_schedules.tables import InvoiceSchedule
-from app.payments.invoices.invoice_price_presenter import InvoicePricePresenter
+from app.payments.invoices.enums import FiatCurrency
+from app.payments.invoices.invoice_presenter import InvoicePresenter
 from app.payments.invoices.models import InvoicePrice
-from app.payments.invoices.offered_chains import FIAT_CURRENCIES
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 
@@ -64,8 +64,8 @@ class InvoiceSchedulePresenter:
     def present_price(self, invoice_schedule: InvoiceSchedule) -> InvoicePrice:
         """Written as its invoices write it: two decimals in ``USD`` or ``EUR``, no trailing zeros in a coin."""
         amount = Decimal(invoice_schedule.amount)
-        if invoice_schedule.currency in FIAT_CURRENCIES:
-            return InvoicePricePresenter().present_fiat_price(amount, fiat_currency=invoice_schedule.currency)
+        if invoice_schedule.currency in FiatCurrency:
+            return InvoicePresenter().present_fiat_price(amount, fiat_currency=invoice_schedule.currency)
         return InvoicePrice(
             amount=DecimalAmountFormatter().format_decimal_text(amount), currency=invoice_schedule.currency
         )

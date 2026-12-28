@@ -20,7 +20,6 @@ from app.payments.chain_watcher.static_deposit_scan_service import StaticDeposit
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import OperationValue, StaticDepositSweepOutcome
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
@@ -106,9 +105,7 @@ class WatcherResourcesOpener:
             await self.log_operator_account_problems(
                 database,
                 wiring=invoice_wiring,
-                operator_account_ids=OperatorAccountIDsParser().parse_operator_account_ids(
-                    invoice_wiring.invoice_settings.operator_account_ids_text
-                ),
+                operator_account_ids=invoice_wiring.invoice_settings.operator_account_ids,
             )
 
             async def apply_settlement_outcome_to_invoice(session: AsyncSession, *, operation: OperationValue) -> None:

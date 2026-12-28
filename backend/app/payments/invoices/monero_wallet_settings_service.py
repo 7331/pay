@@ -47,10 +47,6 @@ class MoneroWalletSettingsService:
             session, public_base_url=wiring.public_base_url, chains_service=wiring.chains_service
         )
 
-    async def find_last_received_subaddress_minor(self, monero_wallet_id: int) -> int:
-        """What ``MoneroWalletService.allocate_invoice_subaddress_minor`` takes as ``last_received_minor``."""
-        return await self.invoice_repository.find_last_received_subaddress_minor(monero_wallet_id)
-
     def list_monero_chain_summaries(self) -> list[MoneroChainSummary]:
         return [
             MoneroChainSummary(id=chain.key, name=chain.name, network=MoneroNetwork(chain.network))
@@ -60,7 +56,7 @@ class MoneroWalletSettingsService:
     async def present_wallet_settings(self, wallet: MoneroWalletValue | None) -> MoneroWalletSettingsResponse:
         monero_wallet = None
         if wallet is not None:
-            last_received_minor = await self.find_last_received_subaddress_minor(wallet.id)
+            last_received_minor = await self.invoice_repository.find_last_received_subaddress_minor(wallet.id)
             monero_wallet = MoneroWallet(
                 chain_id=wallet.chain_key,
                 primary_address=wallet.primary_address,
@@ -79,8 +75,7 @@ class MoneroWalletSettingsService:
     async def read_wallet_settings(self, account_id: int, *, chain_key: str | None) -> MoneroWalletSettingsResponse:
         """``chain_key`` left out: the first enabled Monero chain; with none enabled, no chains and no wallet."""
         if chain_key is None:
-            monero_chains = self.chains_service.monero_chains
-            if not monero_chains:
+            if not (monero_chains := self.chains_service.monero_chains):
                 return MoneroWalletSettingsResponse(monero_chains=[], wallet=None)
             chain_key = monero_chains[0].key
         self.chains_service.get_monero_chain(chain_key)
