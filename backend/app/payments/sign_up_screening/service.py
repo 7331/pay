@@ -14,8 +14,8 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from app.infrastructure.ip_api.client import IpApiClient
-from app.infrastructure.ip_api.errors import IpApiError, IpApiFailureKind
-from app.infrastructure.ip_api.models import IpAddressReputation
+from app.infrastructure.ip_api.enums import IpApiFailureKind
+from app.infrastructure.ip_api.models import IpAddressReputation, IpApiFailure
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 from app.payments.sign_up_screening.errors import SignUpRefusedError, SignUpScreeningUnavailableError
 from app.payments.sign_up_screening.models import (
@@ -84,19 +84,20 @@ class SignUpScreeningService:
                 SignUpScreeningLookupFailed(fail_closed=self.settings.screening_fail_closed, reason="no_ip_api_key"),
             )
             return None
-        try:
-            reputation = await self.ip_api_client.read_ip_address_reputation(client_ip_address)
-        except IpApiError as error:
-            logger.emit(
-                SignUpScreeningLookupFailed(
-                    fail_closed=self.settings.screening_fail_closed,
-                    reason=error.failure_kind.value,
-                    ip_api_message=error.ip_api_message,
-                ),
-            )
-            if error.failure_kind is IpApiFailureKind.KEY_REJECTED:
-                await self.mark_ip_api_key_rejected(error.ip_api_message or "")
-            return None
+        match await self.ip_api_client.read_ip_address_reputation(client_ip_address):
+            case IpApiFailure() as failure:
+                logger.emit(
+                    SignUpScreeningLookupFailed(
+                        fail_closed=self.settings.screening_fail_closed,
+                        reason=failure.kind.value,
+                        ip_api_message=failure.ip_api_message,
+                    ),
+                )
+                if failure.kind is IpApiFailureKind.KEY_REJECTED:
+                    await self.mark_ip_api_key_rejected(failure.ip_api_message or "")
+                return None
+            case IpAddressReputation() as reputation:
+                pass
         try:
             await self.store.write_reputation(client_ip_hash, reputation=reputation)
         except RedisError:

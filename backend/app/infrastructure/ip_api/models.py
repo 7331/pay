@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.infrastructure.ip_api.enums import IpApiFailureKind
+
 
 class IpApiRecord(BaseModel):
     """The two fields that say whether a lookup worked. Any JSON object is one: both are typed ``object`` because a wrong
@@ -22,3 +24,16 @@ class IpAddressReputation(BaseModel):
     hosting: bool
     # ISO 3166-1 alpha-2; empty when ip-api has none.
     country_code: str = Field(default="", alias="countryCode")
+
+
+class IpApiFailure(BaseModel):
+    """ip-api.com was unreachable, rejected the key, answered another non-2xx status or a non-success record, or sent
+    an unreadable body."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: IpApiFailureKind
+    # The ``message`` of ip-api's ``fail`` record (fixed vendor text such as ``invalid/expired key, renew at
+    # https://members.ip-api.com/order``), with the key and the looked-up address redacted, so it may be logged and
+    # shown to the operator; None when the body had none.
+    ip_api_message: str | None = None
