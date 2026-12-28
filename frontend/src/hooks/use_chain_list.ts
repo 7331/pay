@@ -42,10 +42,9 @@ export function listChainsForMaker(chains: ListedChain[] | null, accountSession:
 
 // The networks a new link starts on: every EVM network the maker can use (the payer picks one), else the first the maker
 // can use (a deployment with only Monero).
-export function pickStartingNetworkIds(makerChains: ListedChain[] | null): string[] {
-  if (!makerChains) return []
-  const evmChainIds = makerChains.filter((chain) => chain.kind === "evm").map((chain) => chain.id)
-  return evmChainIds.length > 0 ? evmChainIds : makerChains.slice(0, 1).map((chain) => chain.id)
+export function pickStartingNetworks(offeredNetworks: ListedChain[]): ListedChain[] {
+  const evmNetworks = offeredNetworks.filter((network) => network.kind === "evm")
+  return evmNetworks.length > 0 ? evmNetworks : offeredNetworks.slice(0, 1)
 }
 
 // Every coin the networks list, one per symbol, in the server's order (the first network's entry names it): what a link

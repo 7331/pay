@@ -75,7 +75,7 @@ export function usePagedList<Row extends { id: string }>(path: string, reloadCou
     try {
       const page = await fetchPage(cursor, pageSize)
       loadedPosition.current = { rowCount: rowCount + page.items.length, nextCursor: page.next_cursor }
-      setRows((currentRows) => [...(currentRows ?? []), ...page.items])
+      setRows((currentRows) => currentRows && [...currentRows, ...page.items])
       setNextCursor(page.next_cursor)
       setOlderRowsLoadError("")
     } catch (failure) {

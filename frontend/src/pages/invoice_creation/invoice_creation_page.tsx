@@ -21,7 +21,7 @@ import {
   listChainsForMaker,
   listCoinsAcrossNetworks,
   listNetworksOfferingSymbol,
-  pickStartingNetworkIds,
+  pickStartingNetworks,
   readNetworkAcceptedSymbols,
   useChainList,
 } from "@/hooks/use_chain_list"
@@ -112,9 +112,10 @@ function InvoiceCreationForm() {
   const navigateToCreatedLink = useNavigateToCreatedLink()
   const navigate = useNavigate()
 
-  const pickedNetworkIdsStillOffered = pickedNetworkIds?.filter((networkId) => makerChains?.some((chain) => chain.id === networkId)) ?? []
-  const selectedNetworkIds = pickedNetworkIdsStillOffered.length > 0 ? pickedNetworkIdsStillOffered : pickStartingNetworkIds(makerChains)
-  const selectedNetworks = (makerChains ?? []).filter((chain) => selectedNetworkIds.includes(chain.id))
+  // While the networks load, none can be picked yet.
+  const offeredNetworks = makerChains ?? []
+  const pickedNetworks = offeredNetworks.filter((network) => pickedNetworkIds?.includes(network.id))
+  const selectedNetworks = pickedNetworks.length > 0 ? pickedNetworks : pickStartingNetworks(offeredNetworks)
   // An XMR link pays the account's Monero wallet from Settings; the server ignores a receiver address for it. Monero is
   // one network on its own, never mixed with the EVM ones.
   const paysMoneroWallet = selectedNetworks[0]?.kind === "monero"
@@ -125,7 +126,7 @@ function InvoiceCreationForm() {
   const amountUnit = describeAmountUnit(effectiveOptions.currencyCode, networkCoins)
   // Coin-denominated amounts name one network; fiat amounts let the payer choose among networks.
   const coinPriceNetwork =
-    listNetworksOfferingSymbol(makerChains ?? [], effectiveOptions.currencyCode).find((network) => network.id === coinPriceNetworkId) ??
+    listNetworksOfferingSymbol(offeredNetworks, effectiveOptions.currencyCode).find((network) => network.id === coinPriceNetworkId) ??
     listNetworksOfferingSymbol(selectedNetworks, effectiveOptions.currencyCode).at(0)
   const acceptingNetworks = currencyIsCoin ? (coinPriceNetwork ? [coinPriceNetwork] : []) : selectedNetworks
   // Each network keeps its own ticks: USDC can be accepted on Polygon alone. A coin-priced link is that coin everywhere.
@@ -169,7 +170,7 @@ function InvoiceCreationForm() {
   // has them still), so nothing is merged or widened here.
   function changeSelectedNetworkIds(nextNetworkIds: string[]) {
     setFormError("")
-    const nextNetworks = (makerChains ?? []).filter((chain) => nextNetworkIds.includes(chain.id))
+    const nextNetworks = offeredNetworks.filter((network) => nextNetworkIds.includes(network.id))
     const [nextCoinPriceNetwork] = currencyIsCoin ? listNetworksOfferingSymbol(nextNetworks, effectiveOptions.currencyCode) : []
     if (nextCoinPriceNetwork) {
       setCoinPriceNetworkId(nextCoinPriceNetwork.id)
