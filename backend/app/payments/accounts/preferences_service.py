@@ -14,9 +14,10 @@ import structlog
 from app.payments.accounts.enums import AccountErrorCode, SupportContactKind
 from app.payments.accounts.models import (
     AccountAccess,
+    AccountChainSettingsRequest,
     AccountChainSettingsResponse,
     AccountSessionResponse,
-    SellerSupportContact,
+    InvoiceSellerSupportContact,
     UpdateAccountRequest,
 )
 from app.payments.accounts.repository import AccountRepository
@@ -67,7 +68,15 @@ class AccountPreferencesService:
     ) -> AccountSessionResponse:
         """Saves the settings the request names (one a network names as null goes back to the server's default); answers
         the account with them. All of it is saved in the caller's transaction, so one error rolls the rest back."""
-        settings_by_chain = update_request.chain_settings or {}
+        if update_request.chain_settings is not None:
+            await self.save_chain_settings(account_access, settings_by_chain=update_request.chain_settings)
+        if "support_contact" in update_request.model_fields_set:
+            await self.save_support_contact(account_access, support_contact=update_request.support_contact)
+        return self.present_account_session(account_access)
+
+    async def save_chain_settings(
+        self, account_access: AccountAccess, *, settings_by_chain: dict[str, AccountChainSettingsRequest]
+    ) -> None:
         for chain_key in settings_by_chain:
             self.chains_service.get_chain(chain_key)
         if accepted_asset_symbols_by_chain := {
@@ -78,8 +87,6 @@ class AccountPreferencesService:
             await self.save_accepted_asset_symbols(
                 account_access, accepted_asset_symbols_by_chain=accepted_asset_symbols_by_chain
             )
-        if "support_contact" in update_request.model_fields_set:
-            await self.save_support_contact(account_access, support_contact=update_request.support_contact)
         if confirmations_final_by_chain := {
             chain_key: chain_settings.required_confirmations
             for chain_key, chain_settings in settings_by_chain.items()
@@ -104,7 +111,6 @@ class AccountPreferencesService:
                 invoice_lifetime_seconds_by_chain=invoice_lifetime_seconds_by_chain,
                 accuracy_percent_by_chain=accuracy_percent_by_chain,
             )
-        return self.present_account_session(account_access)
 
     async def resolve_accepted_asset_symbols_by_chain(
         self, account_id: int, *, saved_by_chain: dict[str, list[str]]
@@ -258,7 +264,7 @@ class AccountPreferencesService:
             for chain_key, accuracy_percent_text in saved_accuracy_percent_by_chain.items()
         }
 
-    def parse_https_support_link(self, support_contact: str) -> SellerSupportContact | None:
+    def parse_https_support_link(self, support_contact: str) -> InvoiceSellerSupportContact | None:
         """An https link with a dotted host and no user info, spaces or control characters; else None."""
         if not support_contact.startswith("https://") or any(
             character.isspace() or ord(character) < 0x20 or ord(character) == 0x7F for character in support_contact
@@ -268,19 +274,19 @@ class AccountPreferencesService:
             parts = urlsplit(support_contact)
         except ValueError:
             return None
-        if "." not in (parts.hostname or "") or parts.username or parts.password:
+        if (hostname := parts.hostname) is None or "." not in hostname or parts.username or parts.password:
             return None
-        return SellerSupportContact(
+        return InvoiceSellerSupportContact(
             kind=SupportContactKind.URL,
             display_text=support_contact.removeprefix("https://").rstrip("/"),
             href=support_contact,
         )
 
-    def parse_support_contact(self, support_contact: str) -> SellerSupportContact | None:
+    def parse_support_contact(self, support_contact: str) -> InvoiceSellerSupportContact | None:
         """How payer pages show and link a saved support contact; None when it is none of the three kinds."""
         if telegram_match := TELEGRAM_HANDLE_PATTERN.fullmatch(support_contact):
             telegram_username = telegram_match.group(1)
-            return SellerSupportContact(
+            return InvoiceSellerSupportContact(
                 kind=SupportContactKind.TELEGRAM,
                 display_text=f"@{telegram_username}",
                 href=f"https://t.me/{telegram_username}",
@@ -288,7 +294,7 @@ class AccountPreferencesService:
         if EMAIL_ADDRESS_PATTERN.fullmatch(support_contact):
             # Every character but @ outside the URL-unreserved set is percent-encoded (RFC 6068), so `?` or `&` in a
             # local part can never add headers to the mailto: link.
-            return SellerSupportContact(
+            return InvoiceSellerSupportContact(
                 kind=SupportContactKind.EMAIL,
                 display_text=support_contact,
                 href=f"mailto:{quote(support_contact, safe='@')}",
@@ -309,7 +315,7 @@ class AccountPreferencesService:
             support_contact_set=account_access.support_contact is not None,
         )
 
-    async def find_seller_support_contact(self, account_id: int | None) -> SellerSupportContact | None:
+    async def find_seller_support_contact(self, account_id: int | None) -> InvoiceSellerSupportContact | None:
         """The contact an invoice's payer sees: its account's, linked; None for a signed-out invoice or none set."""
         if account_id is None:
             return None

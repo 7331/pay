@@ -11,9 +11,8 @@ from app.payments.invoices.configuration import InvoiceSettings
 from app.payments.invoices.enums import InvoiceStatus, RefundUnavailableReason, StrayRefundHandling
 from app.payments.invoices.models import InvoiceRefundOffer, InvoiceSnapshot, RefundOfferSender
 from app.payments.invoices.tables import Invoice, InvoiceStrayPayment
-from app.payments.settlements.enums import OperationKind, OperationStatus
+from app.payments.settlements.enums import ACTIVE_STATUSES, OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
-from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 
@@ -40,7 +39,7 @@ class RefundRules:
 
     def is_refund_under_way(self, operations: list[OperationValue], *, asset_symbol: str | None) -> bool:
         return any(
-            OperationFactsService().is_active(operation.status)
+            operation.status in ACTIVE_STATUSES
             for operation in self.list_refunds_in_asset(operations, asset_symbol=asset_symbol)
         )
 

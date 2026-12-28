@@ -13,9 +13,10 @@ from app.payments.chain_watcher.heartbeat_service import (
     MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS,
     WatcherHeartbeatService,
 )
-from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
+from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.models import ReconciliationFinding
 
 # The sidecar's own `ok` uses the same 3 poll intervals (xmr-scanner/src/chain_health.rs).
 MONERO_SCANNER_TICK_MAXIMUM_POLL_INTERVALS = 3

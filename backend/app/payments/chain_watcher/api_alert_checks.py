@@ -11,12 +11,12 @@ import structlog
 
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import (
     IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.models import ReconciliationFinding
 from app.payments.sign_up_screening.service import SignUpScreeningService
 
 logger = structlog.get_logger(__name__)

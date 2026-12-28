@@ -9,12 +9,12 @@ from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.monero_scanner_health import MoneroScannerHealthService
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.monero_readings_service import MoneroReadingsService
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.models import ReconciliationFinding
 
 logger = structlog.get_logger(__name__)
 

@@ -128,12 +128,7 @@ class InvoiceCommands:
             evm_deposit_service = EVMDepositService(invoice_wiring)
             for recovery_request in recovery_requests:
                 try:
-                    recovered_deposit = await evm_deposit_service.recover_deposit(
-                        recovery_request.invoice_id,
-                        destination_address=recovery_request.destination_address,
-                        chain_key=recovery_request.chain_key,
-                        logged_deposit_address=recovery_request.deposit_address,
-                    )
+                    recovered_deposit = await evm_deposit_service.recover_deposit(recovery_request)
                 except (HTTPException, ValueError) as error:
                     typer.echo(f"{recovery_request.invoice_id}\t{error}", err=True)
                     all_recovered = False
@@ -141,30 +136,36 @@ class InvoiceCommands:
                     typer.echo(f"{recovery_request.invoice_id}\tthe chain did not answer ({error!r})", err=True)
                     all_recovered = False
                 else:
-                    all_recovered = self.print_recovered_deposit(recovered_deposit) and all_recovered
+                    all_recovered = (
+                        self.print_recovered_deposit(recovered_deposit, recovery_request=recovery_request)
+                        and all_recovered
+                    )
         return all_recovered
 
-    def print_recovered_deposit(self, recovered_deposit: RecoveredDeposit) -> bool:
+    def print_recovered_deposit(
+        self, recovered_deposit: RecoveredDeposit, *, recovery_request: DepositRecoveryRequest
+    ) -> bool:
         """Print what was found; False when the predicted address is not the one the log named."""
         typer.echo(
-            f"{recovered_deposit.invoice_id}\t{recovered_deposit.chain_key}\tdeposit {recovered_deposit.deposit_address}"
+            f"{recovery_request.invoice_id}\t{recovery_request.chain_key}\tdeposit {recovered_deposit.deposit_address}"
             f"\tdestination {recovered_deposit.destination_address}"
         )
-        if recovered_deposit.logged_deposit_address not in {None, recovered_deposit.deposit_address}:
+        if recovery_request.deposit_address not in {None, recovered_deposit.deposit_address}:
             typer.echo(
-                f"\tMISMATCH: the log names {recovered_deposit.logged_deposit_address}; another PAY_INVOICE_SALT_SEED, "
+                f"\tMISMATCH: the log names {recovery_request.deposit_address}; another PAY_INVOICE_SALT_SEED, "
                 "or an invoice made before the seed (its salt is only in Postgres and the backups)"
             )
             return False
-        for balance in recovered_deposit.balances:
+        for asset, balance in recovered_deposit.balances:
             amount = (
                 "unreadable"
-                if balance.balance_base_units is None
-                else DecimalAmountFormatter().format_base_units(balance.balance_base_units, decimals=balance.decimals)
+                if balance is None
+                else DecimalAmountFormatter().format_base_units(balance, decimals=asset.decimals)
             )
-            typer.echo(f"\tbalance\t{balance.asset_symbol}\t{amount}")
-        if not any(balance.balance_base_units for balance in recovered_deposit.balances):
-            typer.echo("\tnothing to sweep")
+            typer.echo(f"\tbalance\t{asset.symbol}\t{amount}")
+        balances = [balance for _, balance in recovered_deposit.balances]
+        if not any(balances):
+            typer.echo("\tsweep unknown: run it again" if None in balances else "\tnothing to sweep")
             return True
         token_list = ",".join(recovered_deposit.sweep_token_addresses)
         typer.echo(f"\tsweep to\t{recovered_deposit.factory_address}")

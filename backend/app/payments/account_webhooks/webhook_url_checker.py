@@ -34,8 +34,8 @@ class WebhookURLChecker:
                 checked_address = address
         return checked_address.is_global and not checked_address.is_multicast
 
-    def split_webhook_url(self, webhook_url: str) -> SplitResult:
-        """The URL's parts, or 400 when events cannot be sent to it."""
+    def split_webhook_url(self, webhook_url: str) -> tuple[SplitResult, str]:
+        """The URL's parts and its host, or 400 when events cannot be sent to it."""
         allowed_schemes = {"https", "http"} if self.allow_private_hosts else {"https"}
         if len(webhook_url) > WEBHOOK_URL_MAXIMUM_LENGTH or any(
             character.isspace() or ord(character) < 0x20 or ord(character) == 0x7F for character in webhook_url
@@ -61,15 +61,15 @@ class WebhookURLChecker:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.WEBHOOK_URL_NOT_PUBLIC)
         if not self.allow_private_hosts and (hostname == "localhost" or hostname.endswith(".localhost")):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.WEBHOOK_URL_NOT_PUBLIC)
-        return parts
+        return parts, hostname
 
     async def resolve_receiver_address(self, webhook_url: str) -> CheckedReceiverAddress | AccountWebhookFailureReason:
         """Resolves the URL's host now and checks every address; when it may not be sent to, the reason a delivery
         records."""
-        parts = self.split_webhook_url(webhook_url)
+        parts, hostname = self.split_webhook_url(webhook_url)
         try:
             # The ASCII (IDNA) form, which the resolver would make itself and the ``Host`` header needs.
-            hostname = (parts.hostname or "").encode("idna").decode("ascii")
+            hostname = hostname.encode("idna").decode("ascii")
         except UnicodeError:  # an empty or over-long label: no such host can exist
             return AccountWebhookFailureReason.UNRESOLVABLE_HOST
         port = parts.port or DEFAULT_PORTS[parts.scheme]

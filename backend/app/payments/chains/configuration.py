@@ -92,9 +92,9 @@ class EnabledChainsReader:
                 # Per deployment, so a fork stack can read live prices over public endpoints (chains.toml's
                 # `price_rpc_urls`).
                 "price_rpc_urls": self.split_urls(overrides.price_rpc_urls) or table["price_rpc_urls"],
-                "factory_address": self.checksum_or_none(overrides.factory_address or str(table["factory_address"])),
+                "factory_address": self.checksum_or_none(overrides.factory_address or table["factory_address"]),
                 "eur_usd_feed": to_checksum_address(str(table["eur_usd_feed"])),
-                "sequencer_uptime_feed": self.checksum_or_none(str(table.get("sequencer_uptime_feed", ""))),
+                "sequencer_uptime_feed": self.checksum_or_none(table.get("sequencer_uptime_feed")),
             }
         )
         if chain.seconds_per_block <= 0 or chain.expected_finality_seconds < 0:
@@ -125,7 +125,7 @@ class EnabledChainsReader:
                 "assets": self.read_assets(chain_key, table=table),
                 "nodes": nodes_override or table["nodes"],
                 "eur_usd_feed": to_checksum_address(str(table["eur_usd_feed"])),
-                "sequencer_uptime_feed": self.checksum_or_none(str(table.get("sequencer_uptime_feed", ""))),
+                "sequencer_uptime_feed": self.checksum_or_none(table.get("sequencer_uptime_feed")),
             }
         )
         if len({node.operator for node in chain.nodes}) < MINIMUM_MONERO_NODE_OPERATORS:
@@ -159,11 +159,11 @@ class EnabledChainsReader:
             {
                 **{key: value for key, value in treasury_table.items() if key != "top_ups"},
                 "treasury_safe_address": self.checksum_or_none(
-                    safe_override or str(treasury_table["treasury_safe_address"])
+                    safe_override or treasury_table["treasury_safe_address"]
                 ),
-                "allowance_module_address": self.checksum_or_none(str(treasury_table["allowance_module_address"])),
+                "allowance_module_address": self.checksum_or_none(treasury_table["allowance_module_address"]),
                 **{field: to_checksum_address(str(treasury_table[field])) for field in address_fields},
-                "top_up_rules": treasury_table.get("top_ups", []),
+                "top_up_rules": treasury_table["top_ups"],
             }
         )
         if treasury.treasury_safe_address is not None and treasury.allowance_module_address is None:
@@ -237,9 +237,9 @@ class EnabledChainsReader:
     def split_urls(self, joined_urls: str) -> list[str]:
         return [url.strip() for url in joined_urls.split(",") if url.strip()]
 
-    def checksum_or_none(self, address: str) -> str | None:
+    def checksum_or_none(self, address: object) -> str | None:
         if not address:
             return None
         if not is_address(address):
             raise ValueError(f"{address!r} is not an address")
-        return to_checksum_address(address)
+        return to_checksum_address(str(address))

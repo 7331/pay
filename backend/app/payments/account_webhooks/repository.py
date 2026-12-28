@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
+import math
 
 from sqlalchemy import (
     ColumnElement,
@@ -499,8 +500,7 @@ class AccountWebhookRepository:
         return sorted(
             claimed,
             key=lambda delivery: (
-                delivery.account_event_id is None,
-                delivery.account_event_id or 0,
+                math.inf if delivery.account_event_id is None else delivery.account_event_id,
                 delivery.id,
             ),
         )

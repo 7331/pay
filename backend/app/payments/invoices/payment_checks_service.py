@@ -61,8 +61,7 @@ class PaymentChecksService:
     async def check_invoice_payment(
         self, invoice_id: str, *, transaction_hash_text: str | None
     ) -> PaymentCheckResponse:
-        invoice = await self.invoice_service.get_invoice(invoice_id)
-        if invoice.asset_symbol is None:
+        if (invoice := await self.invoice_service.get_invoice(invoice_id)).asset_symbol is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         chain = self.invoice_service.chains_service.get_chain(invoice.chain_key)
         match chain:
@@ -115,7 +114,8 @@ class PaymentChecksService:
     async def reread_deposit(self, invoice: Invoice, *, chain: EVMChainConfiguration) -> PaymentCheckResult:
         """Fresh first: a rise in the invoice's coin, then another coin not final yet, then what is counted, then
         another coin already recorded. Each asset's gross is its balance plus what finalized sweeps moved out, and
-        another coin's is net of what its stray rows explain."""
+        another coin's is net of what its stray rows explain. A coin that could not be read is skipped, and without the
+        invoice's own coin the answer is 503 ``service_unavailable`` instead of nothing found."""
         deposit_address = self.invoice_rules.require_deposit_address(invoice)
 
         async def read_balances(endpoint: EVMRPCEndpoint) -> list[dict[str, int | None]]:
@@ -137,23 +137,24 @@ class PaymentChecksService:
         stray_payments = await self.repository.list_stray_payments([invoice.id])
         stray_by_symbol = self.invoice_rules.sum_stray_by_symbol(stray_payments)
         wrong_coin_confirming: PaymentCheckResult | None = None
+        invoice_coin_was_read = False
         for asset in chain.assets:
+            if (latest := latest_by_symbol[asset.symbol]) is None:
+                continue
             swept = swept_by_deposit_and_token.get((deposit_address, asset.token_address), 0)
-            # A coin whose balance call failed counts as nothing held.
-            gross_latest = (latest_by_symbol[asset.symbol] or 0) + swept
             if asset.symbol == invoice.asset_symbol:
-                if gross_latest > invoice.received_base_units:
+                invoice_coin_was_read = True
+                if (uncounted := latest + swept - invoice.received_base_units) > 0:
                     return PaymentCheckResult(
                         outcome=PaymentCheckOutcome.PAYMENT_CONFIRMING,
                         asset_symbol=asset.symbol,
-                        amount_base_units=gross_latest - invoice.received_base_units,
+                        amount_base_units=uncounted,
                     )
                 continue
-            unexplained_latest = gross_latest - stray_by_symbol.get(asset.symbol, 0)
-            unexplained_finalized = (
-                (finalized_by_symbol[asset.symbol] or 0) + swept - stray_by_symbol.get(asset.symbol, 0)
-            )
-            if wrong_coin_confirming is None and unexplained_latest > 0 and unexplained_finalized <= 0:
+            if wrong_coin_confirming is not None or (finalized := finalized_by_symbol[asset.symbol]) is None:
+                continue
+            explained = stray_by_symbol.get(asset.symbol, 0) - swept
+            if (unexplained_latest := latest - explained) > 0 and finalized <= explained:
                 wrong_coin_confirming = PaymentCheckResult(
                     outcome=PaymentCheckOutcome.WRONG_COIN_CONFIRMING,
                     asset_symbol=asset.symbol,
@@ -174,6 +175,8 @@ class PaymentChecksService:
                 asset_symbol=newest.asset_symbol,
                 amount_base_units=newest.amount_base_units,
             )
+        if not invoice_coin_was_read:
+            raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE)
         return PaymentCheckResult(outcome=PaymentCheckOutcome.NOTHING_FOUND)
 
     # A transaction hash

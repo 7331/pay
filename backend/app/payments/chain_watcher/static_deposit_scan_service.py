@@ -17,7 +17,7 @@ from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.enums import StaticDepositScanTier
-from app.payments.chain_watcher.models import ReconciliationFinding, StaticDepositScanPass
+from app.payments.chain_watcher.models import StaticDepositScanPass
 from app.payments.chain_watcher.transfer_logs import (
     ADDRESSES_PER_LOG_FILTER,
     MINIMUM_LOG_RANGE_BLOCKS,
@@ -28,6 +28,7 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.models import ReconciliationFinding
 from app.payments.static_deposit_addresses.models import (
     ScannedStaticDeposit,
     StaticDepositReading,
@@ -225,7 +226,10 @@ class StaticDepositScanService:
         )
         if not rises:
             # Nothing to record; money still held is asked to be swept again (a frozen key's sweep ended, say).
-            if any(self.holds_sweepable_money(reading) for reading in readings):
+            if any(
+                AssetFactsService().select_sweepable_balances(reading.balances_by_symbol, assets=self.chain.assets)
+                for reading in readings
+            ):
                 await self.apply_slice_readings(readings=readings, transfers=[], block_heads=block_heads)
             return 0
         transfers = await self.read_transfers(
@@ -256,12 +260,6 @@ class StaticDepositScanService:
             logger.warning(message, static_deposit_address_id=static_deposit_address_id, asset_symbol=asset_symbol)
         logged_keys.difference_update({key for key in logged_keys if key[0] in slice_address_ids})
         logged_keys.update(current_keys)
-
-    def holds_sweepable_money(self, reading: StaticDepositReading) -> bool:
-        return any(
-            reading.balances_by_symbol.get(asset.symbol, 0) >= AssetFactsService().get_minimum_sweep_base_units(asset)
-            for asset in self.chain.assets
-        )
 
     async def apply_slice_readings(
         self, *, readings: list[StaticDepositReading], transfers: list[StaticDepositTransfer], block_heads: BlockHeads

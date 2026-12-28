@@ -4,7 +4,7 @@ import httpx
 import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.models import BlockHeads, BlockTransactions, NativeTransfer
+from app.infrastructure.evm_rpc_api.models import BlockHead, BlockHeads, BlockTransactions, NativeTransfer
 from app.payments.chain_watcher.models import NativeAttribution, NativeScanRange
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
@@ -51,9 +51,20 @@ class NativeAttributionService:
         maximum_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=NATIVE_ATTRIBUTION_MAXIMUM_SECONDS)
         balance_by_invoice = {balance.invoice_id: balance for balance in balances}
         native_symbol = ChainFactsService().get_native_asset(chain).symbol
+        # Native coin into a token invoice's deposit is stray. A balance that could not be read shows no rise: the next
+        # reading does.
+        stray_rise_by_invoice = {
+            deposit.invoice_id: rise
+            for deposit in watched
+            if (balance := balance_by_invoice.get(deposit.invoice_id)) is not None
+            and balance.latest_native_balance_base_units is not None
+            and deposit.latest_native_balance_base_units is not None
+            and (rise := balance.latest_native_balance_base_units - deposit.latest_native_balance_base_units) > 0
+        }
         selected_ranges = self.select_ranges_of_native_rises(
             watched,
             balance_by_invoice=balance_by_invoice,
+            stray_rise_by_invoice=stray_rise_by_invoice,
             explained_by_invoice=self.sum_unfinal_native_payments_by_invoice(
                 unfinal_payments, native_symbol=native_symbol
             ),
@@ -66,36 +77,35 @@ class NativeAttributionService:
         new_ranges = sorted(
             selected_ranges, key=lambda scan_range: scan_range.last_block_number - scan_range.next_block_number
         )
-        new_payments = await self.read_next_blocks(endpoint, ranges=new_ranges, native_symbol=native_symbol)
-        late_payments = await self.read_next_blocks(endpoint, ranges=unfinished_ranges, native_symbol=native_symbol)
+        new_payments, new_blocks_were_read = await self.read_next_blocks(
+            endpoint, ranges=new_ranges, native_symbol=native_symbol
+        )
+        late_payments, late_blocks_were_read = await self.read_next_blocks(
+            endpoint, ranges=unfinished_ranges, native_symbol=native_symbol
+        )
         oldest_useful_block = block_heads.finalized.number - ChainFactsService().count_blocks_in_seconds(
             chain, seconds=NATIVE_ATTRIBUTION_GIVE_UP_SECONDS
         )
-        newly_stray_invoice_ids = {scan_range.invoice_id for scan_range in new_ranges if scan_range.is_stray}
-        stray_invoice_ids = newly_stray_invoice_ids | {
+        stray_invoice_ids = stray_rise_by_invoice.keys() | {
             scan_range.invoice_id for scan_range in unfinished_ranges if scan_range.is_stray
         }
         return NativeAttribution(
             payments=[
-                payment
-                for payment in [*(new_payments or []), *(late_payments or [])]
-                if payment.invoice_id not in stray_invoice_ids
+                payment for payment in new_payments + late_payments if payment.invoice_id not in stray_invoice_ids
             ],
             stray_payments=self.add_unexplained_stray_native_rises(
-                [payment for payment in new_payments or [] if payment.invoice_id in stray_invoice_ids],
-                watched=watched,
-                newly_stray_invoice_ids=newly_stray_invoice_ids,
-                balance_by_invoice=balance_by_invoice,
+                [payment for payment in new_payments if payment.invoice_id in stray_invoice_ids],
+                stray_rise_by_invoice=stray_rise_by_invoice,
                 native_symbol=native_symbol,
-                block_heads=block_heads,
+                latest_block=block_heads.latest,
             ),
-            late_stray_payments=[payment for payment in late_payments or [] if payment.invoice_id in stray_invoice_ids],
+            late_stray_payments=[payment for payment in late_payments if payment.invoice_id in stray_invoice_ids],
             unfinished_ranges=[
                 scan_range
                 for scan_range in unfinished_ranges + new_ranges
                 if oldest_useful_block < scan_range.last_block_number >= scan_range.next_block_number
             ],
-            blocks_were_read=new_payments is not None and late_payments is not None,
+            blocks_were_read=new_blocks_were_read and late_blocks_were_read,
         )
 
     def choose_block_numbers(self, ranges: list[NativeScanRange]) -> set[int]:
@@ -110,10 +120,10 @@ class NativeAttributionService:
 
     async def read_next_blocks(
         self, endpoint: EVMRPCEndpoint, *, ranges: list[NativeScanRange], native_symbol: str
-    ) -> list[AttributedPayment] | None:
-        """The payments into the deposits in the next blocks of the ranges, which then start past those blocks. None when
-        the node does not serve the blocks, the receipts and the senders' code in time: the money is credited all the
-        same and a later tick reads them."""
+    ) -> tuple[list[AttributedPayment], bool]:
+        """The payments into the deposits in the next blocks of the ranges, which then start past those blocks. False
+        when the node does not serve the blocks, the receipts and the senders' code in time: the money is credited all
+        the same and a later tick reads them."""
         block_numbers = self.choose_block_numbers(ranges)
         try:
             async with asyncio.timeout(NATIVE_ATTRIBUTION_TIMEOUT_SECONDS):
@@ -130,12 +140,12 @@ class NativeAttributionService:
                 block_count=len(block_numbers),
                 error=str(error) or type(error).__name__,
             )
-            return None
+            return [], False
         for scan_range in ranges:
             while scan_range.next_block_number in block_numbers:
                 scan_range.next_block_number += 1
         timestamp_by_block_number = {block.head.number: block.head.timestamp for block in blocks}
-        return [
+        payments = [
             AttributedPayment(
                 invoice_id=next(
                     scan_range.invoice_id for scan_range in ranges if scan_range.deposit_address == transfer.recipient
@@ -153,6 +163,7 @@ class NativeAttributionService:
             )
             for transfer in transfers
         ]
+        return payments, True
 
     def sum_unfinal_native_payments_by_invoice(
         self, unfinal_payments: list[UnfinalPayment], *, native_symbol: str
@@ -171,6 +182,7 @@ class NativeAttributionService:
         watched: list[WatchedDeposit],
         *,
         balance_by_invoice: dict[str, DepositBalances],
+        stray_rise_by_invoice: dict[str, int],
         explained_by_invoice: dict[str, int],
         last_finalized: int | None,
         block_heads: BlockHeads,
@@ -206,11 +218,7 @@ class NativeAttributionService:
             if (balance := balance_by_invoice.get(deposit.invoice_id)) is None:
                 continue
             if deposit.token_address is not None:
-                if (
-                    balance.latest_native_balance_base_units is not None
-                    and deposit.latest_native_balance_base_units is not None
-                    and balance.latest_native_balance_base_units > deposit.latest_native_balance_base_units
-                ):
+                if deposit.invoice_id in stray_rise_by_invoice:
                     add_range(
                         deposit,
                         read_up_to=deposit.latest_reading_block_number,
@@ -270,37 +278,32 @@ class NativeAttributionService:
         self,
         stray_payments: list[AttributedPayment],
         *,
-        watched: list[WatchedDeposit],
-        newly_stray_invoice_ids: set[str],
-        balance_by_invoice: dict[str, DepositBalances],
+        stray_rise_by_invoice: dict[str, int],
         native_symbol: str,
-        block_heads: BlockHeads,
+        latest_block: BlockHead,
     ) -> list[AttributedPayment]:
         """The stray payments, plus one row with no sender at ``latest`` for each token invoice's native rise its stray
         transactions since the last reading leave unexplained. A sender found by a later tick takes its part of that row
         over."""
-        stray_payments = list(stray_payments)
-        for deposit in watched:
-            if (invoice_id := deposit.invoice_id) not in newly_stray_invoice_ids:
-                continue
-            latest_native_balance = balance_by_invoice[invoice_id].latest_native_balance_base_units or 0
-            rise = latest_native_balance - (deposit.latest_native_balance_base_units or 0)
-            explained = sum(stray.amount_base_units for stray in stray_payments if stray.invoice_id == invoice_id)
-            if rise > explained:
-                # A contract's internal transfer, or a transaction in a block not read yet: no sender.
-                stray_payments.append(
-                    AttributedPayment(
-                        invoice_id=invoice_id,
-                        asset_symbol=native_symbol,
-                        transaction_hash=None,
-                        log_index=-1,
-                        transaction_index=0,
-                        sender=None,
-                        sender_has_code=False,
-                        amount_base_units=rise - explained,
-                        block_number=block_heads.latest.number,
-                        block_hash=block_heads.latest.hash,
-                        block_timestamp=block_heads.latest.timestamp,
-                    )
-                )
-        return stray_payments
+        # A contract's internal transfer, or a transaction in a block not read yet: no sender.
+        return stray_payments + [
+            AttributedPayment(
+                invoice_id=invoice_id,
+                asset_symbol=native_symbol,
+                transaction_hash=None,
+                log_index=-1,
+                transaction_index=0,
+                sender=None,
+                sender_has_code=False,
+                amount_base_units=unexplained,
+                block_number=latest_block.number,
+                block_hash=latest_block.hash,
+                block_timestamp=latest_block.timestamp,
+            )
+            for invoice_id, rise in stray_rise_by_invoice.items()
+            if (
+                unexplained := rise
+                - sum(stray.amount_base_units for stray in stray_payments if stray.invoice_id == invoice_id)
+            )
+            > 0
+        ]

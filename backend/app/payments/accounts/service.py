@@ -41,7 +41,7 @@ from webauthn.registration.verify_registration_response import VerifiedRegistrat
 
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
 from app.payments.accounts.enums import AccountErrorCode, ChallengePurpose
-from app.payments.accounts.models import AccountAccess, GatewayDepositAddressCheck, PayoutAddressChange
+from app.payments.accounts.models import AccountAccess, GatewayDepositAddressCheck
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.tables import Account, AccountPasskey, PasskeyChallenge
@@ -187,18 +187,19 @@ class AccountService:
     ) -> AccountPasskey:
         if await self.repository.find_passkey_by_credential_id(verified_registration.credential_id) is not None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PASSKEY_ALREADY_REGISTERED)
-        transports = parse_registration_credential_json(credential_json).response.transports or []
+        passkey = AccountPasskey(
+            account_id=account_id,
+            credential_id=verified_registration.credential_id,
+            public_key=verified_registration.credential_public_key,
+            sign_count=verified_registration.sign_count,
+            transports=[],
+            label=label,
+        )
+        # A browser may leave them out.
+        if transports := parse_registration_credential_json(credential_json).response.transports:
+            passkey.transports = [transport.value for transport in transports]
         try:
-            return await self.repository.insert_passkey(
-                AccountPasskey(
-                    account_id=account_id,
-                    credential_id=verified_registration.credential_id,
-                    public_key=verified_registration.credential_public_key,
-                    sign_count=verified_registration.sign_count,
-                    transports=[transport.value for transport in transports],
-                    label=label,
-                )
-            )
+            return await self.repository.insert_passkey(passkey)
         except IntegrityError as duplicate_error:
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PASSKEY_ALREADY_REGISTERED
@@ -418,8 +419,7 @@ class AccountService:
         gateway_deposit_address_check: GatewayDepositAddressCheck,
     ) -> dict[str, JsonValue]:
         """Fresh passkey check options approving ``payout_address`` (checked as at sign-up, and it must be a new one)."""
-        requested_payout_address = self.normalize_payout_address(payout_address)
-        if requested_payout_address == account_access.payout_address:
+        if (requested_payout_address := self.normalize_payout_address(payout_address)) == account_access.payout_address:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PAYOUT_ADDRESS_UNCHANGED)
         await self.raise_if_gateway_deposit_address(
             requested_payout_address,
@@ -438,8 +438,8 @@ class AccountService:
         payout_address: str,
         credential_json: dict[str, JsonValue],
         gateway_deposit_address_check: GatewayDepositAddressCheck,
-    ) -> PayoutAddressChange:
-        """Changes the payout address, in ``account_access`` too, once a ``change_payout`` passkey check made for this
+    ) -> str:
+        """Changes the payout address, in ``account_access`` too, and returns the one it replaced, once a ``change_payout`` passkey check made for this
         account and this address verifies (``verify_fresh_passkey_check``)."""
         requested_payout_address = self.normalize_payout_address(payout_address)
         # Before the passkey check, so the only thing left to fail after it is a change that landed meanwhile.
@@ -465,9 +465,7 @@ class AccountService:
             account_id=account.id,
             account_passkey_id=account_passkey.id,
         )
-        return PayoutAddressChange(
-            previous_payout_address=previous_payout_address, payout_address=requested_payout_address
-        )
+        return previous_payout_address
 
     async def find_operator_account_id(self, operator_alert_account_id: int | None) -> int | None:
         """The account operator alerts go to (2026-10-12): the first ``PAY_OPERATOR_ACCOUNT_IDS`` names, pinned by id

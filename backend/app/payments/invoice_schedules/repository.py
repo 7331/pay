@@ -84,12 +84,12 @@ class InvoiceScheduleRepository:
     async def count_live_account_invoice_schedules(self, account_id: int) -> int:
         """Schedules of the account that have not ended (active or paused)."""
         return (
-            await self.session.scalar(
+            await self.session.scalars(
                 select(func.count()).where(
                     InvoiceSchedule.account_id == account_id, InvoiceSchedule.status.in_(LIVE_STATUSES)
                 )
             )
-        ) or 0
+        ).one()
 
     async def live_account_invoice_schedule_uses_prefix(self, account_id: int, *, order_id_prefix: str) -> bool:
         return (

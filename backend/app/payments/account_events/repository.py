@@ -81,8 +81,9 @@ class AccountEventRepository:
             select(AccountEvent.id).where(AccountEvent.public_id == public_id, AccountEvent.account_id == account_id)
         )
 
-    async def find_latest_account_event_id(self) -> int | None:
-        return await self.session.scalar(select(func.max(AccountEvent.id)))
+    async def find_latest_account_event_id(self) -> int:
+        """0 before the first event."""
+        return (await self.session.scalars(select(func.coalesce(func.max(AccountEvent.id), 0)))).one()
 
     async def list_events_of_accounts_after(
         self,
@@ -110,14 +111,14 @@ class AccountEventRepository:
 
     async def count_invoice_events(
         self, invoice_ids: list[str], *, event_types: list[str]
-    ) -> list[tuple[str, str, int]]:
-        """(invoice id, event type, rows) of those invoices and types; a pair with no row is left out."""
+    ) -> dict[tuple[str, str], int]:
+        """Rows per (invoice id, event type) of those invoices and types; a pair with no row is left out."""
         rows = await self.session.execute(
             select(AccountEvent.invoice_id, AccountEvent.event_type, func.count())
             .where(AccountEvent.invoice_id.in_(invoice_ids), AccountEvent.event_type.in_(event_types))
             .group_by(AccountEvent.invoice_id, AccountEvent.event_type)
         )
-        return [(invoice_id or "", event_type, count) for invoice_id, event_type, count in rows]
+        return {(invoice_id, event_type): count for invoice_id, event_type, count in rows if invoice_id is not None}
 
     async def list_invoice_ids_with_events(self, invoice_ids: list[str]) -> set[str]:
         invoice_ids_with_events = await self.session.scalars(

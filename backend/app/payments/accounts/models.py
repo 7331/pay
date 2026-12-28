@@ -5,7 +5,7 @@ Wire bodies of the account, passkey and session routes.
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Protocol
+from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,21 +70,11 @@ class AccountAPITokenAccess(BaseModel):
     accepted_asset_symbols_by_chain: dict[str, list[str]]
 
 
-class PayoutAddressChange(BaseModel):
-    """A payout address change a fresh passkey check approved: both addresses checksummed."""
+class InvoiceSellerSupportContact(APIResponse):
+    """How the payer reaches the seller: never the username."""
 
-    model_config = ConfigDict(frozen=True)
-
-    previous_payout_address: str
-    payout_address: str
-
-
-class SellerSupportContact(BaseModel):
-    """An account's support contact as the payer page links it."""
-
-    model_config = ConfigDict(frozen=True)
-
-    kind: SupportContactKind
+    # Members named one by one, so the API document lists the values on this field.
+    kind: Literal[SupportContactKind.EMAIL, SupportContactKind.TELEGRAM, SupportContactKind.URL]
     # What the contact reads as: the email address, `@name`, or the link.
     display_text: str
     # `mailto:...`, `https://t.me/name` or the https link itself; never another scheme.

@@ -174,10 +174,14 @@ class InvoiceScheduleService:
     def resolve_accepted_assets(self, invoice_schedule: InvoiceSchedule) -> dict[str, list[str]]:
         """Each offered network's coins: its own list, else the row's shared coins it has. A network the gateway filled
         in that has none of them is not offered, so it is left out."""
-        symbols_by_chain = invoice_schedule.assets_by_chain or {}
+        symbols_by_chain = invoice_schedule.assets_by_chain
         accepted_assets: dict[str, list[str]] = {}
         for chain_key in invoice_schedule.chain_keys:
-            symbols = symbols_by_chain.get(chain_key, invoice_schedule.assets)
+            symbols = (
+                symbols_by_chain[chain_key]
+                if symbols_by_chain and chain_key in symbols_by_chain
+                else invoice_schedule.assets
+            )
             if (chain := self.chains_service.chains_by_key.get(chain_key)) is not None:
                 # As the network spells them, each once, as an invoice offers them.
                 symbols = list(

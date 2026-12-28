@@ -8,8 +8,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts.enums import SupportContactKind
-from app.payments.accounts.models import SellerSupportContact
+from app.payments.accounts.models import InvoiceSellerSupportContact
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
 from app.payments.chains.models import AssetConfiguration, ChainAsset, ChainConfiguration, InvoiceChain
@@ -184,43 +183,38 @@ class DepositBalances(BaseModel):
     latest_native_balance_base_units: int | None = None
 
 
-class AttributedPayment(BaseModel):
+class PaymentOnChain(BaseModel):
+    """What an attributed payment and a saved row whose block is not final yet both tell about money into a deposit."""
+
+    model_config = ConfigDict(frozen=True)
+
+    invoice_id: str
+    # The invoice's coin for a payment, the coin that came in for stray money.
+    asset_symbol: str
+    transaction_hash: str | None
+    log_index: int
+    sender: str | None
+    amount_base_units: int
+    block_number: int
+    block_hash: str
+
+
+class AttributedPayment(PaymentOnChain):
     """Money into a watched deposit found on chain: a token Transfer log, a native transaction, or (no transaction, no
     sender) a native rise no transaction explains. A payment when it is in the invoice's coin, else stray money, which is
     never counted (INC-001, 2026-10-11)."""
 
-    model_config = ConfigDict(frozen=True)
-
-    invoice_id: str
-    asset_symbol: str
-    transaction_hash: str | None
-    log_index: int
     transaction_index: int
-    sender: str | None
     # False when there is no sender. One with contract code is never refunded automatically.
     sender_has_code: bool
-    amount_base_units: int
-    block_number: int
-    block_hash: str
     block_timestamp: int
 
 
-class UnfinalPayment(BaseModel):
+class UnfinalPayment(PaymentOnChain):
     """A payment (or stray payment) row whose block is not yet known final, with what finality needs to find its
     transfer again."""
 
-    model_config = ConfigDict(frozen=True)
-
     payment_id: int
-    invoice_id: str
-    # The invoice's asset for a payment row, the row's own asset for a stray one.
-    asset_symbol: str
-    transaction_hash: str | None
-    log_index: int
-    sender: str | None
-    amount_base_units: int
-    block_number: int
-    block_hash: str
     deposit_address: str
     # None for the native coin, and for a coin no longer in chains.toml (``asset_is_listed`` tells them apart).
     token_address: str | None
@@ -327,33 +321,16 @@ class DepositRecoveryRequest(BaseModel):
     deposit_address: str | None = None
 
 
-class RecoveredDepositBalance(BaseModel):
-    """One configured asset's balance at a recovered deposit, at ``latest``."""
-
-    model_config = ConfigDict(frozen=True)
-
-    asset_symbol: str
-    # None for the native coin.
-    token_address: str | None
-    decimals: int
-    # None when the read failed (the asset's contract reverted).
-    balance_base_units: int | None
-
-
 class RecoveredDeposit(BaseModel):
     """A deposit found again from its invoice id, destination and ``PAY_INVOICE_SALT_SEED`` (``recover-deposit``)."""
 
     model_config = ConfigDict(frozen=True)
 
-    invoice_id: str
-    chain_key: str
     factory_address: str
     destination_address: str
     deposit_address: str
-    # The address the invoice's log line named, when read from a log. Another address means another seed, or an
-    # invoice made before the seed (its salt was random and is only in Postgres and the backups).
-    logged_deposit_address: str | None
-    balances: list[RecoveredDepositBalance]
+    # What it holds of each of the chain's coins, at ``latest``; None when that read failed.
+    balances: list[tuple[AssetConfiguration, int | None]]
     # Shown to the operator only, to sweep by hand; kept out of reprs.
     invoice_salt: bytes = Field(repr=False)
     # ``sweepToDestination(salt, destination, tokens)``, listing every token with a balance; the salt is in it.
@@ -374,20 +351,6 @@ class InvoiceSettlementState(BaseModel):
     deposit_address: str
     asset_symbol: str | None
     received_base_units: int
-
-
-class SenderLessStrayPayment(BaseModel):
-    """Stray money with no sender (a contract sent it, or the watcher's block scan could not reach it): the owner
-    settles it (`owner_settles`) until `record-stray-payment-from-transaction` attributes it."""
-
-    model_config = ConfigDict(frozen=True)
-
-    stray_payment_id: int
-    invoice_id: str
-    asset_symbol: str
-    amount_base_units: int
-    block_number: int
-    final: bool
 
 
 ADDRESS_PATTERN = r"^0x[0-9a-fA-F]{40}$"
@@ -573,16 +536,6 @@ class InvoiceRefundOffer(APIResponse):
     # Null when a refund is available.
     unavailable_reason: RefundUnavailableReason | None
     senders: list[RefundOfferSender]
-
-
-class InvoiceSellerSupportContact(APIResponse):
-    """How the payer reaches the seller: never the username."""
-
-    # Members named one by one, so the API document lists the values on this field.
-    kind: Literal[SupportContactKind.EMAIL, SupportContactKind.TELEGRAM, SupportContactKind.URL]
-    display_text: str
-    # `mailto:...`, `https://t.me/name` or an https link.
-    href: str
 
 
 class InvoicePublicResponse(APIResponse):
@@ -789,6 +742,6 @@ class InvoiceSnapshot(BaseModel):
     # (``RefundRules.pays_the_operator``): the float refunds only money that went to the operator.
     float_refunds_allowed: bool
     # The invoice's account's support contact; None signed out or unset.
-    seller_support_contact: SellerSupportContact | None
+    seller_support_contact: InvoiceSellerSupportContact | None
     # A Monero invoice's outputs as the scanner sidecar wrote them; empty on every EVM invoice.
     monero_payments: list[MoneroPayment]

@@ -175,8 +175,7 @@ class InvoiceService:
 
     async def get_account_invoice(self, invoice_id: str, *, account_id: int, lock: bool = False) -> Invoice:
         """The account's own invoice; another's (or one made signed out) is not found, as if it did not exist."""
-        invoice = await self.get_invoice(invoice_id, lock=lock)
-        if invoice.account_id != account_id:
+        if (invoice := await self.get_invoice(invoice_id, lock=lock)).account_id != account_id:
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=InvoiceErrorCode.INVOICE_NOT_FOUND)
         return invoice
 
@@ -310,12 +309,10 @@ class InvoiceService:
         )
 
     async def render_invoice_qr_svg(self, invoice_id: str, *, address_only: bool) -> str:
-        invoice = await self.get_invoice(invoice_id)
-        if invoice.asset_symbol is None:
+        if (invoice := await self.get_invoice(invoice_id)).asset_symbol is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         view = InvoicePresenter().present_public_invoice(await self.load_snapshot(invoice))
-        text = view.deposit_address if address_only else view.payment_uri
-        if text is None:
+        if (text := view.deposit_address if address_only else view.payment_uri) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         buffer = BytesIO()
         segno.make(text, error="m").save(buffer, kind="svg", scale=8, border=2, xmldecl=False, svgns=True)

@@ -57,7 +57,9 @@ class ExceptionHandlers:
         # (https://fastapi.tiangolo.com/tutorial/handling-errors/#override-the-httpexception-error-handler).
         @app.exception_handler(HTTPException)
         async def handle_http_exception(request: Request, error: HTTPException) -> JSONResponse:  # noqa: PLR0917
-            headers = NO_STORE_HEADERS | dict(error.headers or {})
+            headers = dict(NO_STORE_HEADERS)
+            if error.headers is not None:
+                headers.update(error.headers)
             match error.detail:
                 case StrEnum() as code:
                     route = RequestReader().route_template(request)

@@ -22,7 +22,7 @@ class StaticDepositScanTier(StrEnum):
 
 
 class HostOperatorAlertKind(StrEnum):
-    """What failed on the host (``host_operator_alerts.py``)."""
+    """What failed on the host (``record-operator-alert``)."""
 
     BACKUP_FAILED = "backup_failed"
     BACKUP_RESTORE_DRILL_FAILED = "backup_restore_drill_failed"

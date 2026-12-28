@@ -1,9 +1,9 @@
-from app.payments.settlements.models import OperationValue, StaticDepositSweepOutcome
+from app.payments.settlements.models import OperationValue, StaticDepositSweep
 from app.payments.settlements.tables import OutgoingOperation
 
 
 class OperationValueBuilder:
-    """Builds an operation row's read types: an invoice operation's and a static deposit sweep's outcome."""
+    """Builds an operation row's read types: an invoice operation's and a static deposit sweep's."""
 
     def build_operation_value(self, operation: OutgoingOperation) -> OperationValue:
         """An invoice operation's read type; the key operations (no invoice) never become one."""
@@ -24,13 +24,14 @@ class OperationValueBuilder:
             skipped_token_addresses=tuple(operation.skipped_token_addresses),
         )
 
-    def build_static_deposit_sweep_outcome(self, operation: OutgoingOperation) -> StaticDepositSweepOutcome:
+    def build_static_deposit_sweep(self, operation: OutgoingOperation) -> StaticDepositSweep:
         if operation.static_deposit_address_id is None:
             raise ValueError(f"{operation.kind.value} {operation.id} belongs to no static deposit address")
-        return StaticDepositSweepOutcome(
+        return StaticDepositSweep(
             operation_id=operation.id,
             static_deposit_address_id=operation.static_deposit_address_id,
             status=operation.status,
             transaction_hash=operation.transaction_hash,
             failure_reason=operation.failure_reason,
+            created_at=operation.created_at,
         )

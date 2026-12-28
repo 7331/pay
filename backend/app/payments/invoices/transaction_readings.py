@@ -26,8 +26,7 @@ class ChainTransactionReader:
 
     def normalize_transaction_hash(self, text: str) -> str | None:
         """The hash in lowercase, or None when the text is not an EVM transaction hash."""
-        candidate = text.strip()
-        if EVM_TRANSACTION_HASH_PATTERN.fullmatch(candidate) is None:
+        if EVM_TRANSACTION_HASH_PATTERN.fullmatch(candidate := text.strip()) is None:
             return None
         return candidate.lower()
 
@@ -97,8 +96,7 @@ class ChainTransactionReader:
         for entry in logs:
             if len(entry.topics) != ERC20_TRANSFER_TOPIC_COUNT or entry.topics[0] != TRANSFER_TOPIC:
                 continue
-            amount = int(entry.data, 16) if entry.data not in {"", "0x"} else 0
-            if amount == 0:
+            if (amount := int(entry.data, 16) if entry.data not in {"", "0x"} else 0) == 0:
                 continue
             transfers.append(
                 TransactionTransfer(

@@ -140,9 +140,8 @@ class AccountWebhookService:
         self.webhook_url_checker.split_webhook_url(url)
         await self.verify_change(account_access, credential_json=credential_json)
         account_id = account_access.account_id
-        endpoint = await self.repository.find_endpoint(account_id)
         new_secret = None
-        if endpoint is None:
+        if await self.repository.find_endpoint(account_id) is None:
             new_secret = self.webhook_secret_cipher.generate_webhook_secret()
             await self.repository.insert_endpoint(
                 account_id,

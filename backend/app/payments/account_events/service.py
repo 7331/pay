@@ -85,14 +85,7 @@ class AccountEventService:
         self, invoice_ids: list[str], *, event_types: list[str]
     ) -> dict[tuple[str, str], int]:
         """Rows per (invoice id, event type); reconcile compares them with the operations' outcomes."""
-        if not invoice_ids:
-            return {}
-        return {
-            (invoice_id, event_type): count
-            for invoice_id, event_type, count in await self.repository.count_invoice_events(
-                invoice_ids, event_types=event_types
-            )
-        }
+        return await self.repository.count_invoice_events(invoice_ids, event_types=event_types) if invoice_ids else {}
 
     async def list_invoice_ids_with_events(self, invoice_ids: list[str]) -> set[str]:
         """Those of the invoices that have any event at all."""
@@ -139,7 +132,7 @@ class AccountEventService:
         gateway_deposit_address_check: GatewayDepositAddressCheck,
     ) -> None:
         """``AccountService.change_payout_address`` plus its account event, one transaction."""
-        payout_address_change = await self.account_service.change_payout_address(
+        previous_payout_address = await self.account_service.change_payout_address(
             account_access,
             payout_address=payout_address,
             credential_json=credential_json,
@@ -149,7 +142,10 @@ class AccountEventService:
             None,
             account_id=account_access.account_id,
             event_type=AccountEventType.PAYOUT_ADDRESS_CHANGED,
-            data=payout_address_change.model_dump(mode="json"),
+            data={
+                "previous_payout_address": previous_payout_address,
+                "payout_address": account_access.payout_address,
+            },
         )
 
     async def enroll_passkey_by_link(
