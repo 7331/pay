@@ -251,9 +251,7 @@ class AllFlowsRun:
             results, scenario_names=[*fork_scenario_names, *browser_scenario_names], cache_counts=cache_counts
         )
 
-    def deal_scenarios(
-        self, scenario_names: list[str], *, script: str, name: str, group_count: int
-    ) -> list[LaneFlow]:
+    def deal_scenarios(self, scenario_names: list[str], *, script: str, name: str, group_count: int) -> list[LaneFlow]:
         """The groups' scenarios keep the flow's own order: ``ForkStack`` runs them so whatever order they are named
         in."""
         bundles = [
@@ -318,7 +316,9 @@ class AllFlowsRun:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Every flow on the fork stack at once, run by hand before a release:")
-    parser.add_argument("--groups", type=int, default=12, help="how many stacks share the Polygon fork flow's scenarios")
+    parser.add_argument(
+        "--groups", type=int, default=12, help="how many stacks share the Polygon fork flow's scenarios"
+    )
     parser.add_argument(
         "--scratch-folder", type=Path, default=Path(tempfile.gettempdir()) / "pay-7331-e2e" / "run_all_flows"
     )
