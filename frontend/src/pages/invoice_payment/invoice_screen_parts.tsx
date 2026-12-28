@@ -82,7 +82,6 @@ export function InvoiceStatusHeading({
 
 // The first load of `/i/` and `/l/`: a skeleton of the page (`children` its lower part), or why it could not load.
 export function FirstLoadScreen({ loadError, headingTestId, children }: { loadError: PageLoadError | null; headingTestId?: string; children: ReactNode }) {
-  const payerStrings = readPayerStrings()
   if (!loadError) {
     return (
       <PageColumn topBar={<InvoiceTopBar />}>
@@ -94,6 +93,7 @@ export function FirstLoadScreen({ loadError, headingTestId, children }: { loadEr
       </PageColumn>
     )
   }
+  const payerStrings = readPayerStrings()
   return (
     <PageColumn
       topBar={<InvoiceTopBar />}
@@ -369,8 +369,8 @@ export function RefundRequestButton({
   variant: "default" | "secondary"
 }) {
   const { copyFeedback, copyText } = useCopyFeedback()
-  const payerStrings = readPayerStrings()
   if (!invoice.refund_offer.is_available) return null
+  const payerStrings = readPayerStrings()
   const buttonClassName = cn(variant === "default" ? primaryActionButtonClassName : touchTargetButtonClassName, "w-full")
 
   async function copyInvoiceLinkForWallet() {
