@@ -17,6 +17,7 @@ from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.settlements.attempt_replacement import AttemptReplacementService
@@ -24,7 +25,6 @@ from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.settlements.enums import (
     OperationKind,
     OperationStatus,
-    OperatorKeyRole,
     OperatorKeyStatus,
 )
 from app.payments.settlements.models import (

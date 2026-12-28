@@ -13,7 +13,7 @@ from app.shared.path_params import API_PREFIX
 
 price_quotes_router = APIRouter(prefix=API_PREFIX, tags=["rates"])
 
-# The answer is already up to 30 s old (the Redis copy, store.py); a cache in between may keep it 10 s more, so a
+# The answer is already up to 30 s old (the Redis copy, service.py); a cache in between may keep it 10 s more, so a
 # rate read through one is at most about 40 s old.
 RATES_CACHE_HEADERS = {"Cache-Control": "public, max-age=10"}
 

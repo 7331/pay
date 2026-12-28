@@ -95,7 +95,7 @@ class EVMRPCClient:
         return highest_counts
 
     async def verify_chain_id(self) -> None:
-        """Refuse an endpoint that serves another chain; at least one endpoint must answer. An unreachable endpoint
+        """Raises for an endpoint that serves another chain; at least one endpoint must answer. An unreachable endpoint
         is skipped (it may come back), and the first one that answers becomes current."""
         first_answering_index: int | None = None
         for endpoint_index, endpoint in enumerate(self.endpoints):

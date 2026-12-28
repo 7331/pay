@@ -1,4 +1,5 @@
-from app.payments.settlements.enums import OperatorKeyRole, OperatorKeyStatus
+from app.payments.chains.enums import OperatorKeyRole
+from app.payments.settlements.enums import OperatorKeyStatus
 from app.payments.settlements.models import OperatorKeyReadings
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 

@@ -24,7 +24,6 @@ class ChainPrices(BaseModel):
 class QuoteValue(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    quote_id: int
     asset_symbol: str
     fiat_currency: str
     asset_price_usd: Decimal

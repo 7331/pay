@@ -17,13 +17,13 @@ from app.payments.accounts.models import (
 )
 from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.support_contact_parser import SupportContactParser
-from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets.active_wallet_chains_service import ActiveMoneroWalletChainsService
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 logger = structlog.get_logger(__name__)
 
@@ -222,7 +222,7 @@ class AccountPreferencesService:
         for chain_key in [*invoice_lifetime_seconds_by_chain, *accuracy_percent_by_chain]:
             self.chains_service.get_chain(chain_key)
         normalized_accuracy_percent_by_chain = {
-            chain_key: AccuracyPercentFormatter().format_percent(accuracy_percent)
+            chain_key: DecimalAmountFormatter().format_decimal_text(accuracy_percent)
             if accuracy_percent is not None
             else None
             for chain_key, accuracy_percent in accuracy_percent_by_chain.items()

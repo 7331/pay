@@ -86,7 +86,7 @@ class InvoiceService:
             session,
             chains_service=wiring.chains_service,
             monero_sidecar=wiring.monero_sidecar,
-            private_view_key_encryption_key=wiring.monero_private_view_key_encryption_key,
+            invoice_salt_seed=wiring.invoice_settings.invoice_salt_seed,
         )
         self.evm_deposit_targets = EVMDepositTargets(repository=self.repository, wiring=wiring)
         self.invoice_creation = InvoiceCreation(

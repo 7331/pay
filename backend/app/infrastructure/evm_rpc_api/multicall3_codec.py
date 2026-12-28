@@ -4,7 +4,7 @@ from eth_abi import encode
 from eth_utils import function_signature_to_4byte_selector, to_checksum_address
 import httpx
 
-from app.infrastructure.evm_rpc_api.models import Multicall3Call
+from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
 
 # Deployed at this address on Polygon and Amoy (checked 2026-10-09); a fork of Polygon has it.
 MULTICALL3_ADDRESS = to_checksum_address("0xcA11bde05977b3631167028862bE2a173976CA11")
@@ -39,6 +39,10 @@ class Multicall3Codec:
         return Multicall3Call(
             target=token_address, call_data=BALANCE_OF_SELECTOR + encode(["address"], [holder_address])
         )
+
+    def decode_uint256_result(self, result: Multicall3Result) -> int | None:
+        """The uint256 a call returned; None when that call failed."""
+        return self.decode_uint256(result.return_data) if result.succeeded else None
 
     def decode_uint256(self, return_data: bytes) -> int:
         if len(return_data) < 32:

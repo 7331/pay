@@ -12,7 +12,6 @@ import structlog
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
-from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
@@ -41,6 +40,7 @@ from app.payments.payment_links.models import (
 from app.payments.payment_links.repository import PaymentLinkRepository
 from app.payments.payment_links.tables import PaymentLink
 from app.shared.base_unit_converter import BaseUnitConverter
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import PublicIDGenerator
 
@@ -138,7 +138,7 @@ class PaymentLinkService:
             destination_address=await self.find_current_destination_address(payment_link),
             lifetime_seconds=payment_link.lifetime_seconds,
             underpayment_tolerance_percent=(
-                AccuracyPercentFormatter().format_percent(payment_link.accuracy_percent)
+                DecimalAmountFormatter().format_decimal_text(payment_link.accuracy_percent)
                 if payment_link.accuracy_percent is not None
                 else None
             ),

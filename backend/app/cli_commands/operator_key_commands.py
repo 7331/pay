@@ -12,10 +12,10 @@ from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.lifespan.resources import CLIInvoiceResources
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.abandoned_nonce_service import AbandonedNonceService
 from app.payments.settlements.configuration import SettlementConfigurationReader
-from app.payments.settlements.enums import OperatorKeyRole
 from app.payments.settlements.operator_key_service import OperatorKeyService
 
 # How long ``fill-abandoned-nonces`` waits for its transfers to mine: a few Polygon blocks with room for a slow pool.

@@ -1,4 +1,4 @@
-"""Outgoing operation kinds and statuses, and operator key roles and states."""
+"""Outgoing operation kinds and statuses, and operator key states."""
 
 from enum import StrEnum
 
@@ -27,13 +27,6 @@ class OperationStatus(StrEnum):
     # An unproven end (our nonce mined, no receipt of ours found on any endpoint): never retried, a refund keeps
     # its amount reserved until the owner settles it by hand.
     NEEDS_OWNER = "needs_owner"
-
-
-class OperatorKeyRole(StrEnum):
-    # PAY_OPERATOR_PRIVATE_KEY_<CHAIN>: refunds and their float, and sweeps when no sweeper key is set.
-    REFUND = "refund"
-    # PAY_SWEEPER_PRIVATE_KEYS_<CHAIN>: sweeps only, gas only.
-    SWEEPER = "sweeper"
 
 
 class OperatorKeyStatus(StrEnum):

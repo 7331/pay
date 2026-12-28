@@ -12,8 +12,9 @@ from pydantic import BaseModel, ConfigDict
 
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.infrastructure.safe_api.models import TokenAllowance
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration
-from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
+from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.operator_keys import OperatorKeyStateValue
 
 # A frozen key's unmined sweep, ended so another key sweeps the deposit (runner_service.py): the invoice asks for a

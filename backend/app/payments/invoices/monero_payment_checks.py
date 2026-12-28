@@ -8,15 +8,15 @@ import re
 
 from fastapi import HTTPException
 
-from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
-from app.infrastructure.monero_sidecar_api.models import MoneroTransactionCheck, MoneroTransactionCheckOutcome
+from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
+from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind, MoneroTransactionCheckOutcome
+from app.infrastructure.monero_sidecar_api.models import MoneroTransactionCheck
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.enums import PaymentCheckOutcome
 from app.payments.invoices.models import PaymentCheckResult
 from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
-from app.payments.monero_wallets.models import MoneroScannerReader
 from app.shared.enums import RequestErrorCode
 
 MONERO_TXID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -30,7 +30,7 @@ SIDECAR_OUTCOMES = {
 class MoneroPaymentChecks:
     """The payer's "I paid" on an XMR invoice."""
 
-    def __init__(self, *, repository: InvoiceRepository, scanner_reader: MoneroScannerReader) -> None:
+    def __init__(self, *, repository: InvoiceRepository, scanner_reader: MoneroSidecarAPIClient) -> None:
         self.repository = repository
         self.scanner_reader = scanner_reader
         self.monero_payment_rules = MoneroPaymentRules()

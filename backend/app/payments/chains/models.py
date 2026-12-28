@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict
 
-from app.payments.chains.enums import ChainKind, MoneroNetwork, TopUpRole
+from app.payments.chains.enums import ChainKind, MoneroNetwork, OperatorKeyRole
 from app.shared.models import APIResponse
 
 
@@ -23,7 +23,7 @@ class AssetConfiguration(BaseModel):
     token_address: str | None
     usd_feed: str
     # The ``usd_feed``'s own Chainlink heartbeat and the oldest answer of it a price may use. chains.toml may leave
-    # them out: the loader (chain_configuration_reader.py) fills in the chain's ``price_feed_heartbeat_seconds`` and
+    # them out: the loader (configuration.py) fills in the chain's ``price_feed_heartbeat_seconds`` and
     # ``maximum_price_age_seconds``. Set only for a slow feed (XMR/USD: 24 h or 1% deviation, 2026-10-14).
     price_feed_heartbeat_seconds: int
     maximum_price_age_seconds: int
@@ -41,7 +41,7 @@ class TopUpRule(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    role: TopUpRole
+    role: OperatorKeyRole
     asset_symbol: str
     low_amount: Decimal
     target_amount: Decimal
@@ -80,7 +80,7 @@ class ChainConfiguration(BaseModel):
     # The EUR/USD feed's and, unless an asset sets its own, each asset feed's limits (``AssetConfiguration``).
     maximum_price_age_seconds: int
     # The feeds' Chainlink heartbeat: an answer older than this plus a grace minute is a stalled feed for reconcile
-    # and the operator alerts (2026-10-12), well before `maximum_price_age_seconds` refuses quotes.
+    # and the operator alerts (2026-10-12), well before `maximum_price_age_seconds` stops quotes.
     price_feed_heartbeat_seconds: int
     # Empty: the chain's own endpoints (EVM only; a Monero chain always names its price endpoints).
     price_rpc_urls: list[str]

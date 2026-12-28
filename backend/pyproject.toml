@@ -257,7 +257,6 @@ type = "protected"
 protected_modules = [
     "app.payments.price_quotes.tables",
     "app.payments.price_quotes.repository",
-    "app.payments.price_quotes.store",
 ]
 allowed_importers = ["app.payments.price_quotes"]
 

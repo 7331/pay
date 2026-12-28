@@ -3,19 +3,38 @@
 the start and not a sweep."""
 
 from collections.abc import Sequence
+from pathlib import Path
 
 from eth_abi import decode, encode
 from eth_utils import keccak, to_checksum_address
+from pydantic import TypeAdapter
 
-from app.infrastructure.deposit_factory_api.factory_abi import FactoryABI
-from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
+from app.infrastructure.deposit_factory_api.models import ABIEntry, DepositSweptEvent
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import LogEntry
 
+FACTORY_ABI_PATH = Path(__file__).resolve().parents[4] / "contracts" / "abi" / "DepositForwarderFactory.json"
+
+
+class FactoryABI:
+    """The factory's ABI entries, read from ``FACTORY_ABI_PATH``."""
+
+    def __init__(self) -> None:
+        self.entries = TypeAdapter(list[ABIEntry]).validate_json(FACTORY_ABI_PATH.read_bytes())
+
+    def build_signature(self, name: str, *, entry_type: str) -> tuple[str, list[str]]:
+        """``name(type,...)`` as selectors and topics hash it, and the input types alone."""
+        for entry in self.entries:
+            if entry.type == entry_type and entry.name == name:
+                input_types = [str(argument["type"]) for argument in entry.inputs]
+                return f"{name}({','.join(input_types)})", input_types
+        raise RuntimeError(f"{FACTORY_ABI_PATH} has no {entry_type} {name}")
+
+
 FACTORY_ABI = FactoryABI()
-PREDICT_SIGNATURE, PREDICT_INPUT_TYPES = FACTORY_ABI.signature_of("predictDepositAddress", entry_type="function")
-SWEEP_SIGNATURE, SWEEP_INPUT_TYPES = FACTORY_ABI.signature_of("sweepToDestination", entry_type="function")
-DEPOSIT_SWEPT_SIGNATURE, _ = FACTORY_ABI.signature_of("DepositSwept", entry_type="event")
+PREDICT_SIGNATURE, PREDICT_INPUT_TYPES = FACTORY_ABI.build_signature("predictDepositAddress", entry_type="function")
+SWEEP_SIGNATURE, SWEEP_INPUT_TYPES = FACTORY_ABI.build_signature("sweepToDestination", entry_type="function")
+DEPOSIT_SWEPT_SIGNATURE, _ = FACTORY_ABI.build_signature("DepositSwept", entry_type="event")
 PREDICT_SELECTOR = keccak(text=PREDICT_SIGNATURE)[:4]
 SWEEP_SELECTOR = keccak(text=SWEEP_SIGNATURE)[:4]
 DEPOSIT_SWEPT_TOPIC = "0x" + keccak(text=DEPOSIT_SWEPT_SIGNATURE).hex()
@@ -48,11 +67,11 @@ class DepositFactoryAPIClient:
             return None
         if log_entry.topics[0] != DEPOSIT_SWEPT_TOPIC or len(log_entry.topics) != 4:
             return None
-        token_address = self.address_from_topic(log_entry.topics[3])
+        token_address = self.read_address_from_topic(log_entry.topics[3])
         (amount,) = decode(["uint256"], bytes.fromhex(log_entry.data.removeprefix("0x")))
         return DepositSweptEvent(
-            deposit_address=self.address_from_topic(log_entry.topics[1]),
-            destination_address=self.address_from_topic(log_entry.topics[2]),
+            deposit_address=self.read_address_from_topic(log_entry.topics[1]),
+            destination_address=self.read_address_from_topic(log_entry.topics[2]),
             token_address=None if token_address == ZERO_ADDRESS else token_address,
             amount=amount,
             block_number=log_entry.block_number,
@@ -61,7 +80,7 @@ class DepositFactoryAPIClient:
             log_index=log_entry.log_index,
         )
 
-    def address_from_topic(self, topic: str) -> str:
+    def read_address_from_topic(self, topic: str) -> str:
         return to_checksum_address("0x" + topic.removeprefix("0x")[-40:])
 
     async def read_deposit_swept_events(

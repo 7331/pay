@@ -19,7 +19,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, BaseUnits
 from app.infrastructure.postgres.enum_type_builder import PostgresEnumTypeBuilder
-from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
+from app.payments.chains.enums import OperatorKeyRole
+from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 
 ADDRESS_LENGTH = 42
 HASH_LENGTH = 66

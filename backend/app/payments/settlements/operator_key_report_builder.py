@@ -97,7 +97,7 @@ class OperatorKeyReportBuilder:
     ) -> str:
         if allowance is None:
             return "unreadable"
-        available = self.safe_api_client.available_allowance_of(allowance, block_timestamp=block_timestamp)
+        available = self.safe_api_client.compute_available_allowance(allowance, block_timestamp=block_timestamp)
         return (
             f"{self.format_amount(available, asset=asset)} of {self.format_amount(allowance.amount, asset=asset)} left"
         )

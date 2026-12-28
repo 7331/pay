@@ -7,7 +7,8 @@ from datetime import datetime
 from eth_account.signers.local import LocalAccount
 from pydantic import BaseModel, ConfigDict
 
-from app.payments.settlements.enums import OperatorKeyRole, OperatorKeyStatus
+from app.payments.chains.enums import OperatorKeyRole
+from app.payments.settlements.enums import OperatorKeyStatus
 
 
 class OperatorKeyAddresses(BaseModel):

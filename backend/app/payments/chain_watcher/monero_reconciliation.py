@@ -3,6 +3,7 @@ keeps ticking. With no scanner set up the chain is idle on purpose, so you get a
 
 from redis.exceptions import RedisError
 
+from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
@@ -10,7 +11,6 @@ from app.payments.chain_watcher.models import ReconciliationCheckResult, Reconci
 from app.payments.chain_watcher.monero_scanner_health import MoneroScannerHealthService
 from app.payments.chain_watcher.monero_service import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
 from app.payments.chains.models import MoneroChainConfiguration
-from app.payments.monero_wallets.models import MoneroScannerReader
 
 # A credit needs a second operator to agree.
 MINIMUM_HEALTHY_MONERO_OPERATORS = 2
@@ -20,7 +20,7 @@ class MoneroReconciliationService:
     def __init__(
         self,
         *,
-        scanner_reader: MoneroScannerReader,
+        scanner_reader: MoneroSidecarAPIClient,
         heartbeat_service: WatcherHeartbeatService,
         sidecar_is_configured: bool,
     ) -> None:

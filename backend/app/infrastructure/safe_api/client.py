@@ -71,7 +71,7 @@ class SafeAPIClient:
     ) -> bytes:
         """``amount`` from the Safe to the delegate itself, with no relayer payment (``paymentToken`` zero, ``payment``
         0, so the sender is never paid from the allowance). An empty signature: the sender is the delegate. Else the
-        delegate's 65-byte ``r || s || v`` signature over ``allowance_transfer_hash_of``, and anyone may send it."""
+        delegate's 65-byte ``r || s || v`` signature over ``hash_allowance_transfer``, and anyone may send it."""
         return EXECUTE_ALLOWANCE_TRANSFER_SELECTOR + encode(
             ["address", "address", "address", "uint96", "address", "uint96", "address", "bytes"],
             [
@@ -86,7 +86,7 @@ class SafeAPIClient:
             ],
         )
 
-    def allowance_transfer_hash_of(
+    def hash_allowance_transfer(
         self,
         *,
         chain_id: int,
@@ -172,7 +172,6 @@ class SafeAPIClient:
     def build_add_delegate_call(self, *, allowance_module_address: str, delegate_address: str) -> SafeCall:
         return SafeCall(
             to=allowance_module_address,
-            value=0,
             data=ADD_DELEGATE_SELECTOR + encode(["address"], [delegate_address]),
             description=f"addDelegate({delegate_address})",
         )
@@ -180,7 +179,6 @@ class SafeAPIClient:
     def build_remove_delegate_call(self, *, allowance_module_address: str, delegate_address: str) -> SafeCall:
         return SafeCall(
             to=allowance_module_address,
-            value=0,
             data=REMOVE_DELEGATE_SELECTOR + encode(["address", "bool"], [delegate_address, True]),
             description=f"removeDelegate({delegate_address}, removeAllowances=true)",
         )
@@ -196,7 +194,6 @@ class SafeAPIClient:
         """A daily allowance (``resetTimeMin`` 1440) from the first set's minute on (``resetBaseMin`` 0)."""
         return SafeCall(
             to=allowance_module_address,
-            value=0,
             data=SET_ALLOWANCE_SELECTOR
             + encode(
                 ["address", "address", "uint96", "uint16", "uint32"],
@@ -212,7 +209,7 @@ class SafeAPIClient:
             f"{allowance_base_units}, {DAILY_RESET_MINUTES}, 0)",
         )
 
-    def available_allowance_of(self, allowance: TokenAllowance, *, block_timestamp: int) -> int:
+    def compute_available_allowance(self, allowance: TokenAllowance, *, block_timestamp: int) -> int:
         """What one more transfer may move at ``block_timestamp``. ``getAllowance`` zeroes ``spent`` once
         ``resetTimeMin`` minutes have passed since ``lastResetMin`` (AllowanceModule.sol, safe-modules tag allowance/v0.1.1,
         read 2026-10-13); ``getTokenAllowance`` already applies that at the block it reads, and the check is repeated
@@ -230,7 +227,6 @@ class SafeAPIClient:
         """``enableModule`` is ``authorized``: the Safe calls itself."""
         return SafeCall(
             to=safe_address,
-            value=0,
             data=ENABLE_MODULE_SELECTOR + encode(["address"], [module_address]),
             description=f"enableModule({module_address})",
         )
@@ -300,20 +296,19 @@ class SafeAPIClient:
         packed = b"".join(
             OPERATION_CALL.to_bytes(1, "big")
             + bytes.fromhex(call.to.removeprefix("0x"))
-            + call.value.to_bytes(32, "big")
+            + (0).to_bytes(32, "big")
             + len(call.data).to_bytes(32, "big")
             + call.data
             for call in calls
         )
         return MULTI_SEND_SELECTOR + encode(["bytes"], [packed])
 
-    def encode_exec_transaction_by_sole_owner(
-        self, *, to: str, value: int, data: bytes, operation: int, owner_address: str
-    ) -> bytes:
-        """``execTransaction`` sent by an owner of a threshold-1 Safe with its pre-validated signature (``v`` 1, ``r``
-        the owner, ``s`` 0); no gas refund (safeTxGas, baseGas and gasPrice 0, so a failing inner call reverts all)."""
+    def encode_exec_transaction_by_sole_owner(self, *, to: str, data: bytes, owner_address: str) -> bytes:
+        """``execTransaction``, a delegate call with no value, sent by an owner of a threshold-1 Safe with its
+        pre-validated signature (``v`` 1, ``r`` the owner, ``s`` 0); no gas refund (safeTxGas, baseGas and gasPrice 0,
+        so a failing inner call reverts all)."""
         signature = int(owner_address, 16).to_bytes(32, "big") + (0).to_bytes(32, "big") + b"\x01"
         return EXEC_TRANSACTION_SELECTOR + encode(
             ["address", "uint256", "bytes", "uint8", "uint256", "uint256", "uint256", "address", "address", "bytes"],
-            [to, value, data, operation, 0, 0, 0, ZERO_ADDRESS, ZERO_ADDRESS, signature],
+            [to, 0, data, OPERATION_DELEGATE_CALL, 0, 0, 0, ZERO_ADDRESS, ZERO_ADDRESS, signature],
         )

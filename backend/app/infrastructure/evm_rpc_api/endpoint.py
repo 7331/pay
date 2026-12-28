@@ -37,10 +37,10 @@ from app.infrastructure.evm_rpc_api.reply_parser import EVMReplyParser
 logger = structlog.get_logger(__name__)
 
 # Mints and burns name it in a Transfer's `from` or `to` (EIP-20, https://eips.ethereum.org/EIPS/eip-20); no key signs
-# for it and tokens refuse a transfer to it.
+# for it and tokens revert a transfer to it.
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 # Requests per JSON-RPC batch on an endpoint whose host `JSON_RPC_BATCH_SIZE_BY_HOST` does not name (publicnode,
-# Tenderly and Pocket answered 50 with no error entry, 2026-10-13); public endpoints refuse very large batches.
+# Tenderly and Pocket answered 50 with no error entry, 2026-10-13); public endpoints reject very large batches.
 DEFAULT_JSON_RPC_BATCH_SIZE = 50
 # Smaller batches where a host caps them, matched on the URL's host or any subdomain of it, so a keyed URL of the same
 # provider added later gets the same cap (2026-10-13):

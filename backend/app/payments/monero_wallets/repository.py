@@ -95,11 +95,3 @@ class MoneroWalletRepository:
         if taken_minor is None:
             raise LookupError(f"Monero wallet {wallet_id} does not exist")
         return taken_minor
-
-    async def confirm_lookahead(self, wallet_id: int, *, confirmed_lookahead_minor_count: int) -> None:
-        """The receiver widened the wallet's lookahead to ``confirmed_lookahead_minor_count`` minors."""
-        await self.session.execute(
-            update(AccountMoneroWallet)
-            .where(AccountMoneroWallet.id == wallet_id)
-            .values(confirmed_lookahead_minor_count=confirmed_lookahead_minor_count)
-        )

@@ -1,7 +1,6 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.enums import ScheduleStatus
@@ -48,7 +47,7 @@ class InvoiceSchedulePresenter:
             order_id_prefix=self.schedule_facts_service.get_order_id_prefix(invoice_schedule),
             lifetime_seconds=invoice_schedule.lifetime_seconds,
             underpayment_tolerance_percent=(
-                AccuracyPercentFormatter().format_percent(invoice_schedule.accuracy_percent)
+                DecimalAmountFormatter().format_decimal_text(invoice_schedule.accuracy_percent)
                 if invoice_schedule.accuracy_percent is not None
                 else None
             ),

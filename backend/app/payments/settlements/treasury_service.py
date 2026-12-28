@@ -16,7 +16,7 @@ from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import Multicall3Result, TransactionReceipt
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.infrastructure.postgres.client import SessionFactory
-from app.infrastructure.safe_api.client import DAILY_RESET_MINUTES, OPERATION_DELEGATE_CALL, SafeAPIClient
+from app.infrastructure.safe_api.client import DAILY_RESET_MINUTES, SafeAPIClient
 from app.infrastructure.safe_api.models import SafeCall
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
@@ -94,7 +94,7 @@ class TreasuryService:
 
     def top_up_rules_of_key(self, address: str) -> list[TopUpRule]:
         role = self.operator_key_facts_service.find_role(self.key_addresses, address=address)
-        return ChainFactsService().list_top_up_rules(self.chain, role=role.value) if role is not None else []
+        return ChainFactsService().list_top_up_rules(self.chain, role=role) if role is not None else []
 
     async def raise_if_owner_is_operator_key(self, owner_address: str) -> None:
         async with self.session_factory() as session:
@@ -273,9 +273,7 @@ class TreasuryService:
             return SetupExecution(transaction_hash=None, succeeded=True, call_count=0)
         call_data = self.safe_api_client.encode_exec_transaction_by_sole_owner(
             to=chain.treasury.safe_multi_send_call_only_address,
-            value=0,
             data=self.safe_api_client.encode_multi_send(calls),
-            operation=OPERATION_DELEGATE_CALL,
             owner_address=owner_account.address,
         )
 

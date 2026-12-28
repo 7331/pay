@@ -1,6 +1,7 @@
 from decimal import ROUND_CEILING, Decimal
 
 from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
@@ -12,9 +13,6 @@ from app.payments.chains.models import (
 # The coins a new invoice accepts until its maker ticks others or an account saves its own, where the chain lists them
 # (the one copy of this list; the frontend keeps none).
 DEFAULT_ACCEPTED_ASSET_SYMBOLS = ("POL", "ETH", "USDC", "USDT")
-
-# Monero's target block time: 2 minutes.
-MONERO_SECONDS_PER_BLOCK = 120
 
 
 class ChainFactsService:
@@ -31,33 +29,13 @@ class ChainFactsService:
                 return chain.factory_address is not None
             case MoneroChainConfiguration():
                 # Always: an account with a Monero wallet on the chain makes XMR invoices and links;
-                # signed out, or with no wallet, creation refuses (`chain_kind_not_supported`, `monero_wallet_missing`).
+                # signed out, or with no wallet, creation answers `chain_kind_not_supported` or `monero_wallet_missing`.
                 return True
             case _:
                 raise NotImplementedError
 
-    def find_evm_chain_id(self, chain: ChainConfiguration) -> int | None:
-        """The chain id the API shows; None on a chain that has none."""
-        match chain:
-            case EVMChainConfiguration():
-                return chain.chain_id
-            case MoneroChainConfiguration():
-                return None
-            case _:
-                raise NotImplementedError
-
-    def get_payer_finality_seconds(self, chain: ChainConfiguration) -> int:
-        """How long a payment usually takes to count, as the payer's confirming screen says it."""
-        match chain:
-            case EVMChainConfiguration():
-                return chain.expected_finality_seconds
-            case MoneroChainConfiguration():
-                return chain.confirmations_final * MONERO_SECONDS_PER_BLOCK
-            case _:
-                raise NotImplementedError
-
     def find_asset(self, chain: ChainConfiguration, *, symbol: str) -> AssetConfiguration | None:
-        """Case-insensitive, so a request may say ``usdc.e`` or ``USDC.E`` for ``USDC.e``; configuration refuses two
+        """Case-insensitive, so a request may say ``usdc.e`` or ``USDC.E`` for ``USDC.e``; configuration rejects two
         symbols that differ only in case."""
         folded_symbol = symbol.casefold()
         return next((asset for asset in chain.assets if asset.symbol.casefold() == folded_symbol), None)
@@ -97,5 +75,5 @@ class ChainFactsService:
         symbols = {self.get_native_asset(chain).symbol, *(rule.asset_symbol for rule in chain.treasury.top_up_rules)}
         return [asset for asset in chain.assets if asset.symbol in symbols]
 
-    def list_top_up_rules(self, chain: EVMChainConfiguration, *, role: str) -> list[TopUpRule]:
+    def list_top_up_rules(self, chain: EVMChainConfiguration, *, role: OperatorKeyRole) -> list[TopUpRule]:
         return [rule for rule in chain.treasury.top_up_rules if rule.role == role]

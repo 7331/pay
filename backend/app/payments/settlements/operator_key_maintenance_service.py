@@ -18,8 +18,9 @@ from app.infrastructure.safe_api.client import SafeAPIClient
 from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
-from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
+from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.models import (
     TOP_UP_BEHIND_UNMINED_NONCE_FAILURE_REASON,
     KeyFreezeDecision,
@@ -285,7 +286,7 @@ class OperatorKeyMaintenanceService:
         allowance_keys: list[tuple[str, AssetConfiguration]] = []
         for address in self.operator_key_facts_service.list_all_addresses(self.key_addresses):
             role = self.operator_key_facts_service.find_role(self.key_addresses, address=address)
-            for rule in ChainFactsService().list_top_up_rules(chain, role=role.value if role is not None else ""):
+            for rule in ChainFactsService().list_top_up_rules(chain, role=role or OperatorKeyRole.SWEEPER):
                 asset = ChainFactsService().find_asset(chain, symbol=rule.asset_symbol)
                 if asset is not None:
                     allowance_keys.append((address, asset))
@@ -400,7 +401,7 @@ class OperatorKeyMaintenanceService:
         chain = self.chain
         balances = readings.balances.get(address, {})
         busy_symbols = self.decisions.find_busy_top_up_asset_symbols(address, readings=readings)
-        for rule in ChainFactsService().list_top_up_rules(chain, role=role.value):
+        for rule in ChainFactsService().list_top_up_rules(chain, role=role):
             asset = ChainFactsService().find_asset(chain, symbol=rule.asset_symbol)
             balance = balances.get(rule.asset_symbol)
             if (
@@ -443,7 +444,7 @@ class OperatorKeyMaintenanceService:
                 continue
             allowance = readings.allowances.get(address, {}).get(asset.symbol)
             available = (
-                self.safe_api_client.available_allowance_of(allowance, block_timestamp=readings.block_timestamp)
+                self.safe_api_client.compute_available_allowance(allowance, block_timestamp=readings.block_timestamp)
                 if allowance
                 else 0
             )
@@ -544,7 +545,7 @@ class OperatorKeyMaintenanceService:
                     role=(
                         self.operator_key_facts_service.find_role(self.key_addresses, address=address)
                         or OperatorKeyRole.SWEEPER
-                    ).value,
+                    ),
                 )
                 if rule.asset_symbol == asset.symbol
             )

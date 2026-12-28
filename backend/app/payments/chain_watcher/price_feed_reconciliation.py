@@ -40,7 +40,8 @@ class PriceFeedReconciliationService:
         feed_addresses = list(labels_by_feed)
         try:
             readings = await chainlink_client.read_feeds(
-                feed_addresses, sequencer_uptime_feed=chain.sequencer_uptime_feed
+                [(feed_address, None) for feed_address in feed_addresses],
+                sequencer_uptime_feed=chain.sequencer_uptime_feed,
             )
         except httpx.HTTPError as error:
             return ReconciliationCheckResult(

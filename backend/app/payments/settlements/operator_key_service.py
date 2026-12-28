@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
-from app.payments.settlements.enums import OperatorKeyRole, OperatorKeyStatus
+from app.payments.chains.enums import OperatorKeyRole
+from app.payments.settlements.enums import OperatorKeyStatus
 from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyStateValue
 from app.payments.settlements.repository import SettlementRepository

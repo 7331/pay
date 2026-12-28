@@ -90,7 +90,7 @@ class Database:
         )
 
     async def assert_at_head(self) -> None:
-        """Refuse to serve unless the schema is at this build's Alembic head (the deploy runs the migration)."""
+        """Raise unless the schema is at this build's Alembic head (the deploy runs the migration)."""
         async with self.engine.connect() as connection:
             revision = await connection.run_sync(
                 lambda sync_connection: MigrationContext.configure(sync_connection).get_current_revision()

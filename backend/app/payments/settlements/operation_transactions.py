@@ -137,7 +137,7 @@ class OperationTransactionBuilder:
             if allowance is None:
                 # The step fails alone and runs next pass.
                 raise RuntimeError(f"top-up {operation.id}: the delegate's allowance nonce is unreadable")
-            transfer_hash = self.safe_api_client.allowance_transfer_hash_of(
+            transfer_hash = self.safe_api_client.hash_allowance_transfer(
                 chain_id=chain.chain_id,
                 allowance_module_address=treasury.allowance_module_address,
                 safe_address=treasury.treasury_safe_address,
