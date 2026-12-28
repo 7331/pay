@@ -22,7 +22,7 @@ class ChallengePurpose(StrEnum):
     # A fresh passkey check approving a new Discord webhook for the account's invoice news (2026-10-13).
     CHANGE_DISCORD_WEBHOOK = "change_discord"
     # A fresh passkey check approving a new Monero wallet (primary address and view key) for XMR invoices
-    # (2026-10-14, PLAN.md section 14).
+    # (2026-10-14).
     CHANGE_MONERO_WALLET = "change_monero"
     # A new passkey for the account an operator-minted enrollment link names (account recovery, 2026-10-15); the row
     # carries the account and, in ``requested_change_digest``, the link's token hash, so it answers only that link.

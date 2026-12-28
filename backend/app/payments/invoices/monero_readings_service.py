@@ -1,5 +1,5 @@
-"""Applies the scanner's ``monero_payments`` rows to XMR invoices, locking the invoices in id order before their rows
-(PLAN.md section 14). The money is already in the receiver's wallet, so there is no sweep and no refund. A block that
+"""Applies the scanner's ``monero_payments`` rows to XMR invoices, locking the invoices in id order before their rows.
+The money is already in the receiver's wallet, so there is no sweep and no refund. A block that
 leaves the chain takes its credit back, and a failed cross-check holds the invoice at ``confirming``."""
 
 from collections import defaultdict
@@ -99,7 +99,7 @@ class MoneroReadingsService:
     ) -> None:
         """``ChainReadingsService.apply_deposit_reading``'s steps with credited outputs as `latest` and those counted
         at final (at the confirmed tip) as the finalized gross; nothing is swept, a settled invoice closes. A held
-        invoice credits no rise at all (PLAN.md section 14: nothing credits until the operator settles it)."""
+        invoice credits no rise at all (nothing credits until the operator settles it)."""
         credited_rows = [
             monero_payment for monero_payment in invoice_rows if self.monero_payment_rules.is_credited(monero_payment)
         ]

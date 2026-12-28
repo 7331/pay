@@ -12,7 +12,7 @@ class MoneroWalletErrorCode(StrEnum):
     # derive subaddresses its invoices already use.
     MONERO_ADDRESS_TAKEN = "monero_address_taken"
     # Too many subaddresses past the last one with a received output: the receiver's wallet would stop seeing the next
-    # payment, and that money would burn (PLAN.md section 14).
+    # payment, and that money would burn.
     MONERO_LOOKAHEAD_EXHAUSTED = "monero_lookahead_exhausted"
     # The private view key does not belong to the address: a ``a*G == A`` mismatch would derive subaddresses nobody can
     # spend, so payers' money would burn.

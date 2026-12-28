@@ -1,4 +1,4 @@
-"""Fork e2e scenario for an account's own server (2026-10-21; PLAN.md sections 7, 8.3 and 12), run by
+"""Fork e2e scenario for an account's own server (2026-10-21), run by
 ``polygon_fork_flow.py`` after its own and alone with ``--scenario scenario_merchant_operations``:
 
 - ``GET /rates``, signed out: every coin of the fork chain priced in USD and EUR, USDC at exactly 1 (the peg rule),
@@ -11,7 +11,7 @@
   anvil's block clock trails the wall clock, so on the fork no quote is live at the block's time and the credit took
   the feed price of the moment, which nothing stores.
 - "Send test event" for ``webhook.test``, every invoice event type and every customer address event type
-  (``deposit_address.*``, PLAN.md section 17): each arrives signed under the account's secret (Standard Webhooks),
+  (``deposit_address.*``): each arrives signed under the account's secret (Standard Webhooks),
   ``webhook-id`` ``test_...``, the body's ``"is_test": true``, the sample invoice or customer address in that type's
   state; the real ``invoice.paid`` carries no ``is_test`` key; an unknown type is 400; the sample ids read 404.
 - A customer address made for ``customer-77`` and paid 5 USDC, for the docs' customer address examples

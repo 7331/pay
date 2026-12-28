@@ -1,5 +1,5 @@
 """An account's Monero wallet: the primary address and sealed private view key the gateway derives each XMR
-invoice's subaddress from (PLAN.md section 14, migration 0023). The server holds a view key only: it can watch, never
+invoice's subaddress from (migration 0023). The server holds a view key only: it can watch, never
 spend."""
 
 from datetime import datetime

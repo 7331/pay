@@ -17,8 +17,8 @@ environment_file="${PAY_DEPLOY_ENVIRONMENT_FILE:?set PAY_DEPLOY_ENVIRONMENT_FILE
 [[ -f "${environment_file}" ]] || { echo "refusing: ${environment_file} does not exist (copy .env.example)" >&2; exit 78; }
 
 # Every operator key variable the env file names must be blanked for api and migrate in docker-compose.yml
-# (x-environment-without-operator-keys): one that is not reaches the API, which then refuses to start (PLAN.md section
-# 5.1). Checked before anything changes; key names only, never values.
+# (x-environment-without-operator-keys): one that is not reaches the API, which then refuses to start.
+# Checked before anything changes; key names only, never values.
 blanked_key_names="$(grep -oE '^  PAY_(OPERATOR_PRIVATE_KEY|SWEEPER_PRIVATE_KEYS)_[A-Z0-9_]+: ""' \
   "${repository_root}/docker-compose.yml" | sed -E 's/^  ([A-Z0-9_]+): ""$/\1/' || true)"
 unblanked_key_names="$(grep -oE '^(PAY_OPERATOR_PRIVATE_KEY|PAY_SWEEPER_PRIVATE_KEYS)_[A-Z0-9_]*=' "${environment_file}" \

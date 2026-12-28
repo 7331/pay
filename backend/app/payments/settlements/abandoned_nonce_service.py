@@ -1,4 +1,4 @@
-"""Finds and fills the nonces a frozen key was given but never used (PLAN.md section 5.1). Once the key signs again,
+"""Finds and fills the nonces a frozen key was given but never used. Once the key signs again,
 every later transaction would wait behind such a gap. The owner fills them from the CLI and the runner never does, since
 a frozen key may have leaked."""
 

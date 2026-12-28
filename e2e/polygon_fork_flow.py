@@ -1,10 +1,10 @@
-"""End-to-end run on an anvil fork of Polygon mainnet (PLAN.md section 12). Run by hand when a change needs it:
+"""End-to-end run on an anvil fork of Polygon mainnet. Run by hand when a change needs it:
 
     uv run --project backend python e2e/polygon_fork_flow.py [--scratch-folder DIR] [--keep-stack] [--scenario NAME]
 
 The stack (anvil fork, factory, migrate, api, watcher, a signed-up account) comes from e2e/fork_stack.py. The
 scenarios drive the API and the chain directly and run one after another. Each has its own fresh destination, except
-those with refunds: those pay the operator's own address, the only receiver the float refunds for (PLAN.md section 6):
+those with refunds: those pay the operator's own address, the only receiver the float refunds for:
 
 0. The operator's safety net, first while the stack is clean: `reconcile` exits 0; a sweep that reverts leaves a
    paid deposit unswept, `reconcile` exits 1 naming it and one `operator.alert` lands on the operator's account;
@@ -45,13 +45,13 @@ those with refunds: those pay the operator's own address, the only receiver the 
     HMAC of the id under the stack's `PAY_INVOICE_SALT_SEED`, the API's `invoice_create` line names the deposit and
     destination (never the salt or seed), `recover-deposit --from-log -` fed that line (with an unreachable database)
     predicts the same address and shows its USDC and POL, and its printed sweep call, sent by a third party, moves
-    both to the destination (PLAN.md section 3, 2026-10-12).
-22. API tokens and signed webhooks (PLAN.md section 8.3, 2026-10-12): a fresh account makes a token and sets a
+    both to the destination (2026-10-12).
+22. API tokens and signed webhooks (2026-10-12): a fresh account makes a token and sets a
     webhook (a receiver container on the stack's network) on /settings and sends a test event; the token creates a
     USDC invoice with an order_id and metadata (a repeat returns the same invoice), finds it by ``?order_id=`` and is
     refused on a cookie-only route; paid on the fork, ``invoice.paid`` arrives signed (Standard Webhooks), answered
     500 once and delivered again under the same webhook-id; revoked, the token gets 401.
-23. Discord messages (PLAN.md section 8.4, 2026-10-13): a fresh account sets a Discord webhook on /settings (the
+23. Discord messages (2026-10-13): a fresh account sets a Discord webhook on /settings (the
     receiver container stands in for discord.com, `PAY_E2E_DISCORD_API_BASE_URL`, read on `local_fork` only) and
     sends a test message; its paid invoice's "Paid" line arrives with no mentions parsed and the note's markdown
     escaped, answered 429 once and sent again after `retry_after`; a webhook Discord answers 404 Unknown Webhook for
@@ -78,12 +78,12 @@ those with refunds: those pay the operator's own address, the only receiver the 
 30. Merchant operations (2026-10-21, ``merchant_operations_scenarios.py``): ``GET /rates``; a fresh account's paid
     invoice in the CSV export by token and by session; a sample of every webhook event type, signed and marked as a
     test; the developer docs' example responses captured, anonymised and compared with the committed file.
-31. Static deposit addresses (PLAN.md section 17, 2026-10-21, ``static_deposit_address_scenarios.py``): an API
+31. Static deposit addresses (2026-10-21, ``static_deposit_address_scenarios.py``): an API
     token creates a customer's address twice and gets the same one, its salt the domain-separated HMAC; a USDC payment
     is credited once at 5.00 USD, swept to the payout address, signed at the webhook and listed by the token's
     ``GET /events``; moved to the cold scan tier, a second payment is still credited and puts the address back in the
     hot tier.
-32. Invoice schedules (PLAN.md section 18, 2026-10-21, ``invoice_schedule_scenarios.py``): a daily schedule moved due
+32. Invoice schedules (2026-10-21, ``invoice_schedule_scenarios.py``): a daily schedule moved due
     in SQL bills each period exactly once (a rewound schedule included), ``schedule.invoice_created`` reaches the
     webhook, a scheduled invoice is paid, pause skips a period, resume bills from the next, cancel ends it; a
     one-invoice schedule completes; the schedule routes' example responses for the docs.

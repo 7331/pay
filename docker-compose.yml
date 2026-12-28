@@ -1,4 +1,4 @@
-# pay-7331: Postgres 18, Redis 8, the API, the watcher, and a one-shot migration (PLAN.md section 2).
+# pay-7331: Postgres 18, Redis 8, the API, the watcher, and a one-shot migration.
 # Settings come from ./.env (.env.example lists every key). The API is published on 127.0.0.1 only.
 #
 #   docker compose up -d --build --wait            # migrate, then api and watcher
@@ -60,7 +60,7 @@ services:
 
   redis:
     image: redis:8
-    # Copies with TTLs only (PLAN.md section 2): no persistence, evict keys that carry a TTL.
+    # Copies with TTLs only: no persistence, evict keys that carry a TTL.
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
     networks: [internal]
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, timeout: 5s, retries: 30 }
@@ -131,7 +131,7 @@ services:
       start_period: 120s
       start_interval: 2s
 
-  # The Monero scanner sidecar (PLAN.md section 14; xmr-scanner/README.md), started with `--profile monero` only. It
+  # The Monero scanner sidecar, started with `--profile monero` only. It
   # gets no env_file: the database URL and PAY_INVOICE_SALT_SEED (to open sealed view keys) are its only secrets, so
   # no operator key can reach it. Interpolated from the env file compose reads (./.env, or --env-file in production).
   # The Python API reaches it at http://xmr-scanner:8750 on `internal`; no host port.

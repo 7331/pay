@@ -1,4 +1,4 @@
-//! The scan loop of one Monero chain (PLAN.md section 14). Each tick:
+//! The scan loop of one Monero chain. Each tick:
 //!
 //! 1. read the chain's watched wallets (active; replaced with an open invoice or one closed within
 //!    `recent_deposit_window_seconds`) and refresh their scanners; a wallet that cannot be scanned is unusable;

@@ -1,4 +1,4 @@
-"""Sends queued webhook and Discord messages, each at least once (PLAN.md sections 8.3 and 8.4). An event is claimed and
+"""Sends queued webhook and Discord messages, each at least once. An event is claimed and
 queued in one transaction, so none is lost or queued twice, and an outcome counts only while the delivery still holds
 the lease its claim set. A crash between sending and saving sends the message again, so receivers drop repeats by
 ``webhook-id``."""

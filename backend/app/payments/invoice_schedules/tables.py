@@ -1,4 +1,4 @@
-"""Invoice schedules (PLAN.md section 18): one account's recurring invoice terms, from which the watcher makes one
+"""Invoice schedules: one account's recurring invoice terms, from which the watcher makes one
 invoice per period as it comes due (``invoices.invoice_schedule_id`` and ``invoice_schedule_period_start``, unique
 together). Push only: each invoice is paid by its payer sending, like any other; nothing is stored that could take
 money."""

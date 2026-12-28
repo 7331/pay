@@ -40,7 +40,7 @@ class NewInvoice(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    # One chain, or several EVM chains the payer picks from (PLAN.md section 15); the first prices the invoice until the
+    # One chain, or several EVM chains the payer picks from; the first prices the invoice until the
     # pick.
     chain_keys: list[str]
     # True when the gateway chose ``chain_keys`` (every enabled EVM chain, when the request names no network): a chain
@@ -52,7 +52,7 @@ class NewInvoice(BaseModel):
     currency: str
     # Each chain takes the ones it lists, except a chain in ``assets_by_chain``.
     assets: list[str]
-    # The maker's exact coins per chain (PLAN.md section 15): a chain named here takes this list, whatever ``assets``
+    # The maker's exact coins per chain: a chain named here takes this list, whatever ``assets``
     # says; its keys are among ``chain_keys``.
     assets_by_chain: dict[str, list[str]] | None = None
     # Required: the public route has the payer paste it, the account route defaults it to the payout address.
@@ -81,7 +81,7 @@ class NewInvoice(BaseModel):
     invoice_schedule_id: str | None = None
     invoice_schedule_period_start: datetime | None = None
     # With ``order_id``: an expired, unpaid invoice of that order is replaced by this new one instead of returned
-    # (Cryptomus ``is_refresh``; PLAN.md section 4, 2026-10-21).
+    # (Cryptomus ``is_refresh``, 2026-10-21).
     replace_expired: bool = False
 
 

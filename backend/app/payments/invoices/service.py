@@ -1,4 +1,4 @@
-"""What the routes and the CLI do with invoices (PLAN.md sections 4, 6 and 7). Every write locks the invoice row, as the
+"""What the routes and the CLI do with invoices. Every write locks the invoice row, as the
 watcher does, so the two never work on one invoice at once."""
 
 from collections.abc import Sequence
@@ -177,7 +177,7 @@ class InvoiceService:
                 return False
 
     def allows_float_refunds(self, invoice: Invoice) -> bool:
-        """Never on Monero: nothing can go back there (ring signatures hide the sender; PLAN.md section 14). Nor on a
+        """Never on Monero: nothing can go back there (ring signatures hide the sender). Nor on a
         chain that is switched off, where nothing is sent."""
         invoice_settings = self.wiring.invoice_settings
         return (
@@ -362,8 +362,8 @@ class InvoiceService:
         self, chain_key: str, *, deposit_addresses: list[str], up_to_block_number: int
     ) -> dict[tuple[str, str | None], int]:
         """What the factory's stored ``DepositSwept`` events moved out of each deposit per token (None for the native
-        coin) at or before the block, whoever swept: the swept part of a deposit's gross (PLAN.md section 4). Static
-        deposit addresses read theirs here (PLAN.md section 17); the keys are lowercased addresses."""
+        coin) at or before the block, whoever swept: the swept part of a deposit's gross. Static
+        deposit addresses read theirs here; the keys are lowercased addresses."""
         swept_by_deposit_and_token: dict[tuple[str, str | None], int] = {}
         for deposit_address, token_address, total in await self.repository.sum_sweep_events_up_to_block(
             chain_key, deposit_addresses=deposit_addresses, up_to_block_number=up_to_block_number
@@ -373,8 +373,8 @@ class InvoiceService:
         return swept_by_deposit_and_token
 
     def list_invoiceable_evm_chain_keys(self) -> list[str]:
-        """The enabled EVM chains with a deployed factory, in ``PAY_ENABLED_CHAINS`` order (signed-out invoices stay EVM,
-        PLAN.md section 14): the chains `/`'s one-tap invoices offer (PLAN.md section 15)."""
+        """The enabled EVM chains with a deployed factory, in ``PAY_ENABLED_CHAINS`` order (signed-out invoices stay
+        EVM): the chains `/`'s one-tap invoices offer."""
         chain_keys = [chain.key for chain in self.chains_service.evm_chains if chain.key in self.wiring.factory_clients]
         if not chain_keys:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.FACTORY_NOT_DEPLOYED)
@@ -507,7 +507,7 @@ class InvoiceService:
         return await self.read_public_invoice(invoice_id)
 
     async def refresh_quote(self, invoice_id: str) -> InvoicePublicResponse:
-        """A fresh quote for the remainder of an underpaid fiat invoice whose quote lapsed (PLAN.md section 4)."""
+        """A fresh quote for the remainder of an underpaid fiat invoice whose quote lapsed."""
         invoice = await self.get_invoice(invoice_id, lock=True)
         now = datetime.now(UTC)
         if (
@@ -546,7 +546,7 @@ class InvoiceService:
         await self.repository.session.flush()
         return await self.read_public_invoice(invoice_id)
 
-    # Refunds (PLAN.md section 6)
+    # Refunds
 
     async def create_refund_offers(self, invoice_id: str) -> RefundOfferListResponse:
         """Not screened: only the address that paid can sign for the money, and screening a payer at refund time

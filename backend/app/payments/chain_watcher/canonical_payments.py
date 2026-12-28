@@ -7,7 +7,7 @@ from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
 
 
 class CanonicalPaymentFinder:
-    """What a canonical receipt says a transaction paid an invoice (PLAN.md section 5, step 5), for the watcher's
+    """What a canonical receipt says a transaction paid an invoice, for the watcher's
     finality settlement."""
 
     def __init__(self) -> None:

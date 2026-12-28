@@ -11,7 +11,7 @@ dependencies = [
     "cryptography>=50.0.2",
     # ABI encoding and decoding of Multicall3, Chainlink and factory calls.
     "eth-abi>=6.0.0",
-    # EIP-1559 signing and EIP-191 (personal_sign) recovery (PLAN.md sections 5 and 6).
+    # EIP-1559 signing and EIP-191 (personal_sign) recovery.
     "eth-account>=0.14.0",
     "eth-typing>=6.0.0",
     "eth-utils>=6.0.0",
@@ -160,21 +160,21 @@ layers = [
     "rate_limit_middleware | request_log_middleware",
     "lifespan",
     "models",
-    # Domains, each importing only the domains below it (PLAN.md section 11).
+    # Domains, each importing only the domains below it.
     "payments.chain_watcher | payments.pages",
     # Account webhooks: sends account events to the account's own server (2026-10-12). Below the watcher, whose operator
     # alert recorder reads the operator's Discord alert repeat through it.
     "payments.account_webhooks",
-    # Quantity links: each payer's slot is an invoice made through the invoices service. Static deposit addresses
-    # (PLAN.md section 17): an account's permanent deposit per customer, checked and predicted through invoices.
-    # Invoice schedules (PLAN.md section 18): the watcher makes each period's invoice through the invoices service.
+    # Quantity links: each payer's slot is an invoice made through the invoices service. Static deposit addresses:
+    # an account's permanent deposit per customer, checked and predicted through invoices.
+    # Invoice schedules: the watcher makes each period's invoice through the invoices service.
     "payments.payment_links | payments.static_deposit_addresses | payments.invoice_schedules",
     "payments.invoices",
     "payments.account_events",
     # Accounts: open sign-up, passkeys, their sessions, and the session check every account route runs; an account's
     # accepted coins list XMR only on a chain where it has a Monero wallet, so it reads that through monero_wallets.
     "payments.accounts",
-    # Monero wallets (PLAN.md section 14): invoices allocate subaddress minors through its service; it reaches accounts
+    # Monero wallets: invoices allocate subaddress minors through its service; it reaches accounts
     # only by foreign key.
     "payments.monero_wallets",
     "payments.settlements | payments.price_quotes | payments.sign_up_screening",

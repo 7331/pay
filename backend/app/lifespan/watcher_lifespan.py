@@ -15,8 +15,8 @@ LOCK_RETRY_SECONDS = 10
 
 
 class WatcherLifespan:
-    """The watcher process: one loop per enabled chain and the invoice schedules' loop (PLAN.md section 18), under a
-    Postgres advisory lock so a second copy idles (PLAN.md section 2)."""
+    """The watcher process: one loop per enabled chain and the invoice schedules' loop, under a
+    Postgres advisory lock so a second copy idles."""
 
     async def run_watcher_loops(self, resources: WatcherResources) -> None:
         """Runs until cancelled. With no chain to watch (say, Monero chains left idle with no sidecar) the schedules' loop

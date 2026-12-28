@@ -34,7 +34,7 @@ class InvoiceSnapshot(BaseModel):
     # None when no feed answered.
     prices: ChainPrices | None
     # While the invoice awaits its pick: every offered chain still switched on and, of those, the ones whose feeds
-    # answered (PLAN.md section 15); empty otherwise.
+    # answered; empty otherwise.
     offered_chains: dict[str, ChainConfiguration]
     option_prices_by_chain: dict[str, ChainPrices]
     minimum_refund_usd: Decimal
@@ -44,5 +44,5 @@ class InvoiceSnapshot(BaseModel):
     float_refunds_allowed: bool
     # The invoice's account's support contact; None signed out or unset.
     seller_support_contact: SellerSupportContact | None
-    # A Monero invoice's outputs as the scanner sidecar wrote them (PLAN.md section 14); empty on every EVM invoice.
+    # A Monero invoice's outputs as the scanner sidecar wrote them; empty on every EVM invoice.
     monero_payments: list[MoneroPayment]

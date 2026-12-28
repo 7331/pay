@@ -1,5 +1,4 @@
-"""The operator's commands, ``python -m app.cli`` in the watcher container. PLAN.md section 2 names the section that
-says when to use each one, and ``--help`` says how."""
+"""The operator's commands, ``python -m app.cli`` in the watcher container; ``--help`` lists them."""
 
 from datetime import timedelta
 import re

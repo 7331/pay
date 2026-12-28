@@ -1,4 +1,4 @@
-//! Addresses and view keys, network-explicit everywhere (PLAN.md section 14: AcceptXMR shipped mainnet prefixes on
+//! Addresses and view keys, network-explicit everywhere (AcceptXMR shipped mainnet prefixes on
 //! stagenet). All crypto is monero-oxide's: Base58 with Monero's checksum and the network prefixes in monero-address,
 //! `a*G` and the subaddress derivation in monero-wallet's `ViewPair`
 //! (https://docs.getmonero.org/public-address/subaddress/), so the scanner recognises exactly what the API hands out.

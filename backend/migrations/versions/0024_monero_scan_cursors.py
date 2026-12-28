@@ -1,4 +1,4 @@
-"""The Monero scanner's cursor (2026-10-14; PLAN.md section 14): expand only.
+"""The Monero scanner's cursor (2026-10-14): expand only.
 
 - `monero_scan_cursors`: one row per Monero chain, the last block the xmr-scanner sidecar scanned and its hash. The
   sidecar kept its cursor in memory until now, so a restart with no payment rows skipped the blocks mined while it

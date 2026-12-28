@@ -13,7 +13,7 @@ FIAT_CURRENCIES = frozenset(fiat_currency.value for fiat_currency in FiatCurrenc
 
 
 class OfferedChainsResolver:
-    """Which chains and coins an invoice or a quantity link offers (PLAN.md section 15). A chain the maker named must
+    """Which chains and coins an invoice or a quantity link offers. A chain the maker named must
     have one of the coins, while a chain we filled in for them is simply left out. Monero is always offered alone, since
     it needs the receiver's view key."""
 

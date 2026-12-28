@@ -1,5 +1,5 @@
 """What an account saves for its invoices: starting coins, payment window, accepted shortfall, Monero confirmations and
-the support contact (PLAN.md section 7). What you never set falls back to the chain's or the server's default."""
+the support contact. What you never set falls back to the chain's or the server's default."""
 
 from decimal import Decimal
 from http import HTTPStatus
@@ -104,7 +104,7 @@ class AccountPreferencesService:
     ) -> dict[str, list[str]]:
         """Every enabled chain's starting coins: the saved ones the chain still lists, in its order, else its
         defaults. A saved chain that is not enabled here is left out (kept in the row), and so is a Monero chain the
-        account has no active wallet on: XMR invoices need one (PLAN.md section 14), so XMR is never offered without
+        account has no active wallet on: XMR invoices need one, so XMR is never offered without
         it. The wallet read runs only while a Monero chain is enabled."""
         monero_wallet_chain_keys: frozenset[str] = frozenset()
         if self.chains_service.monero_chains:

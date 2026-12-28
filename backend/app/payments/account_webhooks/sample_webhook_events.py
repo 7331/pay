@@ -1,5 +1,5 @@
-"""Made-up events for "Send test event", shaped exactly like real ones so you can run your real handler on them (PLAN.md
-section 8.3). Each is marked as a test three ways (``is_test`` in the body, a ``webhook-id`` that starts with ``test_``,
+"""Made-up events for "Send test event", shaped exactly like real ones so you can run your real handler on them.
+Each is marked as a test three ways (``is_test`` in the body, a ``webhook-id`` that starts with ``test_``,
 ``test`` in the metadata) and its id reads as 404, so nobody ships an order for it. Monero and refund events have no
 sample, since an account's EVM invoice never gets them."""
 

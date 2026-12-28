@@ -1,4 +1,4 @@
-"""Customers' static deposit addresses (PLAN.md section 17) through the API, for the scenario that checks them and for
+"""Customers' static deposit addresses through the API, for the scenario that checks them and for
 the docs' example requests."""
 
 import asyncio

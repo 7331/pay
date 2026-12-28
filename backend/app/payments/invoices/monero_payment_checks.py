@@ -1,4 +1,4 @@
-"""The payer's "I paid" on an XMR invoice (PLAN.md section 14). Without a transaction id we look at the rows the scanner
+"""The payer's "I paid" on an XMR invoice. Without a transaction id we look at the rows the scanner
 already found, and with one the scanner checks that transaction. This never credits the invoice: the scanner writes the
 row and the watcher credits it."""
 

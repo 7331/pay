@@ -1,5 +1,5 @@
 """Drop Web Push's subscriptions (2026-10-13: Web Push removed; alerts are /activity's SSE stream, signed
-webhooks and Discord; PLAN.md section 8.2).
+webhooks and Discord).
 
 - Drop `web_push_subscriptions` (migration 0014) and its index: the browsers' push endpoints and keys, which nothing
   reads any more.

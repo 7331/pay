@@ -2,7 +2,7 @@ from decimal import Decimal
 
 
 class DecimalAmountFormatter:
-    """Integer base units as decimal strings, exactly (PLAN.md section 4: never a float)."""
+    """Integer base units as decimal strings, exactly (never a float)."""
 
     def format_base_units(self, base_units: int, *, decimals: int) -> str:
         """``201946000000000000000`` with 18 decimals is ``"201.946"``: no exponent, no trailing zeros."""

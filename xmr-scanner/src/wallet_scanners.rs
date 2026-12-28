@@ -1,6 +1,6 @@
 //! One monero-wallet `Scanner` per watched wallet of a chain (active, replaced with an open invoice, or replaced with
 //! an invoice closed within the chain's `recent_deposit_window_seconds`), with major index `major_index` (1) and minors
-//! 1 up to `next_minor_index + 500` registered (PLAN.md section 14: the lookup cost does not grow with the table). A
+//! 1 up to `next_minor_index + 500` registered (the lookup cost does not grow with the table). A
 //! scanner checks the view tag first, then the subaddress table, decrypts the amount and verifies it against the
 //! output's commitment, all inside monero-wallet (`scan.rs`). Outputs with an additional timelock (`unlock_time != 0`)
 //! are dropped here.

@@ -1,12 +1,12 @@
-"""Which events the account webhook sends, and so which ones an API token may read on ``GET /events`` (PLAN.md section
-8.3). ``operator.alert`` and ``account.*`` stay out, since they name the operator's problems or the account's addresses.
+"""Which events the account webhook sends, and so which ones an API token may read on ``GET /events``.
+``operator.alert`` and ``account.*`` stay out, since they name the operator's problems or the account's addresses.
 The rule is here in Python and in SQL, side by side so the two cannot drift apart."""
 
 from sqlalchemy import ColumnElement, or_
 
 from app.payments.account_events.tables import AccountEvent
 
-# Every static deposit address event's type starts with it (PLAN.md section 17); the domain's enums reuse it.
+# Every static deposit address event's type starts with it; the domain's enums reuse it.
 DEPOSIT_ADDRESS_EVENT_PREFIX = "deposit_address."
 # Event types the webhook sends though they name no invoice; a new kind of event joins by its type prefix here.
 WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE: tuple[str, ...] = (DEPOSIT_ADDRESS_EVENT_PREFIX,)

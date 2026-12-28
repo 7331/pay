@@ -73,7 +73,7 @@ class InvoiceRepository:
 
     async def find_last_received_subaddress_minor(self, monero_wallet_id: int) -> int:
         """The highest subaddress minor of the wallet's invoices with an output in a block that a second operator
-        confirmed (0 when none): the base the receiver's wallet scans its lookahead from (PLAN.md section 14). A pool
+        confirmed (0 when none): the base the receiver's wallet scans its lookahead from. A pool
         row, a row awaiting its check or a disagreeing one may never reach the receiver's wallet, so it does not move
         the base. Over ``ux_invoices_monero_wallet_id_subaddress_minor`` and ``ix_monero_payments_invoice_id``."""
         last_received_minor = await self.session.scalar(
@@ -265,7 +265,7 @@ class InvoiceRepository:
     def build_deposit_creation_range_conditions(
         self, chain_key: str, *, creation_range: DepositCreationRange
     ) -> list[ColumnElement[bool]]:
-        # An invoice still waiting for its payer's pick of a chain has no deposit to read (PLAN.md section 15).
+        # An invoice still waiting for its payer's pick of a chain has no deposit to read.
         conditions: list[ColumnElement[bool]] = [Invoice.chain_key == chain_key, Invoice.deposit_address.is_not(None)]
         if creation_range.created_at_or_after is not None:
             conditions.append(Invoice.created_at >= creation_range.created_at_or_after)
@@ -598,7 +598,7 @@ class InvoiceRepository:
             )
         )
 
-    # Monero payments (PLAN.md section 14): the sidecar writes the rows, this domain only sets ``credited_at``
+    # Monero payments: the sidecar writes the rows, this domain only sets ``credited_at``
 
     async def list_recently_closed_invoice_ids_with_monero_payments_to_decide(
         self, chain_key: str, *, closed_after: datetime

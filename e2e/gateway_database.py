@@ -32,7 +32,7 @@ class GatewayDatabase:
         )
 
     async def read_account_event_types(self, invoice_id: str) -> list[str]:
-        """The invoice's events in the order they were recorded (`account_events`, PLAN.md section 8.1)."""
+        """The invoice's events in the order they were recorded (`account_events`)."""
         if not re.fullmatch(r"inv_[0-9A-Za-z]+", invoice_id):
             raise AssertionError(f"not an invoice id: {invoice_id!r}")
         rows = await self.run_sql(

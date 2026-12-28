@@ -1,4 +1,4 @@
-"""Add owner_passkeys, owner_sessions and owner_passkey_challenges: owner sign-in with passkeys (PLAN.md section 7).
+"""Add owner_passkeys, owner_sessions and owner_passkey_challenges: owner sign-in with passkeys.
 
 Revision ID: 0005
 Revises: 0004

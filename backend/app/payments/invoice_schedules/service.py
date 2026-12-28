@@ -1,4 +1,4 @@
-"""An account's invoice schedules (PLAN.md section 18). The watcher locks the schedule, then the account's invoice
+"""An account's invoice schedules. The watcher locks the schedule, then the account's invoice
 creation, and makes the invoice and moves the schedule on in one transaction, so a period is billed at most once.
 Nothing is pulled from the payer: the account's own server sends them the link."""
 

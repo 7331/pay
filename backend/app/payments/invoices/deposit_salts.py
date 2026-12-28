@@ -1,5 +1,5 @@
 """Each invoice's CREATE2 salt, an HMAC of its id under ``PAY_INVOICE_SALT_SEED``, so the seed gives it back when
-Postgres is lost (PLAN.md section 3). Keep a salt secret: anyone who has it can sweep that deposit before the watcher
+Postgres is lost. Keep a salt secret: anyone who has it can sweep that deposit before the watcher
 has counted the money, though only to its own destination."""
 
 import hmac

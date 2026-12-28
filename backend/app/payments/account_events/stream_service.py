@@ -1,4 +1,4 @@
-"""Feeds every open event stream of this process from one shared poller (PLAN.md section 8.1). We poll because Postgres
+"""Feeds every open event stream of this process from one shared poller. We poll because Postgres
 loses a NOTIFY while nobody listens, so the same catch-up read would be needed anyway
 (https://www.postgresql.org/docs/current/sql-notify.html). An event can be saved after one with a higher id, so each
 read goes back ``LATE_COMMIT_WINDOW`` and skips what was already sent."""

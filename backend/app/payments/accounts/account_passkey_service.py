@@ -1,4 +1,4 @@
-"""The passkeys you see in ``/settings``: list, rename, add and delete (PLAN.md section 7). Adding and deleting need a
+"""The passkeys you see in ``/settings``: list, rename, add and delete. Adding and deleting need a
 fresh passkey check, because a thief who adds a passkey keeps the account after the stolen session ends
 (https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html). The check for a delete is bound to
 that one passkey, and the last passkey always stays."""

@@ -1,4 +1,4 @@
-"""The bases of every request and response body: snake_case on the wire (PLAN.md section 7.1)."""
+"""The bases of every request and response body: snake_case on the wire."""
 
 from typing import Annotated
 

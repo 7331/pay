@@ -65,7 +65,7 @@ services:
     <<: *production-application
     container_name: pay-7331-watcher
 
-  # Only with `--profile monero` (PLAN.md section 14). Its own image, no env_file: compose interpolates its two secrets
+  # Only with `--profile monero`. Its own image, no env_file: compose interpolates its two secrets
   # from --env-file.
   xmr-scanner:
     container_name: pay-7331-xmr-scanner

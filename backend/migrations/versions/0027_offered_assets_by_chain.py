@@ -1,4 +1,4 @@
-"""The payer picks the network (2026-10-14; PLAN.md section 15): expand only.
+"""The payer picks the network (2026-10-14): expand only.
 
 - `invoices.offered_assets_by_chain` and `payment_links.offered_assets_by_chain`: the coins each offered chain accepts,
   `{"polygon": ["USDC", "POL"], "arbitrum": ["USDC"]}`, in the order the maker offered them. Every existing row is

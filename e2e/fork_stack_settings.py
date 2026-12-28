@@ -16,8 +16,8 @@ class ForkStackSettings(BaseSettings):
     anvil_arbitrum_port: int = 18547
     # polygon, arbitrum or mixed (fork_stack.py); ForkChains refuses anything else.
     fork_chain: str = "polygon"
-    # What the Polygon anvil forks: drpc serves Polygon's archive state on its free tier (publicnode is pruned, PLAN.md
-    # section 12). run_all_flows.py sets these four, so its stacks share one cache of one block.
+    # What the Polygon anvil forks: drpc serves Polygon's archive state on its free tier (publicnode is pruned).
+    # run_all_flows.py sets these four, so its stacks share one cache of one block.
     polygon_fork_url: str = "https://polygon.drpc.org"
     # Left out: a few blocks behind the head.
     polygon_fork_block_number: int | None = None

@@ -1,5 +1,4 @@
-"""ip-api answers cached for an hour, keyed by the salted IP hash, and the marker that ip-api rejected the key (PLAN.md
-section 9)."""
+"""ip-api answers cached for an hour, keyed by the salted IP hash, and the marker that ip-api rejected the key."""
 
 from redis.asyncio import Redis
 

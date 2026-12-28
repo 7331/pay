@@ -1,5 +1,4 @@
-"""Money in a coin the invoice did not ask for, seen while the invoice is live (INC-001, 2026-10-11; PLAN.md
-sections 4 and 5).
+"""Money in a coin the invoice did not ask for, seen while the invoice is live (INC-001, 2026-10-11).
 
 - `invoice_stray_payments`: one row per transfer (token Transfer log, native transaction, or a native rise no
   transaction explains), in that asset's base units; never credited to the invoice.

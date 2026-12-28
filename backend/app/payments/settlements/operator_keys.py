@@ -1,4 +1,4 @@
-"""A chain's operator keys: one refund key and the sweepers (PLAN.md section 5.1). ``OperatorKeyRing`` holds the
+"""A chain's operator keys: one refund key and the sweepers. ``OperatorKeyRing`` holds the
 accounts that sign, so only the watcher and the CLI may open it, while ``OperatorKeyAddresses`` has just their
 addresses."""
 

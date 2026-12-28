@@ -1,5 +1,5 @@
 """An account's webhook, its Discord webhook and the messages sent to them (migrations 0015
-and 0018; PLAN.md sections 8.3 and 8.4)."""
+and 0018)."""
 
 from datetime import datetime
 

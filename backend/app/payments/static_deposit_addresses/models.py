@@ -1,6 +1,6 @@
-"""What the static deposit address services take and return, the watcher's scan included (PLAN.md section 17).
+"""What the static deposit address services take and return, the watcher's scan included.
 
-Deposit address request bodies and resources (PLAN.md section 17). Amounts are decimal strings.
+Deposit address request bodies and resources. Amounts are decimal strings.
 """
 
 from datetime import datetime
@@ -94,7 +94,7 @@ class CreateDepositAddressRequest(APIRequest):
     chain_id: str | None = Field(default=None, max_length=32)
     # The coins it credits; left out, the account's saved coins on that network.
     asset_symbols: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
-    # The payout address may be a contract (a Safe) only when this is set, as for an invoice (PLAN.md section 3).
+    # The payout address may be a contract (a Safe) only when this is set, as for an invoice.
     allow_contract_destination: bool = False
 
 

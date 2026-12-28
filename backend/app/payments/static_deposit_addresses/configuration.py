@@ -1,4 +1,4 @@
-"""Static deposit address settings (env ``PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT``; PLAN.md section 17)."""
+"""Static deposit address settings (env ``PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT``)."""
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 

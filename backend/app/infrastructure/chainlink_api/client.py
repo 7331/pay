@@ -27,7 +27,7 @@ SEQUENCER_ANSWER_UP = 0
 
 
 class ChainlinkAPIClient:
-    """Chainlink price feeds read over the EVM JSON-RPC client (PLAN.md section 1); no price API."""
+    """Chainlink price feeds read over the EVM JSON-RPC client; no price API."""
 
     def __init__(self, *, rpc_client: EVMRPCClient) -> None:
         self.rpc_client = rpc_client

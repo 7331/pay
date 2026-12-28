@@ -28,7 +28,7 @@ class InvoiceWiringOpener:
     async def open_monero_sidecar(
         self, exit_stack: AsyncExitStack, *, chains_service: ChainsService, monero_sidecar_url: str
     ) -> MoneroSidecar:
-        """The Monero scanner's client (PLAN.md section 14). Without a Monero chain or ``PAY_MONERO_SIDECAR_URL``
+        """The Monero scanner's client. Without a Monero chain or ``PAY_MONERO_SIDECAR_URL``
         everything that needs it answers ``monero_sidecar_unavailable`` (503), so nobody can set a wallet or make an XMR
         invoice. It follows no redirect and takes no proxy from the environment, since the URL is the compose network's
         own."""
@@ -45,7 +45,7 @@ class InvoiceWiringOpener:
         rpc_clients: dict[str, EVMRPCClient] = {}
         chainlink_clients: dict[str, ChainlinkAPIClient] = {}
         # An EVM chain has its own RPC client and prices over it unless it names price endpoints (Amoy reads mainnet
-        # feeds over its own). A Monero chain has no RPC client of its own (PLAN.md section 14): it prices over the enabled
+        # feeds over its own). A Monero chain has no RPC client of its own: it prices over the enabled
         # EVM chain whose `chain_id` is its `price_chain_id` (Polygon's client, so Polygon's boot gains no second chain-id
         # check of its own URLs), and only with no such chain enabled over a client of its `price_rpc_urls`, shared by
         # every Monero chain that names the same price chain.

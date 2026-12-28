@@ -1,5 +1,5 @@
-"""An account's webhook for its own server, signed per Standard Webhooks (PLAN.md section 8.3,
-https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md). Changing the URL or the
+"""An account's webhook for its own server, signed per Standard Webhooks
+(https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md). Changing the URL or the
 secret needs a fresh passkey check, so a stolen session cannot read payment news. When the receiver answers 410 Gone we
 turn the webhook off until its URL is set again."""
 
@@ -258,8 +258,8 @@ class AccountWebhookService:
     async def queue_claimed_account_events(self, account_events: list[ClaimedAccountEvent]) -> None:
         """Queues each event the webhook sends (``WebhookEventScope``, the same rule an API token reads events by) whose
         account set its webhook before it and no 410 disabled it (the endpoint rows locked for share, so a disabling
-        waits and then fails these too); ``account.*`` and ``operator.alert`` are not part of the webhook's contract
-        (PLAN.md section 8.3). An invoice event also goes to its invoice's ``callback_url``, if it has one."""
+        waits and then fails these too); ``account.*`` and ``operator.alert`` are not part of the webhook's contract.
+        An invoice event also goes to its invoice's ``callback_url``, if it has one."""
         invoice_events = [
             account_event
             for account_event in account_events

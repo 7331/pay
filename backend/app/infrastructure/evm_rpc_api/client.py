@@ -1,5 +1,5 @@
 """One chain's nodes in failover order. A watcher tick makes every call through one node, so it never mixes two views of
-the chain, and a tick that fails moves the next one to the next node (PLAN.md section 5)."""
+the chain, and a tick that fails moves the next one to the next node."""
 
 from collections.abc import Awaitable, Callable, Sequence
 from urllib.parse import urlsplit

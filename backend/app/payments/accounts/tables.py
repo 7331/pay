@@ -1,5 +1,5 @@
 """Accounts, their passkeys, the sessions those open, the single-use WebAuthn challenges and the API tokens an
-account's own server uses (PLAN.md section 7)."""
+account's own server uses."""
 
 from datetime import datetime
 

@@ -1,4 +1,4 @@
-"""API tokens for an account's own server (PLAN.md section 8.3). Making one needs a fresh passkey check, so a stolen
+"""API tokens for an account's own server. Making one needs a fresh passkey check, so a stolen
 session cannot. A token is shown once and we store only its SHA-256, which is enough for 32 random bytes nobody can
 guess."""
 

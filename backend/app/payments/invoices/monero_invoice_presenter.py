@@ -6,7 +6,7 @@ from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 
 class MoneroInvoicePresenter:
-    """Shows what only a Monero invoice has (PLAN.md section 14): its confirmations and its credited outputs."""
+    """Shows what only a Monero invoice has: its confirmations and its credited outputs."""
 
     def __init__(self) -> None:
         self.decimal_amount_formatter = DecimalAmountFormatter()

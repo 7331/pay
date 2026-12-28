@@ -1,4 +1,4 @@
-"""Static deposit address uncredited reasons and event types (PLAN.md section 17)."""
+"""Static deposit address uncredited reasons and event types."""
 
 from enum import StrEnum
 

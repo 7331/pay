@@ -12,7 +12,7 @@ from app.payments.chain_watcher.monero_service import MONERO_HEARTBEAT_MAXIMUM_P
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.monero_wallets.models import MoneroScannerReader
 
-# A credit needs a second operator to agree (PLAN.md section 14).
+# A credit needs a second operator to agree.
 MINIMUM_HEALTHY_MONERO_OPERATORS = 2
 
 

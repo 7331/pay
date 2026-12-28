@@ -48,7 +48,7 @@ class OperationValue(BaseModel):
 
 
 class StaticDepositSweepOutcome(BaseModel):
-    """A static deposit sweep (PLAN.md section 17) that just reached ``final``, ``failed`` or ``needs_owner``; applied
+    """A static deposit sweep that just reached ``final``, ``failed`` or ``needs_owner``; applied
     to its address on the session that wrote that status, before it commits."""
 
     model_config = ConfigDict(frozen=True)

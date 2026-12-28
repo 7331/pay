@@ -1,4 +1,4 @@
-"""Account events (PLAN.md section 8.1): every invoice and refund event, kept so the invoice's account can stream them,
+"""Account events: every invoice and refund event, kept so the invoice's account can stream them,
 and the account's own changes (its payout address). Events of an invoice without an account are kept too and streamed
 to nobody."""
 

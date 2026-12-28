@@ -95,7 +95,7 @@ class InvoiceExportMovementRowBuilder:
                     if refund_asset is not None
                     else "",
                     "transaction_hash": operation.transaction_hash or "",
-                    # Paid from the operator's float, never from the deposit (PLAN.md section 6).
+                    # Paid from the operator's float, never from the deposit.
                     "to_address": operation.recipient_address or "",
                 }
             )

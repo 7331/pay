@@ -1,4 +1,4 @@
-"""The watcher process: ``python -m app.watcher`` (PLAN.md section 5)."""
+"""The watcher process: ``python -m app.watcher``."""
 
 import asyncio
 import contextlib

@@ -1,5 +1,4 @@
-"""Open sign-up with passkey accounts, account-scoped invoices and events, no webhooks
-(PLAN.md sections 7, 8.1, 9 and 11).
+"""Open sign-up with passkey accounts, account-scoped invoices and events, no webhooks.
 
 - Add accounts, account_passkeys, account_sessions and passkey_challenges; drop the owner-only owner_passkeys,
   owner_sessions, owner_passkey_challenges and owner_passkey_enrollment_tokens (production held no passkey and no

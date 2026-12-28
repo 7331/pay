@@ -1,4 +1,4 @@
-"""Makes each invoice schedule's due invoice (PLAN.md section 18). Every schedule gets a transaction of its own, so one
+"""Makes each invoice schedule's due invoice. Every schedule gets a transaction of its own, so one
 that fails is noted and tried later without holding up the rest. A row lock and a unique index on the period keep two
 watchers from billing it twice."""
 

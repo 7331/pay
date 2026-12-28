@@ -26,9 +26,9 @@ class InvoiceSettings(BaseSettings):
     # verified, so anyone can sign up with the operator's address or make a signed-out invoice paying it. Empty: no
     # account gets operator alerts and no invoice gets float refunds. Read through ``OperatorAccountIDsParser``.
     operator_account_ids_text: str = Field(default="", validation_alias="PAY_OPERATOR_ACCOUNT_IDS")
-    # An excess below this is kept, and a refund below it is not offered (PLAN.md section 4).
+    # An excess below this is kept, and a refund below it is not offered.
     minimum_refund_usd: Decimal = Decimal("1.00")
-    # Unclosed invoices one client network may have made at once, signed in or not (PLAN.md section 9).
+    # Unclosed invoices one client network may have made at once, signed in or not.
     maximum_open_invoices_per_ip: int = 5
     # The same count over a whole IPv6 /48 (app/shared/client_network.py), on top of the /64's: one holder of a /48
     # has 65,536 /64s. IPv4 has no such bucket.
@@ -48,7 +48,7 @@ class InvoiceSettings(BaseSettings):
     # 32 bytes as 64 hex digits (`openssl rand -hex 32`). Each new invoice's CREATE2 salt is HMAC-SHA256 of its id
     # under this key (deposit_salts.py), so a deposit can be swept again from the id, its destination and this seed
     # if Postgres is lost. Required, with no default and no random fallback: the API, watcher and CLI refuse to start
-    # without it (2026-10-12, PLAN.md section 3). Never logged.
+    # without it (2026-10-12). Never logged.
     invoice_salt_seed: SecretStr
 
 

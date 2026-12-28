@@ -1,4 +1,4 @@
-"""An account's Monero wallet and the subaddress each XMR invoice takes (PLAN.md section 14). An address has one row per
+"""An account's Monero wallet and the subaddress each XMR invoice takes. An address has one row per
 chain across all accounts, so no subaddress is ever handed out twice. Past the lookahead limit no invoice is made,
 because the receiver's wallet might not see the payment."""
 

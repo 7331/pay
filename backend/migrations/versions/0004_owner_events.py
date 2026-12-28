@@ -1,4 +1,4 @@
-"""Add owner_events: every invoice and refund event, streamed to the owner page (PLAN.md section 8.1).
+"""Add owner_events: every invoice and refund event, streamed to the owner page.
 
 Revision ID: 0004
 Revises: 0003

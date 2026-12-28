@@ -1,4 +1,4 @@
-"""An account's static deposit addresses (PLAN.md section 17). Asking again for the same customer and chain returns the
+"""An account's static deposit addresses. Asking again for the same customer and chain returns the
 address already made, also when two requests come at once. There is no off switch, because nobody can stop money
 arriving on the chain."""
 

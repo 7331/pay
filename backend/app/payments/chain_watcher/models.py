@@ -1,4 +1,4 @@
-"""The watcher's own read types: what one tick works out before it writes (PLAN.md section 5)."""
+"""The watcher's own read types: what one tick works out before it writes."""
 
 from datetime import datetime
 
@@ -152,7 +152,7 @@ class OperatorAlertRecording(BaseModel):
 
 
 class StaticDepositScanPass(BaseModel):
-    """One pass of a static deposit scan tier over its addresses in (created_at, id) order (PLAN.md section 17), held
+    """One pass of a static deposit scan tier over its addresses in (created_at, id) order, held
     in memory: a restarted watcher starts a fresh one."""
 
     # The hot tier (made or paid since ``hot_since``) or the cold one (every other address); fixed when it starts.

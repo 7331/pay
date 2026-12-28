@@ -1,4 +1,4 @@
-"""Builds the transaction of each outgoing operation (PLAN.md sections 5 and 5.1). The signature on a top-up another key
+"""Builds the transaction of each outgoing operation. The signature on a top-up another key
 sends does not say who may send it, so a replacement always resends the first call, because a new signature could pay
 the key twice. A treasury return goes only to the configured Safe, with the amount fixed when it was made."""
 

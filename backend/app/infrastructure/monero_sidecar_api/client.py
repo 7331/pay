@@ -1,5 +1,5 @@
-"""Talks to our Monero scanner; ``xmr-scanner/README.md`` describes its routes. Bodies carry a private view key, so they
-are never logged and never put in an error: a failure comes back as a ``MoneroSidecarFailureKind``."""
+"""Talks to our Monero scanner; its routes are in ``xmr-scanner/src/http_api.rs``. Bodies carry a private view key, so
+they are never logged and never put in an error: a failure comes back as a ``MoneroSidecarFailureKind``."""
 
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
@@ -27,7 +27,7 @@ HTTP_STATUS_BAD_REQUEST = 400
 
 
 class MoneroSidecarAPIClient:
-    """The xmr-scanner sidecar's HTTP API (PLAN.md section 14): Monero address and view key checks, subaddress
+    """The xmr-scanner sidecar's HTTP API: Monero address and view key checks, subaddress
     derivation, the scanner's chain health and txid checks, done in Rust on monero-oxide, never in Python. Fills every
     Monero port of ``app.payments.monero_wallets.models`` (``MoneroSidecar``)."""
 

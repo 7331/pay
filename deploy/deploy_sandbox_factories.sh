@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Deploy the DepositForwarderFactory on each sandbox testnet that has none yet (PLAN.md section 16), write its address
+# Deploy the DepositForwarderFactory on each sandbox testnet that has none yet, write its address
 # into the sandbox env file (PAY_SANDBOX_ENVIRONMENT_FILE) as PAY_FACTORY_ADDRESS_<CHAIN>, then redeploy the sandbox so it takes
-# invoices there. Signs with that chain's sandbox refund key, which needs testnet gas first (PLAN.md section 16 says
-# from which faucet). The key goes to forge through the environment only, never a command line, and is never printed.
+# invoices there. Signs with that chain's sandbox refund key, which needs testnet gas first: Amoy POL from
+# https://faucet.polygon.technology/, Arbitrum Sepolia ETH from a faucet Arbitrum's docs list. The key goes to forge through the environment only, never a command line, and is never printed.
 # Usage: deploy/deploy_sandbox_factories.sh   (from any directory)
 set -euo pipefail
 

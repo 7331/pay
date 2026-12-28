@@ -1,4 +1,4 @@
-"""Account API tokens and the account webhook (PLAN.md sections 7 and 8.3).
+"""Account API tokens and the account webhook.
 
 - `account_api_tokens`: an account's bearer tokens for its own server (name, SHA-256 of the token, last use); the
   token itself is shown once and never stored. Deleted with the account; revoking deletes the row.

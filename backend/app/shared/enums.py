@@ -35,14 +35,14 @@ class RequestErrorCode(StrEnum):
 
     RATE_LIMITED = "rate_limited"
     # A chain the public invoice offers already has ``PAY_MAXIMUM_OPEN_PUBLIC_INVOICES_PER_CHAIN`` unclosed public
-    # invoices (PLAN.md section 9).
+    # invoices.
     PUBLIC_INVOICE_CAPACITY_REACHED = "public_invoice_capacity_reached"
     TOO_MANY_DISCORD_WEBHOOK_CHANGES = "too_many_discord_webhook_changes"
     # The session already has ``MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION`` event streams open
     # (``stream_slot_store.py``).
     TOO_MANY_EVENT_STREAMS = "too_many_event_streams"
     # The client network already has ``PAY_MAXIMUM_OPEN_INVOICES_PER_IP`` unclosed invoices, or its IPv6 /48
-    # ``PAY_MAXIMUM_OPEN_INVOICES_PER_IPV6_48`` (PLAN.md section 9), or the account has as many as it may.
+    # ``PAY_MAXIMUM_OPEN_INVOICES_PER_IPV6_48``, or the account has as many as it may.
     TOO_MANY_OPEN_INVOICES = "too_many_open_invoices"
 
     SERVICE_UNAVAILABLE = "service_unavailable"

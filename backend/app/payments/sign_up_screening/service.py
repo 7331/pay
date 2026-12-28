@@ -1,4 +1,4 @@
-"""Checks a sign-up's IP address with ip-api, the only step we screen (PLAN.md section 9). When ip-api cannot answer
+"""Checks a sign-up's IP address with ip-api, the only step we screen. When ip-api cannot answer
 everyone gets in, unless ``PAY_SCREENING_FAIL_CLOSED`` is set. A rejected key leaves a marker in Redis that alerts the
 operator, so screening never stays off unnoticed."""
 

@@ -1,4 +1,4 @@
-"""Fork e2e scenario for invoice schedules (2026-10-21; PLAN.md sections 12 and 17), run by ``polygon_fork_flow.py``
+"""Fork e2e scenario for invoice schedules (2026-10-21), run by ``polygon_fork_flow.py``
 after its own and alone with ``--scenario scenario_invoice_schedules``:
 
 - A fresh account makes an API token and sets a webhook on /settings; its token makes a daily USDC schedule that

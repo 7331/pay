@@ -5,12 +5,13 @@ edition = "2021"
 # monero-wallet 0.2.0 declares rust-version 1.89.
 rust-version = "1.89"
 publish = false
-description = "pay-7331's Monero scanner sidecar (PLAN.md section 14): wallet checks, subaddresses, and the scan loop"
+description = "pay-7331's Monero scanner sidecar: wallet checks, subaddresses, and the scan loop"
 
 [dependencies]
 # monero-oxide (MIT; https://github.com/monero-oxide/monero-oxide, crates published 2026-07-31, checked on crates.io
 # 2026-10-14). monero-wallet 0.2.0 (https://crates.io/crates/monero-wallet) scans: ViewPair, Scanner, subaddresses,
-# amount decryption and the commitment check; it re-exports monero-oxide 0.1.0 (blocks, transactions, ed25519) and
+# amount decryption and the commitment check. It refuses blocks past hard fork 16, so upgrade it before Monero's FCMP++
+# fork. It re-exports monero-oxide 0.1.0 (blocks, transactions, ed25519) and
 # monero-address 0.1.0 (Base58 with Monero's checksum, network prefixes).
 monero-wallet = "=0.2.0"
 # The daemon transport the monero-oxide repository recommends (https://crates.io/crates/monero-simple-request-rpc,

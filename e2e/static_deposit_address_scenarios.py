@@ -1,4 +1,4 @@
-"""Fork e2e scenario for static deposit addresses (PLAN.md section 17),
+"""Fork e2e scenario for static deposit addresses,
 run by ``polygon_fork_flow.py`` after its own and alone with ``--scenario scenario_static_deposit_address``:
 
 - A fresh account's server (API token) creates a customer's address twice and gets the same one; the prefix list

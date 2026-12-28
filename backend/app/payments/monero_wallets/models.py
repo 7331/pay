@@ -1,4 +1,4 @@
-"""The Monero wallet's read types and what we ask of the scanner (PLAN.md section 14). Every port answers a
+"""The Monero wallet's read types and what we ask of the scanner. Every port answers a
 ``MoneroSidecarFailureKind`` when the scanner is missing, does not answer or rejects the input. None of them logs a key
 or a body."""
 

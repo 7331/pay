@@ -1,5 +1,5 @@
 """An invoice's payment window and accepted shortfall: their bounds and the server's defaults, shared by the invoice,
-quantity link and invoice schedule requests and by an account's per-chain defaults (PLAN.md sections 4 and 7). Here,
+quantity link and invoice schedule requests and by an account's per-chain defaults. Here,
 the lowest domain that both accounts and invoices import, so neither keeps its own copy."""
 
 from decimal import Decimal

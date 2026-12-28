@@ -1,4 +1,4 @@
-"""Calls the DepositForwarderFactory contract (PLAN.md section 3). The ABI is the contracts build's own
+"""Calls the DepositForwarderFactory contract. The ABI is the contracts build's own
 ``contracts/abi/DepositForwarderFactory.json`` and the selectors come from it at import, so a changed signature fails
 the start and not a sweep."""
 

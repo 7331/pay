@@ -89,7 +89,7 @@ class DocsResponseAnonymizer:
                                       expected_finality_seconds=self.polygon_table["expected_finality_seconds"])  # fmt: skip
                 if anonymized.get("chain_id") == self.chain_key:
                     anonymized["chain_id"] = "polygon"
-                # An invoice schedule's offered chains (PLAN.md section 18).
+                # An invoice schedule's offered chains.
                 match anonymized.get("accepted_assets"):
                     case dict() as accepted_assets:
                         anonymized["accepted_assets"] = {

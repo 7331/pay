@@ -1,4 +1,4 @@
-"""End-to-end run on live Polygon mainnet against the production stack (PLAN.md section 12). Run by hand:
+"""End-to-end run on live Polygon mainnet against the production stack. Run by hand:
 
     e2e/run_live_flow.sh [scenario ...]        # all scenarios when none is named
     e2e/run_live_flow.sh return_leftovers      # only send the payers' leftovers back

@@ -17,7 +17,7 @@ from app.shared.base_unit_converter import BaseUnitConverter
 class InvoicePaymentTarget(BaseModel):
     """Where a new invoice is paid: an EVM deposit clone and its destination, or a Monero subaddress and its wallet's
     primary address with the wallet and minor it was derived from. An invoice offering several chains has only its
-    destination until the payer picks (``deposit_address`` None; PLAN.md section 15)."""
+    destination until the payer picks (``deposit_address`` None)."""
 
     model_config = ConfigDict(frozen=True)
 

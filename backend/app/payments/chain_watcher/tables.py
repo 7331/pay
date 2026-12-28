@@ -1,4 +1,4 @@
-"""How far the watcher has read each chain, and the blocks it still has to read for a sender (PLAN.md section 11)."""
+"""How far the watcher has read each chain, and the blocks it still has to read for a sender."""
 
 from enum import StrEnum
 

@@ -1,4 +1,4 @@
-"""Turns an event into the one line Discord shows, in the words of ``/activity`` (PLAN.md section 8.4). A note is free
+"""Turns an event into the one line Discord shows, in the words of ``/activity``. A note is free
 text, so its markdown is escaped and no mention is parsed: an ``@everyone`` in it pings nobody. An invoice line never
 has a payer address, an IP, an order id or metadata."""
 
@@ -31,7 +31,7 @@ DISCORD_OPERATOR_ALERT_CHARACTER_PATTERN = re.compile(r"([\\*~|])")
 # The titles of frontend invoice_descriptions.ts accountEventTitles, for the events a webhook sends.
 INVOICE_EVENT_TITLES = {
     "invoice.payment_detected": "Payment seen",
-    # XMR only (PLAN.md section 14).
+    # XMR only.
     "invoice.seen": "Payment seen, waiting for a block",
     "invoice.payment_held": "Payment held up: the nodes disagree. The operator checks it.",
     "invoice.underpaid": "Underpaid",

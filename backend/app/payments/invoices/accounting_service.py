@@ -1,4 +1,4 @@
-"""The money rules of PLAN.md sections 4 and 6, worked out from values alone. Payments fill the amount due in chain
+"""The money rules, worked out from values alone. Payments fill the amount due in chain
 order, and what is left belongs to whoever sent it, less what already went back to them. Money no payment explains comes
 last and is never sent back automatically, since we do not know whose it is."""
 
@@ -150,7 +150,7 @@ class InvoiceAccountingService:
         filled_base_units: int,
         refunded_by_sender: dict[str, int],
     ) -> RefundableSplit:
-        """Each sender's own unrefunded part after ``filled_base_units`` filled the amount due (PLAN.md section 6).
+        """Each sender's own unrefunded part after ``filled_base_units`` filled the amount due.
         Only ``received_base_units`` is shared out: rows past it (attributed but not yet credited) get nothing."""
         attributed = 0
         shares: list[PaymentShare] = []

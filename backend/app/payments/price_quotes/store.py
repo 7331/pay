@@ -5,7 +5,7 @@ from redis.asyncio import Redis
 from app.infrastructure.redis.keys import RedisKeyBuilder
 from app.payments.price_quotes.models import ChainPrices
 
-# Polygon's feeds update every half minute or so (chains.toml); PLAN.md section 7.1 caches about 30 s.
+# Polygon's feeds update every half minute or so (chains.toml), so about 30 s is fresh enough.
 PRICE_CACHE_SECONDS = 30
 # A read that found no fresh price on any endpoint is not tried again for this long, so invoice pages polling through
 # a stalled feed cost one read per chain, not one per endpoint per request (2026-10-14).

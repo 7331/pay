@@ -1,4 +1,4 @@
-"""Browser end-to-end run on an anvil fork of Polygon mainnet (PLAN.md sections 0, 10 and 12). Run by hand when a page
+"""Browser end-to-end run on an anvil fork of Polygon mainnet. Run by hand when a page
 or the flow behind it changes:
 
     uv run --project backend python e2e/browser_flow.py [--scratch-folder DIR] [--keep-stack]

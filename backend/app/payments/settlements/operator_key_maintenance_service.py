@@ -1,5 +1,5 @@
 """The watcher's look at a chain's operator keys once a minute: freeze a leaked key, top up a low one, empty a retired
-one (PLAN.md section 5.1). Nonces are read from the chain before Postgres, so a nonce the runner just handed out never
+one. Nonces are read from the chain before Postgres, so a nonce the runner just handed out never
 looks like a leak. ``reconcile`` runs the same checks and writes nothing."""
 
 from collections.abc import Callable

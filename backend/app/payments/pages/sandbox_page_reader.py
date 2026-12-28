@@ -4,7 +4,7 @@ from pathlib import Path
 # image's node stage) writes it.
 FRONTEND_BUILD_DIRECTORY = Path(__file__).resolve().parents[4] / "frontend" / "dist"
 FRONTEND_PAGE_PATH = FRONTEND_BUILD_DIRECTORY / "index.html"
-# The sandbox (PLAN.md section 16) marks its page with a meta tag the app reads before it renders
+# The sandbox marks its page with a meta tag the app reads before it renders
 # (frontend/src/lib/deployment_mode.ts), so the banner needs no request and no inline script (the CSP allows none).
 SANDBOX_PAGE_MARKER = '<meta name="pay-deployment" content="sandbox" />'
 

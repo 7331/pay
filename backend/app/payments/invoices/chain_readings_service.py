@@ -1,4 +1,4 @@
-"""Applies what the watcher read to invoices (PLAN.md sections 4 and 5). What a deposit received is its balance plus
+"""Applies what the watcher read to invoices. What a deposit received is its balance plus
 every finalized sweep out of it, so a sweep never lowers it, whoever sent it. Invoices are locked in id order, and their
 status, sweeps and events are saved together."""
 
@@ -114,7 +114,7 @@ class ChainReadingsService:
             )
         ]
 
-    # Payments (attribution, PLAN.md section 5 step 5)
+    # Payments
 
     async def record_payments(
         self, payments: list[AttributedPayment], *, senders_with_code: set[str], finalized_block_number: int
@@ -417,7 +417,7 @@ class ChainReadingsService:
             )
         await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.LATE_PAYMENT)
 
-    # Balances (PLAN.md section 4)
+    # Balances
 
     async def apply_balances(
         self, chain_key: str, *, balances: list[DepositBalances], finalized: BlockHead, latest: BlockHead
@@ -603,7 +603,7 @@ class ChainReadingsService:
                 invoice, status=InvoiceStatus.EXPIRED, event_type=InvoiceEventType.EXPIRED
             )
 
-    # The rescan, one slice of deposits per call (PLAN.md section 4: late and stray money)
+    # The rescan, one slice of deposits per call (late and stray money)
 
     async def apply_rescan(self, *, rescanned: list[RescannedDeposit], finalized_block_number: int) -> None:
         """Money on a closed invoice is swept; it is late (``late_payment`` and its event) unless the invoice already
@@ -667,7 +667,7 @@ class ChainReadingsService:
                 uncounted_by_symbol[asset.symbol] = ever_reached_deposit - counted_by_invoice
         return uncounted_by_symbol
 
-    # Automatic refunds that waited for a price (PLAN.md section 6, 2026-10-12)
+    # Automatic refunds that waited for a price (2026-10-12)
 
     def defer_automatic_refunds(self, invoice: Invoice, *, asset_symbols: set[str]) -> None:
         """An automatic refund (overpay excess or stray money) that cannot be decided for want of a price is never
@@ -706,7 +706,7 @@ class ChainReadingsService:
                 deferred_seconds=deferred_seconds,
             )
 
-    # Settlement outcomes (PLAN.md sections 4 and 6)
+    # Settlement outcomes
 
     async def apply_settlement_outcomes(self, resolved_operations: list[OperationValue]) -> None:
         """Run on the session that resolved the operations, before it commits (the watcher's ``SettlementRunner``
@@ -750,7 +750,7 @@ class ChainReadingsService:
     ) -> OperationValue:
         """The CLI's ``refunds mark-paid`` (with the transaction that paid it) and ``refunds mark-unpaid`` (no paying
         transaction; the one that took the refund's nonce, unless it never used one): settlements checks the chain,
-        then the outcome is applied as the watcher applies one (PLAN.md section 6)."""
+        then the outcome is applied as the watcher applies one."""
         settlement_service = self.invoice_service.settlement_service
         rpc_clients = self.invoice_service.wiring.rpc_clients
         if paid_transaction_hash is None:
@@ -765,7 +765,7 @@ class ChainReadingsService:
         return operation
 
     async def cancel_if_refunded_in_full(self, invoice: Invoice) -> None:
-        """An underpaid invoice whose whole received amount went back is cancelled (PLAN.md section 4)."""
+        """An underpaid invoice whose whole received amount went back is cancelled."""
         if invoice.status != InvoiceStatus.UNDERPAID:
             return
         # Only refunds in the invoice's own asset: a stray coin sent back is another asset's base units (INC-001).

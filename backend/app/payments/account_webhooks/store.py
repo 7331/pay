@@ -1,4 +1,4 @@
-"""Pauses every account's Discord sends, for all API processes, in Redis (PLAN.md section 8.4). Discord blocks an IP
+"""Pauses every account's Discord sends, for all API processes, in Redis. Discord blocks an IP
 after 10,000 invalid requests in 10 minutes, so we stop at a fifth of that
 (https://github.com/discord/discord-api-docs/blob/main/developers/topics/rate-limits.mdx). When Redis is down the sends
 go on, since Discord's own answers still pause each account."""

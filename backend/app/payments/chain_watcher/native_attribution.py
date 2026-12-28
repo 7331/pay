@@ -20,7 +20,7 @@ logger = structlog.get_logger(__name__)
 
 # Native attribution looks at most this far back for one rise (200 Polygon blocks, 1,600 Arbitrum blocks); older history
 # becomes an unknown sender. Every "about N blocks" of the watcher is a time, turned into the chain's blocks with its
-# `seconds_per_block` (PLAN.md section 15).
+# `seconds_per_block`.
 NATIVE_ATTRIBUTION_MAXIMUM_SECONDS = 400
 # Full blocks read a tick for the newest rises, and as many again for what earlier ticks left: one batch each on most
 # endpoints. Longer ranges go on next tick, since the balances of every open invoice wait for these reads.
@@ -31,8 +31,8 @@ NATIVE_ATTRIBUTION_GIVE_UP_SECONDS = 86_400
 
 
 class NativeAttributionService:
-    """Native attribution: which transaction sent the native coin that raised a watched deposit's balance (PLAN.md
-    section 5, step 5). It never holds up the money: a tick reads a few blocks, and later ticks read the rest."""
+    """Native attribution: which transaction sent the native coin that raised a watched deposit's balance.
+    It never holds up the money: a tick reads a few blocks, and later ticks read the rest."""
 
     async def attribute_native_payments(
         self,

@@ -1,4 +1,4 @@
-//! The second-operator check (PLAN.md section 14): wallets don't verify proof of work, so a node can lie or withhold.
+//! The second-operator check: wallets don't verify proof of work, so a node can lie or withhold.
 //! On nodes of operators other than the one the block came from: the block hash at that height matches, the
 //! transaction is in that block's `tx_hashes`, and the amount re-decoded from that node's copy of the transaction
 //! matches. Operators are counted, not hosts.

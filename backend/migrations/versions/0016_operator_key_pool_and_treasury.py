@@ -1,4 +1,4 @@
-"""Operator key pool and treasury top-ups (2026-10-13; PLAN.md section 5, treasury).
+"""Operator key pool and treasury top-ups (2026-10-13).
 
 - `operation_kind` gains `top_up` (a key pulls funds from the treasury Safe through the Allowance Module),
   `treasury_return` (a retired key sends what it holds back to the Safe) and `treasury_safe_creation` (the refund key

@@ -1,4 +1,4 @@
-"""Which Discord webhook URLs you may save (PLAN.md section 8.4). We keep only the id, the token and the thread, and
+"""Which Discord webhook URLs you may save. We keep only the id, the token and the thread, and
 always send to ``https://discord.com/api/v10`` whatever host was typed, so nobody can point our server at another
 address. A forum channel's webhook needs ``?thread_id=``, or Discord rejects every message
 (https://github.com/discord/discord-api-docs/blob/main/developers/resources/webhook.mdx)."""
