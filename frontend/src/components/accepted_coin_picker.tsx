@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react"
 
 import { CoinLogo } from "@/components/coin_logo"
 import { Toggle } from "@/components/ui/toggle"
-import type { ChainAsset } from "@/lib/api_types"
+import type { ListedChain } from "@/lib/api_types"
 import { popSpring } from "@/lib/motion_presets"
 import { cn } from "@/lib/class_names"
 
@@ -18,22 +18,22 @@ const lastCoinMessageMilliseconds = 2400
 const lastCoinShakeKeyframes = [0, -6, 6, -4, 4, 0]
 
 export function AcceptedCoinPicker({
-  chainAssets,
-  networkId,
-  networkName,
+  network,
+  isOneOfSeveral,
   acceptedSymbols,
   onAcceptedSymbolsChange,
   lockedToSymbol,
 }: {
-  chainAssets: ChainAsset[]
-  // Set when `/` ticks coins on several networks at once: their toggles' test ids then end in the network's id.
-  networkId?: string
-  networkName?: string
+  network: ListedChain
+  // Beside other networks' pickers the labels name this one, and the test ids end in its id.
+  isOneOfSeveral: boolean
   acceptedSymbols: string[]
   onAcceptedSymbolsChange(nextSymbols: string[]): void
   // A coin-denominated invoice is paid in that coin only.
   lockedToSymbol?: string | null
 }) {
+  const chainAssets = network.assets
+  const testIdEnd = isOneOfSeveral ? `_${network.id}` : ""
   const [showsEveryCoin, setShowsEveryCoin] = useState(false)
   const [showsLastCoinMessage, setShowsLastCoinMessage] = useState(false)
   const lastCoinMessageTimer = useRef<number | undefined>(undefined)
@@ -44,7 +44,7 @@ export function AcceptedCoinPicker({
   const tickedOutsideFirstCoins = chainAssets.slice(coinsShownBeforeExpanding).filter((asset) => acceptedSymbols.includes(asset.symbol))
   const visibleCoins = showsEveryCoin ? chainAssets : [...firstCoins, ...tickedOutsideFirstCoins]
   const hiddenCoinCount = chainAssets.length - visibleCoins.length
-  const buildToggleTestId = (assetSymbol: string) => `accepted_coin_toggle_${assetSymbol}${networkId ? `_${networkId}` : ""}`
+  const buildToggleTestId = (assetSymbol: string) => `accepted_coin_toggle_${assetSymbol}${testIdEnd}`
 
   function toggleCoin(assetSymbol: string, isPressed: boolean) {
     const nextSymbols = chainAssets
@@ -68,7 +68,7 @@ export function AcceptedCoinPicker({
 
   return (
     <div className="flex flex-col">
-      <div ref={coinPickerScope} className="flex flex-wrap gap-2" role="group" aria-label={networkName ? `Coins the payer may use on ${networkName}` : "Coins the payer may use"}>
+      <div ref={coinPickerScope} className="flex flex-wrap gap-2" role="group" aria-label={isOneOfSeveral ? `Coins the payer may use on ${network.name}` : "Coins the payer may use"}>
         {/* "+N more" grows the row: chips already shown glide to their new places, new ones pop in
             (https://motion.dev/docs/react-layout-animations). */}
         <AnimatePresence initial={false} mode="popLayout">
@@ -135,7 +135,7 @@ export function AcceptedCoinPicker({
           ) : null}
         </AnimatePresence>
       </div>
-      <p id={`accepted_coin_last_coin_message${networkId ? `_${networkId}` : ""}`} role="status" aria-live="polite" className={cn("text-sm text-destructive", showsLastCoinMessage && "mt-2")}>
+      <p id={`accepted_coin_last_coin_message${testIdEnd}`} role="status" aria-live="polite" className={cn("text-sm text-destructive", showsLastCoinMessage && "mt-2")}>
         {showsLastCoinMessage ? "Keep at least one coin." : ""}
       </p>
     </div>

@@ -7,15 +7,10 @@ import type {
   AccountDiscordWebhook,
   AccountMoneroWalletSettings,
   AccountPasskey,
-  AccountPasskeyList,
   AccountSession,
   ChangedAccountWebhook,
   CreatedAccountAPIToken,
 } from "@/lib/api_types"
-
-interface CredentialWithJSON extends Credential {
-  toJSON(): unknown
-}
 
 export const usernamePattern = /^[A-Za-z0-9_]{3,20}$/
 
@@ -38,22 +33,22 @@ export async function readCurrentAccountSession(): Promise<AccountSession | null
   }
 }
 
-async function createPasskeyCredential(optionsJson: unknown): Promise<unknown> {
-  const credential = (await navigator.credentials.create({
-    publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(optionsJson as PublicKeyCredentialCreationOptionsJSON),
-  })) as CredentialWithJSON | null
-  if (!credential) throw new Error("The browser made no passkey.")
+// Asks for the method, not the class: a password manager's extension may answer with an object of its own.
+function readCredentialJson(credential: Credential | null, missingMessage: string): unknown {
+  if (!credential || !("toJSON" in credential) || typeof credential.toJSON !== "function") throw new Error(missingMessage)
   return credential.toJSON()
+}
+
+async function createPasskeyCredential(options: PublicKeyCredentialCreationOptionsJSON): Promise<unknown> {
+  const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options)
+  return readCredentialJson(await navigator.credentials.create({ publicKey }), "The browser made no passkey.")
 }
 
 // One passkey check: the options the API made for this step, then the credential the passkey signed for them.
 async function requestPasskeyApproval(optionsPath: string, optionsBody?: unknown): Promise<unknown> {
-  const optionsJson = await fetchApiJson<unknown>(optionsPath, { method: "POST", body: optionsBody })
-  const credential = (await navigator.credentials.get({
-    publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(optionsJson as PublicKeyCredentialRequestOptionsJSON),
-  })) as CredentialWithJSON | null
-  if (!credential) throw new Error("The browser gave no passkey.")
-  return credential.toJSON()
+  const options = await fetchApiJson<PublicKeyCredentialRequestOptionsJSON>(optionsPath, { method: "POST", body: optionsBody })
+  const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options)
+  return readCredentialJson(await navigator.credentials.get({ publicKey }), "The browser gave no passkey.")
 }
 
 export async function signInWithPasskey(): Promise<AccountSession> {
@@ -87,9 +82,9 @@ export async function setAccountWebhookWithPasskey(webhookUrl: string): Promise<
   return fetchApiJson<ChangedAccountWebhook>("/api/v1/account/webhook", { method: "PUT", body: { url: webhookUrl, credential } })
 }
 
-export async function rotateAccountWebhookSecretWithPasskey(): Promise<ChangedAccountWebhook> {
+export async function rotateAccountWebhookSecretWithPasskey(): Promise<ChangedAccountWebhook & { secret: string }> {
   const credential = await requestPasskeyApproval("/api/v1/account/webhook/change-options")
-  return fetchApiJson<ChangedAccountWebhook>("/api/v1/account/webhook/secret-rotation", { method: "POST", body: { credential } })
+  return fetchApiJson<ChangedAccountWebhook & { secret: string }>("/api/v1/account/webhook/secret-rotation", { method: "POST", body: { credential } })
 }
 
 // Behind a fresh passkey check: it decides where payment news goes.
@@ -129,31 +124,31 @@ export async function signUpWithPasskey({
   payoutAddress: string
   passkeyLabel: string
 }): Promise<AccountSession> {
-  const optionsJson = await fetchApiJson<unknown>("/api/v1/accounts/registration-options", {
+  const options = await fetchApiJson<PublicKeyCredentialCreationOptionsJSON>("/api/v1/accounts/registration-options", {
     method: "POST",
     body: { username, payout_address: payoutAddress },
   })
-  const credential = await createPasskeyCredential(optionsJson)
+  const credential = await createPasskeyCredential(options)
   return fetchApiJson<AccountSession>("/api/v1/accounts", { method: "POST", body: { label: passkeyLabel, credential } })
 }
 
 // One more passkey behind a fresh passkey check of this account: a passkey it already has approves, then the new one is
 // made. A stolen session alone can't add one.
-export async function addAccountPasskeyWithPasskey(passkeyLabel: string): Promise<AccountPasskey> {
+export async function addAccountPasskey(passkeyLabel: string): Promise<AccountPasskey> {
   const approvalCredential = await requestPasskeyApproval("/api/v1/account/passkeys/addition-options", {})
-  const registrationOptionsJson = await fetchApiJson<unknown>("/api/v1/account/passkeys/registration-options", {
+  const options = await fetchApiJson<PublicKeyCredentialCreationOptionsJSON>("/api/v1/account/passkeys/registration-options", {
     method: "POST",
     body: { credential: approvalCredential },
   })
-  const credential = await createPasskeyCredential(registrationOptionsJson)
+  const credential = await createPasskeyCredential(options)
   return fetchApiJson<AccountPasskey>("/api/v1/account/passkeys", { method: "POST", body: { label: passkeyLabel, credential } })
 }
 
 // An operator-minted enrollment link (`/enroll-passkey#<token>`): the options name the link's account and its passkeys
 // as an "add a passkey" ceremony does; they are fetched when the page opens, so a used or expired link says so before
 // any prompt.
-export async function readPasskeyEnrollmentOptions(enrollmentToken: string): Promise<unknown> {
-  return fetchApiJson<unknown>("/api/v1/passkey-enrollment-links/registration-options", {
+export async function readPasskeyEnrollmentOptions(enrollmentToken: string): Promise<PublicKeyCredentialCreationOptionsJSON> {
+  return fetchApiJson<PublicKeyCredentialCreationOptionsJSON>("/api/v1/passkey-enrollment-links/registration-options", {
     method: "POST",
     body: { token: enrollmentToken },
   })
@@ -162,17 +157,13 @@ export async function readPasskeyEnrollmentOptions(enrollmentToken: string): Pro
 // Makes the passkey from those options and enrolls it; answers the new session (signed in).
 export async function enrollPasskeyWithLink(
   enrollmentToken: string,
-  { optionsJson, passkeyLabel }: { optionsJson: unknown; passkeyLabel: string },
+  { options, passkeyLabel }: { options: PublicKeyCredentialCreationOptionsJSON; passkeyLabel: string },
 ): Promise<AccountSession> {
-  const credential = await createPasskeyCredential(optionsJson)
+  const credential = await createPasskeyCredential(options)
   return fetchApiJson<AccountSession>("/api/v1/passkey-enrollment-links/passkeys", {
     method: "POST",
     body: { token: enrollmentToken, label: passkeyLabel, credential },
   })
-}
-
-export async function listAccountPasskeys(): Promise<AccountPasskey[]> {
-  return (await fetchApiJson<AccountPasskeyList>("/api/v1/account/passkeys")).items
 }
 
 export async function renameAccountPasskey(accountPasskeyId: string, passkeyLabel: string): Promise<AccountPasskey> {
@@ -183,8 +174,8 @@ export async function renameAccountPasskey(accountPasskeyId: string, passkeyLabe
 }
 
 // Behind a fresh passkey check bound to this passkey, so a stolen session can't delete the owner's. Its sessions end
-// with it; the API refuses the last one (400 `last_passkey`).
-export async function deleteAccountPasskeyWithPasskey(accountPasskeyId: string): Promise<void> {
+// with it; the last one can't be deleted (400 `last_passkey`).
+export async function deleteAccountPasskey(accountPasskeyId: string): Promise<void> {
   const credential = await requestPasskeyApproval(`/api/v1/account/passkeys/${accountPasskeyId}/deletion-options`, {})
   await fetchApiJson<unknown>(`/api/v1/account/passkeys/${accountPasskeyId}/deletion`, { method: "POST", body: { credential } })
 }
@@ -195,42 +186,33 @@ export async function signOutAccountSession(): Promise<void> {
 
 export function describePasskeyError(failure: unknown): string {
   if (findApiError(failure)) return describeError(failure)
-  const name = (failure as { name?: string } | null)?.name
-  if (name === "NotAllowedError") return "The passkey prompt was closed or timed out."
-  if (name === "InvalidStateError") return "This device already holds a passkey for this account."
-  return (failure as Error | null)?.message || "The passkey step failed."
+  if (!(failure instanceof Error)) return "The passkey step failed."
+  if (failure.name === "NotAllowedError") return "The passkey prompt was closed or timed out."
+  if (failure.name === "InvalidStateError") return "This device already holds a passkey for this account."
+  return failure.message || "The passkey step failed."
 }
 
-// "Chrome on Android", "Safari on iPhone": enough to tell two passkeys apart in /settings. Read from the user
-// agent string, which every browser still sends; a name the browser hides becomes "Passkey" for that part.
+// The first match counts: Edge and Opera also name Chrome, Chrome also names Safari, and Android also names Linux.
+const browserPatterns: [name: string, pattern: RegExp][] = [
+  ["Edge", /Edg\//],
+  ["Opera", /OPR\//],
+  ["Firefox", /Firefox\/|FxiOS\//],
+  ["Chrome", /Chrome\/|CriOS\//],
+  ["Safari", /Safari\//],
+]
+const systemPatterns: [name: string, pattern: RegExp][] = [
+  ["iPhone", /iPhone/],
+  ["iPad", /iPad/],
+  ["Android", /Android/],
+  ["Mac", /Mac OS X|Macintosh/],
+  ["Windows", /Windows/],
+  ["ChromeOS", /CrOS/],
+  ["Linux", /Linux/],
+]
+
+// "Chrome on Android", "Safari on iPhone": enough to tell two passkeys apart in /settings. Read from the user agent
+// string, which every browser still sends; "Passkey" when it names neither.
 export function defaultPasskeyLabel(): string {
-  const userAgent = navigator.userAgent
-  const browserName = /Edg\//.test(userAgent)
-    ? "Edge"
-    : /OPR\//.test(userAgent)
-      ? "Opera"
-      : /Firefox\/|FxiOS\//.test(userAgent)
-        ? "Firefox"
-        : /Chrome\/|CriOS\//.test(userAgent)
-          ? "Chrome"
-          : /Safari\//.test(userAgent)
-            ? "Safari"
-            : ""
-  const systemName = /iPhone/.test(userAgent)
-    ? "iPhone"
-    : /iPad/.test(userAgent)
-      ? "iPad"
-      : /Android/.test(userAgent)
-        ? "Android"
-        : /Mac OS X|Macintosh/.test(userAgent)
-          ? "Mac"
-          : /Windows/.test(userAgent)
-            ? "Windows"
-            : /CrOS/.test(userAgent)
-              ? "ChromeOS"
-              : /Linux/.test(userAgent)
-                ? "Linux"
-                : ""
-  if (browserName && systemName) return `${browserName} on ${systemName}`
-  return browserName || systemName || "Passkey"
+  const names = [browserPatterns, systemPatterns].flatMap((patterns) => patterns.find(([, pattern]) => pattern.test(navigator.userAgent))?.[0] ?? [])
+  return names.join(" on ") || "Passkey"
 }

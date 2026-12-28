@@ -4,6 +4,10 @@ export function millisecondsUntil(isoTimestamp: string): number {
   return new Date(isoTimestamp).getTime() - readServerTimeMilliseconds()
 }
 
+export function deadlineHasPassed(isoTimestamp: string | null): boolean {
+  return isoTimestamp !== null && millisecondsUntil(isoTimestamp) <= 0
+}
+
 // 754000 ms reads "12:34"; over an hour reads "1:02:03".
 export function formatCountdown(remainingMilliseconds: number): string {
   const totalSeconds = Math.max(0, Math.floor(remainingMilliseconds / 1000))

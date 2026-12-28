@@ -61,13 +61,6 @@ type AccountEventWithData<EventType extends AccountEventType, InvoiceId extends 
   "type" | "invoice_id" | "data"
 > & { type: EventType; invoice_id: InvoiceId; data: EventData }
 
-// An invoice's or refund's event: the account's Invoice resource at the change.
-type InvoiceAccountEvent = AccountEventWithData<
-  Extract<AccountEventType, `invoice.${string}` | `refund.${string}` | "schedule.invoice_created">,
-  string,
-  { invoice: AccountInvoice }
->
-
 // A deposit address's payment (`payment_received`, `stray_payment`) or sweep (`swept`, `sweep_failed`).
 export type DepositAddressAccountEvent = AccountEventWithData<
   Extract<AccountEventType, `deposit_address.${string}`>,
@@ -77,22 +70,6 @@ export type DepositAddressAccountEvent = AccountEventWithData<
     payment?: DepositAddressPayment
     sweep?: { transaction_hash: string | null; status: string }
   }
->
-
-type PayoutAddressChangedAccountEvent = AccountEventWithData<
-  "account.payout_address_changed",
-  null,
-  { previous_payout_address: string; payout_address: string }
->
-
-// The account set (or changed) its Monero wallet behind a passkey check; ids only.
-type MoneroWalletSetAccountEvent = AccountEventWithData<"account.monero_wallet_set", null, { chain_id: string }>
-
-// A passkey added through an operator-minted enrollment link, added or deleted in /settings; no data.
-type PasskeyAccountEvent = AccountEventWithData<
-  "account.passkey_enrolled_by_link" | "account.passkey_added" | "account.passkey_deleted",
-  null,
-  Record<string, never>
 >
 
 // Something the operator must look at, only on the operator's own account; a reminder carries when the problem first
@@ -112,9 +89,20 @@ export type OperatorAlertAccountEvent = AccountEventWithData<
 >
 
 export type AccountEvent =
-  | InvoiceAccountEvent
+  // An invoice's or refund's event: the account's Invoice resource at the change.
+  | AccountEventWithData<
+      Extract<AccountEventType, `invoice.${string}` | `refund.${string}` | "schedule.invoice_created">,
+      string,
+      { invoice: AccountInvoice }
+    >
   | DepositAddressAccountEvent
-  | PayoutAddressChangedAccountEvent
-  | MoneroWalletSetAccountEvent
-  | PasskeyAccountEvent
+  | AccountEventWithData<"account.payout_address_changed", null, { previous_payout_address: string; payout_address: string }>
+  // The account set (or changed) its Monero wallet behind a passkey check; ids only.
+  | AccountEventWithData<"account.monero_wallet_set", null, { chain_id: string }>
+  // A passkey added through an operator-minted enrollment link, added or deleted in /settings; no data.
+  | AccountEventWithData<
+      "account.passkey_enrolled_by_link" | "account.passkey_added" | "account.passkey_deleted",
+      null,
+      Record<string, never>
+    >
   | OperatorAlertAccountEvent

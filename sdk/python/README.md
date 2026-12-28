@@ -12,7 +12,7 @@ Make an API token in [Settings](https://pay.7331.org/settings).
 
 ```python
 from pay_7331.client import PayClient
-from pay_7331.invoices.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import InvoiceChecker
 
 PAY_API_TOKEN = "pay_tok_..."
 
@@ -52,17 +52,16 @@ Set your server's address in Settings and copy the secret. Then run this (`pip i
 
 ```python
 from aiohttp import web
-from pay_7331.invoices.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import InvoiceChecker
 from pay_7331.webhook_verifier import WebhookVerifier
 
 webhook_verifier = WebhookVerifier("whsec_...")
 
 
 async def receive_pay_webhook(request: web.Request) -> web.Response:
-    try:
-        event = webhook_verifier.verify(await request.read(), headers=request.headers, accept_tests=True)
-    except ValueError:  # not from us
-        return web.Response(status=400)
+    body = await request.read()
+    if (event := webhook_verifier.verify(body, headers=request.headers, accept_tests=True)) is None:
+        return web.Response(status=400)  # not from us
     invoice = event.invoice
     if invoice and not event.is_test and InvoiceChecker().is_paid(invoice):
         ...  # fulfil invoice.order_id, once: an event can come twice
@@ -110,8 +109,8 @@ We never retry for you. Creating an invoice again with the same `order_id` is sa
 ## Sandbox
 
 ```python
+from pay_7331.api_protocol import SANDBOX_BASE_URL
 from pay_7331.client import PayClient
-from pay_7331.transport.api_protocol import SANDBOX_BASE_URL
 
 pay = PayClient("pay_tok_...", base_url=SANDBOX_BASE_URL)
 ```

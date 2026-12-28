@@ -14,21 +14,9 @@ const silentConnectionLimitMilliseconds = 45000
 
 export type EventStreamConnectionState = "connecting" | "live" | "reconnecting" | "signed_out" | "too_many_streams"
 
-export interface AccountEventStreamHandlers {
-  onAccountEvent(accountEvent: AccountEvent, isCaughtUp: boolean): void
-  onCaughtUp(): void
-  onConnectionStateChange(connectionState: EventStreamConnectionState): void
-}
-
-interface ServerSentEventBlock {
-  event: string
-  dataLines: string[]
-  retry: number | null
-}
-
 // One "field: value" block; comments (": ping") and unknown fields are skipped.
-function parseServerSentEventBlock(blockText: string): ServerSentEventBlock {
-  const message: ServerSentEventBlock = { event: "message", dataLines: [], retry: null }
+function parseServerSentEventBlock(blockText: string) {
+  const message: { event: string; dataLines: string[]; retry: number | null } = { event: "message", dataLines: [], retry: null }
   for (const line of blockText.split("\n")) {
     if (!line || line.startsWith(":")) continue
     const separatorIndex = line.indexOf(":")
@@ -62,6 +50,7 @@ const accountEventSchema = z
   )
 const caughtUpSchema = z.object({ latest_event_id: z.nullable(z.string()) })
 
+// The schema's fields are checked; the rest is this site's own API, typed from its OpenAPI document.
 function isAccountEvent(payload: unknown): payload is AccountEvent {
   const parsedEvent = accountEventSchema.safeParse(payload)
   if (!parsedEvent.success) console.error("The event stream sent an event this page can't read.", parsedEvent.error.issues)
@@ -69,10 +58,16 @@ function isAccountEvent(payload: unknown): payload is AccountEvent {
 }
 
 // Follows the stream until `abortSignal` fires or the session ends.
-export async function followAccountEventStream(abortSignal: AbortSignal, handlers: AccountEventStreamHandlers): Promise<void> {
+export async function followAccountEventStream(
+  abortSignal: AbortSignal,
+  handlers: {
+    onAccountEvent(accountEvent: AccountEvent, isCaughtUp: boolean): void
+    onCaughtUp(): void
+    onConnectionStateChange(connectionState: EventStreamConnectionState): void
+  },
+): Promise<void> {
   let lastEventId: string | null = null
   let isCaughtUp = false
-  let reconnectDelayMilliseconds = defaultReconnectDelayMilliseconds
   let failedConnectionsInARow = 0
 
   // Ends the connection when the page leaves or the stream falls silent.
@@ -132,6 +127,7 @@ export async function followAccountEventStream(abortSignal: AbortSignal, handler
 
   handlers.onConnectionStateChange("connecting")
   while (!abortSignal.aborted) {
+    let reconnectDelayMilliseconds: number
     try {
       const connectionEnding = await followOneConnection()
       if (connectionEnding.kind === "signed_out") {

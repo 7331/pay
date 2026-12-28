@@ -2,13 +2,13 @@
 // for invoices made without them, and on a Monero network its wallet and confirmations. Only an empty field means the
 // server's default; text the browser could not read is a field error. "Save" sends only what changed, in one
 // `PATCH /api/v1/account`; invoices already made keep the terms they were made with.
-import { useState, type FormEvent } from "react"
+import { type FormEvent, useState } from "react"
 import { toast } from "sonner"
 
 import { AcceptedCoinPicker } from "@/components/accepted_coin_picker"
 import { AccountMoneroWalletSettings } from "@/components/account_monero_wallet_settings"
+import { ErrorAlert } from "@/components/error_alert"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -17,11 +17,15 @@ import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { useChainList } from "@/hooks/use_chain_list"
 import { describeError } from "@/lib/api_client"
-import { describeUnderpaymentTolerancePercentProblem, normalizeUnderpaymentTolerancePercentText } from "@/lib/underpayment_tolerance_percent_text"
 import type { AccountChainSettings, AccountSession, ListedChain, UpdateAccountRequest } from "@/lib/api_types"
-import { saveAccountSettings } from "@/lib/account_settings_requests"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
+import {
+  describeUnderpaymentTolerancePercentProblem,
+  maximumLifetimeMinutes,
+  minimumLifetimeMinutes,
+  normalizeUnderpaymentTolerancePercentText,
+} from "@/pages/invoice_creation/invoice_options"
 
 const inputClassName = "h-12 w-full min-w-0 rounded-xl px-3.5 text-base"
 const secondsPerMinute = 60
@@ -42,7 +46,9 @@ interface TypedChainSettings {
 function describeLifetimeMinutesProblem(minutesText: string, isUnreadable: boolean): string {
   if (!minutesText.trim() && !isUnreadable) return ""
   const minutes = Number(minutesText)
-  return Number.isInteger(minutes) && minutes >= 5 && minutes <= 720 ? "" : "Whole minutes from 5 to 720, or empty for the default."
+  return Number.isInteger(minutes) && minutes >= minimumLifetimeMinutes && minutes <= maximumLifetimeMinutes
+    ? ""
+    : `Whole minutes from ${minimumLifetimeMinutes} to ${maximumLifetimeMinutes}, or empty for the default.`
 }
 
 function describeConfirmationsProblem(countText: string, isUnreadable: boolean): string {
@@ -51,22 +57,29 @@ function describeConfirmationsProblem(countText: string, isUnreadable: boolean):
   return Number.isInteger(count) && count >= 1 && count <= 100 ? "" : "A whole number from 1 to 100, or empty for the default."
 }
 
-// The saved numbers as their fields show them; empty where the network's default stands.
+// The saved values as their fields show them; empty where the network's default stands.
 function formatSavedTexts(savedSettings: AccountChainSettings | undefined) {
-  const { invoice_lifetime_seconds: lifetimeSeconds, required_confirmations: confirmations } = savedSettings ?? {}
+  const formatFieldText = (savedValue: string | number | null | undefined) => (savedValue == null ? "" : String(savedValue))
+  const lifetimeSeconds = savedSettings?.invoice_lifetime_seconds
   return {
-    lifetimeMinutesText: lifetimeSeconds == null ? "" : String(lifetimeSeconds / secondsPerMinute),
-    underpaymentTolerancePercentText: savedSettings?.underpayment_tolerance_percent ?? "",
-    confirmationsText: confirmations == null ? "" : String(confirmations),
+    lifetimeMinutesText: formatFieldText(lifetimeSeconds && lifetimeSeconds / secondsPerMinute),
+    underpaymentTolerancePercentText: formatFieldText(savedSettings?.underpayment_tolerance_percent),
+    confirmationsText: formatFieldText(savedSettings?.required_confirmations),
   }
 }
 
 // Only typed fields are judged: a value saved through the API stands as it is.
-function describeChainSettingsProblems(typedSettings: TypedChainSettings): ChainSettingsProblems {
+function describeChainSettingsProblems({
+  lifetimeMinutesText = "",
+  lifetimeMinutesIsUnreadable = false,
+  underpaymentTolerancePercentText = "",
+  confirmationsText = "",
+  confirmationsIsUnreadable = false,
+}: TypedChainSettings) {
   return {
-    lifetimeMinutes: describeLifetimeMinutesProblem(typedSettings.lifetimeMinutesText ?? "", typedSettings.lifetimeMinutesIsUnreadable ?? false),
-    underpaymentTolerancePercent: describeUnderpaymentTolerancePercentProblem(typedSettings.underpaymentTolerancePercentText ?? ""),
-    confirmations: describeConfirmationsProblem(typedSettings.confirmationsText ?? "", typedSettings.confirmationsIsUnreadable ?? false),
+    lifetimeMinutes: describeLifetimeMinutesProblem(lifetimeMinutesText, lifetimeMinutesIsUnreadable),
+    underpaymentTolerancePercent: describeUnderpaymentTolerancePercentProblem(underpaymentTolerancePercentText),
+    confirmations: describeConfirmationsProblem(confirmationsText, confirmationsIsUnreadable),
   }
 }
 
@@ -92,7 +105,7 @@ function collectChangedChainSettings(typedSettings: TypedChainSettings, savedSet
 }
 
 export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: { accountSession: AccountSession; isOpen: boolean; onClose(): void }) {
-  const { setAccountSession, refreshAccountSession } = useAccountSession()
+  const { saveAccountSettings } = useAccountSession()
   const { chains, chainLoadError } = useChainList()
   const [typedSettingsByChain, setTypedSettingsByChain] = useState<Record<string, TypedChainSettings>>({})
   const [isSaving, setIsSaving] = useState(false)
@@ -129,7 +142,7 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
     setSaveError("")
     setIsSaving(true)
     try {
-      setAccountSession(await saveAccountSettings({ chain_settings: changedSettingsByChain }, refreshAccountSession))
+      await saveAccountSettings({ chain_settings: changedSettingsByChain })
       toast.success("Coins and network defaults saved.")
       forgetTypedSettings()
       onClose()
@@ -164,11 +177,9 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
             <Skeleton className="h-11 w-full rounded-full" />
           )}
         </div>
-        {saveError || chainLoadError ? (
-          <Alert id="settings_accepted_coins_message" variant="destructive" className="mt-4">
-            <AlertDescription>{saveError || `Can't load the networks: ${chainLoadError}`}</AlertDescription>
-          </Alert>
-        ) : null}
+        <ErrorAlert id="settings_accepted_coins_message" className="mt-4">
+          {saveError || (chainLoadError && `Can't load the networks: ${chainLoadError}`)}
+        </ErrorAlert>
         <Button
           id="settings_save_accepted_coins_button"
           type="submit"
@@ -181,12 +192,6 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
       </form>
     </ResponsiveSheet>
   )
-}
-
-interface ChainSettingsProblems {
-  lifetimeMinutes: string
-  underpaymentTolerancePercent: string
-  confirmations: string
 }
 
 function ChainSettingsSection({
@@ -215,9 +220,8 @@ function ChainSettingsSection({
       {acceptedSymbols ? (
         <>
           <AcceptedCoinPicker
-            chainAssets={chain.assets}
-            networkId={chain.id}
-            networkName={chain.name}
+            network={chain}
+            isOneOfSeveral
             acceptedSymbols={acceptedSymbols}
             onAcceptedSymbolsChange={(nextSymbols) => onTypedSettingsChange({ acceptedSymbols: nextSymbols })}
           />

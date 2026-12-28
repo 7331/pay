@@ -6,7 +6,7 @@ from decimal import Decimal
 from flow_checks import FlowChecks
 import httpx
 from pay_7331.client import PayClient
-from pay_7331.invoices.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import InvoiceChecker
 from pay_7331.models import Invoice
 
 

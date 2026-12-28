@@ -4,44 +4,54 @@
 // the link. A wrong value shows under its own field; only an error from the API shows by the button.
 import { Plus, SlidersHorizontal, Wallet } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
-import { useEffect, useState, type FormEvent } from "react"
+import { type FormEvent, useEffect, useState } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router"
 import { toast } from "sonner"
 
+import { ErrorAlert } from "@/components/error_alert"
 import { PageColumn } from "@/components/page_column"
 import { ReceiverAddressField } from "@/components/receiver_address_field"
 import { SiteTopBar } from "@/components/site_top_bar"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { listChainsForMaker, pickStartingNetworkIds, useChainList } from "@/hooks/use_chain_list"
-import { readReceiverAddressForNextInvoice, useNavigateToCreatedInvoice } from "@/hooks/use_created_invoice_share"
-import { useNavigateToCreatedPaymentLink } from "@/hooks/use_created_payment_link_share"
-import { addressPattern, formatFiatAmount, shortenHexString } from "@/lib/amount_formatting"
-import { sessionHasEnded } from "@/lib/api_client"
-import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
-import { describeInvoiceCreationError } from "@/lib/invoice_creation_errors"
-import { formatPrice, isMoneyCurrency } from "@/lib/invoice_price"
-import { listCoinsAcrossNetworks, listNetworksOfferingSymbol, readNetworkAcceptedSymbols } from "@/lib/maker_networks"
-import { cn } from "@/lib/class_names"
-import { AcceptedCoinsRow } from "@/pages/invoice_creation/accepted_coins_row"
-import { describeAmountUnit, type AmountUnit } from "@/pages/invoice_creation/amount_unit"
-import { BigAmountField } from "@/pages/invoice_creation/big_amount_field"
-import { createAccountInvoice, createPaymentLink, createPublicInvoice, createSchedule } from "@/pages/invoice_creation/invoice_creation_requests"
 import {
+  listChainsForMaker,
+  listCoinsAcrossNetworks,
+  listNetworksOfferingSymbol,
+  pickStartingNetworkIds,
+  readNetworkAcceptedSymbols,
+  useChainList,
+} from "@/hooks/use_chain_list"
+import { readReceiverAddressForNextInvoice, useNavigateToCreatedLink } from "@/hooks/use_created_invoice_share"
+import { addressPattern, shortenMiddle } from "@/lib/amount_formatting"
+import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
+import { cn } from "@/lib/class_names"
+import { isMoneyCurrency } from "@/lib/invoice_price"
+import { AcceptedCoinsRow } from "@/pages/invoice_creation/accepted_coins_row"
+import { BigAmountField } from "@/pages/invoice_creation/big_amount_field"
+import {
+  createAccountInvoice,
+  createPaymentLink,
+  createPublicInvoice,
+  createSchedule,
+  describeInvoiceCreationError,
+} from "@/pages/invoice_creation/invoice_creation_requests"
+import {
+  type AmountUnit,
+  type CheckedInvoiceOptions,
   checkInvoiceOptions,
   defaultInvoiceOptions,
+  describeAmountUnit,
+  type InvoiceOptionFieldErrors,
+  type InvoiceOptionFieldName,
   invoiceOptionInputIds,
+  type InvoiceOptions,
   readPayerQuantity,
   repeatIntervalChoices,
   summarizeChangedInvoiceOptions,
-  type CheckedInvoiceOptions,
-  type InvoiceOptionFieldErrors,
-  type InvoiceOptionFieldName,
-  type InvoiceOptions,
 } from "@/pages/invoice_creation/invoice_options"
 import { InvoiceOptionsSheet } from "@/pages/invoice_creation/invoice_options_sheet"
 
@@ -71,7 +81,7 @@ export function InvoiceCreationPage() {
 }
 
 function InvoiceCreationForm() {
-  const { accountSession, refreshAccountSession, setSignUpPayoutAddressSuggestion } = useAccountSession()
+  const { accountSession, refreshAccountSession, refreshSessionIfEnded, setSignUpPayoutAddressSuggestion } = useAccountSession()
   const { chains: listedChains, chainLoadError } = useChainList()
   const makerChains = listChainsForMaker(listedChains, accountSession)
   const pageLocation = useLocation()
@@ -99,8 +109,7 @@ function InvoiceCreationForm() {
   const [optionFieldErrors, setOptionFieldErrors] = useState<InvoiceOptionFieldErrors>({})
   const [formError, setFormError] = useState("")
   const [isCreating, setIsCreating] = useState(false)
-  const navigateToCreatedInvoice = useNavigateToCreatedInvoice()
-  const navigateToCreatedPaymentLink = useNavigateToCreatedPaymentLink()
+  const navigateToCreatedLink = useNavigateToCreatedLink()
   const navigate = useNavigate()
 
   const pickedNetworkIdsStillOffered = pickedNetworkIds?.filter((networkId) => makerChains?.some((chain) => chain.id === networkId)) ?? []
@@ -232,35 +241,23 @@ function InvoiceCreationForm() {
         noteText: noteText.trim(),
       }
       if (!checkedOptions) {
-        const createdInvoice = await createPublicInvoice(invoiceRequest)
-        await navigateToCreatedInvoice(createdInvoice, {
-          amountText: formatFiatAmount(normalizedAmount, "USD"),
-          noteText: invoiceRequest.noteText,
-          receiverAddress: trimmedReceiverAddress,
-        })
+        await navigateToCreatedLink(await createPublicInvoice(invoiceRequest), trimmedReceiverAddress)
       } else if (checkedOptions.repeatInterval) {
         await createSchedule(invoiceRequest, checkedOptions)
         toast.success("Repeating invoice set up. The first one comes within a minute.")
         await navigate("/activity#schedules")
       } else if (checkedOptions.payerQuantity > 1) {
         const createdPaymentLink = await createPaymentLink(invoiceRequest, checkedOptions)
-        await navigateToCreatedPaymentLink(createdPaymentLink, {
-          amountText: `${formatPrice(createdPaymentLink.price) ?? ""} × ${checkedOptions.payerQuantity}`,
-          noteText: invoiceRequest.noteText,
-        })
+        await navigateToCreatedLink(createdPaymentLink, createdPaymentLink.destination_address)
       } else {
         const createdInvoice = await createAccountInvoice(invoiceRequest, checkedOptions)
-        await navigateToCreatedInvoice(createdInvoice, {
-          amountText: formatPrice(createdInvoice.price) ?? "",
-          noteText: invoiceRequest.noteText,
-          // An XMR invoice's destination is the Monero wallet, never an EVM receiver "Make another" could prefill.
-          receiverAddress: paysMoneroWallet ? "" : createdInvoice.destination_address,
-        })
+        // An XMR invoice's destination is the Monero wallet, never an EVM receiver "Make another" could prefill.
+        await navigateToCreatedLink(createdInvoice, paysMoneroWallet ? "" : createdInvoice.destination_address)
       }
       // Signed in, the ticked coins of a money-priced link are now the account's starting coins.
       if (accountSession) void refreshAccountSession()
     } catch (createError) {
-      if (sessionHasEnded(createError)) await refreshAccountSession()
+      await refreshSessionIfEnded(createError)
       setFormError(
         describeInvoiceCreationError(createError, { amountText: normalizedAmount, currencyCode: effectiveOptions.currencyCode }),
       )
@@ -279,11 +276,7 @@ function InvoiceCreationForm() {
         topBar={<SiteTopBar />}
         footer={
           <>
-            {formError || chainLoadError ? (
-              <Alert id="form_message_area" variant="destructive">
-                <AlertDescription>{formError || `Can't load the coins: ${chainLoadError}`}</AlertDescription>
-              </Alert>
-            ) : null}
+            <ErrorAlert id="form_message_area">{formError || (chainLoadError && `Can't load the coins: ${chainLoadError}`)}</ErrorAlert>
             <Button id="create_button" type="submit" className={cn(primaryActionButtonClassName, "w-full")} disabled={isCreating || acceptingNetworks.length === 0}>
               {isCreating ? <Spinner /> : null}
               {isCreating ? "Creating link…" : createButtonText}
@@ -323,7 +316,7 @@ function InvoiceCreationForm() {
               )}
             >
               <Wallet aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate font-mono">{shortenHexString(accountSession.payout_address, 6)}</span>
+              <span className="min-w-0 flex-1 truncate font-mono">{shortenMiddle(accountSession.payout_address, { keptAtStart: 8, keptAtEnd: 6 })}</span>
               <span aria-hidden="true" className="shrink-0 text-muted-foreground">
                 Change
               </span>
@@ -348,7 +341,6 @@ function InvoiceCreationForm() {
           )}
           <AcceptedCoinsRow
             makerNetworks={makerChains}
-            selectedNetworks={currencyIsCoin ? acceptingNetworks : selectedNetworks}
             acceptingNetworks={acceptingNetworks}
             onSelectedNetworkIdsChange={changeSelectedNetworkIds}
             acceptedSymbolsByNetworkId={acceptedSymbolsByNetworkId}

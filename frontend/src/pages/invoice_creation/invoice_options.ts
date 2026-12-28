@@ -2,9 +2,7 @@
 // under its field) and the short summary `/` shows of the changed ones. Time to pay and the shortfall start empty,
 // "Network default": nothing is sent, and each network takes the account's setting for it, else the server's. Only an
 // empty field means the default, so minutes the browser could not read are a field error.
-
-import { describeUnderpaymentTolerancePercentProblem, normalizeUnderpaymentTolerancePercentText } from "@/lib/underpayment_tolerance_percent_text"
-import type { ScheduleInterval } from "@/lib/api_types"
+import type { ChainAsset, ScheduleInterval } from "@/lib/api_types"
 import { isMoneyCurrency } from "@/lib/invoice_price"
 
 // "Never" makes one invoice; the others make a schedule (`POST /api/v1/schedules`) that makes a new one each day, week
@@ -16,6 +14,8 @@ export const repeatIntervalChoices: { value: "" | ScheduleInterval; label: strin
   { value: "monthly", label: "Monthly" },
 ]
 export const maximumPayerQuantity = 1000
+export const minimumLifetimeMinutes = 5
+export const maximumLifetimeMinutes = 720
 
 // Time-to-pay presets read faster than minutes; the minutes field under them takes any whole number from 5 to 720.
 export const lifetimePresets = [
@@ -130,8 +130,8 @@ export function checkInvoiceOptions(options: InvoiceOptions): {
   if (repeatProblem) fieldErrors.repeatInterval = repeatProblem
   const lifetimeMinutesIsNetworkDefault = options.lifetimeMinutesText.trim() === "" && !options.lifetimeMinutesTextIsUnreadable
   const lifetimeMinutes = Number(options.lifetimeMinutesText)
-  if (!lifetimeMinutesIsNetworkDefault && (!Number.isInteger(lifetimeMinutes) || lifetimeMinutes < 5 || lifetimeMinutes > 720)) {
-    fieldErrors.lifetimeMinutes = "Pick a time, type whole minutes from 5 to 720 (12 hours), or leave it empty for the network default."
+  if (!lifetimeMinutesIsNetworkDefault && (!Number.isInteger(lifetimeMinutes) || lifetimeMinutes < minimumLifetimeMinutes || lifetimeMinutes > maximumLifetimeMinutes)) {
+    fieldErrors.lifetimeMinutes = `Pick a time, type whole minutes from ${minimumLifetimeMinutes} to ${maximumLifetimeMinutes} (12 hours), or leave it empty for the network default.`
   }
   const trimmedReturnUrl = options.returnUrl.trim()
   if (trimmedReturnUrl && !isWebPageUrl(trimmedReturnUrl)) fieldErrors.returnUrl = "That isn't a full link: start it with https://"
@@ -191,4 +191,64 @@ export function summarizeChangedInvoiceOptions(options: InvoiceOptions): string[
   if (options.metadataText.trim()) changedOptionWords.push("metadata")
   if (options.allowContractDestination) changedOptionWords.push("contract wallet")
   return changedOptionWords
+}
+
+// An accepted-shortfall field's text as the API reads it. The field is a text field (`inputMode="decimal"`), not
+// `type="number"`: a number field the browser cannot parse ("0,5" where the browser's locale writes a dot) reads as
+// "", which would quietly mean "the network's default". A shortfall is at most 5 with two decimals, so it has no digit
+// grouping, and one "," is its decimal comma.
+export function normalizeUnderpaymentTolerancePercentText(percentText: string): string {
+  return percentText.trim().replace(",", ".")
+}
+
+// The sentence under the field, "" for a text the API takes; an empty one means the default.
+export function describeUnderpaymentTolerancePercentProblem(percentText: string): string {
+  const normalizedText = normalizeUnderpaymentTolerancePercentText(percentText)
+  if (!normalizedText || (/^\d+(\.\d{1,2})?$/.test(normalizedText) && Number(normalizedText) <= 5)) return ""
+  return "From 0 to 5, at most 2 decimals, or empty for the default."
+}
+
+// How the amount on `/` reads in its currency (invoice_options.ts has the currency): "$" or "€" before it with two
+// decimals and the $1/$2/$5/$10 chips, or the coin's symbol after it with that coin's decimals (18 at most) and no
+// chips; and the sentence for anything typed beyond them.
+const quickFiatAmounts = ["1", "2", "5", "10"]
+const fiatSignByCurrencyCode: Record<string, string> = { USD: "$", EUR: "€" }
+const fiatSpokenNameByCurrencyCode: Record<string, string> = { USD: "US dollars", EUR: "euros" }
+const fiatCutMessageByCurrencyCode: Record<string, string> = {
+  USD: "Dollars and cents only, up to 999,999,999.99.",
+  EUR: "Euros and cents only, up to 999,999,999.99.",
+}
+
+export interface AmountUnit {
+  sign: string | null
+  symbol: string | null
+  fractionDigits: number
+  spokenName: string
+  cutMessage: string
+  quickAmounts: string[]
+}
+
+export function describeAmountUnit(currencyCode: string, chainAssets: ChainAsset[] | null): AmountUnit {
+  const fiatSign = fiatSignByCurrencyCode[currencyCode]
+  if (fiatSign) {
+    return {
+      sign: fiatSign,
+      symbol: null,
+      fractionDigits: 2,
+      spokenName: fiatSpokenNameByCurrencyCode[currencyCode],
+      cutMessage: fiatCutMessageByCurrencyCode[currencyCode],
+      quickAmounts: quickFiatAmounts,
+    }
+  }
+  // The same symbol on two networks may count in different decimals: the fewest keeps the amount valid on both.
+  const coinDecimalCounts = (chainAssets ?? []).filter((asset) => asset.symbol === currencyCode).map((asset) => asset.decimals)
+  const coinDecimals = Math.min(...coinDecimalCounts, 18)
+  return {
+    sign: null,
+    symbol: currencyCode,
+    fractionDigits: coinDecimals,
+    spokenName: currencyCode,
+    cutMessage: `Up to 999,999,999 ${currencyCode}, with at most ${coinDecimals} decimals.`,
+    quickAmounts: [],
+  }
 }

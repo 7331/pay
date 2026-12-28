@@ -61,9 +61,9 @@ function buildSDKExample({ pathVariables = {}, sdkLines, sdkImports = [] }: APIR
   const lines = [
     ...sdkImports.filter((importLine) => !importLine.includes("pay_7331")),
     ...(sdkImports.some((importLine) => !importLine.includes("pay_7331")) ? [""] : []),
+    ...(deploymentIsSandbox ? ["from pay_7331.api_protocol import SANDBOX_BASE_URL"] : []),
     "from pay_7331.client import PayClient",
     ...sdkImports.filter((importLine) => importLine.includes("pay_7331")),
-    ...(deploymentIsSandbox ? ["from pay_7331.transport.api_protocol import SANDBOX_BASE_URL"] : []),
     "",
     ...placeholderNames.map((placeholderName) => `${placeholderName} = "${placeholderValues[placeholderName]}"`),
     "",

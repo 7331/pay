@@ -1,13 +1,8 @@
-import {
-  formatDecimalForDisplay,
-  formatFiatAmount,
-  shortenHexString,
-} from "@/lib/amount_formatting"
+import { formatDecimalForDisplay, formatFiatAmount, shortenMiddle, sumSeenAmount } from "@/lib/amount_formatting"
 import type { AccountEvent, DepositAddressAccountEvent, OperatorAlertAccountEvent, PublicInvoice } from "@/lib/api_types"
 import { formatPrice } from "@/lib/invoice_price"
-import { sumSeenAmount } from "@/lib/seen_amount"
 import { formatShortTime } from "@/lib/time_formatting"
-import { listRefundsUnderway } from "@/pages/invoice_payment/invoice_refund_rules"
+import { listInvoiceAssetRefunds, listRefundsUnderway, refundIsStuck, statusIsPaid } from "@/pages/invoice_payment/invoice_rules"
 
 export const accountEventTitles: Record<AccountEvent["type"], string> = {
   "invoice.payment_detected": "Payment seen",
@@ -72,20 +67,15 @@ export const accountEventTones: Partial<Record<AccountEvent["type"], AccountEven
 }
 
 export function describeInvoiceAmount(invoice: PublicInvoice): string {
-  const priceText = formatPrice(invoice.price)
-  if (priceText !== null) return priceText
-  if (invoice.amount_due && invoice.asset) return `${formatDecimalForDisplay(invoice.amount_due)} ${invoice.asset.symbol}`
-  return "Invoice"
+  return invoice.price.amount === null ? "Invoice" : formatPrice(invoice.price)
 }
-
-const paidInvoiceStatuses = new Set(["paid", "overpaid"])
 
 // "97.0822 of 97.0822 POL" while money is arriving or short; nothing once paid (the badge says it) or before any
 // money is seen. Then the note.
 export function describeInvoiceLine(invoice: PublicInvoice): string {
   const lineParts: string[] = []
   const seenAmount = sumSeenAmount(invoice)
-  if (seenAmount && invoice.amount_due && invoice.asset && !paidInvoiceStatuses.has(invoice.status)) {
+  if (seenAmount && invoice.amount_due && invoice.asset && !statusIsPaid(invoice.status)) {
     lineParts.push(`${formatDecimalForDisplay(seenAmount)} of ${formatDecimalForDisplay(invoice.amount_due)} ${invoice.asset.symbol}`)
   }
   if (invoice.note) lineParts.push(invoice.note)
@@ -100,7 +90,7 @@ export function describeStrayHandlingForAccount(invoice: PublicInvoice): string 
   const strayAssetSymbols = new Set(invoice.stray_payments.map((strayPayment) => strayPayment.asset_symbol))
   const strayRefunds = invoice.refunds.filter((refund) => refund.asset_symbol !== null && strayAssetSymbols.has(refund.asset_symbol))
   if (handlings.has("owner_settles")) return "It came from a contract, so it can't go back by itself. Settle it with the payer."
-  if (strayRefunds.some((refund) => refund.status === "failed" || refund.status === "needs_owner")) {
+  if (strayRefunds.some(refundIsStuck)) {
     return "Sending it back is held up. Settle it with the payer."
   }
   if (handlings.has("automatic")) {
@@ -117,7 +107,7 @@ export function describeStrayHandlingForAccount(invoice: PublicInvoice): string 
 // so it stays in the invoice's overlay (describeSettleWithPayerLine, describeStrayHandlingForAccount).
 export function describeInvoiceNeedingAccount(invoice: PublicInvoice, nowMilliseconds: number): string {
   if (invoice.is_sweep_blocked) return "Sending it to your wallet failed. The operator moves it by hand."
-  const ownRefunds = invoice.refunds.filter((refund) => refund.asset_symbol === (invoice.asset?.symbol ?? null))
+  const ownRefunds = listInvoiceAssetRefunds(invoice)
   if (ownRefunds.some((refund) => refund.status === "needs_owner")) return "A refund didn't prove out. The operator settles it."
   if (ownRefunds.some((refund) => refund.status === "failed") && invoice.refund_offer.is_available) return "A refund didn't go through. Send it again."
   if (
@@ -157,11 +147,11 @@ function describeDepositAddressEventLine(accountEvent: DepositAddressAccountEven
   const { deposit_address: depositAddress, payment, sweep } = accountEvent.data
   const lineParts = [depositAddress.customer_reference]
   if (payment) {
-    lineParts.push(`${formatDecimalForDisplay(payment.amount)} ${payment.asset_symbol}`)
+    lineParts.push(payment.amount === null ? payment.asset_symbol : `${formatDecimalForDisplay(payment.amount)} ${payment.asset_symbol}`)
     if (payment.is_credited && payment.value_usd) lineParts.push(formatFiatAmount(payment.value_usd, "USD"))
     if (payment.uncredited_reason === "wrong_coin") lineParts.push("not counted, sent to your wallet anyway")
   }
-  if (sweep?.transaction_hash) lineParts.push(shortenHexString(sweep.transaction_hash))
+  if (sweep?.transaction_hash) lineParts.push(shortenMiddle(sweep.transaction_hash))
   if (accountEvent.type === "deposit_address.sweep_failed") lineParts.push("The operator moves it by hand.")
   return lineParts.join(" · ")
 }
@@ -176,7 +166,11 @@ export function describeAccountEventLine(accountEvent: AccountEvent): string {
     if (accountEvent.type === "account.passkey_enrolled_by_link") return "The operator's one-time link added a passkey. Not you? Delete it in Settings."
     if (accountEvent.type === "account.passkey_added") return "One of your passkeys approved it. Not you? Delete it in Settings."
     if (accountEvent.type === "account.passkey_deleted") return "It can't sign in anymore, and its sign-ins ended."
-    return `${shortenHexString(accountEvent.data.previous_payout_address)} → ${shortenHexString(accountEvent.data.payout_address)}`
+    if (accountEvent.type === "account.payout_address_changed") {
+      return `${shortenMiddle(accountEvent.data.previous_payout_address)} → ${shortenMiddle(accountEvent.data.payout_address)}`
+    }
+    // An event newer than this tab.
+    return "Reload this page to read more."
   }
   const strayHandlingText = accountEvent.type === "invoice.stray_payment" ? describeStrayHandlingForAccount(accountEvent.data.invoice) : ""
   return [strayHandlingText, describeInvoiceAmount(accountEvent.data.invoice), describeInvoiceLine(accountEvent.data.invoice)].filter(Boolean).join(" · ")

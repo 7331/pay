@@ -3,32 +3,32 @@
 // underpaid invoice's window re-renders only this.
 import { CircleAlert } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
-import { useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { MoneroLookaheadCommand } from "@/components/account_monero_wallet_settings"
 import { Button } from "@/components/ui/button"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
-import { widenedMoneroLookaheadMinorCount } from "@/lib/monero_wallet_settings"
+import { useChainList } from "@/hooks/use_chain_list"
 import { useCurrentTimeEverySecond } from "@/hooks/use_current_time_every_second"
 import { describeError } from "@/lib/api_client"
 import type { AccountInvoice, AccountMoneroWallet } from "@/lib/api_types"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
+import { confirmMoneroLookahead, readEveryMoneroWallet, widenedMoneroLookaheadMinorCount } from "@/lib/monero_wallet_settings"
 import { settleSpring } from "@/lib/motion_presets"
 import { describeInvoiceAmount, describeInvoiceNeedingAccount } from "@/pages/account_activity/invoice_descriptions"
 
 export function NeedsYouSection({
   invoices,
+  liveReloadCount,
   onResolveInvoice,
-  moneroWalletsNeedingLookahead,
-  onConfirmMoneroLookahead,
 }: {
   invoices: AccountInvoice[]
+  liveReloadCount: number
   onResolveInvoice(invoiceId: string): void
-  moneroWalletsNeedingLookahead: AccountMoneroWallet[]
-  onConfirmMoneroLookahead(chainId: string): Promise<void>
 }) {
+  const { moneroWalletsNeedingLookahead, confirmWidenedLookahead } = useAccountMoneroWallets(liveReloadCount)
   const currentTimeMilliseconds = useCurrentTimeEverySecond()
   const invoicesNeedingAccount = invoices.flatMap((invoice) => {
     const needText = describeInvoiceNeedingAccount(invoice, currentTimeMilliseconds)
@@ -51,7 +51,7 @@ export function NeedsYouSection({
           </h2>
           <ItemGroup id="needs_you_list" className="gap-0 rounded-2xl border border-warning/40 bg-warning/10">
             {moneroWalletsNeedingLookahead.map((moneroWallet) => (
-              <MoneroLookaheadNeedsYouRow key={moneroWallet.chain_id} moneroWallet={moneroWallet} onConfirmMoneroLookahead={onConfirmMoneroLookahead} />
+              <MoneroLookaheadNeedsYouRow key={moneroWallet.chain_id} moneroWallet={moneroWallet} onConfirmMoneroLookahead={confirmWidenedLookahead} />
             ))}
             {invoicesNeedingAccount.map(({ invoice, needText }) => (
               <Item key={invoice.id} size="sm" className="min-h-16 rounded-none border-b-warning/30 last:border-b-transparent" data-testid="needs_you_row" data-invoice-id={invoice.id}>
@@ -84,7 +84,7 @@ export function NeedsYouSection({
 }
 
 // The receiver's wallet scans a fixed number of subaddresses past the last one paid; this many unpaid links in a row
-// would hide the next payment from it, and at the limit new XMR links are refused. Once the wider lookahead is confirmed
+// would hide the next payment from it, and at the limit the API makes no new XMR links. Once the wider lookahead is confirmed
 // there is nothing left to widen: one line says where new links stop, with no command and no button.
 function MoneroLookaheadNeedsYouRow({
   moneroWallet,
@@ -144,4 +144,38 @@ function MoneroLookaheadNeedsYouRow({
       )}
     </Item>
   )
+}
+
+// The account's Monero wallets for `/activity`'s Needs you, read again after live events: a wallet whose run of unpaid
+// subaddresses reached the lookahead warning asks for the wider lookahead until the receiver taps "I set it". Only while
+// `/chains` lists a Monero chain. A load failure shows nothing: the invoice list already says when the API is down.
+function useAccountMoneroWallets(liveReloadCount: number) {
+  const [moneroWallets, setMoneroWallets] = useState<AccountMoneroWallet[]>([])
+  const { chains } = useChainList()
+  const moneroChainIsEnabled = chains?.some((chain) => chain.kind === "monero") ?? false
+
+  // Counts reads and confirmations: a read's reply is dropped once anything newer began or was confirmed.
+  const newestChangeNumber = useRef(0)
+  useEffect(() => {
+    if (!moneroChainIsEnabled) return
+    newestChangeNumber.current += 1
+    const changeNumber = newestChangeNumber.current
+    readEveryMoneroWallet().then(
+      ({ moneroWallets: loadedMoneroWallets }) => {
+        if (changeNumber === newestChangeNumber.current) setMoneroWallets(loadedMoneroWallets)
+      },
+      (loadFailure: unknown) => console.warn("Couldn't load the Monero wallets for Needs you.", loadFailure),
+    )
+  }, [liveReloadCount, moneroChainIsEnabled])
+
+  // Throws the API's error for the caller to show.
+  const confirmWidenedLookahead = useCallback(async (chainId: string) => {
+    const { wallet: updatedWallet } = await confirmMoneroLookahead(chainId)
+    newestChangeNumber.current += 1
+    if (updatedWallet) {
+      setMoneroWallets((currentWallets) => currentWallets.map((moneroWallet) => (moneroWallet.chain_id === chainId ? updatedWallet : moneroWallet)))
+    }
+  }, [])
+
+  return { moneroWalletsNeedingLookahead: moneroWallets.filter((moneroWallet) => moneroWallet.has_lookahead_warning), confirmWidenedLookahead }
 }

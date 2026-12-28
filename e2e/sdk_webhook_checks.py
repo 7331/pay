@@ -5,7 +5,7 @@ import secrets
 
 from fork_stack import ForkStack, MerchantAccount
 from json_documents import JSONDocuments
-from pay_7331.invoices.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import InvoiceChecker
 from pay_7331.models import WebhookEvent
 from pay_7331.webhook_verifier import WebhookVerifier
 
@@ -42,22 +42,22 @@ class SDKWebhookChecks:
         paid_records = select_this_invoice_paid(records)
         for record in paid_records:
             event = self.verify_record(record, accept_tests=False)
-            paid_invoice = event.invoice
+            paid_invoice = event and event.invoice
             self.checks.require(
-                not event.is_test
+                event is not None
+                and not event.is_test
                 and not event.id.startswith("test_")
                 and paid_invoice is not None
                 and paid_invoice.id == invoice_id
                 and InvoiceChecker().is_paid(paid_invoice),
-                message=f"real delivery parsed as {event.type} is_test={event.is_test} "
-                f"invoice={paid_invoice and paid_invoice.id}",
+                message=f"real delivery parsed as {event}",
             )
         self.check_forgeries_are_rejected(paid_records[0])
         return {"paid_deliveries_verified": sorted(str(record["path"]) for record in paid_records)}
 
     async def check_test_delivery(self) -> str:
         """ "Send test event" for ``invoice.paid`` (a session route, not the SDK's): the SDK verifies it, marks it a
-        test, and refuses it unless tests are accepted. Returns the sample invoice's id."""
+        test, and answers None unless tests are accepted. Returns the sample invoice's id."""
         reply = await self.stack.http_client.post(
             f"{self.stack.api.url}/account/webhook/test-events",
             json={"event_type": "invoice.paid"},
@@ -69,10 +69,10 @@ class SDKWebhookChecks:
         )
         test_record = self.select_test_records(records)[0]
         event = self.verify_record(test_record, accept_tests=True)
-        sample_invoice = event.invoice
+        sample_invoice = event and event.invoice
         self.checks.require(
-            event.is_test and event.id.startswith("test_") and sample_invoice is not None,
-            message=f"test delivery parsed as is_test={event.is_test} id={event.id}",
+            event is not None and event.is_test and event.id.startswith("test_") and sample_invoice is not None,
+            message=f"test delivery parsed as {event}",
         )
         self.checks.require(
             self.is_rejected(test_record, accept_tests=False), message="a test delivery passed with accept_tests=False"
@@ -83,7 +83,7 @@ class SDKWebhookChecks:
         return [record for record in records if self.webhook_receiver.read_body(record).get("is_test") is True]
 
     def check_forgeries_are_rejected(self, record: dict[str, object]) -> None:
-        """A changed body and another secret are both refused."""
+        """A changed body and another secret both answer None."""
         tampered_record = {**record, "body": f"{record['body']} "}
         other_secret = "whsec_" + base64.b64encode(secrets.token_bytes(32)).decode()
         self.checks.require(
@@ -93,15 +93,11 @@ class SDKWebhookChecks:
         )
 
     def is_rejected(self, record: dict[str, object], *, accept_tests: bool, webhook_secret: str | None = None) -> bool:
-        try:
-            self.verify_record(record, accept_tests=accept_tests, webhook_secret=webhook_secret)
-        except ValueError:
-            return True
-        return False
+        return self.verify_record(record, accept_tests=accept_tests, webhook_secret=webhook_secret) is None
 
     def verify_record(
         self, record: dict[str, object], *, accept_tests: bool, webhook_secret: str | None = None
-    ) -> WebhookEvent:
+    ) -> WebhookEvent | None:
         """The SDK's check under the account's secret unless another is given."""
         return WebhookVerifier(webhook_secret or self.merchant.webhook_secret).verify(
             str(record["body"]).encode(), headers=self.read_record_headers(record), accept_tests=accept_tests
