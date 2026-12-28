@@ -4,7 +4,7 @@
 ``SignUpScreeningService`` writes a Redis marker with ip-api's message on every lookup ip-api answers with a key
 rejection (``IPAPIFailureKind.KEY_REJECTED``), kept ``IP_API_KEY_REJECTION_MARKER_SECONDS``. Screening sits below
 the operator alert recorder (``payments.chain_watcher``), so it leaves the marker and the API's
-``IPAPIKeyAlertService`` reads it here and records the alert.
+``APIAlertChecks`` reads it here and records the alert.
 """
 
 from redis.asyncio import Redis

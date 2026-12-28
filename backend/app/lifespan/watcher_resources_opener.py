@@ -13,7 +13,7 @@ from app.lifespan.store_opener import StoreOpener
 from app.payments.account_webhooks.configuration import AccountWebhookConfigurationReader
 from app.payments.accounts.service import AccountService
 from app.payments.chain_watcher.monero_service import MoneroChainWatcherService
-from app.payments.chain_watcher.operator_alerts_service import OperatorAlertService
+from app.payments.chain_watcher.operator_alert_checks import OperatorAlertChecks
 from app.payments.chain_watcher.rescan_service import DepositRescanService
 from app.payments.chain_watcher.service import ChainWatcherService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
@@ -145,7 +145,7 @@ class WatcherResourcesOpener:
                         session_factory=database.session_factory,
                         redis=redis_client.client,
                         wiring=invoice_wiring,
-                        operator_alert_service=OperatorAlertService(
+                        operator_alert_checks=OperatorAlertChecks(
                             chain=chain,
                             session_factory=database.session_factory,
                             redis=redis_client.client,

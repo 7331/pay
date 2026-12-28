@@ -12,8 +12,7 @@ from app.lifespan.store_opener import StoreOpener
 from app.payments.account_events.stream_service import AccountEventStreamService
 from app.payments.account_webhooks.configuration import AccountWebhookConfigurationReader
 from app.payments.account_webhooks.delivery_service import AccountWebhookDeliveryService
-from app.payments.chain_watcher.ip_api_key_alert_service import IPAPIKeyAlertService
-from app.payments.chain_watcher.watcher_liveness_service import WatcherLivenessService
+from app.payments.chain_watcher.api_alert_checks import APIAlertChecks
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
 from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
@@ -94,8 +93,8 @@ class APIResourcesOpener:
                 chains_service=invoice_wiring.chains_service,
                 invoice_wiring=invoice_wiring,
                 # The chains the watcher watches (watcher_resources_opener.py): EVM chains with a factory address, and
-                # Monero chains while a sidecar is configured (with none they idle on purpose, MoneroChainsIdle).
-                watcher_liveness_service=WatcherLivenessService(
+                # Monero chains while a sidecar is configured (with none they idle on purpose).
+                api_alert_checks=APIAlertChecks(
                     watched_chains=[
                         *(
                             chain
@@ -110,16 +109,7 @@ class APIResourcesOpener:
                     ],
                     redis=redis_client.client,
                     session_factory=database.session_factory,
-                    operator_alert_account_id=operator_alert_account_id,
-                    public_base_url=invoice_wiring.public_base_url,
-                    chains_service=invoice_wiring.chains_service,
-                ),
-                ip_api_key_alert_service=IPAPIKeyAlertService(
-                    redis=redis_client.client,
-                    session_factory=database.session_factory,
-                    operator_alert_account_id=operator_alert_account_id,
-                    public_base_url=invoice_wiring.public_base_url,
-                    chains_service=invoice_wiring.chains_service,
+                    wiring=invoice_wiring,
                 ),
                 account_webhook_delivery_service=AccountWebhookDeliveryService(
                     session_factory=database.session_factory,

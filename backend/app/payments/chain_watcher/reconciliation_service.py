@@ -9,31 +9,27 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
-from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
+from app.infrastructure.postgres.models import WalArchiverStatus
+from app.infrastructure.postgres.wal_archiver import WalArchiverStatusReader
 from app.payments.account_events.service import AccountEventService
+from app.payments.chain_watcher.deposit_balance_reconciliation import DepositBalanceReconciliationService
 from app.payments.chain_watcher.heartbeat_service import (
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
-from app.payments.chain_watcher.holdings_describer import HoldingsDescriber
+from app.payments.chain_watcher.holder_balance_reader import HolderBalanceReader
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
-from app.payments.chain_watcher.price_feed_reconciliation import PriceFeedReconciliationService
 from app.payments.chain_watcher.repository import ChainWatcherRepository
-from app.payments.chain_watcher.settlement_consistency import SettlementConsistencyFinder
-from app.payments.chain_watcher.static_deposit_reconciliation import StaticDepositReconciliationService
 from app.payments.chain_watcher.tables import CursorStream
-from app.payments.chain_watcher.wal_archiving_check_service import WalArchivingCheckService
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
-from app.payments.invoices.enums import InvoiceEventType
+from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
+from app.payments.invoices.models import InvoiceSettlementState
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
-from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
+from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -47,8 +43,12 @@ WATCHER_BEHIND_MAXIMUM_SECONDS = 300
 # unproven-end wait included.
 STUCK_OPERATION_AGE = timedelta(minutes=30)
 DEFERRED_REFUND_MAXIMUM_AGE = timedelta(minutes=30)
-# Deposits per page of the balance read (each page is one aggregate3 per 500 calls).
-DEPOSITS_PER_BALANCE_PAGE = 1_000
+# Public endpoints trail the head by a few seconds and the feeds update on their heartbeat or a deviation.
+PRICE_FEED_STALE_GRACE_SECONDS = 60
+WAL_ARCHIVING_FAILING_AFTER = timedelta(minutes=5)
+# Fifteen archive_timeout periods: about 15 segments (240 MB) waiting.
+WAL_ARCHIVING_STALLED_AFTER = timedelta(minutes=15)
+BYTES_PER_MEGABYTE = 1024 * 1024
 # The event each resolved operation records on its invoice (``ChainReadingsService.apply_settlement_outcomes``).
 OUTCOME_EVENT_TYPES: dict[tuple[OperationKind, OperationStatus], InvoiceEventType] = {
     (OperationKind.SWEEP, OperationStatus.FAILED): InvoiceEventType.SWEEP_FAILED,
@@ -60,6 +60,7 @@ OUTCOME_EVENT_TYPES: dict[tuple[OperationKind, OperationStatus], InvoiceEventTyp
 
 class ReconciliationService:
     def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
+        self.session = session
         self.wiring = wiring
         self.heartbeat_service = WatcherHeartbeatService(redis)
         self.cursor_repository = ChainWatcherRepository(session=session)
@@ -68,27 +69,20 @@ class ReconciliationService:
         self.account_event_service = AccountEventService(
             session, public_base_url=wiring.public_base_url, chains_service=wiring.chains_service
         )
-        self.wal_archiving_check_service = WalArchivingCheckService(session)
-        self.static_deposit_reconciliation_service = StaticDepositReconciliationService(
-            settlement_service=self.settlement_service,
-            static_deposit_readings_service=StaticDepositReadingsService(session, redis=redis, wiring=wiring),
+        self.static_deposit_readings_service = StaticDepositReadingsService(session, redis=redis, wiring=wiring)
+        self.deposit_balance_reconciliation_service = DepositBalanceReconciliationService(
+            session, redis=redis, wiring=wiring
         )
-        self.price_feed_reconciliation_service = PriceFeedReconciliationService()
-        self.settlement_consistency_finder = SettlementConsistencyFinder()
-        self.operator_key_assets_service = OperatorKeyAssetsService()
-        self.multicall3_codec = Multicall3Codec()
+        self.holder_balance_reader = HolderBalanceReader()
 
     async def run_every_check(self, chain: ChainConfiguration) -> list[ReconciliationCheckResult]:
         """``reconcile``: every check, the deposit balance read over every deposit included. A Monero chain has the
-        price feeds and the database here; ``monero_reconciliation.py`` checks its scanner."""
+        price feeds and the database here; ``monero_scanner_health.py`` checks its scanner."""
         match chain:
             case EVMChainConfiguration():
                 return await self.run_every_evm_check(chain)
             case _:
-                return [
-                    await self.check_price_feeds(chain),
-                    await self.wal_archiving_check_service.check_wal_archiving(),
-                ]
+                return [await self.check_price_feeds(chain), await self.check_wal_archiving()]
 
     async def run_every_evm_check(self, chain: EVMChainConfiguration) -> list[ReconciliationCheckResult]:
         return [
@@ -100,11 +94,12 @@ class ReconciliationService:
             await self.check_settlement_consistency(chain),
             await self.check_sender_less_stray_payments(chain),
             await self.check_deferred_automatic_refunds(chain),
-            await self.wal_archiving_check_service.check_wal_archiving(),
-            await self.check_deposit_balances(chain),
-            await self.static_deposit_reconciliation_service.check_static_deposit_balances(
+            await self.check_wal_archiving(),
+            await self.deposit_balance_reconciliation_service.check_deposit_balances(
+                chain, chain_unreadable_finding=self.chain_unreadable_finding(chain, check_name="deposit_balances")
+            ),
+            await self.deposit_balance_reconciliation_service.check_static_deposit_balances(
                 chain,
-                rpc_client=self.wiring.rpc_clients[chain.key],
                 chain_unreadable_finding=self.chain_unreadable_finding(chain, check_name="static_deposit_balances"),
             ),
         ]
@@ -117,11 +112,13 @@ class ReconciliationService:
             await self.check_price_feeds(chain),
             await self.check_outgoing_operations(chain),
             await self.check_operator_float(chain),
-            await self.wal_archiving_check_service.check_wal_archiving(),
+            await self.check_wal_archiving(),
         ]
 
-    def read_balance(self, result: Multicall3Result) -> int | None:
-        return self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else None
+    def describe_amount(self, base_units: int, *, chain: EVMChainConfiguration, symbol: str) -> str:
+        if (asset := ChainFactsService().find_asset(chain, symbol=symbol)) is None:
+            return f"{base_units} base units of {symbol}"
+        return f"{DecimalAmountFormatter().format_base_units(base_units, decimals=asset.decimals)} {symbol}"
 
     # Watcher progress
 
@@ -135,69 +132,72 @@ class ReconciliationService:
                 lambda endpoint: endpoint.read_block_heads()
             )
         except httpx.HTTPError:
-            block_heads = None
             findings.append(self.chain_unreadable_finding(chain, check_name="watcher_progress"))
-        applied_block_number = (await self.cursor_repository.read_cursors(chain.key)).get(CursorStream.FINALIZED_HEAD)
-        if block_heads is not None:
-            finalized_number = block_heads.finalized.number
-            if applied_block_number is None:
-                summary_parts.append(f"finalized head {finalized_number}, no reading applied yet")
-            else:
-                blocks_behind = finalized_number - applied_block_number
-                summary_parts.append(
-                    f"finalized head {finalized_number}, applied {applied_block_number} ({blocks_behind} behind)"
-                )
-                maximum_seconds_behind = max(WATCHER_BEHIND_MAXIMUM_SECONDS, 2 * chain.expected_finality_seconds)
-                if blocks_behind * chain.seconds_per_block > maximum_seconds_behind:
-                    findings.append(
-                        ReconciliationFinding(
-                            problem_key=f"watcher_behind:{chain.key}",
-                            alert_kind="watcher_behind",
-                            invoice_id=None,
-                            message=f"The {chain.name} watcher is {blocks_behind} blocks behind the finalized head.",
-                            columns={
-                                "chain": chain.key,
-                                "applied": str(applied_block_number),
-                                "finalized": str(finalized_number),
-                                "behind": str(blocks_behind),
-                            },
-                        )
-                    )
-        if include_heartbeat:
-            try:
-                seconds_since_tick = await self.heartbeat_service.find_seconds_since_last_tick(chain.key)
-            except RedisError:
-                seconds_since_tick = None
-            summary_parts.append(
-                "no completed tick in the heartbeat"
-                if seconds_since_tick is None
-                else f"last completed tick {DurationDescriber().describe_seconds(seconds_since_tick)} ago"
+        else:
+            progress_text, behind_findings = await self.compare_applied_with_finalized(
+                chain, finalized_block_number=block_heads.finalized.number
             )
-            if seconds_since_tick is None or seconds_since_tick > WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS:
-                findings.append(
-                    ReconciliationFinding(
-                        problem_key=f"watcher_heartbeat:{chain.key}",
-                        alert_kind=None,
-                        invoice_id=None,
-                        message=f"The {chain.name} watcher has not completed a tick for over "
-                        f"{WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS} s.",
-                        columns={
-                            "chain": chain.key,
-                            "last tick": "none"
-                            if seconds_since_tick is None
-                            else f"{DurationDescriber().describe_seconds(seconds_since_tick)} ago",
-                        },
-                    )
-                )
+            summary_parts.append(progress_text)
+            findings.extend(behind_findings)
+        if include_heartbeat:
+            heartbeat_text, silent_findings = await self.check_heartbeat(chain)
+            summary_parts.append(heartbeat_text)
+            findings.extend(silent_findings)
         return ReconciliationCheckResult(
             check_name="watcher_progress", summary="; ".join(summary_parts) or "chain unreadable", findings=findings
         )
 
+    async def compare_applied_with_finalized(
+        self, chain: EVMChainConfiguration, *, finalized_block_number: int
+    ) -> tuple[str, list[ReconciliationFinding]]:
+        cursors = await self.cursor_repository.read_cursors(chain.key)
+        if (applied_block_number := cursors.get(CursorStream.FINALIZED_HEAD)) is None:
+            return f"finalized head {finalized_block_number}, no reading applied yet", []
+        blocks_behind = finalized_block_number - applied_block_number
+        progress_text = (
+            f"finalized head {finalized_block_number}, applied {applied_block_number} ({blocks_behind} behind)"
+        )
+        maximum_seconds_behind = max(WATCHER_BEHIND_MAXIMUM_SECONDS, 2 * chain.expected_finality_seconds)
+        if blocks_behind * chain.seconds_per_block <= maximum_seconds_behind:
+            return progress_text, []
+        return progress_text, [
+            ReconciliationFinding(
+                problem_key=f"watcher_behind:{chain.key}",
+                alert_kind="watcher_behind",
+                message=f"The {chain.name} watcher is {blocks_behind} blocks behind the finalized head.",
+                columns={
+                    "chain": chain.key,
+                    "applied": str(applied_block_number),
+                    "finalized": str(finalized_block_number),
+                    "behind": str(blocks_behind),
+                },
+            )
+        ]
+
+    async def check_heartbeat(self, chain: EVMChainConfiguration) -> tuple[str, list[ReconciliationFinding]]:
+        try:
+            seconds_since_tick = await self.heartbeat_service.find_seconds_since_last_tick(chain.key)
+        except RedisError:
+            seconds_since_tick = None
+        if seconds_since_tick is None:
+            last_tick_text, heartbeat_text = "none", "no completed tick in the heartbeat"
+        else:
+            last_tick_text = f"{DurationDescriber().describe_seconds(seconds_since_tick)} ago"
+            heartbeat_text = f"last completed tick {last_tick_text}"
+            if seconds_since_tick <= WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS:
+                return heartbeat_text, []
+        return heartbeat_text, [
+            ReconciliationFinding(
+                problem_key=f"watcher_heartbeat:{chain.key}",
+                message=f"The {chain.name} watcher has not completed a tick for over "
+                f"{WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS} s.",
+                columns={"chain": chain.key, "last tick": last_tick_text},
+            )
+        ]
+
     def chain_unreadable_finding(self, chain: EVMChainConfiguration, *, check_name: str) -> ReconciliationFinding:
         return ReconciliationFinding(
             problem_key=f"chain_unreadable:{chain.key}:{check_name}",
-            alert_kind=None,
-            invoice_id=None,
             message=f"No {chain.name} RPC endpoint answered; this check read nothing.",
             columns={"chain": chain.key, "check": check_name, "state": "no endpoint answered"},
         )
@@ -205,8 +205,139 @@ class ReconciliationService:
     # Price feeds
 
     async def check_price_feeds(self, chain: ChainConfiguration) -> ReconciliationCheckResult:
-        return await self.price_feed_reconciliation_service.check_price_feeds(
-            chain, chainlink_client=self.wiring.chainlink_clients[chain.key]
+        """Each Chainlink feed's age against its own heartbeat plus a grace minute; a feed that reverts or answers
+        nonsense; a rollup's sequencer reported down or just back."""
+        labels_by_feed: dict[str, list[str]] = {}
+        # Each feed's own heartbeat and quote limit (XMR/USD is a 24 h feed); a feed two assets share keeps the larger.
+        heartbeat_seconds_by_feed: dict[str, int] = {}
+        maximum_price_age_seconds_by_feed: dict[str, int] = {}
+        feed_limits = [
+            (asset.usd_feed, f"{asset.symbol}/USD", asset.price_feed_heartbeat_seconds, asset.maximum_price_age_seconds)
+            for asset in chain.assets
+        ] + [(chain.eur_usd_feed, "EUR/USD", chain.price_feed_heartbeat_seconds, chain.maximum_price_age_seconds)]
+        for feed_address, pair_label, heartbeat_seconds, maximum_price_age_seconds in feed_limits:
+            labels_by_feed.setdefault(feed_address, []).append(pair_label)
+            heartbeat_seconds_by_feed[feed_address] = max(
+                heartbeat_seconds, heartbeat_seconds_by_feed.get(feed_address, 0)
+            )
+            # Two assets on one feed: quotes end at each asset's own limit, so the report uses the stricter one.
+            maximum_price_age_seconds_by_feed[feed_address] = min(
+                maximum_price_age_seconds,
+                maximum_price_age_seconds_by_feed.get(feed_address, maximum_price_age_seconds),
+            )
+        feed_addresses = list(labels_by_feed)
+        try:
+            readings = await self.wiring.chainlink_clients[chain.key].read_feeds(
+                feed_addresses, sequencer_uptime_feed=chain.sequencer_uptime_feed
+            )
+        except httpx.HTTPError as error:
+            return ReconciliationCheckResult(
+                check_name="price_feeds",
+                summary=f"{len(feed_addresses)} feeds, not readable",
+                findings=[
+                    ReconciliationFinding(
+                        problem_key=f"price_feed_unreadable:{chain.key}",
+                        alert_kind="price_feed_unreadable",
+                        message=f"The {chain.name} prices cannot be used: {error}. No price, no quote and no "
+                        "automatic refund until this is over.",
+                        columns={"chain": chain.key, "error": str(error)},
+                    )
+                ],
+            )
+        now_timestamp = datetime.now(UTC).timestamp()
+        findings: list[ReconciliationFinding] = []
+        ages = [max(0.0, now_timestamp - reading.updated_at_timestamp) for reading in readings]
+        for reading, age_seconds in zip(readings, ages, strict=True):
+            heartbeat_seconds = heartbeat_seconds_by_feed[reading.feed_address]
+            if age_seconds <= heartbeat_seconds + PRICE_FEED_STALE_GRACE_SECONDS:
+                continue
+            pair_names = ", ".join(labels_by_feed[reading.feed_address])
+            findings.append(
+                ReconciliationFinding(
+                    problem_key=f"price_feed_stale:{chain.key}:{reading.feed_address}",
+                    alert_kind="price_feed_stale",
+                    message=f"The {pair_names} price feed on {chain.name} last updated "
+                    f"{DurationDescriber().describe_seconds(age_seconds)} ago (heartbeat {heartbeat_seconds} s); no "
+                    f"quote uses it past {DurationDescriber().describe_seconds(maximum_price_age_seconds_by_feed[reading.feed_address])}.",
+                    columns={
+                        "feed": pair_names,
+                        "address": reading.feed_address,
+                        "updated": f"{DurationDescriber().describe_seconds(age_seconds)} ago",
+                    },
+                )
+            )
+        return ReconciliationCheckResult(
+            check_name="price_feeds",
+            summary=f"{len(readings)} feeds, oldest answer {DurationDescriber().describe_seconds(max(ages))} old "
+            f"(each stale past its heartbeat plus {PRICE_FEED_STALE_GRACE_SECONDS} s)",
+            findings=findings,
+        )
+
+    # WAL archiving
+
+    async def check_wal_archiving(self) -> ReconciliationCheckResult:
+        status = await WalArchiverStatusReader(self.session).read_status()
+        if status.archive_mode == "off":
+            return ReconciliationCheckResult(
+                check_name="wal_archiving", summary="archive_mode off: WAL is not archived here", findings=[]
+            )
+        now = status.database_time
+        waiting_text = self.describe_waiting_segments(status)
+        summary = (
+            f"archive_mode {status.archive_mode}; {status.archived_count} archived, last "
+            f"{self.describe_age(status.last_archived_time, now=now)}; {status.failed_count} failed, last "
+            f"{self.describe_age(status.last_failed_time, now=now)}; {waiting_text}"
+        )
+        since_last_archived = now - (status.last_archived_time or status.server_started_time)
+        failing = (
+            status.last_failed_time is not None
+            and (status.last_archived_time is None or status.last_failed_time > status.last_archived_time)
+            and since_last_archived > WAL_ARCHIVING_FAILING_AFTER
+        )
+        stalled = not failing and status.ready_segment_count != 0 and since_last_archived > WAL_ARCHIVING_STALLED_AFTER
+        columns = {
+            "last archived": self.describe_age(status.last_archived_time, now=now),
+            "last failure": self.describe_age(status.last_failed_time, now=now),
+            "failed in total": str(status.failed_count),
+            "waiting": waiting_text,
+        }
+        consequence = (
+            f"{waiting_text} in pg_wal, which grows until archiving works again (a full disk stops Postgres); the "
+            "newest WAL is not off the box. Read the Postgres container's log (wal-g wal-push)."
+        )
+        findings: list[ReconciliationFinding] = []
+        if failing:
+            findings.append(
+                ReconciliationFinding(
+                    problem_key="wal_archiving_failing",
+                    alert_kind="wal_archiving_failing",
+                    message=f"WAL archiving is failing: last success "
+                    f"{self.describe_age(status.last_archived_time, now=now)}, last failure "
+                    f"{self.describe_age(status.last_failed_time, now=now)}. {consequence}",
+                    columns=columns,
+                )
+            )
+        elif stalled:
+            findings.append(
+                ReconciliationFinding(
+                    problem_key="wal_archiving_stalled",
+                    alert_kind="wal_archiving_stalled",
+                    message="WAL archiving has stalled with no failure recorded (archive_command hanging?): last "
+                    f"success {self.describe_age(status.last_archived_time, now=now)}. {consequence}",
+                    columns=columns,
+                )
+            )
+        return ReconciliationCheckResult(check_name="wal_archiving", summary=summary, findings=findings)
+
+    def describe_waiting_segments(self, status: WalArchiverStatus) -> str:
+        if status.ready_segment_count is None:
+            return "waiting segments not listable by this role"
+        megabytes = status.ready_segment_count * status.wal_segment_size_bytes // BYTES_PER_MEGABYTE
+        return f"{status.ready_segment_count} segments ({megabytes} MB) waiting"
+
+    def describe_age(self, moment: datetime | None, *, now: datetime) -> str:
+        return (
+            "never" if moment is None else f"{DurationDescriber().describe_seconds((now - moment).total_seconds())} ago"
         )
 
     # Outgoing operations
@@ -224,14 +355,13 @@ class ReconciliationService:
             if refund.chain_key == chain.key
         ]
         sweep_blocked_invoices = await self.invoice_reconciliation_service.list_sweep_blocked_invoices(chain.key)
-        (
-            static_deposit_findings,
-            stuck_static_deposit_sweep_count,
-            sweep_blocked_static_deposit_count,
-        ) = await self.static_deposit_reconciliation_service.find_static_deposit_sweep_findings(
-            chain,
-            now=now,
-            stuck_after=stuck_after,
+        stuck_static_deposit_sweeps = (
+            await self.settlement_service.list_unresolved_static_deposit_sweeps_created_before(
+                chain.key, created_before=now - stuck_after
+            )
+        )
+        sweep_blocked_static_deposit_address_ids = (
+            await self.static_deposit_readings_service.list_sweep_blocked_static_deposit_address_ids(chain.key)
         )
         findings: list[ReconciliationFinding] = []
         for operation in stuck_operations:
@@ -253,10 +383,7 @@ class ReconciliationService:
                 )
             )
         for refund in refunds_needing_owner:
-            asset = ChainFactsService().find_asset(chain, symbol=refund.asset_symbol)
-            amount_text = DecimalAmountFormatter().format_base_units(
-                refund.amount_base_units, decimals=asset.decimals if asset else 0
-            )
+            amount_text = self.describe_amount(refund.amount_base_units, chain=chain, symbol=refund.asset_symbol)
             waiting = refund.status == OperationStatus.WAITING_FOR_FLOAT.value
             findings.append(
                 ReconciliationFinding(
@@ -264,8 +391,7 @@ class ReconciliationService:
                     # A refund waiting for float is alerted per asset by the float check.
                     alert_kind=None if waiting else "refund_needs_owner",
                     invoice_id=refund.invoice_id,
-                    message=f"Refund {refund.operation_id} of {refund.invoice_id} ({amount_text} "
-                    f"{refund.asset_symbol}) "
+                    message=f"Refund {refund.operation_id} of {refund.invoice_id} ({amount_text}) "
                     + (
                         "waits for float."
                         if waiting
@@ -276,7 +402,7 @@ class ReconciliationService:
                         "kind": "refund",
                         "invoice": refund.invoice_id,
                         "status": refund.status,
-                        "amount": f"{amount_text} {refund.asset_symbol}",
+                        "amount": amount_text,
                         "recipient": refund.recipient_address,
                     },
                 )
@@ -292,12 +418,45 @@ class ReconciliationService:
             )
             for invoice in sweep_blocked_invoices
         )
-        findings.extend(static_deposit_findings)
+        for static_deposit_sweep in stuck_static_deposit_sweeps:
+            minutes = int((now - static_deposit_sweep.created_at).total_seconds() // 60)
+            findings.append(
+                ReconciliationFinding(
+                    problem_key=f"operation_stuck:{static_deposit_sweep.operation_id}",
+                    alert_kind="operation_stuck",
+                    message=f"Static deposit sweep {static_deposit_sweep.operation_id} of "
+                    f"{static_deposit_sweep.static_deposit_address_id} is still {static_deposit_sweep.status.value} "
+                    f"after {minutes} minutes.",
+                    columns={
+                        "operation": str(static_deposit_sweep.operation_id),
+                        "kind": "static_deposit_sweep",
+                        "static address": static_deposit_sweep.static_deposit_address_id,
+                        "status": static_deposit_sweep.status.value,
+                        "age": f"{minutes} min",
+                    },
+                )
+            )
+        findings.extend(
+            ReconciliationFinding(
+                problem_key=f"static_deposit_sweep_failed:{static_deposit_address_id}",
+                alert_kind="sweep_failed",
+                message=f"A sweep of static deposit address {static_deposit_address_id} failed; its money stays there "
+                f"until `sweep-static-deposit-address {static_deposit_address_id}` (a token frozen by its issuer: add "
+                "`--skip-token <SYMBOL>`, which later automatic sweeps keep).",
+                columns={
+                    "operation": "",
+                    "kind": "static_deposit_sweep",
+                    "static address": static_deposit_address_id,
+                    "status": "sweep_blocked",
+                },
+            )
+            for static_deposit_address_id in sweep_blocked_static_deposit_address_ids
+        )
         return ReconciliationCheckResult(
             check_name="outgoing_operations",
-            summary=f"{len(stuck_operations) + stuck_static_deposit_sweep_count} unresolved past "
+            summary=f"{len(stuck_operations) + len(stuck_static_deposit_sweeps)} unresolved past "
             f"{int(stuck_after.total_seconds() // 60)} min, {len(refunds_needing_owner)} refunds for the owner, "
-            f"{len(sweep_blocked_invoices) + sweep_blocked_static_deposit_count} sweeps blocked",
+            f"{len(sweep_blocked_invoices) + len(sweep_blocked_static_deposit_address_ids)} sweeps blocked",
             findings=findings,
         )
 
@@ -323,58 +482,40 @@ class ReconciliationService:
                 findings=[
                     ReconciliationFinding(
                         problem_key=f"float_unknown:{chain.key}:{symbol}",
-                        alert_kind=None,
-                        invoice_id=None,
                         message=f"{count} refunds wait for float in {symbol}.",
                         columns={"asset": symbol, "waiting refunds": str(count)},
                     )
                     for symbol, count in waiting_count_by_symbol.items()
                 ],
             )
+        native = ChainFactsService().get_native_asset(chain)
         assets = [
-            ChainFactsService().get_native_asset(chain),
+            native,
             *(ChainFactsService().find_asset(chain, symbol=symbol) for symbol in sorted(needed_by_symbol)),
         ]
         read_assets = list({asset.symbol: asset for asset in assets if asset is not None}.values())
-        balance_calls = [
-            self.operator_key_assets_service.build_balance_call(asset, holder_address=operator_address)
-            for asset in read_assets
-        ]
-
-        async def read_operator_balances(endpoint: EVMRPCEndpoint) -> list[Multicall3Result]:
-            return await endpoint.aggregate3(balance_calls, block_hash=None)
-
         try:
-            results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_operator_balances)
+            (held_by_symbol,) = await self.wiring.rpc_clients[chain.key].call_with_failover(
+                lambda endpoint: self.holder_balance_reader.read_holder_balances(
+                    endpoint, holder_addresses=[operator_address], assets=read_assets, block_hash=None
+                )
+            )
         except httpx.HTTPError:
             return ReconciliationCheckResult(
                 check_name="operator_float",
                 summary=f"operator {operator_address}: balances not readable",
                 findings=[self.chain_unreadable_finding(chain, check_name="operator_float")],
             )
-        held_by_symbol = {
-            asset.symbol: self.read_balance(result) for asset, result in zip(read_assets, results, strict=True)
-        }
-        native = ChainFactsService().get_native_asset(chain)
-        native_held = held_by_symbol.get(native.symbol)
         findings: list[ReconciliationFinding] = []
         for symbol, needed in sorted(needed_by_symbol.items()):
-            asset = ChainFactsService().find_asset(chain, symbol=symbol)
-            decimals = asset.decimals if asset is not None else 0
-            held = held_by_symbol.get(symbol)
-            if held is not None and held >= needed:
+            if (held := held_by_symbol.get(symbol)) is not None and held >= needed:
                 continue
-            needed_text = f"{DecimalAmountFormatter().format_base_units(needed, decimals=decimals)} {symbol}"
-            held_text = (
-                "unreadable"
-                if held is None
-                else f"{DecimalAmountFormatter().format_base_units(held, decimals=decimals)} {symbol}"
-            )
+            needed_text = self.describe_amount(needed, chain=chain, symbol=symbol)
+            held_text = "unreadable" if held is None else self.describe_amount(held, chain=chain, symbol=symbol)
             findings.append(
                 ReconciliationFinding(
                     problem_key=f"float_low:{chain.key}:{symbol}",
                     alert_kind="float_low",
-                    invoice_id=None,
                     message=f"{waiting_count_by_symbol[symbol]} refunds on {chain.name} wait for float: they need "
                     f"{needed_text}, the operator holds {held_text}. Top up the operator wallet.",
                     columns={
@@ -387,8 +528,8 @@ class ReconciliationService:
             )
         native_text = (
             "unreadable"
-            if native_held is None
-            else f"{DecimalAmountFormatter().format_base_units(native_held, decimals=native.decimals)} {native.symbol}"
+            if (native_held := held_by_symbol[native.symbol]) is None
+            else self.describe_amount(native_held, chain=chain, symbol=native.symbol)
         )
         return ReconciliationCheckResult(
             check_name="operator_float",
@@ -425,7 +566,6 @@ class ReconciliationService:
             findings.append(
                 ReconciliationFinding(
                     problem_key=f"outcome_unapplied:{count.invoice_id}:{event_type}",
-                    alert_kind=None,
                     invoice_id=count.invoice_id,
                     message=f"{count.invoice_id} has {count.count} {count.kind.value} {count.status.value} but "
                     f"{recorded} `{event_type}` events: the outcome looks unapplied to the invoice."
@@ -485,30 +625,127 @@ class ReconciliationService:
                 if invoice_id in states_by_invoice
             ],
         )
-        findings: list[ReconciliationFinding] = []
-        for invoice_id in invoice_ids_with_failed_sweep:
-            failed_sweep_finding = self.settlement_consistency_finder.find_unapplied_failed_sweep_finding(
+        found = [
+            self.find_unapplied_failed_sweep_finding(
                 invoice_id,
                 state=states_by_invoice.get(invoice_id),
                 operations=operations_by_invoice.get(invoice_id, []),
                 sweep_transactions_by_deposit=sweep_transactions_by_deposit,
             )
-            if failed_sweep_finding is not None:
-                findings.append(failed_sweep_finding)
-        for invoice_id in invoice_ids_with_final_refund:
-            underpaid_refunded_finding = self.settlement_consistency_finder.find_underpaid_refunded_in_full_finding(
+            for invoice_id in invoice_ids_with_failed_sweep
+        ] + [
+            self.find_underpaid_refunded_in_full_finding(
                 invoice_id,
                 chain=chain,
                 state=states_by_invoice.get(invoice_id),
                 operations=operations_by_invoice.get(invoice_id, []),
             )
-            if underpaid_refunded_finding is not None:
-                findings.append(underpaid_refunded_finding)
+            for invoice_id in invoice_ids_with_final_refund
+        ]
         return ReconciliationCheckResult(
             check_name="settlement_consistency",
             summary=f"{len(invoice_ids_with_failed_sweep)} invoices with a failed sweep, "
             f"{len(invoice_ids_with_final_refund)} with a final refund",
-            findings=findings,
+            findings=[finding for finding in found if finding is not None],
+        )
+
+    def find_unapplied_failed_sweep_finding(
+        self,
+        invoice_id: str,
+        *,
+        state: InvoiceSettlementState | None,
+        operations: list[OperationValue],
+        sweep_transactions_by_deposit: dict[str, set[str]],
+    ) -> ReconciliationFinding | None:
+        """A failed sweep on an invoice that is not ``sweep_blocked`` and has had no later sweep and no ``DepositSwept``
+        since: the failure looks unapplied. None for a blocked or a since swept one."""
+        if state is None or state.sweep_blocked:
+            return None  # A blocked sweep is the outgoing operations check's.
+        last_failed_sweep = self.get_last_failed_sweep(operations)
+        if self.is_swept_after(
+            last_failed_sweep,
+            operations=operations,
+            sweep_transactions=sweep_transactions_by_deposit.get(state.deposit_address, set()),
+        ):
+            return None
+        return ReconciliationFinding(
+            problem_key=f"sweep_failed_unblocked:{invoice_id}",
+            invoice_id=invoice_id,
+            message=f"Sweep {last_failed_sweep.operation_id} of {invoice_id} failed, but the invoice is not "
+            "sweep_blocked and nothing swept its deposit since: the failure looks unapplied; check the "
+            f"deposit, then `sweep-invoice {invoice_id}`.",
+            columns={
+                "invoice": invoice_id,
+                "problem": "failed sweep, not blocked",
+                "detail": f"sweep {last_failed_sweep.operation_id} failed",
+            },
+        )
+
+    def get_last_failed_sweep(self, operations: list[OperationValue]) -> OperationValue:
+        return max(
+            (
+                operation
+                for operation in operations
+                if operation.kind == OperationKind.SWEEP
+                and operation.status == OperationStatus.FAILED
+                and not OperationFactsService().is_sweep_for_another_key(operation)
+            ),
+            key=lambda operation: operation.operation_id,
+        )
+
+    def is_swept_after(
+        self, failed_sweep: OperationValue, *, operations: list[OperationValue], sweep_transactions: set[str]
+    ) -> bool:
+        """Whether a later sweep was made, or a ``DepositSwept`` came from a transaction that is not an earlier sweep's:
+        someone swept after the failure."""
+        sweeps = [operation for operation in operations if operation.kind == OperationKind.SWEEP]
+        if any(sweep.operation_id > failed_sweep.operation_id for sweep in sweeps):
+            return True
+        return bool(sweep_transactions - {sweep.transaction_hash for sweep in sweeps})
+
+    def find_underpaid_refunded_in_full_finding(
+        self,
+        invoice_id: str,
+        *,
+        chain: EVMChainConfiguration,
+        state: InvoiceSettlementState | None,
+        operations: list[OperationValue],
+    ) -> ReconciliationFinding | None:
+        """An underpaid invoice whose final refunds in its own asset moved at least what it received: the refund's
+        cancel looks missed. None otherwise."""
+        if (
+            state is None
+            or state.status != InvoiceStatus.UNDERPAID.value
+            or state.received_base_units <= 0
+            or state.asset_symbol is None
+        ):
+            return None
+        refunded_base_units = sum(
+            operation.moved_base_units if operation.moved_base_units is not None else operation.amount_base_units or 0
+            for operation in operations
+            if operation.kind == OperationKind.REFUND
+            and operation.status == OperationStatus.FINAL
+            and operation.asset_symbol == state.asset_symbol
+        )
+        if refunded_base_units < state.received_base_units:
+            return None
+        received_text = self.describe_amount(state.received_base_units, chain=chain, symbol=state.asset_symbol)
+        # The received amount after it names the coin.
+        refunded_text = (
+            self.describe_amount(refunded_base_units, chain=chain, symbol=state.asset_symbol)
+            .removesuffix(f" base units of {state.asset_symbol}")
+            .removesuffix(f" {state.asset_symbol}")
+        )
+        return ReconciliationFinding(
+            problem_key=f"underpaid_refunded:{invoice_id}",
+            invoice_id=invoice_id,
+            message=f"{invoice_id} is still underpaid, but its final refunds moved {refunded_text} of the "
+            f"{received_text} it received: the refund's cancel looks missed.",
+            columns={
+                "invoice": invoice_id,
+                "problem": "underpaid, refunded in full",
+                "detail": f"{refunded_text} of {received_text}",
+            },
         )
 
     # Stray money with no sender
@@ -517,13 +754,10 @@ class ReconciliationService:
         rows = await self.invoice_reconciliation_service.list_sender_less_stray_payments(chain.key)
         findings: list[ReconciliationFinding] = []
         for row in rows:
-            asset = ChainFactsService().find_asset(chain, symbol=row.asset_symbol)
-            amount_text = f"{DecimalAmountFormatter().format_base_units(row.amount_base_units, decimals=asset.decimals if asset else 0)} "
-            amount_text += row.asset_symbol
+            amount_text = self.describe_amount(row.amount_base_units, chain=chain, symbol=row.asset_symbol)
             findings.append(
                 ReconciliationFinding(
                     problem_key=f"stray_without_sender:{row.stray_payment_id}",
-                    alert_kind=None,
                     invoice_id=row.invoice_id,
                     message=f"{amount_text} reached {row.invoice_id} with no sender (block {row.block_number}): "
                     "settle it with the payer, or prove its transaction with `record-stray-payment-from-transaction`.",
@@ -550,7 +784,6 @@ class ReconciliationService:
         findings = [
             ReconciliationFinding(
                 problem_key=f"refund_deferred:{refund.invoice_id}",
-                alert_kind=None,
                 invoice_id=refund.invoice_id,
                 message=f"{refund.invoice_id}'s automatic refund has waited for a price for "
                 f"{DurationDescriber().describe_seconds((now - refund.deferred_since).total_seconds())}.",
@@ -566,89 +799,5 @@ class ReconciliationService:
             check_name="deferred_automatic_refunds",
             summary=f"{len(deferred)} deferred longer than {int(DEFERRED_REFUND_MAXIMUM_AGE.total_seconds() // 60)} "
             "min",
-            findings=findings,
-        )
-
-    # Deposit balances
-
-    async def check_deposit_balances(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
-        deposits = []
-        after_invoice_id: str | None = None
-        while True:
-            page = await self.invoice_reconciliation_service.list_deposits_after(
-                chain.key, after_invoice_id=after_invoice_id, limit=DEPOSITS_PER_BALANCE_PAGE
-            )
-            deposits.extend(page)
-            if len(page) < DEPOSITS_PER_BALANCE_PAGE:
-                break
-            after_invoice_id = page[-1].invoice_id
-        calls = [
-            self.operator_key_assets_service.build_balance_call(asset, holder_address=deposit.deposit_address)
-            for deposit in deposits
-            for asset in chain.assets
-        ]
-
-        async def read_finalized_balances(endpoint: EVMRPCEndpoint) -> tuple[BlockHeads, list[Multicall3Result]]:
-            # Heads and balances from one endpoint: another may not know the pinned block hash.
-            block_heads = await endpoint.read_block_heads()
-            return block_heads, await endpoint.aggregate3(calls, block_hash=block_heads.finalized.hash)
-
-        try:
-            block_heads, results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_finalized_balances)
-        except httpx.HTTPError:
-            return ReconciliationCheckResult(
-                check_name="deposit_balances",
-                summary=f"{len(deposits)} deposits, balances not readable",
-                findings=[self.chain_unreadable_finding(chain, check_name="deposit_balances")],
-            )
-        held_by_invoice: dict[str, dict[str, int]] = {}
-        unreadable_invoice_ids: list[str] = []
-        asset_count = len(chain.assets)
-        for index, deposit in enumerate(deposits):
-            for asset, result in zip(
-                chain.assets, results[index * asset_count : (index + 1) * asset_count], strict=True
-            ):
-                balance = self.read_balance(result)
-                if balance is None:
-                    unreadable_invoice_ids.append(deposit.invoice_id)
-                elif balance > 0 and balance >= AssetFactsService().get_minimum_sweep_base_units(asset):
-                    held_by_invoice.setdefault(deposit.invoice_id, {})[asset.symbol] = balance
-        invoice_ids = sorted(held_by_invoice)
-        states = await self.invoice_reconciliation_service.list_settlement_states(invoice_ids)
-        swept_invoice_ids = await self.settlement_service.list_invoice_ids_with_active_sweep(invoice_ids)
-        findings: list[ReconciliationFinding] = []
-        for state in states:
-            if not state.payment_window_over or state.invoice_id in swept_invoice_ids:
-                continue
-            held_text = HoldingsDescriber().describe_holdings(chain, held_by_symbol=held_by_invoice[state.invoice_id])
-            findings.append(
-                ReconciliationFinding(
-                    problem_key=f"deposit_unswept:{state.invoice_id}",
-                    alert_kind=None,
-                    invoice_id=state.invoice_id,
-                    message=f"{state.invoice_id} ({state.status}) holds {held_text} at the finalized block and no "
-                    f"sweep is under way: `sweep-invoice {state.invoice_id}`.",
-                    columns={
-                        "invoice": state.invoice_id,
-                        "status": state.status,
-                        "holds": held_text,
-                        "sweep blocked": "yes" if state.sweep_blocked else "no",
-                    },
-                )
-            )
-        findings.extend(
-            ReconciliationFinding(
-                problem_key=f"deposit_unreadable:{invoice_id}",
-                alert_kind=None,
-                invoice_id=invoice_id,
-                message=f"A balance of {invoice_id}'s deposit could not be read.",
-                columns={"invoice": invoice_id, "status": "", "holds": "unreadable", "sweep blocked": ""},
-            )
-            for invoice_id in sorted(set(unreadable_invoice_ids))
-        )
-        return ReconciliationCheckResult(
-            check_name="deposit_balances",
-            summary=f"{len(deposits)} deposits in {asset_count} assets at finalized block "
-            f"{block_heads.finalized.number}; {len(invoice_ids)} hold at least a minimum sweep",
             findings=findings,
         )

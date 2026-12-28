@@ -23,18 +23,18 @@ from app.infrastructure.evm_rpc_api.models import (
     TransactionReceipt,
 )
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
-from app.payments.chain_watcher.address_topic_encoder import AddressTopicEncoder
-from app.payments.chain_watcher.canonical_payments import CanonicalPaymentFinder
-from app.payments.chain_watcher.models import (
-    ResolvedFinality,
-)
+from app.payments.chain_watcher.models import ResolvedFinality
 from app.payments.chain_watcher.native_attribution import NativeAttributionService
-from app.payments.chain_watcher.operator_alerts_service import OperatorAlertService
+from app.payments.chain_watcher.operator_alert_checks import OperatorAlertChecks
 from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chain_watcher.rescan_service import DepositRescanService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
 from app.payments.chain_watcher.tables import CursorStream
-from app.payments.chain_watcher.token_transfer_attribution import TokenTransferAttributionService
+from app.payments.chain_watcher.transfer_logs import (
+    ADDRESSES_PER_LOG_FILTER,
+    MINIMUM_LOG_RANGE_BLOCKS,
+    TransferLogReader,
+)
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
@@ -49,31 +49,27 @@ from app.payments.invoices.models import (
 )
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.configuration import LOCAL_FORK_CHAIN_KEYS
-from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
 from app.payments.settlements.runner_service import SettlementRunner
 
 logger = structlog.get_logger(__name__)
 
 # The widest log read an endpoint starts with. The endpoints' own caps differ (chains.toml, measured 2026-10-12:
-# dRPC's free plan 101 blocks, Tenderly and QuickNode 10,000), so a refused range is halved while ticks stay on that
-# endpoint (`narrow_log_range`; it doubles back after LOG_RANGE_WIDEN_AFTER_CLEAN_READS clean reads),
-# down to MINIMUM_LOG_RANGE_BLOCKS; a refusal at or under it fails the tick over to an endpoint that takes wider
-# ranges. At the tip a tick reads a few blocks, so a refusal there fails over at once, as any failed read did before
+# dRPC's free plan 101 blocks, Tenderly and QuickNode 10,000), so a range that is too large is halved while ticks stay
+# on that endpoint (`narrow_log_range`; it doubles back after LOG_RANGE_WIDEN_AFTER_CLEAN_READS clean reads), down to
+# MINIMUM_LOG_RANGE_BLOCKS; one at or under it that is still too large fails the tick over to an endpoint that takes
+# wider ranges. At the tip a tick reads a few blocks, so it fails over at once there, as any failed read did before
 # 2026-10-12.
 LOG_RANGE_BLOCKS = 2_000
-# Five ranges of 100 blocks a tick still outrun Polygon's 2 s blocks many times over; an endpoint that cannot serve
-# 100 would make a catch-up crawl, so the next one is tried.
-MINIMUM_LOG_RANGE_BLOCKS = 100
 LOG_RANGES_PER_TICK = 5
-DEPOSITS_PER_LOG_FILTER = 100
 TICK_TIMEOUT_SECONDS = 90
 # A node whose newest block is older than this stopped following the chain: 30 Polygon blocks, 240 Arbitrum blocks. When
 # every node is this old no tick completes, nothing expires, and the API alerts the operator that the watcher is silent.
 # A chain that makes no block for a while only waits: there is nothing new to credit.
 MAXIMUM_HEAD_AGE_SECONDS = 60
-# Transfer log reads in flight at once for one range, one per chunk of DEPOSITS_PER_LOG_FILTER deposits: about 2,100
+# Transfer log reads in flight at once for one range, one per chunk of ADDRESSES_PER_LOG_FILTER deposits: about 2,100
 # open invoices make 21 filters a range, read one after another before 2026-10-13. Kept small because the free public
-# endpoints rate limit per IP (dRPC: 120,000 compute units a minute, chains.toml) and a refusal fails the tick over.
+# endpoints rate limit per IP (dRPC: 120,000 compute units a minute, chains.toml) and a rate limited read fails the
+# tick over.
 CONCURRENT_TRANSFER_LOG_READS = 4
 # A narrowed log range doubles back towards LOG_RANGE_BLOCKS after this many reads in a row pass, so one timeout (counted
 # as a range problem) does not keep a catch-up at 100 blocks for as long as ticks stay on the endpoint (2026-10-13).
@@ -110,13 +106,13 @@ class ChainWatcherService:
         session_factory: SessionFactory,
         redis: Redis,
         wiring: InvoiceWiring,
-        operator_alert_service: OperatorAlertService,
+        operator_alert_checks: OperatorAlertChecks,
         deposit_rescan_service: DepositRescanService,
         static_deposit_scan_service: StaticDepositScanService,
     ) -> None:
         self.chain = chain
         self.static_deposit_scan_service = static_deposit_scan_service
-        self.operator_alert_service = operator_alert_service
+        self.operator_alert_checks = operator_alert_checks
         self.deposit_rescan_service = deposit_rescan_service
         self.rpc_client = rpc_client
         self.factory_client = factory_client
@@ -125,16 +121,15 @@ class ChainWatcherService:
         self.redis = redis
         self.wiring = wiring
         # The log range narrowed on `log_range_rpc_url`, kept while ticks stay on that endpoint so a catch-up does not
-        # rediscover its cap every tick (dRPC: 5 refused reads a tick, 2026-10-12); reset when the endpoint changes.
+        # rediscover its cap every tick (dRPC: 5 reads a tick that were too large, 2026-10-12); reset when the endpoint
+        # changes.
         self.log_range_blocks = LOG_RANGE_BLOCKS
         self.log_range_rpc_url: str | None = None
         self.clean_log_reads_since_narrowed = 0
         self.reread_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=FINALIZED_REREAD_SECONDS)
         self.multicall3_codec = Multicall3Codec()
-        self.address_topic_encoder = AddressTopicEncoder()
-        self.token_transfer_attribution_service = TokenTransferAttributionService()
+        self.transfer_log_reader = TransferLogReader()
         self.native_attribution_service = NativeAttributionService()
-        self.canonical_payment_finder = CanonicalPaymentFinder()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
         return ChainReadingsService(session, redis=self.redis, wiring=self.wiring)
@@ -150,7 +145,7 @@ class ChainWatcherService:
                 # The process loop logs the failure with its traceback; the next tick uses the next endpoint.
                 self.rpc_client.fail_over()
                 raise
-            await self.operator_alert_service.after_completed_tick(
+            await self.operator_alert_checks.after_completed_tick(
                 static_deposit_scan_findings=self.static_deposit_scan_service.find_slow_pass_findings()
             )
             return caught_up
@@ -171,7 +166,6 @@ class ChainWatcherService:
         if last_finalized is not None and block_heads.finalized.number < last_finalized:
             logger.warning(
                 "The endpoint's finalized block is below the last one applied; tick skipped",
-                chain_key=self.chain.key,
                 finalized_block_number=block_heads.finalized.number,
                 last_applied_block_number=last_finalized,
             )
@@ -267,7 +261,7 @@ class ChainWatcherService:
             )
         await self.deposit_rescan_service.rescan_when_due(endpoint, block_heads=block_heads)
         await self.static_deposit_scan_service.scan_when_due(endpoint, block_heads=block_heads)
-        await self.operator_alert_service.maintain_operator_keys(endpoint, block_heads=block_heads)
+        await self.operator_alert_checks.maintain_operator_keys(endpoint, block_heads=block_heads)
         if not await self.settlement_runner.advance_operations(
             self.chain.key, endpoint=endpoint, block_heads=block_heads
         ):
@@ -354,10 +348,11 @@ class ChainWatcherService:
         ranges_read = 0
         while ranges_read < LOG_RANGES_PER_TICK and from_block <= target_block_number:
             to_block = min(target_block_number, from_block + self.log_range_blocks - 1)
-            events = await self.factory_client.read_deposit_swept_events(
-                endpoint, from_block=from_block, to_block=to_block
-            )
-            if events is None:
+            if (
+                events := await self.factory_client.read_deposit_swept_events(
+                    endpoint, from_block=from_block, to_block=to_block
+                )
+            ) is None:
                 self.narrow_log_range(
                     stream_name=CursorStream.DEPOSIT_SWEPT_LOGS, from_block=from_block, to_block=to_block
                 )
@@ -373,7 +368,6 @@ class ChainWatcherService:
         if from_block <= target_block_number:
             logger.info(
                 "The watcher is behind the chain; reading more logs before applying balances",
-                chain_key=self.chain.key,
                 stream_name=CursorStream.DEPOSIT_SWEPT_LOGS.value,
                 last_block_number=from_block - 1,
                 target_block_number=target_block_number,
@@ -397,18 +391,12 @@ class ChainWatcherService:
         # One filter per chunk of deposits names every configured token, so the log reads per tick do not grow with
         # the asset count (10 on Polygon, 2026-10-11); a transfer in the deposit's own token is a payment, one in any
         # other configured token a stray payment that never counts (INC-001, 2026-10-11).
-        invoice_and_own_token_by_deposit: dict[str, tuple[str, str | None]] = {
-            deposit.deposit_address.lower(): (
-                deposit.invoice_id,
-                deposit.token_address.lower() if deposit.token_address is not None else None,
-            )
-            for deposit in watched
-        }
+        deposit_by_address = {deposit.deposit_address.lower(): deposit for deposit in watched}
         asset_symbol_by_token = {
             asset.token_address.lower(): asset.symbol for asset in self.chain.assets if asset.token_address is not None
         }
         token_addresses = sorted(asset_symbol_by_token)
-        deposit_addresses = sorted(invoice_and_own_token_by_deposit) if token_addresses else []
+        deposit_addresses = sorted(deposit_by_address) if token_addresses else []
         # Back from the cursor, as for DepositSwept above.
         from_block = (
             max(
@@ -423,7 +411,7 @@ class ChainWatcherService:
             to_block = min(target_block_number, from_block + self.log_range_blocks - 1)
             # Every chunk's logs are read before anything is written, so a chunk that is too large rereads the whole range.
             try:
-                log_entries_per_chunk = await self.read_transfer_logs_per_deposit_chunk(
+                log_entries = await self.read_transfer_logs(
                     endpoint,
                     token_addresses=token_addresses,
                     deposit_addresses=deposit_addresses,
@@ -437,14 +425,13 @@ class ChainWatcherService:
                     raise
                 logger.info(
                     "Transfer logs above the finalized block are unreadable; the reads stop at finalized this tick",
-                    chain_key=self.chain.key,
                     to_block_number=to_block,
                     finalized_block_number=finalized_block_number,
                     error=str(error),
                 )
                 target_block_number = finalized_block_number
                 continue
-            if log_entries_per_chunk is None:
+            if log_entries is None:
                 self.narrow_log_range(
                     stream_name=CursorStream.TOKEN_TRANSFER_LOGS, from_block=from_block, to_block=to_block
                 )
@@ -458,27 +445,22 @@ class ChainWatcherService:
                 )
                 continue
             self.widen_log_range_after_clean_read()
-            transfer_entries = self.token_transfer_attribution_service.select_watched_token_transfer_entries(
-                log_entries_per_chunk,
-                invoice_and_own_token_by_deposit=invoice_and_own_token_by_deposit,
-                asset_symbol_by_token=asset_symbol_by_token,
+            watched_transfers = self.transfer_log_reader.select_watched_transfers(
+                log_entries, deposit_by_address=deposit_by_address, asset_symbol_by_token=asset_symbol_by_token
             )
             # A log entry has no block time (`blockTimestamp` is optional in the execution-apis Log schema), so the
             # heads of the blocks holding a transfer are read; finality rewrites it if a reorg moves the transfer.
-            transfer_block_numbers = sorted({entry.block_number for _, _, entry in transfer_entries})
+            transfer_block_numbers = sorted({entry.block_number for _, entry in watched_transfers})
             timestamp_by_block_number = {
                 head.number: head.timestamp
                 for head in (
                     await endpoint.read_block_heads_by_number(transfer_block_numbers) if transfer_block_numbers else []
                 )
             }
-            payments, stray_payments = (
-                self.token_transfer_attribution_service.split_token_transfers_into_payments_and_stray_payments(
-                    transfer_entries,
-                    timestamp_by_block_number=timestamp_by_block_number,
-                    invoice_and_own_token_by_deposit=invoice_and_own_token_by_deposit,
-                    asset_symbol_by_token=asset_symbol_by_token,
-                )
+            payments, stray_payments = self.transfer_log_reader.split_into_payments_and_stray_payments(
+                watched_transfers,
+                timestamp_by_block_number=timestamp_by_block_number,
+                asset_symbol_by_token=asset_symbol_by_token,
             )
             senders_with_code = await self.find_senders_with_code(
                 endpoint, senders=[payment.sender for payment in payments + stray_payments if payment.sender]
@@ -500,7 +482,7 @@ class ChainWatcherService:
             ranges_read += 1
         return from_block > target_block_number
 
-    async def read_transfer_logs_per_deposit_chunk(
+    async def read_transfer_logs(
         self,
         endpoint: EVMRPCEndpoint,
         *,
@@ -508,8 +490,8 @@ class ChainWatcherService:
         deposit_addresses: list[str],
         from_block: int,
         to_block: int,
-    ) -> list[list[LogEntry]] | None:
-        """One range's Transfer logs, one filter per ``DEPOSITS_PER_LOG_FILTER`` deposits in chunk order, at most
+    ) -> list[LogEntry] | None:
+        """One range's Transfer logs, one filter per ``ADDRESSES_PER_LOG_FILTER`` deposits in chunk order, at most
         ``CONCURRENT_TRANSFER_LOG_READS`` in flight. None when the range is too large for any chunk, also when another
         chunk's read failed: a 429 must not fail the tick over instead of narrowing (2026-10-13)."""
         concurrent_reads = asyncio.Semaphore(CONCURRENT_TRANSFER_LOG_READS)
@@ -521,11 +503,7 @@ class ChainWatcherService:
                     return []
                 log_entries = await endpoint.read_logs(
                     addresses=token_addresses,
-                    topics=[
-                        TRANSFER_TOPIC,
-                        None,
-                        [self.address_topic_encoder.encode_address_topic(address) for address in deposit_chunk],
-                    ],
+                    topics=self.transfer_log_reader.build_transfer_topics(deposit_chunk),
                     from_block=from_block,
                     to_block=to_block,
                 )
@@ -539,25 +517,25 @@ class ChainWatcherService:
             async with asyncio.TaskGroup() as task_group:
                 chunk_reads.extend(
                     task_group.create_task(read_deposit_chunk(deposit_chunk))
-                    for deposit_chunk in batched(deposit_addresses, DEPOSITS_PER_LOG_FILTER, strict=False)
+                    for deposit_chunk in batched(deposit_addresses, ADDRESSES_PER_LOG_FILTER, strict=False)
                 )
         except ExceptionGroup as failed_reads:
             if not range_is_too_large.is_set():
                 raise failed_reads.exceptions[0] from None
-        return None if range_is_too_large.is_set() else [chunk_read.result() for chunk_read in chunk_reads]
+        if range_is_too_large.is_set():
+            return None
+        return [entry for chunk_read in chunk_reads for entry in chunk_read.result()]
 
     def narrow_log_range(self, *, stream_name: CursorStream, from_block: int, to_block: int) -> None:
         """Halve the range, not below ``MINIMUM_LOG_RANGE_BLOCKS``, while ticks stay on this endpoint and
         until enough clean reads widen it again (``widen_log_range_after_clean_read``); a range at or under it
         raises, failing the tick so the next one fails over (2026-10-12)."""
-        range_blocks = to_block - from_block + 1
-        if range_blocks <= MINIMUM_LOG_RANGE_BLOCKS:
+        if (range_blocks := to_block - from_block + 1) <= MINIMUM_LOG_RANGE_BLOCKS:
             raise httpx.RemoteProtocolError(f"eth_getLogs: a range of {range_blocks} blocks is too large")
         self.log_range_blocks = max(range_blocks // 2, MINIMUM_LOG_RANGE_BLOCKS)
         self.clean_log_reads_since_narrowed = 0
         logger.info(
             "An eth_getLogs range is too large for the endpoint; reading half of it while ticks stay on this endpoint",
-            chain_key=self.chain.key,
             stream_name=stream_name.value,
             from_block_number=from_block,
             range_blocks=range_blocks,
@@ -738,7 +716,7 @@ class ChainWatcherService:
                     invoice_id=invoice_id,
                     asset_symbol=asset_symbol,
                     transaction_hash=transaction_hash,
-                    payments=self.canonical_payment_finder.find_canonical_payments(
+                    payments=self.transfer_log_reader.find_canonical_payments(
                         rows_by_transaction[invoice_id, asset_symbol, transaction_hash],
                         receipt=receipt,
                         block_timestamp_by_number=moved_timestamps,

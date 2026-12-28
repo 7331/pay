@@ -10,8 +10,7 @@ from app.lifespan.process_loop_runner import ProcessLoopRunner
 from app.lifespan.resources import APILifespanState, APIResources
 from app.payments.account_events.stream_service import POLL_INTERVAL_SECONDS
 from app.payments.account_webhooks.delivery_service import DELIVERY_INTERVAL_SECONDS
-from app.payments.chain_watcher.ip_api_key_alert_service import IP_API_KEY_CHECK_INTERVAL_SECONDS
-from app.payments.chain_watcher.watcher_liveness_service import WATCHER_LIVENESS_CHECK_INTERVAL_SECONDS
+from app.payments.chain_watcher.api_alert_checks import API_ALERT_CHECK_INTERVAL_SECONDS
 
 logger = structlog.get_logger(__name__)
 
@@ -35,16 +34,16 @@ class APILifespan:
             )
             task_group.create_task(
                 process_loop_runner.run_reported_loop(
-                    resources.watcher_liveness_service.check_watcher_heartbeats,
+                    resources.api_alert_checks.check_watcher_heartbeats,
                     loop_name="watcher_liveness",
-                    interval_seconds=WATCHER_LIVENESS_CHECK_INTERVAL_SECONDS,
+                    interval_seconds=API_ALERT_CHECK_INTERVAL_SECONDS,
                 )
             )
             task_group.create_task(
                 process_loop_runner.run_reported_loop(
-                    resources.ip_api_key_alert_service.check_ip_api_key_rejection,
+                    resources.api_alert_checks.check_ip_api_key_rejection,
                     loop_name="ip_api_key_alert",
-                    interval_seconds=IP_API_KEY_CHECK_INTERVAL_SECONDS,
+                    interval_seconds=API_ALERT_CHECK_INTERVAL_SECONDS,
                 )
             )
             task_group.create_task(

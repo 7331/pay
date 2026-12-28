@@ -12,6 +12,15 @@ class RescanTier(StrEnum):
     OLD = "old"
 
 
+class StaticDepositScanTier(StrEnum):
+    """The static deposit scan's two tiers (``static_deposit_scan_service.py``), each with its own pass and interval."""
+
+    # Addresses made or paid within `static_deposit_hot_window_seconds`.
+    HOT = "hot"
+    # Every other address.
+    COLD = "cold"
+
+
 class HostOperatorAlertKind(StrEnum):
     """What failed on the host (``host_operator_alerts.py``)."""
 

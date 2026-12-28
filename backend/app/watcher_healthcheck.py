@@ -11,10 +11,10 @@ from app.config import ApplicationSettings
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.infrastructure.redis.client import RedisClient
 from app.payments.chain_watcher.heartbeat_service import (
+    MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS,
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
-from app.payments.chain_watcher.monero_service import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 from app.shared.logging_configurator import LoggingConfigurator

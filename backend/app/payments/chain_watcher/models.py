@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from app.payments.chain_watcher.enums import RescanTier
+from app.payments.chain_watcher.enums import RescanTier, StaticDepositScanTier
 from app.payments.invoices.models import (
     AttributedPayment,
     AttributedStrayPayment,
@@ -12,7 +12,6 @@ from app.payments.invoices.models import (
     DepositCreationPosition,
     DepositCreationRange,
     FinalPaymentBlock,
-    WatchedDeposit,
 )
 from app.payments.static_deposit_addresses.models import ScannedStaticDeposit
 
@@ -51,16 +50,6 @@ class NativeAttribution(BaseModel):
     blocks_were_read: bool
 
 
-class NativeRiseSelection(BaseModel):
-    """The watched deposits whose native balance rose, each with the blocks to look for its sender in. A token invoice's
-    deposit is in ``stray_deposit_by_invoice`` too (INC-001)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    ranges: list[NativeScanRange]
-    stray_deposit_by_invoice: dict[str, WatchedDeposit]
-
-
 class RescanPassPosition(BaseModel):
     """How far a rescan pass has applied: the creation range it is in and the last deposit of it read."""
 
@@ -89,7 +78,7 @@ class RescanPass(BaseModel):
 
 class OldRescanTierState(BaseModel):
     """The old rescan tier's running pass and when its last pass started, kept in Redis
-    (``old_rescan_tier_state_store.py``) after every applied slice, so a deploy resumes the pass instead of rereading
+    (``rescan_service.py``) after every applied slice, so a deploy resumes the pass instead of rereading
     the oldest deposits first, and the tier's interval holds across restarts (2026-10-13). A copy only: without it the
     next pass starts from the first deposit."""
 
@@ -102,7 +91,7 @@ class OldRescanTierState(BaseModel):
 
 
 class WatcherHeartbeat(BaseModel):
-    """Written to Redis after every completed tick of one chain (``heartbeat_store.py``); the watcher container's
+    """Written to Redis after every completed tick of one chain (``heartbeat_service.py``); the watcher container's
     healthcheck and ``reconcile`` read it (2026-10-12)."""
 
     model_config = ConfigDict(frozen=True)
@@ -114,14 +103,14 @@ class WatcherHeartbeat(BaseModel):
 
 class ReconciliationFinding(BaseModel):
     """One thing that needs the operator. ``problem_key`` stays the same while the problem lasts, so it alerts once
-    and then only at the reminder cadence (operator_alert_recorder.py); ``alert_kind`` is set on the findings the watcher tells the operator account about
-    (``operator.alert``), None on those only ``reconcile`` shows."""
+    and then only at the reminder cadence (operator_alert_recorder.py)."""
 
     model_config = ConfigDict(frozen=True)
 
     problem_key: str
-    alert_kind: str | None
-    invoice_id: str | None
+    # Set when the operator account is told about it (``operator.alert``); None: only ``reconcile`` shows it.
+    alert_kind: str | None = None
+    invoice_id: str | None = None
     # One plain sentence with no address: it is also the alert's text on /activity.
     message: str
     # The row ``reconcile`` prints, in column order.
@@ -155,8 +144,8 @@ class StaticDepositScanPass(BaseModel):
     """One pass of a static deposit scan tier over its addresses in (created_at, id) order, held
     in memory: a restarted watcher starts a fresh one."""
 
-    # The hot tier (made or paid since ``hot_since``) or the cold one (every other address); fixed when it starts.
-    is_hot_tier: bool
+    scan_tier: StaticDepositScanTier
+    # What splits the tiers, fixed when the pass starts.
     hot_since: datetime
     # Unix seconds.
     started_at_timestamp: float
@@ -166,15 +155,3 @@ class StaticDepositScanPass(BaseModel):
     addresses_read: int = 0
     addresses_with_new_money: int = 0
     ticks_taken: int = 0
-
-
-class MoneroScannerAssessment(BaseModel):
-    """The scanner sidecar's health for one Monero chain, as ages and lags (``monero_scanner_health.py``)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    seconds_since_tick: float
-    maximum_tick_age_seconds: float
-    scan_lag_blocks: int | None
-    unusable_wallet_count: int
-    seconds_confirmed_tip_lagging: float | None

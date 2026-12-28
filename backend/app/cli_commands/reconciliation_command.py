@@ -3,9 +3,8 @@ import typer
 from app.cli_commands.operator_key_report_formatter import OperatorKeyReportFormatter
 from app.cli_commands.operator_key_report_reader import OperatorKeyReportReader
 from app.lifespan.cli_resources_opener import CLIResourcesOpener
-from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chain_watcher.monero_reconciliation import MoneroReconciliationService
+from app.payments.chain_watcher.monero_scanner_health import MoneroScannerHealthService
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
 from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 
@@ -28,10 +27,8 @@ class ReconciliationCommand:
                 case MoneroChainConfiguration():
                     check_results.insert(
                         0,
-                        await MoneroReconciliationService(
-                            scanner_reader=resources.invoice_wiring.monero_sidecar,
-                            heartbeat_service=WatcherHeartbeatService(resources.redis_client.client),
-                            sidecar_is_configured=resources.invoice_wiring.monero_sidecar_is_configured,
+                        await MoneroScannerHealthService(
+                            resources.redis_client.client, wiring=resources.invoice_wiring
                         ).check_monero_scanner(chain),
                     )
                 case EVMChainConfiguration() if chain.key in resources.invoice_wiring.operator_key_addresses:

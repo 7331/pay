@@ -1,8 +1,9 @@
-"""The API notices when the watcher stops and tells the operator, since a dead watcher cannot report itself. It reads
-the sign of life the watcher leaves in Redis once a minute, and gives a stack that is just starting time for its first
-tick. When Redis does not answer nothing is reported, because a dead Redis looks the same as a dead watcher."""
+"""What the API checks for the operator, once a minute each: that the watcher still runs, since a dead watcher cannot
+report itself, and that ip-api still takes the sign-up screening key, which is prepaid and expires without notice. When
+Redis does not answer nothing is reported, because a dead Redis looks the same as a dead watcher."""
 
 from collections.abc import Callable
+import re
 import time
 
 from redis.asyncio import Redis
@@ -12,43 +13,49 @@ import structlog
 
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationFinding
-from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
+from app.payments.chain_watcher.operator_alert_recorder import (
+    IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
+    OperatorAlertRecorder,
+)
 from app.payments.chains.models import ChainConfiguration
-from app.payments.chains.service import ChainsService
+from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.sign_up_screening.ip_api_key_rejection_service import IPAPIKeyRejectionService
 
 logger = structlog.get_logger(__name__)
 
-WATCHER_LIVENESS_CHECK_INTERVAL_SECONDS = 60
+API_ALERT_CHECK_INTERVAL_SECONDS = 60
 # Twice the container healthcheck's limit (WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS): a deploy that recreates the watcher
 # (about a minute with its lock and RPC checks) does not alert, a watcher down for two minutes does.
 WATCHER_SILENT_ALERT_AFTER_SECONDS = 120
+IP_API_MESSAGE_MARKUP_PATTERN = re.compile(r"[\[\]<>`]")
+IP_API_KEY_REJECTED_ALERT_KIND = "ip_api_key_rejected"
 
 type SessionFactory = Callable[[], AsyncSession]
 
 
-class WatcherLivenessService:
+class APIAlertChecks:
     def __init__(
         self,
         *,
         watched_chains: list[ChainConfiguration],
         redis: Redis,
         session_factory: SessionFactory,
-        operator_alert_account_id: int | None,
-        public_base_url: str,
-        chains_service: ChainsService,
+        wiring: InvoiceWiring,
     ) -> None:
         self.watched_chains = watched_chains
         self.heartbeat_service = WatcherHeartbeatService(redis)
+        self.ip_api_key_rejection_service = IPAPIKeyRejectionService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
-            operator_alert_account_id=operator_alert_account_id,
-            public_base_url=public_base_url,
-            chains_service=chains_service,
+            operator_account_ids_text=wiring.invoice_settings.operator_account_ids_text,
+            public_base_url=wiring.public_base_url,
+            chains_service=wiring.chains_service,
         )
         self.started_monotonic = time.monotonic()
 
     async def check_watcher_heartbeats(self) -> None:
         """One pass: an alert for each watched chain whose watcher has not completed a tick lately."""
+        # A stack that is just starting gets time for its first tick.
         if time.monotonic() - self.started_monotonic < WATCHER_SILENT_ALERT_AFTER_SECONDS:
             return
         for chain in self.watched_chains:
@@ -79,10 +86,37 @@ class WatcherLivenessService:
                     ReconciliationFinding(
                         problem_key=f"watcher_not_ticking:{chain.key}",
                         alert_kind="watcher_not_ticking",
-                        invoice_id=None,
                         message=f"The {chain.name} watcher has not completed a tick {silence_text}: {stalled_work_text}",
                         columns={"chain": chain.key},
                     )
                 ],
                 chain_key=chain.key,
             )
+
+    async def check_ip_api_key_rejection(self) -> None:
+        """One pass: an alert when ip-api rejected the screening key within the marker's TTL."""
+        try:
+            ip_api_message = await self.ip_api_key_rejection_service.find_recent_ip_api_key_rejection()
+        except RedisError:
+            logger.warning("The API could not read the ip-api key rejection marker from Redis; this check is skipped")
+            return
+        if ip_api_message is None:
+            return
+        # ip-api's own words, not ours: without brackets and backticks no masked link, tag or code span renders in
+        # Discord, where an operator alert's text is not escaped (discord_messages.py).
+        ip_api_text = IP_API_MESSAGE_MARKUP_PATTERN.sub("", ip_api_message)
+        ip_api_says = f' (ip-api says "{ip_api_text}")' if ip_api_text else ""
+        await self.operator_alert_recorder.record_new_findings(
+            [
+                ReconciliationFinding(
+                    problem_key=IP_API_KEY_REJECTED_ALERT_KIND,
+                    alert_kind=IP_API_KEY_REJECTED_ALERT_KIND,
+                    message=f"ip-api rejected the sign-up screening key{ip_api_says}: until PAY_IP_API_KEY is renewed "
+                    "or replaced in the deploy .env, screening admits every sign-up unchecked (or lets nobody sign up "
+                    "if PAY_SCREENING_FAIL_CLOSED is on).",
+                    columns={"kind": IP_API_KEY_REJECTED_ALERT_KIND},
+                )
+            ],
+            chain_key=None,
+            problem_cleared_after=IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
+        )

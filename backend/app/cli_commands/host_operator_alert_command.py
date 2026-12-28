@@ -9,7 +9,6 @@ from app.payments.chain_watcher.operator_alert_recorder import (
     OperatorAlertRecorder,
 )
 from app.payments.invoices.configuration import InvoiceConfigurationReader
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 
 
 class HostOperatorAlertCommand:
@@ -28,13 +27,14 @@ class HostOperatorAlertCommand:
         async with CLIResourcesOpener().open_cli_database() as resources:
             recording = await OperatorAlertRecorder(
                 session_factory=resources.database.session_factory,
-                operator_alert_account_id=OperatorAccountIDsParser().find_operator_alert_account_id(
-                    InvoiceConfigurationReader().read_invoice_settings().operator_account_ids_text
-                ),
+                operator_account_ids_text=InvoiceConfigurationReader()
+                .read_invoice_settings()
+                .operator_account_ids_text,
                 public_base_url=resources.public_base_url,
                 chains_service=resources.chains_service,
-                problem_cleared_after=HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
-            ).record_new_findings([finding], chain_key=None)
+            ).record_new_findings(
+                [finding], chain_key=None, problem_cleared_after=HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER
+            )
         if not recording.alerted_problem_keys:
             typer.echo(f"{kind.value}: already alerted and still open, no reminder due")
             return True

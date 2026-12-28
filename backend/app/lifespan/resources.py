@@ -13,10 +13,9 @@ from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.infrastructure.redis.client import RedisClient
 from app.payments.account_events.stream_service import AccountEventStreamService
 from app.payments.account_webhooks.delivery_service import AccountWebhookDeliveryService
-from app.payments.chain_watcher.ip_api_key_alert_service import IPAPIKeyAlertService
+from app.payments.chain_watcher.api_alert_checks import APIAlertChecks
 from app.payments.chain_watcher.monero_service import MoneroChainWatcherService
 from app.payments.chain_watcher.service import ChainWatcherService
-from app.payments.chain_watcher.watcher_liveness_service import WatcherLivenessService
 from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.wiring import InvoiceWiring
@@ -38,9 +37,7 @@ class APIResources(StoreResources):
     chains_service: ChainsService
     invoice_wiring: InvoiceWiring
     # The API's own loops (``app.lifespan.lifespan``).
-    watcher_liveness_service: WatcherLivenessService
-    # Alerts the operator once ip-api rejects the screening key (2026-10-13).
-    ip_api_key_alert_service: IPAPIKeyAlertService
+    api_alert_checks: APIAlertChecks
     # Sends queued messages to accounts' webhooks every 2 s (2026-10-12).
     account_webhook_delivery_service: AccountWebhookDeliveryService
     # The account event streams' shared poller and their subscriptions, this process's open streams only.
