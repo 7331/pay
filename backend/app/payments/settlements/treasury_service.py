@@ -244,8 +244,7 @@ class TreasuryService:
         safe_address, _ = self.configured_safe_and_module()
         owner_account = Account.from_key(owner_private_key.get_secret_value())
         await self.raise_if_owner_is_operator_key(owner_account.address)
-        calls = await self.build_setup_calls()
-        if not calls:
+        if not (calls := await self.build_setup_calls()):
             return SetupExecution(transaction_hash=None, succeeded=True, call_count=0)
         call_data = self.safe_api_client.encode_exec_transaction_by_sole_owner(
             to=chain.treasury.safe_multi_send_call_only_address,
@@ -265,7 +264,7 @@ class TreasuryService:
             )
             match estimated_gas:
                 case GasEstimateProblem():
-                    raise RuntimeError(f"the node refuses the Safe transaction: {estimated_gas}")
+                    raise RuntimeError(f"the node cannot estimate the Safe transaction: {estimated_gas}")
             return owner_account.sign_transaction(
                 {
                     "type": 2,
@@ -303,8 +302,7 @@ class TreasuryService:
                 (receipt,) = await endpoint.read_transaction_receipts([transaction_hash])
                 return receipt
 
-            receipt = await self.rpc_client.call_with_failover(read)
-            if receipt is not None:
+            if receipt := await self.rpc_client.call_with_failover(read):
                 return receipt
             await asyncio.sleep(SETUP_RECEIPT_POLL_SECONDS)
         return None
@@ -342,13 +340,10 @@ class TreasuryService:
             return results, key_report
 
         results, key_report = await self.rpc_client.call_with_failover(read)
-        threshold_result = results[1]
         return TreasuryStatus(
             safe_address=safe_address,
             owners=self.safe_api_client.decode_owners(results[0]),
-            threshold=self.multicall3_codec.decode_uint256(threshold_result.return_data)
-            if threshold_result.succeeded
-            else None,
+            threshold=self.multicall3_codec.decode_uint256_result(results[1]),
             module_enabled=self.safe_api_client.decode_bool(results[2]),
             delegates={
                 address: None

@@ -61,7 +61,7 @@ class OperationTransactionBuilder:
         return [
             token_address
             for token_address, result in zip(listable_token_addresses, results, strict=True)
-            if not result.succeeded or self.multicall3_codec.decode_uint256(result.return_data) > 0
+            if (balance := self.multicall3_codec.decode_uint256_result(result)) is None or balance > 0
         ]
 
     async def build_transaction_call(
@@ -109,7 +109,7 @@ class OperationTransactionBuilder:
         is not configured."""
         treasury = chain.treasury
         delegate_account = (
-            self.operator_key_rings[chain.key].find_account(operation.recipient_address)
+            self.operator_key_rings[chain.key].accounts_by_address.get(operation.recipient_address)
             if operation.recipient_address is not None
             else None
         )
@@ -186,6 +186,12 @@ class OperationTransactionBuilder:
         )
         return TransactionCall(target_address=operation.token_address, call_data=call_data, value=0)
 
+    def get_nonce(self, operation: OutgoingOperation) -> int:
+        """An operation has its nonce from its first signature on."""
+        if operation.nonce is None:
+            raise ValueError(f"{operation.kind.value} {operation.id} lacks its nonce")
+        return operation.nonce
+
     def sign_attempt(
         self,
         operation: OutgoingOperation,
@@ -198,13 +204,11 @@ class OperationTransactionBuilder:
         max_priority_fee_per_gas: int,
     ) -> OutgoingAttempt:
         """An EIP-1559 transaction at the operation's nonce, as the attempt row stored before it is sent."""
-        if operation.nonce is None:
-            raise ValueError(f"{operation.kind.value} {operation.id} has no nonce to sign at")
         signed = account.sign_transaction(
             {
                 "type": 2,
                 "chainId": chain.chain_id,
-                "nonce": operation.nonce,
+                "nonce": self.get_nonce(operation),
                 "to": HexStr(transaction_call.target_address),
                 "value": transaction_call.value,
                 "data": transaction_call.call_data,
@@ -237,16 +241,17 @@ class OperationTransactionBuilder:
         """Why the key of a top-up or treasury return cannot sign it (it then fails before any nonce is spent); None
         when it can."""
         status = self.pass_reader.get_key_status(readings, address=operation.operator_address)
-        if ring.find_account(operation.operator_address) is None or status == OperatorKeyStatus.FROZEN:
+        if operation.operator_address not in ring.accounts_by_address or status == OperatorKeyStatus.FROZEN:
             return OperationFailureReason.OPERATOR_KEY_UNUSABLE
         if operation.kind != OperationKind.TOP_UP:
             return None
         if status != OperatorKeyStatus.ACTIVE:
             # A retired key takes in nothing more: what it holds is going back to the treasury.
             return OperationFailureReason.OPERATOR_KEY_RETIRED
-        recipient_address = operation.recipient_address or ""
+        recipient_address = operation.recipient_address
         if recipient_address != operation.operator_address and (
-            ring.find_account(recipient_address) is None
+            recipient_address is None
+            or recipient_address not in ring.accounts_by_address
             or self.pass_reader.get_key_status(readings, address=recipient_address) != OperatorKeyStatus.ACTIVE
         ):
             # Sent for another key (operator_key_maintenance_service.py): that key must be active too, so no allowance

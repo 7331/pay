@@ -176,7 +176,7 @@ class SettlementRepository:
             )
             .group_by(OutgoingOperation.invoice_id, OutgoingOperation.kind, OutgoingOperation.status)
         )
-        return [(invoice_id or "", kind, status, count) for invoice_id, kind, status, count in rows]
+        return [(invoice_id, kind, status, count) for invoice_id, kind, status, count in rows if invoice_id is not None]
 
     async def find_operation_by_transaction_hash(self, transaction_hash: str) -> OutgoingOperation | None:
         return await self.session.scalar(
@@ -205,7 +205,12 @@ class SettlementRepository:
                 OutgoingOperation.id != excluding_operation_id,
             )
         )
-        return sum(amount or 0 for amount in amounts)
+        in_flight = 0
+        for amount in amounts:
+            if amount is None:
+                raise ValueError(f"a {asset_symbol} refund under way on {chain_key} lacks its amount")
+            in_flight += amount
+        return in_flight
 
     async def read_unmined_native_costs(
         self, chain_key: str, *, excluding_operation_id: int | None = None

@@ -193,7 +193,7 @@ class SettlementRunner:
         ring = self.operator_key_rings[chain.key]
 
         def usable(address: str) -> bool:
-            return ring.find_account(address) is not None and self.pass_reader.is_recorded_active_key(
+            return address in ring.accounts_by_address and self.pass_reader.is_recorded_active_key(
                 readings, address=address
             )
 
@@ -201,7 +201,7 @@ class SettlementRunner:
             case OperationKind.SWEEP | OperationKind.STATIC_DEPOSIT_SWEEP:
                 sweeping_role = OperatorKeyRole.SWEEPER if ring.sweeper_accounts else OperatorKeyRole.REFUND
                 if usable(operation.operator_address) and ring.addresses[operation.operator_address] == sweeping_role:
-                    return ring.find_account(operation.operator_address)
+                    return ring.accounts_by_address[operation.operator_address]
                 async with self.session_factory() as session:
                     chosen = await OperatorKeyService(session).choose_sweep_key_address(
                         chain.key,
@@ -216,7 +216,7 @@ class SettlementRunner:
                             previous_operator_address=operation.operator_address,
                             operator_address=chosen,
                         )
-                    return ring.find_account(chosen)
+                    return ring.accounts_by_address[chosen]
             case OperationKind.REFUND | OperationKind.TREASURY_SAFE_CREATION:
                 if usable(ring.refund_account.address):
                     return ring.refund_account
@@ -226,7 +226,7 @@ class SettlementRunner:
                 ):
                     await self.resolve(operation, status=OperationStatus.FAILED, failure_reason=failure_reason)
                     return None
-                return ring.find_account(operation.operator_address)
+                return ring.accounts_by_address[operation.operator_address]
         logger.warning(
             "No usable operator key may sign this operation (frozen or retired); it waits",
             operation_id=operation.id,
@@ -460,8 +460,7 @@ class SettlementRunner:
             )
             return
         async with self.session_factory() as session, session.begin():
-            stored = await session.get(OutgoingAttempt, attempt.id)
-            if stored is not None:
+            if (stored := await session.get(OutgoingAttempt, attempt.id)) is not None:
                 stored.last_broadcast_at = datetime.now(UTC)
 
     async def reconcile_broadcast(
@@ -476,13 +475,11 @@ class SettlementRunner:
         """``attempts`` are the operation's attempts as the pass read them; only this step adds one, so they are all
         of them, and the pass read every one's receipt."""
         for attempt in attempts:
-            receipt = self.pass_reader.get_receipt(readings, transaction_hash=attempt.transaction_hash)
-            if receipt is not None:
+            if receipt := self.pass_reader.get_receipt(readings, transaction_hash=attempt.transaction_hash):
                 await self.record_mined(operation.id, attempt_id=attempt.id, receipt=receipt)
                 return
         newest_attempt = attempts[-1]
-        latest_nonce = readings.latest_nonce_by_address.get(operation.operator_address)
-        if latest_nonce is None:
+        if (latest_nonce := readings.latest_nonce_by_address.get(operation.operator_address)) is None:
             raise httpx.TransportError(f"the pass read no nonce of the key of broadcast operation {operation.id}")
         newest_attempt_aged = newest_attempt.created_at < datetime.now(UTC) - NONCE_TAKEN_ELSEWHERE_AFTER
         key_frozen = (
@@ -498,7 +495,7 @@ class SettlementRunner:
                 return
             if operation.kind == OperationKind.TOP_UP:
                 return
-        if operation.nonce is not None and latest_nonce > operation.nonce:
+        if latest_nonce > self.transaction_builder.get_nonce(operation):
             # Our nonce is used: one of our attempts mined (this endpoint may not serve its receipt yet) or another
             # transaction took it. A bump or a rebroadcast cannot help, so the newest attempt only ages from here.
             if newest_attempt_aged:
@@ -566,9 +563,8 @@ class SettlementRunner:
         endpoint: EVMRPCEndpoint,
         readings: SettlementPassReadings,
     ) -> None:
-        if operation.nonce is None:
-            return
-        if (account := self.operator_key_rings[chain.key].find_account(operation.operator_address)) is None:
+        nonce = self.transaction_builder.get_nonce(operation)
+        if (account := self.operator_key_rings[chain.key].accounts_by_address.get(operation.operator_address)) is None:
             await self.rebroadcast_instead_of_bump(
                 newest_attempt, operation=operation, endpoint=endpoint, reason="operator_key_not_configured"
             )
@@ -606,13 +602,13 @@ class SettlementRunner:
         if gas_limit is None:
             # Read after the estimate: a call that now reverts is likely the first attempt mined since the pass's reads.
             latest_nonce = await endpoint.read_transaction_count(operation.operator_address, block_tag="latest")
-            if latest_nonce <= operation.nonce:
+            if latest_nonce <= nonce:
                 await self.rebroadcast_instead_of_bump(
                     newest_attempt, operation=operation, endpoint=endpoint, reason="reverts_or_gas_short"
                 )
             return
         # The pass's ``latest`` nonce is older than this step: a replacement at a nonce used since cannot mine.
-        if await endpoint.read_transaction_count(operation.operator_address, block_tag="latest") > operation.nonce:
+        if await endpoint.read_transaction_count(operation.operator_address, block_tag="latest") > nonce:
             return
         attempt = self.transaction_builder.sign_attempt(
             operation,
@@ -628,7 +624,7 @@ class SettlementRunner:
         logger.info(
             "Outgoing transaction replaced at the same nonce with higher fees",
             operation_id=operation.id,
-            nonce=operation.nonce,
+            nonce=nonce,
             transaction_hash=attempt.transaction_hash,
             max_fee_per_gas=max_fee,
         )
@@ -648,8 +644,7 @@ class SettlementRunner:
         async with self.session_factory() as session, session.begin():
             repository = SettlementRepository(session=session)
             operation = await repository.get_operation(operation_id, lock=True)
-            attempt = await session.get(OutgoingAttempt, attempt_id)
-            if attempt is not None:
+            if (attempt := await session.get(OutgoingAttempt, attempt_id)) is not None:
                 attempt.receipt_succeeded = receipt.succeeded
                 attempt.receipt_block_number = receipt.block_number
                 attempt.receipt_block_hash = receipt.block_hash
@@ -672,10 +667,11 @@ class SettlementRunner:
             return
         if readings.block_heads.finalized.number < operation.block_number:
             return
-        receipt = self.pass_reader.get_receipt(readings, transaction_hash=operation.transaction_hash)
-        if receipt is None:
+        if (receipt := self.pass_reader.get_receipt(readings, transaction_hash=operation.transaction_hash)) is None:
             # Reorged out before finality: back to reconciling every attempt.
-            await self.set_status(operation.id, status=OperationStatus.BROADCAST)
+            async with self.session_factory() as session, session.begin():
+                locked = await SettlementRepository(session=session).get_operation(operation.id, lock=True)
+                locked.status = OperationStatus.BROADCAST
             return
         if receipt.block_hash != operation.block_hash:
             async with self.session_factory() as session, session.begin():
@@ -697,11 +693,6 @@ class SettlementRunner:
         )
         await self.resolve(operation, status=OperationStatus.FINAL, moved_base_units=moved)
 
-    async def set_status(self, operation_id: int, *, status: OperationStatus) -> None:
-        async with self.session_factory() as session, session.begin():
-            operation = await SettlementRepository(session=session).get_operation(operation_id, lock=True)
-            operation.status = status
-
     async def mark_waiting_for_float(self, operation: OutgoingOperation) -> None:
         """``waiting_for_float``; an outcome only on the transition, so the owner is told once."""
         if operation.status == OperationStatus.WAITING_FOR_FLOAT:
@@ -709,7 +700,7 @@ class SettlementRunner:
         logger.warning(
             "A refund waits: the operator float cannot cover it",
             operation_id=operation.id,
-            asset_symbol=operation.asset_symbol or "",
+            asset_symbol=operation.asset_symbol,
         )
         await self.resolve(operation, status=OperationStatus.WAITING_FOR_FLOAT)
 
@@ -746,17 +737,14 @@ class SettlementRunner:
                 await self.apply_settlement_outcome(
                     session, operation=self.operation_value_builder.build_operation_value(locked)
                 )
-            elif (
-                static_deposit_outcome := self.operation_value_builder.build_static_deposit_sweep_outcome(
-                    locked, status=status
+            elif locked.kind == OperationKind.STATIC_DEPOSIT_SWEEP:
+                await self.apply_static_deposit_sweep_outcome(
+                    session, outcome=self.operation_value_builder.build_static_deposit_sweep_outcome(locked)
                 )
-            ) is not None:
-                await self.apply_static_deposit_sweep_outcome(session, outcome=static_deposit_outcome)
-            kind = locked.kind
         logger.info(
             "Outgoing operation resolved",
             operation_id=operation.id,
-            kind=kind.value,
+            kind=operation.kind.value,
             status=status.value,
             failure_reason=failure_reason,
         )

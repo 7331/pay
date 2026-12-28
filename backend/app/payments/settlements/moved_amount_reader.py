@@ -13,7 +13,9 @@ class MovedAmountReader:
     def read_moved_by_own_transaction(self, operation: OutgoingOperation, *, receipt: TransactionReceipt) -> int:
         """A native refund moved its value when the receipt succeeded; a token refund moved what its Transfer log says."""
         if operation.token_address is None:
-            return operation.amount_base_units or 0
+            if operation.amount_base_units is None:
+                raise ValueError(f"{operation.kind.value} {operation.id} lacks its amount")
+            return operation.amount_base_units
         moved = 0
         for log_entry in receipt.logs:
             if log_entry.address != operation.token_address or len(log_entry.topics) != 3:

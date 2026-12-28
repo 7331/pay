@@ -87,7 +87,7 @@ class OperatorKeyCommands:
     async def fill_abandoned_nonces(self, chain_key: str, *, operator_address: str) -> bool:
         """True once every abandoned nonce is used (the key's ``latest`` count passed the last one)."""
         key_ring = SettlementConfigurationReader().read_operator_key_ring(chain_key)
-        account = key_ring.find_account(operator_address) if key_ring is not None else None
+        account = key_ring.accounts_by_address.get(operator_address) if key_ring is not None else None
         if account is None:
             raise typer.BadParameter(
                 "not a key configured here: run the CLI in the watcher container, or send the key's 0-value transfers "
