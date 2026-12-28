@@ -217,7 +217,7 @@ class Invoice(PayModel):
     is_payment_seen: bool
     # A transfer to the receiver failed and the gateway's operator looks into it.
     is_sweep_blocked: bool
-    # Monero only.
+    # Monero only, and None until the pick: those of its newest payment, 0 before one is in a block.
     confirmations: int | None
     required_confirmations: int | None
     payments: list[Payment]
@@ -258,7 +258,10 @@ class Invoice(PayModel):
     @property
     def is_payable(self) -> bool:
         """The customer can still pay at ``url``: nothing was paid and the payment window is open, or it is underpaid
-        and still takes top-ups. False while ``confirming``, when a payment is already on its way."""
+        and still takes top-ups. False while a payment is already on its way, so that nobody is asked to pay twice."""
+        # A Monero payment not in a block yet and a top-up of an underpaid invoice leave the status as it was.
+        if self.is_payment_seen or any(not payment.is_final for payment in self.payments):
+            return False
         now = datetime.now(timezone.utc)
         match self.status:
             case InvoiceStatus.AWAITING_ASSET | InvoiceStatus.AWAITING_PAYMENT:
@@ -358,7 +361,7 @@ class Schedule(PayModel):
     starts_at: datetime
     ends_after_invoice_count: int | None
     ends_at: datetime | None
-    # None once it has ended.
+    # None while paused and once it has ended.
     next_period_start: datetime | None
     created_invoice_count: int
     last_invoice_created_at: datetime | None

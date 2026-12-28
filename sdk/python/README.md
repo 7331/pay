@@ -133,8 +133,8 @@ Refunding a payer is not here: the API takes it only from a signed-in browser, n
 - **Amounts** are `str`, `Decimal` or `int` going out and `Decimal` coming back. A float is a `TypeError`.
 - **Statuses** are enums that are also strings: `invoice.status == InvoiceStatus.PAID` and `invoice.status == "paid"`
   are the same test. A status the API adds later arrives as a plain string.
-- **An invoice answers** `is_paid` (fulfil the order), `is_payable` (the customer can still pay at `invoice.url`; it
-  goes by this machine's clock) and `is_cancellable`.
+- **An invoice answers** `is_paid` (fulfil the order), `is_payable` (the customer can still pay at `invoice.url` and
+  no payment is on its way; it goes by this machine's clock) and `is_cancellable`.
 - **The CSV export** is streamed, never held in memory:
 
   ```python

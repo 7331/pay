@@ -42,7 +42,8 @@ class Invoices:
         Everything left out takes the API's default: every EVM network with your saved coins, your payout address, and
         your saved payment window and accepted shortfall.
 
-        ``price``: ``{"amount": "5", "currency": "USD"}``; USD, EUR or a coin's symbol.
+        ``price``: ``{"amount": "5", "currency": "USD"}``; USD, EUR or a coin's symbol. A price in a coin needs
+        ``accepted_assets`` with exactly one network, such as ``{"polygon": ["USDC"]}`` for USDC.
         ``accepted_assets``: ``{"polygon": ["USDC", "POL"], "arbitrum": None}``; None is the network's default coins.
         ``metadata``: your own JSON, answered back here and in webhooks and never shown to the payer.
         ``lifetime_seconds``: how long the customer has to pay.

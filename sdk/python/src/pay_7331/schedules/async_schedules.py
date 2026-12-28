@@ -42,8 +42,8 @@ class AsyncSchedules:
         ``starts_at``: the first period's start; now when left out. A time without a zone is UTC.
         ``ends_after_invoice_count`` or ``ends_at``: when to stop; until cancelled when both are left out.
         ``order_id_prefix``: each invoice's ``order_id`` is this, a dash and its period's first day as YYYYMMDD; the
-        schedule's id when left out. No two schedules can share one, so naming it also makes a repeat safe: the second
-        create is a ``PayConflictError``.
+        schedule's id when left out. No two active or paused schedules can share one, so naming it also makes a repeat
+        safe: the second create is a ``PayConflictError``.
         ``lifetime_seconds``: how long the customer has to pay each invoice; 12 hours when left out.
 
         The other arguments are each invoice's, as on ``pay.invoices.create``."""
