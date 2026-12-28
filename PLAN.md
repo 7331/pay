@@ -1407,7 +1407,7 @@ pay-7331/
   sdk/python/         the Python client for the API
   deploy/             production and sandbox Compose files, deploy scripts, Caddy blocks, backups and their systemd units
   e2e/                the fork stack (fork_stack.py and the helper modules it is made of) and its flows:
-                      polygon_fork_flow.py with its scenario modules, browser_flow.py, mixed_network_flow.py,
+                      polygon_fork_flow.py, browser_flow.py and mixed_network_flow.py with their scenario modules,
                       arbitrum_sequencer_flow.py, python_sdk_flow.py; the live runs polygon_live_flow.py and
                       arbitrum_live_flow.py with their run_*.sh wrappers (section 12)
   backend/
