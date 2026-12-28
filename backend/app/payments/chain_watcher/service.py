@@ -229,7 +229,7 @@ class ChainWatcherService:
         self.multicall3_codec = Multicall3Codec()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
-        return ChainReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
+        return ChainReadingsService(session, redis=self.redis, wiring=self.wiring)
 
     async def run_tick(self) -> bool:
         """One tick; False when more work waits (the loop then starts the next at once)."""

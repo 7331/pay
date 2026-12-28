@@ -9,7 +9,6 @@ CLI call this; the watcher uses ``chain_readings_service.py``.
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Self
 
 from eth_utils import to_checksum_address
 from redis.asyncio import Redis
@@ -31,6 +30,7 @@ from app.payments.invoices.errors import (
 from app.payments.invoices.evm_deposit_targets import ZERO_ADDRESS, EvmDepositTargets
 from app.payments.invoices.invoice_asset_choice import InvoiceAssetChoice
 from app.payments.invoices.invoice_creation import InvoiceCreation
+from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.models import (
     InvoiceAccountResponse,
     InvoiceFiat,
@@ -45,7 +45,8 @@ from app.payments.invoices.models import (
     RefundOfferListResponse,
     StrayRefundRecorded,
 )
-from app.payments.invoices.monero_payment_rules import is_in_block, is_on_its_way
+from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
 from app.payments.invoices.payment_options import (
     find_chain_prices,
     find_prices_by_chain,
@@ -69,7 +70,7 @@ from app.payments.invoices.presenters import (
     render_qr_svg,
 )
 from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.tables import Invoice, offered_assets_by_chain_of, require_deposit_address
+from app.payments.invoices.tables import Invoice
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.payments.price_quotes.errors import PriceUnavailableError
@@ -90,73 +91,48 @@ logger = EventLogger(__name__)
 INVOICES_PER_PAGE = 50
 
 
-async def is_invoice_deposit_address(session: AsyncSession, *, address: str) -> bool:
-    """Whether an invoice's deposit is ``address``: half of the gateway's deposit address check."""
-    return await InvoiceRepository(session=session).exists_deposit_address(address)
-
-
 class InvoiceService:
-    def __init__(
-        self,
-        *,
-        repository: InvoiceRepository,
-        wiring: InvoiceWiring,
-        price_quote_service: PriceQuoteService,
-        settlement_service: SettlementService,
-        account_event_service: AccountEventService,
-        account_preferences_service: AccountPreferencesService,
-        monero_wallet_service: MoneroWalletService,
-    ) -> None:
-        self.repository = repository
-        self.monero_wallet_service = monero_wallet_service
+    def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
+        self.repository = InvoiceRepository(session=session)
         self.wiring = wiring
         self.chains_service = wiring.chains_service
-        self.price_quote_service = price_quote_service
-        self.settlement_service = settlement_service
-        self.account_event_service = account_event_service
-        self.account_preferences_service = account_preferences_service
-        self.evm_deposit_targets = EvmDepositTargets(repository=repository, wiring=wiring)
+        self.invoice_facts_service = InvoiceFactsService()
+        self.monero_payment_rules = MoneroPaymentRules()
+        self.price_quote_service = PriceQuoteService(
+            session, redis=redis, chains_service=wiring.chains_service, chainlink_clients=wiring.chainlink_clients
+        )
+        self.settlement_service = SettlementService(session, operator_key_addresses=wiring.operator_key_addresses)
+        self.account_event_service = AccountEventService(session)
+        self.account_preferences_service = AccountPreferencesService(session)
+        self.monero_wallet_service = MoneroWalletService(
+            session,
+            chains_service=wiring.chains_service,
+            monero_sidecar=wiring.monero_sidecar,
+            private_view_key_encryption_key=wiring.monero_private_view_key_encryption_key,
+        )
+        self.evm_deposit_targets = EvmDepositTargets(repository=self.repository, wiring=wiring)
         self.invoice_creation = InvoiceCreation(
-            repository=repository,
+            repository=self.repository,
             wiring=wiring,
-            price_quote_service=price_quote_service,
-            monero_wallet_service=monero_wallet_service,
+            price_quote_service=self.price_quote_service,
+            monero_wallet_service=self.monero_wallet_service,
             creation_limits=InvoiceCreationLimits(
-                repository=InvoiceCreationLimitRepository(session=repository.session),
+                repository=InvoiceCreationLimitRepository(session=session),
                 invoice_settings=wiring.invoice_settings,
                 ip_hash_salt=wiring.screening_settings.ip_hash_salt,
             ),
             evm_deposit_targets=self.evm_deposit_targets,
-            account_preferences_service=account_preferences_service,
+            account_preferences_service=self.account_preferences_service,
         )
         self.invoice_asset_choice = InvoiceAssetChoice(
             wiring=wiring, invoice_creation=self.invoice_creation, evm_deposit_targets=self.evm_deposit_targets
-        )
-
-    @classmethod
-    def on_session(cls, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> Self:
-        return cls(
-            repository=InvoiceRepository(session=session),
-            wiring=wiring,
-            price_quote_service=PriceQuoteService(
-                session, redis=redis, chains_service=wiring.chains_service, chainlink_clients=wiring.chainlink_clients
-            ),
-            settlement_service=SettlementService(session, operator_key_addresses=wiring.operator_key_addresses),
-            account_event_service=AccountEventService(session),
-            account_preferences_service=AccountPreferencesService(session),
-            monero_wallet_service=MoneroWalletService(
-                session,
-                chains_service=wiring.chains_service,
-                monero_sidecar=wiring.monero_sidecar,
-                private_view_key_encryption_key=wiring.monero_private_view_key_encryption_key,
-            ),
         )
 
     # Reads
 
     def offered_assets_of_invoice(self, invoice: Invoice) -> dict[str, list[str]]:
         """The exact coins creation accepted per network, for the account's next invoice defaults."""
-        return offered_assets_by_chain_of(invoice)
+        return self.invoice_facts_service.get_offered_assets_by_chain(invoice)
 
     async def get_invoice(self, invoice_id: str, *, lock: bool = False) -> Invoice:
         invoice = await self.repository.find_invoice(invoice_id, lock=lock)
@@ -174,8 +150,15 @@ class InvoiceService:
         option_prices_by_chain: dict[str, ChainPrices] = {}
         if invoice.status == InvoiceStatus.AWAITING_ASSET:
             # Each offered chain priced on its own: one chain's feeds failing leaves the others' options intact.
-            other_chain_keys = [key for key in offered_assets_by_chain_of(invoice) if key != invoice.chain_key]
-            offered_chains = {key: self.chains_service.get_chain(key) for key in offered_assets_by_chain_of(invoice)}
+            other_chain_keys = [
+                key
+                for key in self.invoice_facts_service.get_offered_assets_by_chain(invoice)
+                if key != invoice.chain_key
+            ]
+            offered_chains = {
+                key: self.chains_service.get_chain(key)
+                for key in self.invoice_facts_service.get_offered_assets_by_chain(invoice)
+            }
             option_prices_by_chain = await find_prices_by_chain(
                 other_chain_keys, price_quote_service=self.price_quote_service
             )
@@ -185,7 +168,7 @@ class InvoiceService:
             invoice=invoice,
             chain=chain,
             monero_payments=await self.repository.list_monero_payments([invoice.id])
-            if isinstance(chain, MoneroChainConfiguration)
+            if self.is_monero_chain(chain)
             else [],
             payments=await self.repository.list_payments([invoice.id]),
             stray_payments=await self.repository.list_stray_payments([invoice.id]),
@@ -207,14 +190,23 @@ class InvoiceService:
         )
 
     def is_monero_invoice(self, invoice: Invoice) -> bool:
-        return isinstance(self.chains_service.get_chain(invoice.chain_key), MoneroChainConfiguration)
+        return self.is_monero_chain(self.chains_service.get_chain(invoice.chain_key))
+
+    def is_monero_chain(self, chain: ChainConfiguration) -> bool:
+        match chain:
+            case MoneroChainConfiguration():
+                return True
+            case _:
+                return False
 
     def allows_float_refunds(self, invoice: Invoice) -> bool:
         """Never on Monero: nothing can go back there (ring signatures hide the sender; PLAN.md section 14)."""
         invoice_settings = self.wiring.invoice_settings
         return not self.is_monero_invoice(invoice) and pays_the_operator(
             invoice,
-            operator_account_ids=invoice_settings.operator_account_ids,
+            operator_account_ids=OperatorAccountIdsParser().parse_operator_account_ids(
+                invoice_settings.operator_account_ids_text
+            ),
             operator_destination_address=invoice_settings.default_destination_address,
         )
 
@@ -409,10 +401,13 @@ class InvoiceService:
         cancellable = {InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT}
         if invoice.status not in cancellable or invoice.received_base_units or invoice.latest_gross_base_units:
             raise InvoiceStateError("only an invoice with nothing received can be cancelled")
-        if isinstance(self.chains_service.get_chain(invoice.chain_key), MoneroChainConfiguration):
+        if self.is_monero_invoice(invoice):
             now = datetime.now(UTC)
             payment_rows = await self.repository.list_monero_payments([invoice.id], lock=True)
-            if any(is_in_block(row) or is_on_its_way(row, now=now) for row in payment_rows):
+            if any(
+                self.monero_payment_rules.is_in_block(row) or self.monero_payment_rules.is_on_its_way(row, now=now)
+                for row in payment_rows
+            ):
                 raise InvoiceStateError("an invoice with a payment on its way cannot be cancelled")
         invoice.closed_at = datetime.now(UTC)
         await self.change_status(invoice, status=InvoiceStatus.CANCELLED, event_type=InvoiceEventType.CANCELLED)
@@ -448,7 +443,7 @@ class InvoiceService:
         return await self.settlement_service.request_sweep(
             invoice.id,
             chain_key=invoice.chain_key,
-            deposit_address=require_deposit_address(invoice),
+            deposit_address=self.invoice_facts_service.require_deposit_address(invoice),
             invoice_salt=invoice.invoice_salt,
             destination_address=invoice.destination_address,
             skipped_token_addresses=skipped_token_addresses,
@@ -560,7 +555,7 @@ class InvoiceService:
             invoice.id,
             public_base_url=self.wiring.public_base_url,
             chain=self.chains_service.get_evm_chain(snapshot.chain.key),
-            deposit_address=require_deposit_address(invoice),
+            deposit_address=self.invoice_facts_service.require_deposit_address(invoice),
             asset=asset,
             drafts=drafts,
         )

@@ -14,6 +14,10 @@ import hmac
 from pydantic import SecretStr
 
 
-def derive_invoice_salt(invoice_id: str, *, invoice_salt_seed: SecretStr) -> bytes:
-    """The 32-byte salt of ``invoice_id``; the seed is the 64 hex digits ``InvoiceSettings`` checked."""
-    return hmac.digest(bytes.fromhex(invoice_salt_seed.get_secret_value()), invoice_id.encode("ascii"), "sha256")
+class InvoiceSaltDeriver:
+    """Derives an invoice's CREATE2 salt from its id (module docstring)."""
+
+    def derive_invoice_salt(self, invoice_id: str, *, invoice_salt_seed: SecretStr) -> bytes:
+        """The 32-byte salt of ``invoice_id``; the seed is the 64 hex digits ``InvoiceConfigurationReader``
+        checked."""
+        return hmac.digest(bytes.fromhex(invoice_salt_seed.get_secret_value()), invoice_id.encode("ascii"), "sha256")

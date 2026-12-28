@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.enums import InvoiceStatus
-from app.payments.invoices.monero_payment_rules import invoice_confirmations_final, is_counted_at_final, is_credited
+from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import (
     DepositSweepEvent,
@@ -353,14 +353,14 @@ def build_monero_payment_rows(
     """Credited outputs only, as the Invoice resource lists them; a Monero sender is never known (ring signatures)."""
     if not isinstance(chain, MoneroChainConfiguration):
         return []
-    confirmations_final = invoice_confirmations_final(invoice, chain=chain)
+    confirmations_final = MoneroPaymentRules().get_invoice_confirmations_final(invoice, chain=chain)
     return [
         {
             **invoice_columns,
             "row_kind": "payment",
             "occurred_at": format_csv_time(monero_payment.first_seen_at),
             "row_status": "final"
-            if is_counted_at_final(
+            if MoneroPaymentRules().is_counted_at_final(
                 monero_payment,
                 tip_height=invoice.latest_reading_block_number,
                 confirmations_final=confirmations_final,
@@ -375,7 +375,7 @@ def build_monero_payment_rows(
             "to_address": invoice.deposit_address or "",
         }
         for monero_payment in monero_payments
-        if is_credited(monero_payment)
+        if MoneroPaymentRules().is_credited(monero_payment)
     ]
 
 

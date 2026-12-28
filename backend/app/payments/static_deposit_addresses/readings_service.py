@@ -80,7 +80,7 @@ class StaticDepositReadingsService:
     def on_session(cls, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> Self:
         return cls(
             repository=StaticDepositAddressRepository(session=session),
-            invoice_service=InvoiceService.on_session(session, redis=redis, wiring=wiring),
+            invoice_service=InvoiceService(session, redis=redis, wiring=wiring),
         )
 
     # The scan's pages

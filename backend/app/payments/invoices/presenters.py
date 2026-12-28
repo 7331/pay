@@ -20,12 +20,10 @@ from app.payments.chains.models import (
 )
 from app.payments.invoices.accounting_service import (
     AccountingState,
+    InvoiceAccountingService,
     InvoiceTerms,
     PaymentShare,
     RefundableSplit,
-    remaining_base_units,
-    split_refundable,
-    whole_units,
 )
 from app.payments.invoices.enums import (
     InvoiceStatus,
@@ -33,6 +31,7 @@ from app.payments.invoices.enums import (
     RefundUnavailableReason,
     StrayRefundHandling,
 )
+from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.models import (
     InvoiceAccountResponse,
     InvoiceFiat,
@@ -48,13 +47,7 @@ from app.payments.invoices.models import (
     PaymentOption,
     RefundOfferSender,
 )
-from app.payments.invoices.monero_payment_rules import (
-    count_confirmations,
-    invoice_confirmations_final,
-    is_counted_at_final,
-    is_credited,
-    is_seen_by_payer,
-)
+from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.payment_options import present_payment_options
 from app.payments.invoices.payment_uris import build_payment_uri
 from app.payments.invoices.tables import (
@@ -63,8 +56,6 @@ from app.payments.invoices.tables import (
     InvoicePayment,
     InvoiceStrayPayment,
     MoneroPayment,
-    offered_assets_by_chain_of,
-    require_deposit_address,
 )
 from app.payments.price_quotes.models import ChainPrices, QuoteValue
 from app.payments.price_quotes.quote_facts_service import QuoteFactsService
@@ -174,7 +165,7 @@ def compute_refundable_split(snapshot: InvoiceSnapshot) -> RefundableSplit:
             | InvoiceStatus.CANCELLED
         ):
             filled = invoice.received_base_units
-    return split_refundable(
+    return InvoiceAccountingService().split_refundable(
         [
             PaymentShare(
                 sender=payment.sender,
@@ -202,7 +193,10 @@ def is_asset_amount_at_least_minimum(
     price_usd = find_usd_price(asset, snapshot=snapshot)
     if asset is None or price_usd is None:
         return False
-    return whole_units(base_units, decimals=asset.decimals) * price_usd >= snapshot.minimum_refund_usd
+    return (
+        InvoiceAccountingService().convert_to_whole_units(base_units, decimals=asset.decimals) * price_usd
+        >= snapshot.minimum_refund_usd
+    )
 
 
 def find_usd_price(asset: AssetConfiguration | None, *, snapshot: InvoiceSnapshot) -> Decimal | None:
@@ -352,7 +346,10 @@ def present_fiat(snapshot: InvoiceSnapshot, *, amount_due_base_units: int | None
     asset = snapshot.asset
     if prices is None or asset is None or amount_due_base_units is None:
         return InvoiceFiat(currency=None, amount=None, usd=None, eur=None)
-    usd_value = whole_units(amount_due_base_units, decimals=asset.decimals) * prices.asset_prices_usd[asset.symbol]
+    usd_value = (
+        InvoiceAccountingService().convert_to_whole_units(amount_due_base_units, decimals=asset.decimals)
+        * prices.asset_prices_usd[asset.symbol]
+    )
     return InvoiceFiat(
         currency=None,
         amount=None,
@@ -557,7 +554,7 @@ def present_invoice_payment_options(snapshot: InvoiceSnapshot) -> list[PaymentOp
         return []
     return present_payment_options(
         snapshot.offered_chains,
-        offered_assets_by_chain=offered_assets_by_chain_of(invoice),
+        offered_assets_by_chain=InvoiceFactsService().get_offered_assets_by_chain(invoice),
         prices_by_chain=snapshot.option_prices_by_chain,
         fiat_amount=invoice.fiat_amount,
         fiat_currency=invoice.fiat_currency,
@@ -575,17 +572,19 @@ def present_monero_confirmations(snapshot: InvoiceSnapshot) -> tuple[int, int] |
     credited_heights = [
         monero_payment.block_height
         for monero_payment in snapshot.monero_payments
-        if is_credited(monero_payment) and monero_payment.block_height is not None
+        if MoneroPaymentRules().is_credited(monero_payment) and monero_payment.block_height is not None
     ]
     if not credited_heights:
         return None
     newest_credited = next(
         monero_payment
         for monero_payment in snapshot.monero_payments
-        if is_credited(monero_payment) and monero_payment.block_height == max(credited_heights)
+        if MoneroPaymentRules().is_credited(monero_payment) and monero_payment.block_height == max(credited_heights)
     )
-    confirmations = count_confirmations(newest_credited, tip_height=snapshot.invoice.latest_reading_block_number)
-    return confirmations, invoice_confirmations_final(snapshot.invoice, chain=chain)
+    confirmations = MoneroPaymentRules().count_confirmations(
+        newest_credited, tip_height=snapshot.invoice.latest_reading_block_number
+    )
+    return confirmations, MoneroPaymentRules().get_invoice_confirmations_final(snapshot.invoice, chain=chain)
 
 
 def present_monero_invoice(snapshot: InvoiceSnapshot) -> InvoiceMoneroDetails | None:
@@ -598,7 +597,7 @@ def present_monero_invoice(snapshot: InvoiceSnapshot) -> InvoiceMoneroDetails | 
     confirmations = present_monero_confirmations(snapshot)
     return InvoiceMoneroDetails(
         confirmations=confirmations[0] if confirmations is not None else 0,
-        confirmations_final=invoice_confirmations_final(invoice, chain=chain),
+        confirmations_final=MoneroPaymentRules().get_invoice_confirmations_final(invoice, chain=chain),
     )
 
 
@@ -614,14 +613,14 @@ def present_monero_payments(snapshot: InvoiceSnapshot, *, asset: AssetConfigurat
             sender=None,
             amount=DecimalAmountFormatter().format_base_units(monero_payment.amount_piconero, decimals=asset.decimals),
             block_number=monero_payment.block_height,
-            final=is_counted_at_final(
+            final=MoneroPaymentRules().is_counted_at_final(
                 monero_payment,
                 tip_height=snapshot.invoice.latest_reading_block_number,
-                confirmations_final=invoice_confirmations_final(snapshot.invoice, chain=chain),
+                confirmations_final=MoneroPaymentRules().get_invoice_confirmations_final(snapshot.invoice, chain=chain),
             ),
         )
         for monero_payment in snapshot.monero_payments
-        if is_credited(monero_payment) and monero_payment.block_height is not None
+        if MoneroPaymentRules().is_credited(monero_payment) and monero_payment.block_height is not None
     ]
 
 
@@ -631,7 +630,7 @@ def compute_public_amount_due_and_remaining(snapshot: InvoiceSnapshot) -> tuple[
     asset = snapshot.asset
     if asset is None:
         return None, None
-    remaining = remaining_base_units(
+    remaining = InvoiceAccountingService().compute_remaining_base_units(
         accounting_state_of(invoice),
         terms=terms_of(invoice, asset=asset, minimum_refund_usd=snapshot.minimum_refund_usd),
         asset_price_in_fiat=current_price_in_fiat(snapshot),
@@ -709,7 +708,7 @@ def present_public_invoice(snapshot: InvoiceSnapshot) -> InvoicePublicResponse:
         payment_uri=build_payment_uri(
             chain=chain,
             asset=payment_asset,
-            deposit_address=require_deposit_address(invoice),
+            deposit_address=InvoiceFactsService().require_deposit_address(invoice),
             amount=remaining,
             note=invoice.note,
         )
@@ -721,7 +720,8 @@ def present_public_invoice(snapshot: InvoiceSnapshot) -> InvoicePublicResponse:
         refund_offer=present_refund_offer(snapshot),
         stray_payments=present_stray_payments(snapshot),
         seen=any(
-            is_seen_by_payer(monero_payment, now=datetime.now(UTC)) for monero_payment in snapshot.monero_payments
+            MoneroPaymentRules().is_seen_by_payer(monero_payment, now=datetime.now(UTC))
+            for monero_payment in snapshot.monero_payments
         ),
         confirmations=monero_confirmations[0] if monero_confirmations is not None else None,
         confirmations_final=monero_confirmations[1] if monero_confirmations is not None else None,

@@ -82,8 +82,10 @@ from app.payments.chains.configuration import read_enabled_chains
 from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.configuration import read_invoice_settings
-from app.payments.invoices.deposit_recovery_service import DepositRecoveryService, read_logged_invoice_creations
+from app.payments.invoices.deposit_recovery_service import DepositRecoveryService
+from app.payments.invoices.logged_invoice_creation_reader import LoggedInvoiceCreationReader
 from app.payments.invoices.models import DepositRecoveryRequest, RecoveredDeposit
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
 from app.payments.invoices.service import InvoiceService
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
@@ -120,7 +122,7 @@ async def sweep_invoice(invoice_id: str, *, skipped_asset_symbols: list[str]) ->
             resources.database.session_factory() as session,
             session.begin(),
         ):
-            invoice_service = InvoiceService.on_session(
+            invoice_service = InvoiceService(
                 session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
             )
             recorded = await invoice_service.sweep_invoice_by_hand(
@@ -190,7 +192,7 @@ async def settle_refund_needing_owner(
             resources.database.session_factory() as session,
             session.begin(),
         ):
-            readings_service = ChainReadingsService.on_session(
+            readings_service = ChainReadingsService(
                 session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
             )
             operation = await readings_service.settle_refund_needing_owner(
@@ -215,7 +217,7 @@ async def record_stray_payment_from_transaction(transaction_hash: str, *, chain_
             resources.database.session_factory() as session,
             session.begin(),
         ):
-            readings_service = ChainReadingsService.on_session(
+            readings_service = ChainReadingsService(
                 session, redis=resources.redis_client.client, wiring=resources.invoice_wiring
             )
             invoice_ids = await readings_service.record_stray_payment_from_transaction(
@@ -363,7 +365,7 @@ def recover_deposit_command(
             raise typer.BadParameter(
                 "give either --from-log or --invoice-id with --destination", param_hint="--from-log"
             )
-        recovery_requests = read_logged_invoice_creations(from_log)
+        recovery_requests = LoggedInvoiceCreationReader().read_logged_invoice_creations(from_log)
         if not recovery_requests:
             typer.echo("no invoice_create line naming a deposit address in that log", err=True)
             raise typer.Exit(1)
@@ -571,7 +573,9 @@ async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str
     async with open_cli_database() as database:
         recording = await OperatorAlertRecorder(
             session_factory=database.session_factory,
-            operator_alert_account_id=read_invoice_settings().operator_alert_account_id,
+            operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
+                read_invoice_settings().operator_account_ids_text
+            ),
             problem_cleared_after=HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
         ).record_new_findings([build_host_operator_alert_finding(kind, detail=detail)], chain_key=None)
     if not recording.alerted_problem_keys:

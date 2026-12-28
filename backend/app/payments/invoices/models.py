@@ -306,7 +306,7 @@ class TransactionTransfer(BaseModel):
 
 
 class ChainTransactionReading(BaseModel):
-    """A transaction hash as the chain shows it (``transaction_readings.read_chain_transaction``). The block fields
+    """A transaction hash as the chain shows it (``ChainTransactionReader.read_chain_transaction``). The block fields
     and transfers are set only for a mined, successful one; ``final`` when its block is at or below the finalized head
     and still canonical."""
 

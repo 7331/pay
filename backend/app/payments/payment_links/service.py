@@ -18,10 +18,10 @@ from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormat
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.errors import FactoryNotDeployedError
-from app.payments.invoices.invoice_asset_choice import find_offered_pair
-from app.payments.invoices.invoice_creation import MINIMUM_FIAT_INVOICE_AMOUNT
+from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.models import InvoicePublicResponse, NewInvoice, PaymentLinkInvoiceCounts
 from app.payments.invoices.offered_chains import read_requested_chain_keys, resolve_offered_assets
+from app.payments.invoices.offered_pair_finder import OfferedPairFinder
 from app.payments.invoices.service import InvoiceService
 from app.payments.monero_wallets.errors import MoneroSidecarUnavailableError, MoneroWalletMissingError
 from app.payments.payment_links.enums import PaymentLinkStatus
@@ -307,7 +307,7 @@ class PaymentLinkService:
             raise PaymentLinkClosedError("this link is closed; ask the seller for a new one")
         # The pair is checked and the slot counted and taken under the link row lock, so a payer racing for the last
         # slot cannot oversell it whichever chain it picks.
-        chosen_chain_key, chosen_symbol = find_offered_pair(
+        chosen_chain_key, chosen_symbol = OfferedPairFinder().find_offered_pair(
             offered_assets_by_chain_of(payment_link), chain_key=chain_key, asset_symbol=asset_symbol
         )
         # Counted under the row lock, after any earlier holder of it committed (READ COMMITTED reads afresh).

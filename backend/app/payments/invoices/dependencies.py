@@ -15,7 +15,7 @@ from app.payments.invoices.service import InvoiceService
 def get_invoice_service(
     session: DatabaseSession, *, redis: RedisDependency, resources: ResourcesDependency
 ) -> InvoiceService:
-    return InvoiceService.on_session(session, redis=redis, wiring=resources.invoice_wiring)
+    return InvoiceService(session, redis=redis, wiring=resources.invoice_wiring)
 
 
 InvoiceServiceDependency = Annotated[InvoiceService, Depends(get_invoice_service)]
@@ -24,7 +24,7 @@ InvoiceServiceDependency = Annotated[InvoiceService, Depends(get_invoice_service
 def get_payment_checks_service(
     session: DatabaseSession, *, redis: RedisDependency, resources: ResourcesDependency
 ) -> PaymentChecksService:
-    return PaymentChecksService.on_session(session, redis=redis, wiring=resources.invoice_wiring)
+    return PaymentChecksService(session, redis=redis, wiring=resources.invoice_wiring)
 
 
 PaymentChecksServiceDependency = Annotated[PaymentChecksService, Depends(get_payment_checks_service)]
@@ -33,7 +33,7 @@ PaymentChecksServiceDependency = Annotated[PaymentChecksService, Depends(get_pay
 def get_monero_wallet_settings_service(
     session: DatabaseSession, *, resources: ResourcesDependency
 ) -> MoneroWalletSettingsService:
-    return MoneroWalletSettingsService.on_session(session, wiring=resources.invoice_wiring)
+    return MoneroWalletSettingsService(session, wiring=resources.invoice_wiring)
 
 
 MoneroWalletSettingsServiceDependency = Annotated[

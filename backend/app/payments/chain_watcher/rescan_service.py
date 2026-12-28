@@ -88,7 +88,7 @@ class DepositRescanService:
         self.multicall3_codec = Multicall3Codec()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
-        return ChainReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
+        return ChainReadingsService(session, redis=self.redis, wiring=self.wiring)
 
     def interval_seconds_of(self, tier: RescanTier) -> float:
         if tier is RescanTier.RECENT:

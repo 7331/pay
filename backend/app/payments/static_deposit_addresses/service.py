@@ -18,8 +18,9 @@ from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.invoices.errors import FactoryNotDeployedError
+from app.payments.invoices.invoice_deposit_address_service import InvoiceDepositAddressService
 from app.payments.invoices.presenters import decode_cursor
-from app.payments.invoices.service import InvoiceService, is_invoice_deposit_address
+from app.payments.invoices.service import InvoiceService
 from app.payments.static_deposit_addresses.configuration import read_static_deposit_address_settings
 from app.payments.static_deposit_addresses.deposit_salts import derive_static_deposit_salt
 from app.payments.static_deposit_addresses.enums import UncreditedReason
@@ -58,9 +59,9 @@ def encode_static_deposit_address_cursor(static_deposit_address: StaticDepositAd
 
 async def is_gateway_deposit_address(session: AsyncSession, address: str) -> bool:  # noqa: PLR0917  # GatewayDepositAddressCheck's positional signature
     """The gateway's deposit address check (``GatewayDepositAddressCheck``): an invoice's deposit or a static one."""
-    return await is_invoice_deposit_address(session, address=address) or await StaticDepositAddressRepository(
-        session=session
-    ).exists_deposit_address(address)
+    return await InvoiceDepositAddressService(session).is_invoice_deposit_address(
+        address
+    ) or await StaticDepositAddressRepository(session=session).exists_deposit_address(address)
 
 
 def present_uncredited_reason(payment: StaticDepositPayment) -> Literal["wrong_coin"] | None:

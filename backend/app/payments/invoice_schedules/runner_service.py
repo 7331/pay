@@ -48,7 +48,7 @@ class ScheduledInvoiceRunner:
 
     def build_invoice_schedule_service(self, session: AsyncSession) -> InvoiceScheduleService:
         return InvoiceScheduleService.on_session(
-            session, invoice_service=InvoiceService.on_session(session, redis=self.redis, wiring=self.wiring)
+            session, invoice_service=InvoiceService(session, redis=self.redis, wiring=self.wiring)
         )
 
     async def create_due_scheduled_invoices(self) -> bool:

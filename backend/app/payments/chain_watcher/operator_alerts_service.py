@@ -37,6 +37,7 @@ from app.payments.chain_watcher.models import (
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
 from app.payments.chains.models import EvmChainConfiguration
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import OperatorKeyFinding
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
@@ -87,7 +88,9 @@ class OperatorAlertService:
         self.heartbeat_service = WatcherHeartbeatService.on_redis(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
-            operator_alert_account_id=wiring.invoice_settings.operator_alert_account_id,
+            operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
+                wiring.invoice_settings.operator_account_ids_text
+            ),
         )
         self.last_check_monotonic: float | None = None
 

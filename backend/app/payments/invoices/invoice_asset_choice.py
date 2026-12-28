@@ -17,35 +17,15 @@ from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.errors import FactoryNotDeployedError, InvoiceStateError
 from app.payments.invoices.evm_deposit_targets import EvmDepositTargets
 from app.payments.invoices.invoice_creation import InvoiceCreation
+from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.invoice_payment_terms import find_chosen_chain_payment_terms
 from app.payments.invoices.models import InvoiceDepositDerived
-from app.payments.invoices.tables import Invoice, offered_assets_by_chain_of
+from app.payments.invoices.offered_pair_finder import OfferedPairFinder
+from app.payments.invoices.tables import Invoice
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.errors import InvalidInputError
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
-
-
-def find_offered_pair(
-    offered_assets_by_chain: dict[str, list[str]], *, chain_key: str | None, asset_symbol: str
-) -> tuple[str, str]:
-    """The one (chain key, asset symbol) the request names among the offered pairs. The coin matches
-    case-insensitively; ``chain_key`` may be left out only when the coin is offered on one chain."""
-    if chain_key is not None and chain_key not in offered_assets_by_chain:
-        raise InvalidInputError("chain: not one offered here")
-    candidates = [
-        (offered_chain_key, offered_symbol)
-        for offered_chain_key, offered_symbols in offered_assets_by_chain.items()
-        if chain_key is None or offered_chain_key == chain_key
-        for offered_symbol in offered_symbols
-        if offered_symbol.casefold() == asset_symbol.casefold()
-    ]
-    if not candidates:
-        raise InvalidInputError("asset: not one accepted here")
-    if len(candidates) > 1:
-        raise InvalidInputError("chain: this coin is offered on several networks; say which one")
-    return candidates[0]
 
 
 class InvoiceAssetChoice:
@@ -80,8 +60,8 @@ class InvoiceAssetChoice:
         moves the invoice onto the chosen chain (``chain_key`` and ``assets`` were the first offered chain's)."""
         now = datetime.now(UTC)
         self.refuse_unless_awaiting_asset(invoice, now=now)
-        offered_assets_by_chain = offered_assets_by_chain_of(invoice)
-        chosen_chain_key, chosen_symbol = find_offered_pair(
+        offered_assets_by_chain = InvoiceFactsService().get_offered_assets_by_chain(invoice)
+        chosen_chain_key, chosen_symbol = OfferedPairFinder().find_offered_pair(
             offered_assets_by_chain, chain_key=chain_key, asset_symbol=asset_symbol
         )
         asset = self.chains_service.get_asset(chosen_chain_key, symbol=chosen_symbol)

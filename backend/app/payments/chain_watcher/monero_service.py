@@ -45,6 +45,7 @@ from app.payments.chain_watcher.monero_scanner_health import assess_monero_scann
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.monero_readings_service import MoneroReadingsService
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
 from app.payments.invoices.wiring import InvoiceWiring
 from app.shared.logging import EventLogger, LogContext
 
@@ -84,7 +85,9 @@ class MoneroChainWatcherService:
         self.heartbeat_service = WatcherHeartbeatService.on_redis(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
-            operator_alert_account_id=wiring.invoice_settings.operator_alert_account_id,
+            operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
+                wiring.invoice_settings.operator_account_ids_text
+            ),
         )
 
     async def run_tick(self) -> bool:
@@ -119,7 +122,7 @@ class MoneroChainWatcherService:
                     ),
                 )
             async with self.session_factory() as session, session.begin():
-                readings_service = MoneroReadingsService.on_session(session, redis=self.redis, wiring=self.wiring)
+                readings_service = MoneroReadingsService(session, redis=self.redis, wiring=self.wiring)
                 held_invoice_ids = await readings_service.apply_monero_payments(
                     self.chain, confirmed_tip_height=chain_health.confirmed_tip_height
                 )

@@ -26,14 +26,15 @@ from app.payments.chains.models import (
 )
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.creation_limits import InvoiceCreationLimits
-from app.payments.invoices.deposit_salts import derive_invoice_salt
+from app.payments.invoices.deposit_salts import InvoiceSaltDeriver
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceStatus
 from app.payments.invoices.errors import FactoryNotDeployedError, InvoiceNotRefreshableError
 from app.payments.invoices.evm_deposit_targets import EvmDepositTargets
+from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT, InvoiceAmountRules
 from app.payments.invoices.invoice_payment_terms import resolve_payment_terms_by_chain
 from app.payments.invoices.models import InvoiceCreated, InvoicePaymentTerms, InvoiceRefreshed, NewInvoice
-from app.payments.invoices.monero_invoice_creation import allocate_monero_payment_target
-from app.payments.invoices.new_invoice_rows import InvoicePaymentTarget, build_new_invoice_row
+from app.payments.invoices.monero_invoice_creation import MoneroPaymentTargetAllocator
+from app.payments.invoices.new_invoice_rows import InvoicePaymentTarget, NewInvoiceRowBuilder
 from app.payments.invoices.offered_chains import FIAT_CURRENCIES, resolve_offered_assets
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice
@@ -45,36 +46,6 @@ from app.shared.identifiers import PublicIdGenerator
 from app.shared.logging import EventLogger
 
 logger = EventLogger(__name__)
-
-
-# The smallest fiat invoice is 1 USD; a EUR one is at least 1 EUR.
-MINIMUM_FIAT_INVOICE_AMOUNT = Decimal("1.00")
-
-
-def refuse_below_minimum_sweep(amount_due_base_units: int, *, asset: AssetConfiguration) -> None:
-    """An invoice for less than the asset's minimum sweep amount would cost more gas to sweep than it brings."""
-    if amount_due_base_units < AssetFactsService().get_minimum_sweep_base_units(asset):
-        raise InvalidInputError(
-            f"amount: below the minimum of {format(asset.minimum_sweep_amount, 'f')} {asset.symbol} for this asset"
-        )
-
-
-def refuse_monero_chain_without_account(chains: list[ChainConfiguration], *, account_id: int | None) -> None:
-    """An XMR invoice is paid to the account's Monero wallet, so a signed-out maker cannot offer a Monero chain."""
-    for chain in chains:
-        if isinstance(chain, MoneroChainConfiguration) and account_id is None:
-            raise ChainKindNotSupportedError(
-                f"{chain.name} invoices need an account with a Monero wallet: sign in and set one in settings"
-            )
-
-
-def refuse_invalid_fiat_amount(amount: Decimal, *, currency: str) -> None:
-    """A fiat amount has at most 2 decimals and is at least ``MINIMUM_FIAT_INVOICE_AMOUNT``."""
-    if amount != amount.quantize(Decimal("0.01")):
-        # It was rounded silently before (1.005 USD became 1.00, 2026-10-09).
-        raise InvalidInputError("amount: at most 2 decimals for a fiat currency")
-    if amount < MINIMUM_FIAT_INVOICE_AMOUNT:
-        raise InvalidInputError(f"amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}")
 
 
 class InvoiceCreation:
@@ -98,6 +69,10 @@ class InvoiceCreation:
         self.evm_deposit_targets = evm_deposit_targets
         self.account_preferences_service = account_preferences_service
         self.multicall3_codec = Multicall3Codec()
+        self.invoice_amount_rules = InvoiceAmountRules()
+        self.monero_payment_target_allocator = MoneroPaymentTargetAllocator(
+            repository=repository, monero_wallet_service=monero_wallet_service
+        )
 
     async def create_invoice(
         self, new_invoice: NewInvoice, *, client_ip_address: str | None, creation_channel: InvoiceCreationChannel
@@ -108,7 +83,7 @@ class InvoiceCreation:
         so a repeated ``order_id`` in a burst finds the first invoice (2026-10-12). An XMR invoice is an account's only,
         paid to a fresh subaddress of its Monero wallet (``monero_invoice_creation.py``; PLAN.md section 14)."""
         chains = [self.chains_service.get_chain(chain_key) for chain_key in dict.fromkeys(new_invoice.chain_keys)]
-        refuse_monero_chain_without_account(chains, account_id=new_invoice.account_id)
+        self.refuse_monero_chain_without_account(chains, account_id=new_invoice.account_id)
         if creation_channel.is_capped_per_account:
             if new_invoice.account_id is None:
                 raise InvalidInputError("an API token's or a schedule's invoice belongs to an account")
@@ -134,13 +109,15 @@ class InvoiceCreation:
         is_fiat = new_invoice.currency in FIAT_CURRENCIES
         await self.check_invoice_amount_against_offer(new_invoice, offered=offered, is_fiat=is_fiat)
         invoice_id = PublicIdGenerator().generate_public_id("inv_")
-        invoice_salt = derive_invoice_salt(invoice_id, invoice_salt_seed=self.wiring.invoice_settings.invoice_salt_seed)
+        invoice_salt = InvoiceSaltDeriver().derive_invoice_salt(
+            invoice_id, invoice_salt_seed=self.wiring.invoice_settings.invoice_salt_seed
+        )
         payment_target, offered = await self.find_payment_target(
             new_invoice, offered=offered, invoice_salt=invoice_salt
         )
         # A chain left out of the defaults above may have been the first one.
         first_asset = next(iter(offered.values()))[0]
-        invoice = build_new_invoice_row(
+        invoice = NewInvoiceRowBuilder().build_new_invoice_row(
             new_invoice,
             invoice_id=invoice_id,
             offered_assets=offered,
@@ -151,7 +128,7 @@ class InvoiceCreation:
             payment_terms_by_chain=await self.find_payment_terms_by_chain(new_invoice, chain_keys=list(offered)),
         )
         if not is_fiat:
-            refuse_below_minimum_sweep(invoice.amount_due_base_units or 0, asset=first_asset)
+            self.invoice_amount_rules.refuse_below_minimum_sweep(invoice.amount_due_base_units or 0, asset=first_asset)
         if refreshed_invoice is not None:
             # The old row first: the order's one current invoice moves to the new row in this transaction.
             refreshed_invoice.refreshed_into_invoice_id = invoice.id
@@ -166,6 +143,17 @@ class InvoiceCreation:
                 InvoiceRefreshed(invoice_id=invoice.id, refreshed_from_invoice_id=refreshed_invoice.id),
             )
         return invoice
+
+    def refuse_monero_chain_without_account(self, chains: list[ChainConfiguration], *, account_id: int | None) -> None:
+        """An XMR invoice is paid to the account's Monero wallet, so a signed-out maker cannot offer a Monero chain."""
+        for chain in chains:
+            match chain:
+                case MoneroChainConfiguration() if account_id is None:
+                    raise ChainKindNotSupportedError(
+                        f"{chain.name} invoices need an account with a Monero wallet: sign in and set one in settings"
+                    )
+                case _:
+                    pass
 
     async def find_order_invoice_or_refreshable_invoice(
         self, new_invoice: NewInvoice
@@ -206,18 +194,23 @@ class InvoiceCreation:
         ):
             raise InvalidInputError("currency: a crypto amount needs exactly one chain and that one asset")
         for chain_key in offered:
-            if isinstance(self.chains_service.get_chain(chain_key), EvmChainConfiguration) and (
-                chain_key not in self.wiring.factory_clients
-            ):
-                raise FactoryNotDeployedError(f"no deposit factory is configured on {chain_key} yet")
+            match self.chains_service.get_chain(chain_key):
+                case EvmChainConfiguration() if chain_key not in self.wiring.factory_clients:
+                    raise FactoryNotDeployedError(f"no deposit factory is configured on {chain_key} yet")
+                case _:
+                    pass
         if is_fiat:
-            refuse_invalid_fiat_amount(new_invoice.amount, currency=new_invoice.currency)
-        if not is_fiat and isinstance(first_chain, MoneroChainConfiguration):
-            # Nothing is swept on this kind, so no minimum sweep guards it: the 1 USD invoice minimum does, at the
-            # live price, before a subaddress minor is taken.
-            await self.refuse_crypto_amount_below_fiat_minimum(
-                new_invoice.amount, chain_key=first_chain.key, asset=first_asset
-            )
+            self.invoice_amount_rules.refuse_invalid_fiat_amount(new_invoice.amount, currency=new_invoice.currency)
+            return
+        match first_chain:
+            case MoneroChainConfiguration():
+                # Nothing is swept on this kind, so no minimum sweep guards it: the 1 USD invoice minimum does, at the
+                # live price, before a subaddress minor is taken.
+                await self.refuse_crypto_amount_below_fiat_minimum(
+                    new_invoice.amount, chain_key=first_chain.key, asset=first_asset
+                )
+            case _:
+                pass
 
     async def lock_refreshable_invoice(self, expired_invoice: Invoice) -> Invoice:
         """The order's expired invoice, locked (``FOR UPDATE``, as every invoice write) until the new one is in, so two
@@ -249,9 +242,15 @@ class InvoiceCreation:
         refresh. A failed balance call (a token without code on a fork) reads as nothing held. A Monero invoice, or an
         EVM one whose payer never picked a coin, has no deposit to read here."""
         chain = self.chains_service.get_chain(invoice.chain_key)
-        if invoice.deposit_address is None or not isinstance(chain, EvmChainConfiguration):
+        if invoice.deposit_address is None:
             return False
-        deposit_address = invoice.deposit_address
+        match chain:
+            case EvmChainConfiguration():
+                return await self.address_holds_sweepable_balance(invoice.deposit_address, chain=chain)
+            case _:
+                return False
+
+    async def address_holds_sweepable_balance(self, deposit_address: str, *, chain: EvmChainConfiguration) -> bool:
         balance_calls = [
             self.multicall3_codec.encode_native_balance_call(deposit_address)
             if asset.token_address is None
@@ -264,8 +263,8 @@ class InvoiceCreation:
 
         try:
             results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_latest_balances)
-        except EvmRpcUnavailableError as exc:
-            raise ServiceUnavailableError("the chain could not be reached; try again shortly") from exc
+        except EvmRpcUnavailableError as error:
+            raise ServiceUnavailableError("the chain could not be reached; try again shortly") from error
         return any(
             result.succeeded
             and self.multicall3_codec.decode_uint256(result.return_data)
@@ -294,18 +293,31 @@ class InvoiceCreation:
         destination checked on every offered chain (a refusal on any stands; PLAN.md section 3), then the deposit the
         factory predicts when one chain remains, or none yet when the payer still picks the chain."""
         first_chain = self.chains_service.get_chain(next(iter(offered)))
-        if isinstance(first_chain, MoneroChainConfiguration):
-            if new_invoice.account_id is None:
-                raise ChainKindNotSupportedError("a Monero invoice needs an account with a Monero wallet")
-            # The wallet is the destination: an EVM `destination_address` (the payout address default) is not used.
-            payment_target = await allocate_monero_payment_target(
-                new_invoice.account_id,
-                chain_key=first_chain.key,
-                confirmations_final=await self.find_confirmations_final(new_invoice.account_id, chain=first_chain),
-                repository=self.repository,
-                monero_wallet_service=self.monero_wallet_service,
-            )
-            return payment_target, offered
+        match first_chain:
+            case MoneroChainConfiguration():
+                return await self.find_monero_payment_target(new_invoice.account_id, chain=first_chain), offered
+            case _:
+                return await self.find_evm_payment_target(new_invoice, offered=offered, invoice_salt=invoice_salt)
+
+    async def find_monero_payment_target(
+        self, account_id: int | None, *, chain: MoneroChainConfiguration
+    ) -> InvoicePaymentTarget:
+        if account_id is None:
+            raise ChainKindNotSupportedError("a Monero invoice needs an account with a Monero wallet")
+        # The wallet is the destination: an EVM `destination_address` (the payout address default) is not used.
+        return await self.monero_payment_target_allocator.allocate_payment_target(
+            account_id,
+            chain_key=chain.key,
+            confirmations_final=await self.find_confirmations_final(account_id, chain=chain),
+        )
+
+    async def find_evm_payment_target(
+        self,
+        new_invoice: NewInvoice,
+        *,
+        offered: dict[str, list[AssetConfiguration]],
+        invoice_salt: bytes,
+    ) -> tuple[InvoicePaymentTarget, dict[str, list[AssetConfiguration]]]:
         destination_address, passed_chains = await self.evm_deposit_targets.check_destination_on_offered_chains(
             new_invoice.destination_address,
             chains=[self.chains_service.get_evm_chain(chain_key) for chain_key in offered],
@@ -366,19 +378,21 @@ class InvoiceCreation:
         """On Monero ids, not addresses: a subaddress ties a payer to a receiver's wallet, and nothing recovers from
         it. On EVM the destination, and the deposit once it is derived (``InvoiceDepositDerived`` names it at the
         payer's pick otherwise)."""
-        if isinstance(self.chains_service.get_chain(invoice.chain_key), MoneroChainConfiguration):
-            return InvoiceCreated(
-                invoice_id=invoice.id,
-                chain_key=invoice.chain_key,
-                monero_wallet_id=payment_target.monero_wallet_id,
-                subaddress_minor=payment_target.subaddress_minor,
-            )
-        return InvoiceCreated(
-            invoice_id=invoice.id,
-            chain_key=invoice.chain_key,
-            deposit_address=payment_target.deposit_address,
-            destination_address=payment_target.destination_address,
-        )
+        match self.chains_service.get_chain(invoice.chain_key):
+            case MoneroChainConfiguration():
+                return InvoiceCreated(
+                    invoice_id=invoice.id,
+                    chain_key=invoice.chain_key,
+                    monero_wallet_id=payment_target.monero_wallet_id,
+                    subaddress_minor=payment_target.subaddress_minor,
+                )
+            case _:
+                return InvoiceCreated(
+                    invoice_id=invoice.id,
+                    chain_key=invoice.chain_key,
+                    deposit_address=payment_target.deposit_address,
+                    destination_address=payment_target.destination_address,
+                )
 
     async def refuse_crypto_amount_below_fiat_minimum(
         self, amount: Decimal, *, chain_key: str, asset: AssetConfiguration
@@ -405,5 +419,5 @@ class InvoiceCreation:
             fiat_amount=invoice.fiat_amount,
             lifetime_seconds=invoice.lifetime_seconds,
         )
-        refuse_below_minimum_sweep(quote.amount_base_units, asset=asset)
+        self.invoice_amount_rules.refuse_below_minimum_sweep(quote.amount_base_units, asset=asset)
         invoice.amount_due_base_units = quote.amount_base_units
