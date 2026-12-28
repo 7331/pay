@@ -47,6 +47,9 @@ class ParallelFlowLane:
             "PAY_E2E_API_PORT": str(api_port),
             "PAY_E2E_ANVIL_PORT": str(anvil_port),
             "PAY_E2E_ANVIL_ARBITRUM_PORT": str(anvil_arbitrum_port),
+            # docker-compose.parallel-stack.yml; 10.207.0.0 is the fork state cache's.
+            "PAY_E2E_INTERNAL_SUBNET": f"10.207.{number}.0/26",
+            "PAY_E2E_EGRESS_SUBNET": f"10.207.{number}.64/26",
         }
 
     async def run(self) -> dict[str, dict[str, object]]:

@@ -1,0 +1,15 @@
+# Added to a stack's compose files by run_all_flows.py (PAY_E2E_FORK_STATE_NETWORK is set, stack_compose.py): the Polygon
+# anvil also joins the network of the shared fork state cache (fork_state_cache.py). The stack's networks get subnets of
+# their own, because Docker's default pools hold about 30 networks for everything on the machine.
+services:
+  anvil:
+    networks: [internal, egress, fork-state]
+
+networks:
+  internal:
+    ipam: { config: [{ subnet: "${PAY_E2E_INTERNAL_SUBNET:?}" }] }
+  egress:
+    ipam: { config: [{ subnet: "${PAY_E2E_EGRESS_SUBNET:?}" }] }
+  fork-state:
+    external: true
+    name: ${PAY_E2E_FORK_STATE_NETWORK:?}

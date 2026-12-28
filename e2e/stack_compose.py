@@ -19,7 +19,7 @@ class StackCompose:
         self.added_environment = {"PAY_ENV_FILE": str(environment_path)}
         self.base_arguments = [
             "docker", "compose", "-p", project, "--env-file", str(environment_path),
-            *(["-f", "docker-compose.yml", "-f", "e2e/docker-compose.fork-state-cache.yml"] if uses_fork_state_cache else []),
+            *(["-f", "docker-compose.yml", "-f", "e2e/docker-compose.parallel-stack.yml"] if uses_fork_state_cache else []),
             "--profile", "local-chain",
             *(["--profile", "local-arbitrum-chain"] if has_second_chain else []),
         ]  # fmt: skip

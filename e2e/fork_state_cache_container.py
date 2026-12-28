@@ -6,6 +6,8 @@ from pathlib import Path
 from command_runner import CommandRunner
 
 READY_TIMEOUT_SECONDS = 30
+# Beside the lanes' own (parallel_flow_lane.py).
+NETWORK_SUBNET = "10.207.0.0/26"
 
 
 class ForkStateCacheContainer:
@@ -21,7 +23,7 @@ class ForkStateCacheContainer:
 
     async def start(self) -> None:
         await self.stop()
-        await self.runner.run(["docker", "network", "create", self.network_name])
+        await self.runner.run(["docker", "network", "create", "--subnet", NETWORK_SUBNET, self.network_name])
         await self.runner.run([
             "docker", "run", "-d", "--rm", "--name", self.container_name, "--network", self.network_name,
             "--env", f"FORK_STATE_CACHE_UPSTREAM_URL={self.upstream_url}",
