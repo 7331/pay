@@ -2,7 +2,7 @@
 // coin; "Pay 2.00 USDC on Polygon" takes a slot and goes on to that invoice's send screen, the tap being the payer's
 // confirmation of coin and network there too. Viewing the page takes nothing, so a bot reading links holds no slot.
 import { ArrowLeft, ArrowRight, RefreshCw } from "lucide-react"
-import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { type ReactNode, useCallback, useEffect, useState } from "react"
 import { Link, useLocation, useNavigate, useParams } from "react-router"
 
 import { CoinChoiceRows } from "@/components/coin_choice_rows"
@@ -14,23 +14,22 @@ import { RollingNumberText } from "@/components/rolling_number_text"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { buildInvoicePagePath } from "@/hooks/use_created_invoice_share"
-import { buildPaymentLinkTakenInvoiceHistoryState, readPaymentLinkTakenInvoiceId } from "@/hooks/use_created_payment_link_share"
+import { buildInvoicePagePath, readPaymentLinkTakenInvoiceId } from "@/hooks/use_created_invoice_share"
 import type { PageLoadError } from "@/hooks/use_invoice_polling"
 import { usePayerDocumentLanguage } from "@/hooks/use_payer_document_language"
+import { formatFiatAmount } from "@/lib/amount_formatting"
 import { fetchApiJson, findApiError } from "@/lib/api_client"
 import type { PublicInvoice, PublicPaymentLink } from "@/lib/api_types"
-import { buildCoinNetworkConfirmationKey, rememberCoinNetworkConfirmation } from "@/lib/coin_network_confirmation"
-import { describePayerError } from "@/lib/payer_errors"
-import { formatFiatAmount } from "@/lib/amount_formatting"
-import { readPayerStrings } from "@/lib/payer_language"
-import { buildPaymentOptionKey, groupPaymentOptionsByCoin } from "@/lib/payment_options"
-import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
+import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
+import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
+import { describePayerError } from "@/lib/payer_errors"
+import { readPayerStrings } from "@/lib/payer_language"
+import { buildCoinNetworkConfirmationKey, rememberCoinNetworkConfirmation } from "@/lib/payer_session_storage"
+import { buildPaymentOptionKey, groupPaymentOptionsByCoin } from "@/lib/payment_options"
 import { CreatorShareLayer } from "@/pages/invoice_payment/creator_share_layer"
 import { useInvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
 import { InvoiceTopBar } from "@/pages/invoice_payment/invoice_screen_parts"
-import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 
 const loadRetryMilliseconds = 3000
 
@@ -117,7 +116,7 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
         rememberCoinNetworkConfirmation(buildCoinNetworkConfirmationKey(payerInvoice.id, payerInvoice.chain.id, payerInvoice.asset.symbol))
       }
       // Back from the invoice comes here and offers it again, rather than a second slot.
-      await navigate(pageLocation.pathname, { replace: true, state: buildPaymentLinkTakenInvoiceHistoryState(payerInvoice.id) })
+      await navigate(pageLocation.pathname, { replace: true, state: { paymentLinkTakenInvoiceId: payerInvoice.id } })
       await navigate(buildInvoicePagePath(payerInvoice.id))
     } catch (takeSlotError) {
       setIsCommitting(false)

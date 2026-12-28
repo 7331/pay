@@ -14,11 +14,10 @@ import { useCurrentTimeEverySecond } from "@/hooks/use_current_time_every_second
 import { useInvoicePolling } from "@/hooks/use_invoice_polling"
 import { usePayerDocumentLanguage } from "@/hooks/use_payer_document_language"
 import type { PublicInvoice } from "@/lib/api_types"
-import {
-  buildCoinNetworkConfirmationKey,
-  readCoinNetworkConfirmation,
-  rememberCoinNetworkConfirmation,
-} from "@/lib/coin_network_confirmation"
+import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
+import { cn } from "@/lib/class_names"
+import { readPayerStrings } from "@/lib/payer_language"
+import { buildCoinNetworkConfirmationKey, readCoinNetworkConfirmation, rememberCoinNetworkConfirmation } from "@/lib/payer_session_storage"
 import { InvoiceCoinChoiceScreen } from "@/pages/invoice_payment/coin_choice_screen"
 import { CreatorShareLayer } from "@/pages/invoice_payment/creator_share_layer"
 import { useInvoicePageActions } from "@/pages/invoice_payment/invoice_page_actions"
@@ -33,9 +32,6 @@ import {
   InvoicePriceLapsedScreen,
   InvoiceRefundUnderwayScreen,
 } from "@/pages/invoice_payment/settled_screens"
-import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
-import { readPayerStrings } from "@/lib/payer_language"
-import { cn } from "@/lib/class_names"
 
 // main.tsx loads this route through Promise.all beside the payer language, which knip does not follow.
 /** @public */

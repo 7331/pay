@@ -5,10 +5,10 @@ import { Copy } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import type { ReactNode } from "react"
 
-import { DrawnCheckPath } from "@/components/drawn_check_path"
+import { DrawnCheckPath } from "@/components/success_check_mark"
 import { useCopyFeedback } from "@/hooks/use_copy_feedback"
-import { popSpring, pressedScale } from "@/lib/motion_presets"
 import { cn } from "@/lib/class_names"
+import { popSpring, pressedScale } from "@/lib/motion_presets"
 
 export function TapToCopyButton({
   textToCopy,

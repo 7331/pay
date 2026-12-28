@@ -1,8 +1,6 @@
 // Copies text and says for a moment what became of it, for every button that copies.
 import { useEffect, useRef, useState } from "react"
 
-import { vibrateBriefly } from "@/lib/haptic_feedback"
-
 const feedbackMilliseconds = 1600
 
 async function copyTextToClipboard(text: string): Promise<void> {
@@ -44,4 +42,10 @@ export function useCopyFeedback() {
   }
 
   return { copyFeedback, copyText }
+}
+
+// A short buzz on phones that have it (Android Chrome; iOS Safari has no Vibration API), nothing elsewhere
+// (https://developer.mozilla.org/en-US/docs/Web/API/Navigator/vibrate).
+function vibrateBriefly(): void {
+  if (typeof navigator.vibrate === "function") navigator.vibrate(12)
 }

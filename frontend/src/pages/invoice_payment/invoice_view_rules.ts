@@ -11,13 +11,12 @@ import {
 } from "@/lib/amount_formatting"
 import type { OperationStatus, PublicInvoice } from "@/lib/api_types"
 import { formatPrice, invoiceIsPricedInMoney } from "@/lib/invoice_price"
-import { formatPayerDateTime, formatPayerList } from "@/lib/payer_formatting"
-import { readPayerStrings } from "@/lib/payer_language"
+import { readPayerLanguageTag, readPayerStrings } from "@/lib/payer_language"
 import type { StrayPaymentOutcome } from "@/lib/payer_strings/payer_strings_type"
+import { formatLocalDateTime, millisecondsUntil } from "@/lib/time_formatting"
 import { invoiceWasRefunded, listInvoiceAssetRefunds, listRefundsUnderway } from "@/pages/invoice_payment/invoice_refund_rules"
-import { millisecondsUntil } from "@/lib/time_formatting"
 
-export type InvoiceViewKind = "choose_coin" | "send_payment" | "price_lapsed" | "refund_underway" | "confirming" | "paid" | "closed"
+type InvoiceViewKind = "choose_coin" | "send_payment" | "price_lapsed" | "refund_underway" | "confirming" | "paid" | "closed"
 
 function quoteHasLapsed(invoice: PublicInvoice): boolean {
   return invoiceIsPricedInMoney(invoice) && invoice.quote !== null && millisecondsUntil(invoice.quote.expires_at) <= 0
@@ -59,7 +58,7 @@ function paymentIsOnItsWay(invoice: PublicInvoice): boolean {
   return invoice.is_payment_seen && (invoice.status === "awaiting_payment" || invoice.status === "underpaid")
 }
 
-export interface MoneroConfirmationProgress {
+interface MoneroConfirmationProgress {
   // "Seen" (pool only) or "Confirming 3 of 10".
   title: string
   // The ring's arc: a sliver while only seen, then confirmations over the final count, never full (the paid screen's
@@ -398,4 +397,25 @@ export function readBackToShopUrlBeforePayment(invoice: PublicInvoice, { payment
   if (invoice.status !== "awaiting_asset" && invoice.status !== "awaiting_payment") return null
   if (paymentWasSent || invoice.payments.length > 0 || invoice.stray_payments.length > 0) return null
   return invoice.return_url
+}
+
+// Dates and lists on the payer's pages in the payer's language, through Intl
+// (https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl). Amounts never come through
+// here: crypto stays the exact formatted API string and fiat stays formatFiatAmount's en-US
+// "$5.00" in every language, so a fiat figure never uses another decimal mark than the crypto amount beside it
+// ("50,00" next to "201.946" could be misread a thousandfold). English keeps the pages' old output.
+function formatPayerDateTime(isoTimestamp: string): string {
+  const payerLanguageTag = readPayerLanguageTag()
+  if (payerLanguageTag === "en") return formatLocalDateTime(isoTimestamp)
+  return new Date(isoTimestamp).toLocaleString(payerLanguageTag, { dateStyle: "medium", timeStyle: "short" })
+}
+
+// "1.00 USDC and 2.00 POL"; three or more: "a, b and c" in English, Intl.ListFormat's conjunction elsewhere
+// (https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/ListFormat).
+function formatPayerList(listItems: string[]): string {
+  const payerLanguageTag = readPayerLanguageTag()
+  if (payerLanguageTag === "en" || typeof Intl.ListFormat !== "function") {
+    return listItems.length > 1 ? `${listItems.slice(0, -1).join(", ")} and ${listItems.at(-1)}` : (listItems[0] ?? "")
+  }
+  return new Intl.ListFormat(payerLanguageTag, { style: "long", type: "conjunction" }).format(listItems)
 }

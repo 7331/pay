@@ -169,14 +169,14 @@ function describeApiError(apiError: APIError): string {
     case "rate_limited":
       return `Too many tries from your network. Wait ${describeWaitTime(apiError.retryAfterSeconds)} and try again.`
     case "too_many_open_invoices":
-      // `/` says when the next one closes (lib/invoice_creation_errors.ts); this is the sentence elsewhere.
+      // `/` says when the next one closes (describeInvoiceCreationError); this is the sentence elsewhere.
       return "Too many open links from your network right now. Unpaid links close on their own when their time to pay runs out; try again after that."
     case "public_invoice_capacity_reached":
       return `This site has too many open payment links right now. Wait ${describeWaitTime(apiError.retryAfterSeconds)} and try again.`
     case "validation_error":
       return describeValidationError(apiError.field)
     case "amount_below_minimum":
-      // The page that makes an invoice knows the currency (lib/invoice_creation_errors.ts); this is the sentence elsewhere.
+      // The page that makes an invoice knows the currency (describeInvoiceCreationError); this is the sentence elsewhere.
       return "Amount: below the smallest invoice this site makes."
     case "amount_below_asset_minimum":
       return "Amount: below the smallest amount this coin can be sent in."

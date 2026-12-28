@@ -1,5 +1,6 @@
 // Amounts are decimal strings from the API. Base-unit math is BigInt string math, never floats; display rounds to at
 // most six places and shows at least two ("5" reads "5.00").
+import type { PublicInvoice } from "@/lib/api_types"
 
 const plainDecimalPattern = /^\d+(\.\d+)?$/
 
@@ -84,4 +85,16 @@ export const addressPattern = /^0x[0-9a-fA-F]{40}$/
 
 export function buildExplorerTransactionUrl(explorerUrl: string, transactionHash: string): string {
   return `${explorerUrl.replace(/\/+$/, "")}/tx/${transactionHash}`
+}
+
+// What the chain has shown: the final amount plus every payment not final yet (while `confirming` the API's
+// `amount_received` is still "0" and the money seen is only in `payments`); null with nothing seen.
+export function sumSeenAmount(invoice: PublicInvoice): string | null {
+  const decimals = invoice.asset?.decimals
+  if (decimals === undefined) return null
+  const pendingAmounts = invoice.payments.filter((payment) => !payment.is_final).map((payment) => payment.amount)
+  const seenBaseUnits = [invoice.amount_received ?? "0", ...pendingAmounts]
+    .filter(isPlainDecimalString)
+    .reduce((sumBaseUnits, amount) => sumBaseUnits + convertDecimalToBaseUnits(amount, decimals), 0n)
+  return seenBaseUnits > 0n ? convertBaseUnitsToDecimal(seenBaseUnits, decimals) : null
 }

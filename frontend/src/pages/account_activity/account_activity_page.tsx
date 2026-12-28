@@ -5,28 +5,41 @@ import { BellRing } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
+import { toast } from "sonner"
 
 import { PageColumn } from "@/components/page_column"
 import { SignInGate } from "@/components/sign_in_gate"
 import { SiteTopBar } from "@/components/site_top_bar"
 import { Button } from "@/components/ui/button"
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { usePagedList } from "@/hooks/use_paged_list"
-import { followAccountEventStream, type EventStreamConnectionState } from "@/lib/account_event_stream"
-import type { AccountEvent, AccountInvoice, AccountPaymentLink, AccountSchedule, DepositAddress } from "@/lib/api_types"
+import { useCurrentTimeEverySecond } from "@/hooks/use_current_time_every_second"
+import { type PagedList, usePagedList } from "@/hooks/use_paged_list"
+import { type EventStreamConnectionState, followAccountEventStream } from "@/lib/account_event_stream"
+import { formatFiatAmount } from "@/lib/amount_formatting"
+import { fetchApiJson } from "@/lib/api_client"
+import type { AccountEvent, AccountInvoice, AccountInvoicePage, AccountPaymentLink, AccountSchedule, DepositAddress } from "@/lib/api_types"
+import { cn } from "@/lib/class_names"
 import { popSpring } from "@/lib/motion_presets"
-import { readNotificationPermission, showBrowserNotification, showEventToast } from "@/pages/account_activity/account_event_alerts"
-import { AccountEventList } from "@/pages/account_activity/account_event_list"
-import { AccountInvoiceList } from "@/pages/account_activity/account_invoice_list"
+import { formatShortTime } from "@/lib/time_formatting"
+import { AccountInvoiceList, InvoiceActionsOverlay } from "@/pages/account_activity/account_invoice_list"
+import { LoadOlderButton } from "@/pages/account_activity/account_list_parts"
 import { AccountDepositAddressList } from "@/pages/account_activity/deposit_address_list"
-import { InvoiceActionsOverlay } from "@/pages/account_activity/invoice_actions_overlay"
-import { findAccountEventHref, findAccountEventInvoiceId } from "@/pages/account_activity/invoice_descriptions"
+import {
+  accountEventTitles,
+  type AccountEventTone,
+  accountEventTones,
+  describeAccountEventLine,
+  describeInvoiceAmount,
+  describeInvoiceLine,
+  findAccountEventHref,
+  findAccountEventInvoiceId,
+} from "@/pages/account_activity/invoice_descriptions"
 import { NeedsYouSection } from "@/pages/account_activity/needs_you_section"
-import { PaidTodayTotal } from "@/pages/account_activity/paid_today_total"
 import { AccountPaymentLinkList } from "@/pages/account_activity/payment_link_list"
 import { AccountScheduleList } from "@/pages/account_activity/schedule_list"
-import { useAccountMoneroWallets } from "@/pages/account_activity/use_account_monero_wallets"
 
 const liveReloadDelayMilliseconds = 1000
 
@@ -57,7 +70,6 @@ function SignedInAccountActivity() {
   // `/activity#schedules` (where `/` goes after setting up a repeating invoice) opens the Links tab at its repeating
   // invoices.
   const opensAtSchedules = useLocation().hash === "#schedules"
-  const startingTabValue = opensAtSchedules ? "payment_links" : "invoices"
   // Counts the debounced reloads after live events: every list reads its shown rows again with it.
   const [liveReloadCount, setLiveReloadCount] = useState(0)
   const invoiceList = usePagedList<AccountInvoice>("/api/v1/invoices", liveReloadCount)
@@ -71,7 +83,6 @@ function SignedInAccountActivity() {
   const depositAddressList = usePagedList<DepositAddress>("/api/v1/deposit-addresses", liveReloadCount)
   // The stream brings the new events, so the history is read once.
   const eventHistory = usePagedList<AccountEvent>("/api/v1/events")
-  const { moneroWalletsNeedingLookahead, confirmWidenedLookahead } = useAccountMoneroWallets(liveReloadCount)
   const [liveEvents, setLiveEvents] = useState<AccountEvent[]>([])
   const [eventsCaughtUp, setEventsCaughtUp] = useState(false)
   const [connectionState, setConnectionState] = useState<EventStreamConnectionState>("connecting")
@@ -180,16 +191,9 @@ function SignedInAccountActivity() {
         </p>
       ) : null}
 
-      {invoices ? (
-        <NeedsYouSection
-          invoices={invoices}
-          onResolveInvoice={setOpenedInvoiceId}
-          moneroWalletsNeedingLookahead={moneroWalletsNeedingLookahead}
-          onConfirmMoneroLookahead={confirmWidenedLookahead}
-        />
-      ) : null}
+      {invoices ? <NeedsYouSection invoices={invoices} liveReloadCount={liveReloadCount} onResolveInvoice={setOpenedInvoiceId} /> : null}
 
-      <Tabs defaultValue={startingTabValue} className="mt-4 flex-1">
+      <Tabs defaultValue={opensAtSchedules ? "payment_links" : "invoices"} className="mt-4 flex-1">
         {/* 44 px tabs; "Updates", not "Live", which already names the stream state above. */}
         <TabsList className="grid w-full grid-cols-4 group-data-horizontal/tabs:h-[50px]">
           <TabsTrigger value="invoices" className="touch-target-hit-area h-11 text-[15px]">
@@ -230,5 +234,171 @@ function SignedInAccountActivity() {
         onInvoiceChange={(nextInvoice) => changeInvoice(nextInvoice.id, () => nextInvoice)}
       />
     </PageColumn>
+  )
+}
+
+// `/activity`'s "Updates" tab: the live events of the stream and the history (`GET /api/v1/events`) in one list.
+const toneDotClassNames: Record<AccountEventTone, string> = {
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-destructive",
+  info: "bg-foreground/40",
+}
+
+// Each event once, newest first: the stream and a history page can both hold it. Ids are random (`evt_...`), so the
+// order is the time each event was recorded, ties broken by id.
+function mergeAccountEventsNewestFirst(...accountEventLists: AccountEvent[][]): AccountEvent[] {
+  const accountEventById = new Map(accountEventLists.flat().map((accountEvent) => [accountEvent.id, accountEvent]))
+  return [...accountEventById.values()].sort(
+    (first, second) => new Date(second.created_at).getTime() - new Date(first.created_at).getTime() || second.id.localeCompare(first.id),
+  )
+}
+
+function AccountEventList({
+  liveEvents,
+  eventHistory,
+  eventsCaughtUp,
+  onOpenAccountEvent,
+}: {
+  liveEvents: AccountEvent[]
+  eventHistory: PagedList<AccountEvent>
+  eventsCaughtUp: boolean
+  onOpenAccountEvent(accountEvent: AccountEvent): void
+}) {
+  const accountEvents = mergeAccountEventsNewestFirst(liveEvents, eventHistory.rows ?? [])
+  // The live events show even when the history's first page failed; "Load older" then tries that page again.
+  const historyFailed = eventHistory.rows === null && eventHistory.loadError !== ""
+  return (
+    <>
+      {accountEvents.length === 0 ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>{eventsCaughtUp ? "Quiet so far" : "Connecting…"}</EmptyTitle>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <ItemGroup id="event_list" className="gap-0 rounded-2xl border">
+          {accountEvents.map((accountEvent) => (
+            <Item key={accountEvent.id} asChild size="sm" className="min-h-14 rounded-none border-b-border last:border-b-transparent">
+              <button type="button" onClick={() => onOpenAccountEvent(accountEvent)} className="w-full text-left">
+                <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", toneDotClassNames[accountEventTones[accountEvent.type] ?? "info"])} />
+                <ItemContent className="min-w-0">
+                  <ItemTitle>{accountEventTitles[accountEvent.type] ?? accountEvent.type}</ItemTitle>
+                  <ItemDescription className="truncate">{describeAccountEventLine(accountEvent)}</ItemDescription>
+                </ItemContent>
+                <span className="shrink-0 text-xs text-muted-foreground">{formatShortTime(accountEvent.created_at)}</span>
+              </button>
+            </Item>
+          ))}
+        </ItemGroup>
+      )}
+      <LoadOlderButton
+        id="load_older_events_button"
+        list={historyFailed ? { ...eventHistory, hasOlderRows: true, olderRowsLoadError: eventHistory.loadError } : eventHistory}
+      />
+    </>
+  )
+}
+
+// Whether this page can pop a notification itself. The constructor exists on Android Chrome and Samsung Internet but
+// always throws a TypeError there, so the bell would ask for a permission that never pops anything
+// (https://developer.mozilla.org/en-US/docs/Web/API/Notification/Notification#browser_compatibility). Probed only before
+// permission is granted: the constructor then shows nothing.
+function readNotificationPermission(): NotificationPermission | "unsupported" {
+  if (!("Notification" in window)) return "unsupported"
+  if (Notification.permission === "default") {
+    try {
+      new Notification("").close()
+    } catch {
+      return "unsupported"
+    }
+  }
+  return Notification.permission
+}
+
+function showBrowserNotification(accountEvent: AccountEvent, openAccountEvent: (accountEvent: AccountEvent) => void) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return
+  const title = accountEventTitles[accountEvent.type] ?? accountEvent.type
+  let popup: Notification
+  try {
+    popup =
+      accountEvent.invoice_id === null
+        ? new Notification(title, { body: describeAccountEventLine(accountEvent), tag: `account_event_${accountEvent.id}` })
+        : new Notification(`${title}: ${describeInvoiceAmount(accountEvent.data.invoice)}`, {
+            body: describeInvoiceLine(accountEvent.data.invoice) || accountEvent.invoice_id,
+            tag: `account_event_${accountEvent.id}`,
+          })
+  } catch {
+    // Most mobile browsers throw a TypeError here (only a service worker may notify there:
+    // https://developer.mozilla.org/en-US/docs/Web/API/Notification/Notification); the toast still shows.
+    return
+  }
+  popup.addEventListener("click", () => {
+    window.focus()
+    openAccountEvent(accountEvent)
+    popup.close()
+  })
+}
+
+function showEventToast(accountEvent: AccountEvent, openAccountEvent: (accountEvent: AccountEvent) => void) {
+  const title = accountEventTitles[accountEvent.type] ?? accountEvent.type
+  const tone = accountEventTones[accountEvent.type] ?? "info"
+  const toastOptions = {
+    description: describeAccountEventLine(accountEvent),
+    // "View", not "Open": "Open" is also an invoice status a list row could show beside the toast.
+    action: { label: "View", onClick: () => openAccountEvent(accountEvent) },
+  }
+  if (tone === "success") toast.success(title, toastOptions)
+  else if (tone === "warning") toast.warning(title, toastOptions)
+  else if (tone === "danger") toast.error(title, toastOptions)
+  else toast.info(title, toastOptions)
+}
+
+const paidStatuses = new Set(["paid", "overpaid"])
+// The most rows the API answers at once.
+const largestPageSize = 200
+
+async function readPaidUsdSince(paidFrom: Date): Promise<string> {
+  let totalCents = 0
+  let cursor: string | null = null
+  do {
+    const query = new URLSearchParams({ paid_from: paidFrom.toISOString(), limit: String(largestPageSize) })
+    if (cursor !== null) query.set("cursor", cursor)
+    const page: AccountInvoicePage = await fetchApiJson<AccountInvoicePage>(`/api/v1/invoices?${query}`)
+    for (const invoice of page.items) {
+      if (paidStatuses.has(invoice.status) && invoice.estimated_value.usd !== null) totalCents += Math.round(Number(invoice.estimated_value.usd) * 100)
+    }
+    cursor = page.next_cursor
+  } while (cursor !== null)
+  return formatFiatAmount((totalCents / 100).toFixed(2), "USD")
+}
+
+// What was paid since midnight here, whenever the invoices were made. Read again with `reloadCount` and when a new day
+// starts; a failed read keeps the last total, and says so when there is none.
+function PaidTodayTotal({ reloadCount }: { reloadCount: number }) {
+  const [paidTodayText, setPaidTodayText] = useState("…")
+  const midnightMilliseconds = new Date(useCurrentTimeEverySecond()).setHours(0, 0, 0, 0)
+  useEffect(() => {
+    let isCurrent = true
+    readPaidUsdSince(new Date(midnightMilliseconds)).then(
+      (nextPaidTodayText) => {
+        if (isCurrent) setPaidTodayText(nextPaidTodayText)
+      },
+      (readError: unknown) => {
+        console.warn("Today's total could not be read.", readError)
+        if (isCurrent) setPaidTodayText((currentText) => (currentText === "…" ? "can't load" : currentText))
+      },
+    )
+    return () => {
+      isCurrent = false
+    }
+  }, [midnightMilliseconds, reloadCount])
+  return (
+    <p className="text-[15px] text-muted-foreground">
+      Paid today{" "}
+      <span data-testid="paid_today_total" className="font-semibold text-foreground tabular-nums">
+        {paidTodayText}
+      </span>
+    </p>
   )
 }

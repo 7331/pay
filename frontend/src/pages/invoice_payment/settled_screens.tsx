@@ -4,24 +4,23 @@
 import { ArrowUpRight, Clock, Eye, RefreshCw, Store, Undo2, X } from "lucide-react"
 import { useState } from "react"
 
-import { ConfirmingProgressRing } from "@/components/confirming_progress_ring"
 import { ErrorAlert } from "@/components/error_alert"
 import { PageColumn } from "@/components/page_column"
 import { RollingNumberText } from "@/components/rolling_number_text"
-import { SuccessCheckMark } from "@/components/success_check_mark"
+import { ConfirmingProgressRing, SuccessCheckMark } from "@/components/success_check_mark"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { buildExplorerTransactionUrl, formatDecimalForDisplay } from "@/lib/amount_formatting"
+import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
+import { buildExplorerTransactionUrl, formatDecimalForDisplay, sumSeenAmount } from "@/lib/amount_formatting"
 import { fetchApiJson } from "@/lib/api_client"
 import type { PublicInvoice } from "@/lib/api_types"
+import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
+import { cn } from "@/lib/class_names"
 import { describePayerError } from "@/lib/payer_errors"
 import { readPayerStrings } from "@/lib/payer_language"
 import { readUsualFinalityMinutes } from "@/lib/payment_options"
-import { sumSeenAmount } from "@/lib/seen_amount"
-import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import type { InvoicePageActions } from "@/pages/invoice_payment/invoice_page_actions"
 import { invoiceWasRefunded } from "@/pages/invoice_payment/invoice_refund_rules"
-import { RefundMessageLine, RefundRequestButton } from "@/pages/invoice_payment/refund_request_button"
 import {
   InvoiceContextLine,
   InvoiceFlagLines,
@@ -30,6 +29,8 @@ import {
   InvoiceStatusHeading,
   InvoiceTopBar,
   OutcomeSentenceLine,
+  RefundMessageLine,
+  RefundRequestButton,
   SellerSupportLine,
 } from "@/pages/invoice_payment/invoice_screen_parts"
 import {
@@ -40,11 +41,9 @@ import {
   describeMoneroConfirmationProgress,
   describeMoneroConfirmingLine,
   describeRefundUnderwayLine,
-  invoiceIsOnMonero,
   describeUnderpaidRefundLine,
+  invoiceIsOnMonero,
 } from "@/pages/invoice_payment/invoice_view_rules"
-import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/class_names"
 
 export function InvoiceConfirmingScreen({ invoice }: { invoice: PublicInvoice }) {
   const assetSymbol = invoice.asset?.symbol ?? ""

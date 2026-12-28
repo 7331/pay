@@ -2,33 +2,31 @@
 // Standard Webhooks. Changing the URL or rotating the secret asks for a fresh passkey check; the `whsec_` secret shows
 // once. "Send test event" queues a sample of the picked type, signed like a real one and marked `"is_test": true`.
 import { RotateCw, Send } from "lucide-react"
-import { useEffect, useState } from "react"
+import { type FormEvent, useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
 import { AccountWebhookDeliveryList } from "@/components/account_webhook_delivery_list"
-import { AccountWebhookURLForm } from "@/components/account_webhook_url_form"
 import { ConfirmDialog } from "@/components/confirm_dialog"
 import { ErrorAlert } from "@/components/error_alert"
 import { LoadState } from "@/components/load_state"
+import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
 import { Button } from "@/components/ui/button"
+import { Field, FieldError, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountResource } from "@/hooks/use_account_resource"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { fetchApiJson } from "@/lib/api_client"
+import { describeError, fetchApiJson, findApiError } from "@/lib/api_client"
 import type { AccountWebhook, AccountWebhookDelivery, ChangedAccountWebhook, WebhookTestEventType } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
-import {
-  describePasskeyError,
-  passkeysAreSupported,
-  rotateAccountWebhookSecretWithPasskey,
-} from "@/lib/passkey_access"
-import { formatShortTime } from "@/lib/time_formatting"
 import { cn } from "@/lib/class_names"
+import { describePasskeyError, passkeysAreSupported, rotateAccountWebhookSecretWithPasskey, setAccountWebhookWithPasskey } from "@/lib/passkey_access"
+import { formatShortTime } from "@/lib/time_formatting"
 
 // While a delivery is queued or retrying soon, the list rereads itself this often.
 const pendingDeliveryRefreshMilliseconds = 4000
@@ -326,5 +324,87 @@ export function AccountWebhookSettings() {
         )}
       </ResponsiveSheet>
     </>
+  )
+}
+
+// The webhook sheet's URL step: the URL, then a fresh passkey check of this account.
+// The API takes only https:// from the public internet. A page served over http is a local stack, whose webhook receiver
+// is on http too.
+const webhookUrlProtocols = new Set(["https:", window.location.protocol])
+
+const maximumWebhookUrlLength = 2048
+
+function AccountWebhookURLForm({
+  currentWebhookUrl,
+  passkeyPromptIsOpen,
+  onPasskeyPromptChange,
+  onBack,
+  onSaved,
+}: {
+  currentWebhookUrl: string | null
+  passkeyPromptIsOpen: boolean
+  onPasskeyPromptChange(passkeyPromptIsOpen: boolean): void
+  onBack(): void
+  onSaved(updatedWebhook: ChangedAccountWebhook): void
+}) {
+  const { refreshSessionIfEnded } = useAccountSession()
+  const [webhookUrlText, setWebhookUrlText] = useState(currentWebhookUrl ?? "")
+  const [webhookUrlError, setWebhookUrlError] = useState("")
+  const [saveError, setSaveError] = useState("")
+
+  async function confirmWithPasskey(submitEvent: FormEvent) {
+    submitEvent.preventDefault()
+    setSaveError("")
+    const trimmedUrl = webhookUrlText.trim()
+    let nextUrlError = ""
+    try {
+      if (!trimmedUrl) nextUrlError = "Paste your server's webhook URL."
+      else if (trimmedUrl.length > maximumWebhookUrlLength) nextUrlError = `That URL is too long: at most ${maximumWebhookUrlLength} characters.`
+      else if (!webhookUrlProtocols.has(new URL(trimmedUrl).protocol)) nextUrlError = "Use an https:// URL."
+    } catch {
+      nextUrlError = "That's not a URL. It starts with https://."
+    }
+    setWebhookUrlError(nextUrlError)
+    if (nextUrlError) return
+    onPasskeyPromptChange(true)
+    try {
+      onSaved(await setAccountWebhookWithPasskey(trimmedUrl))
+    } catch (saveFailure) {
+      if (await refreshSessionIfEnded(saveFailure)) return
+      const apiError = findApiError(saveFailure)
+      if (apiError?.field === "url" || apiError?.code === "webhook_url_invalid" || apiError?.code === "webhook_url_not_public")
+        setWebhookUrlError(describeError(saveFailure))
+      else setSaveError(describePasskeyError(saveFailure))
+    } finally {
+      onPasskeyPromptChange(false)
+    }
+  }
+
+  return (
+    <form onSubmit={(submitEvent) => void confirmWithPasskey(submitEvent)} noValidate className="flex flex-col">
+      <Field data-invalid={Boolean(webhookUrlError) || undefined}>
+        <FieldLabel htmlFor="settings_webhook_url_input">URL</FieldLabel>
+        <Input
+          id="settings_webhook_url_input"
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          autoCapitalize="off"
+          placeholder="e.g. https://yourshop.com/webhooks/pay"
+          value={webhookUrlText}
+          aria-invalid={Boolean(webhookUrlError)}
+          onChange={(changeEvent) => {
+            setWebhookUrlText(changeEvent.target.value)
+            setWebhookUrlError("")
+            setSaveError("")
+          }}
+          className="h-12 rounded-xl px-3.5 font-mono text-base"
+        />
+        <FieldError id="settings_webhook_url_error">{webhookUrlError}</FieldError>
+      </Field>
+      <ErrorAlert id="settings_webhook_change_message" className="mt-4">{saveError}</ErrorAlert>
+      <PasskeyConfirmButtons confirmButtonId="settings_confirm_webhook_button" passkeyPromptIsOpen={passkeyPromptIsOpen} onBack={onBack} />
+    </form>
   )
 }

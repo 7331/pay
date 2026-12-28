@@ -1,22 +1,22 @@
 // Pieces several payer screens share: the top bar, the status heading, the settled screens' context and outcome
 // lines, the refund rows and the flag lines.
-import { ArrowLeft, ArrowUpRight, ChevronDown, CircleAlert, Eye, Share } from "lucide-react"
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { ArrowLeft, ArrowUpRight, Check, ChevronDown, CircleAlert, Copy, Eye, Share, Undo2 } from "lucide-react"
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
 
 import { BrandMark } from "@/components/brand_mark"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
+import { useCopyFeedback } from "@/hooks/use_copy_feedback"
 import { buildExplorerTransactionUrl, formatDecimalForDisplay, shortenHexString } from "@/lib/amount_formatting"
 import type { PublicInvoice } from "@/lib/api_types"
-import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
-import { readPayerStrings } from "@/lib/payer_language"
+import { hasBrowserWallet } from "@/lib/browser_wallet"
+import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
+import { readPayerStrings } from "@/lib/payer_language"
 import { useInvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
-import {
-  describeRefundStatus,
-  describeStrayPaymentLine,
-  type OutcomeSentence,
-} from "@/pages/invoice_payment/invoice_view_rules"
+import type { RefundRequest } from "@/pages/invoice_payment/invoice_page_actions"
+import { describeRefundStatus, describeStrayPaymentLine, type OutcomeSentence } from "@/pages/invoice_payment/invoice_view_rules"
 
 // The invoice's maker (the creating tab, or the signed-in account that owns it) gets one quiet line saying this is the
 // payer's view, and the creating tab a share icon back to its overlay; a payer sees just the brand.
@@ -267,5 +267,53 @@ export function InvoiceRefundRows({ invoice }: { invoice: PublicInvoice }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+// "Get my money back" and the line under which it reports, on every screen whose invoice offers a refund.
+export function RefundMessageLine({ refundRequest: { message } }: { refundRequest: RefundRequest }) {
+  if (!message) return null
+  return (
+    <p data-testid="invoice_refund_message" role="status" className={cn("text-center text-sm break-words", message.tone === "error" ? "text-destructive" : "text-muted-foreground")}>
+      {message.text}
+    </p>
+  )
+}
+
+export function RefundRequestButton({
+  invoiceUrl,
+  refundRequest,
+  variant,
+}: {
+  invoiceUrl: string
+  refundRequest: RefundRequest
+  variant: "default" | "secondary"
+}) {
+  const { copyFeedback, copyText } = useCopyFeedback()
+  const payerStrings = readPayerStrings()
+  const buttonClassName = cn(variant === "default" ? primaryActionButtonClassName : touchTargetButtonClassName, "w-full")
+
+  async function copyInvoiceLinkForWallet() {
+    if (!(await copyText(invoiceUrl))) refundRequest.showMessage({ tone: "error", text: payerStrings.couldntCopyUseAddressBar })
+  }
+
+  // No wallet in this browser: say how to get to one (the wallet app's own browser) and hand over the link.
+  if (!hasBrowserWallet()) {
+    return (
+      <>
+        <p data-testid="invoice_refund_how_to" className="text-center text-sm text-muted-foreground">
+          {payerStrings.refundHowToWithoutWallet}
+        </p>
+        <Button id="copy_refund_link_button" variant={variant} className={buttonClassName} onClick={() => void copyInvoiceLinkForWallet()}>
+          {copyFeedback === "copied" ? <Check /> : <Copy />} {copyFeedback === "copied" ? payerStrings.linkCopied : payerStrings.copyLink}
+        </Button>
+      </>
+    )
+  }
+  return (
+    <Button id="refund_request_button" variant={variant} className={buttonClassName} disabled={refundRequest.isBusy} onClick={() => void refundRequest.requestRefund()}>
+      {refundRequest.isBusy ? <Spinner /> : <Undo2 />}
+      {refundRequest.isBusy ? payerStrings.waitingForWallet : payerStrings.getMyMoneyBack}
+    </Button>
   )
 }

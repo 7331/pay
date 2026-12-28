@@ -7,7 +7,6 @@ import { motion } from "motion/react"
 import { useEffect, useRef, useState } from "react"
 
 import { CoinLogo } from "@/components/coin_logo"
-import { CountdownRing } from "@/components/countdown_ring"
 import { PageColumn } from "@/components/page_column"
 import { RiseInEntrance } from "@/components/rise_in_entrance"
 import { RollingNumberText } from "@/components/rolling_number_text"
@@ -17,27 +16,37 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useCopyFeedback } from "@/hooks/use_copy_feedback"
+import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import { useMediaQuery } from "@/hooks/use_media_query"
-import { buildExplorerTransactionUrl, formatAmountToSendForDisplay, formatDecimalForDisplay, shortenHexString, shortenMoneroAddress } from "@/lib/amount_formatting"
+import {
+  buildExplorerTransactionUrl,
+  formatAmountToSendForDisplay,
+  formatDecimalForDisplay,
+  shortenHexString,
+  shortenMoneroAddress,
+} from "@/lib/amount_formatting"
 import type { PublicInvoice } from "@/lib/api_types"
 import { hasBrowserWallet } from "@/lib/browser_wallet"
-import { invoiceIsPricedInMoney } from "@/lib/invoice_price"
-import { readPayerStrings } from "@/lib/payer_language"
-import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
-import { popSpring } from "@/lib/motion_presets"
+import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
+import { invoiceIsPricedInMoney } from "@/lib/invoice_price"
+import { popSpring } from "@/lib/motion_presets"
+import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
+import { readPayerStrings } from "@/lib/payer_language"
+import { formatCountdown, millisecondsUntil } from "@/lib/time_formatting"
+import { type InvoicePageActions, sentPaymentLockMilliseconds } from "@/pages/invoice_payment/invoice_page_actions"
 import {
+  BackToShopLink,
   InvoiceFlagLines,
   InvoiceNote,
   InvoiceRefundRows,
   InvoiceStatusHeading,
   InvoiceTopBar,
+  RefundMessageLine,
+  RefundRequestButton,
   SellerSupportLine,
   StrayPaymentAlert,
-  BackToShopLink,
 } from "@/pages/invoice_payment/invoice_screen_parts"
-import { sentPaymentLockMilliseconds, type InvoicePageActions } from "@/pages/invoice_payment/invoice_page_actions"
-import { RefundMessageLine, RefundRequestButton } from "@/pages/invoice_payment/refund_request_button"
 import {
   describeFiatEquivalents,
   describeInvoiceStatusTitle,
@@ -46,8 +55,6 @@ import {
   padDecimalsToSamePlaces,
   readBackToShopUrlBeforePayment,
 } from "@/pages/invoice_payment/invoice_view_rules"
-import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
-import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 
 type QrKind = "payment" | "address"
 
@@ -432,5 +439,61 @@ export function InvoiceSendPaymentScreen({
       <InvoiceRefundRows invoice={invoice} />
       <SellerSupportLine invoice={invoice} />
     </PageColumn>
+  )
+}
+
+// A small timer toward a deadline: a still clock face whose wedge shrinks as time runs out, with "12:34 left" beside
+// it. No spinning arc, so it never reads as loading. Give it `key={deadlineIso}` so a new deadline starts a full face.
+const faceRadius = 8
+// The wedge is a stroke as wide as its circle is big: a dash of it is a pie slice, with a gap to the face.
+const wedgeRadius = 2.75
+const wedgeCircumference = 2 * Math.PI * wedgeRadius
+
+function CountdownRing({
+  deadlineIso,
+  currentTimeMilliseconds,
+  accessibleLabel,
+}: {
+  deadlineIso: string
+  currentTimeMilliseconds: number
+  accessibleLabel: string
+}) {
+  // The wedge shrinks from what was left when this screen first saw the deadline.
+  const [firstRemainingMilliseconds] = useState(() => Math.max(millisecondsUntil(deadlineIso), 1))
+  const remainingMilliseconds = Math.max(0, new Date(deadlineIso).getTime() - currentTimeMilliseconds)
+  const remainingFraction = Math.min(1, remainingMilliseconds / firstRemainingMilliseconds)
+  const isRunningOut = remainingMilliseconds < 120_000
+  // "29:59 left" in English, "noch 29:59" in German: the words go either side of the time the e2e reads.
+  const payerStrings = readPayerStrings()
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 text-[13px] tabular-nums",
+        isRunningOut ? "text-destructive" : "text-muted-foreground",
+      )}
+      title={accessibleLabel}
+    >
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="-rotate-90">
+        <circle cx="9" cy="9" r={faceRadius} fill="none" strokeWidth="1.5" stroke="currentColor" />
+        <circle
+          cx="9"
+          cy="9"
+          r={wedgeRadius}
+          fill="none"
+          strokeWidth={wedgeRadius * 2}
+          stroke="currentColor"
+          strokeDasharray={wedgeCircumference}
+          strokeDashoffset={wedgeCircumference * (1 - remainingFraction)}
+        />
+      </svg>
+      <span className="sr-only">{accessibleLabel} </span>
+      <span>
+        {payerStrings.countdownTextBefore ? <span aria-hidden="true">{payerStrings.countdownTextBefore}</span> : null}
+        <span data-testid="invoice_countdown" className="font-mono">
+          {formatCountdown(remainingMilliseconds)}
+        </span>
+        {payerStrings.countdownTextAfter ? <span aria-hidden="true">{payerStrings.countdownTextAfter}</span> : null}
+      </span>
+    </span>
   )
 }

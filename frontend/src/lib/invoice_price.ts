@@ -10,9 +10,9 @@ export function isMoneyCurrency(currency: string): currency is MoneyCurrencyCode
   return moneyCurrencyCodes.some((currencyCode) => currencyCode === currency)
 }
 
-// "$5.00" or "2.5 POL"; null when the price has no amount (an invoice asking a coin this site no longer lists).
-export function formatPrice(price: { amount: string | null; currency: string }): string | null {
-  if (price.amount === null) return null
+// "$5.00" or "2.5 POL"; the coin alone when the price has no amount (an invoice asking a coin this site no longer lists).
+export function formatPrice(price: { amount: string | null; currency: string }): string {
+  if (price.amount === null) return price.currency
   return isMoneyCurrency(price.currency) ? formatFiatAmount(price.amount, price.currency) : `${formatDecimalForDisplay(price.amount)} ${price.currency}`
 }
 

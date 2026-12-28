@@ -1,11 +1,6 @@
-import {
-  formatDecimalForDisplay,
-  formatFiatAmount,
-  shortenHexString,
-} from "@/lib/amount_formatting"
+import { formatDecimalForDisplay, formatFiatAmount, shortenHexString, sumSeenAmount } from "@/lib/amount_formatting"
 import type { AccountEvent, DepositAddressAccountEvent, OperatorAlertAccountEvent, PublicInvoice } from "@/lib/api_types"
 import { formatPrice } from "@/lib/invoice_price"
-import { sumSeenAmount } from "@/lib/seen_amount"
 import { formatShortTime } from "@/lib/time_formatting"
 import { listRefundsUnderway } from "@/pages/invoice_payment/invoice_refund_rules"
 
@@ -72,10 +67,7 @@ export const accountEventTones: Partial<Record<AccountEvent["type"], AccountEven
 }
 
 export function describeInvoiceAmount(invoice: PublicInvoice): string {
-  const priceText = formatPrice(invoice.price)
-  if (priceText !== null) return priceText
-  if (invoice.amount_due && invoice.asset) return `${formatDecimalForDisplay(invoice.amount_due)} ${invoice.asset.symbol}`
-  return "Invoice"
+  return invoice.price.amount === null ? "Invoice" : formatPrice(invoice.price)
 }
 
 const paidInvoiceStatuses = new Set(["paid", "overpaid"])

@@ -2,7 +2,7 @@
 // for invoices made without them, and on a Monero network its wallet and confirmations. Only an empty field means the
 // server's default; text the browser could not read is a field error. "Save" sends only what changed, in one
 // `PATCH /api/v1/account`; invoices already made keep the terms they were made with.
-import { useState, type FormEvent } from "react"
+import { type FormEvent, useState } from "react"
 import { toast } from "sonner"
 
 import { AcceptedCoinPicker } from "@/components/accepted_coin_picker"
@@ -17,10 +17,10 @@ import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { useChainList } from "@/hooks/use_chain_list"
 import { describeError } from "@/lib/api_client"
-import { describeUnderpaymentTolerancePercentProblem, normalizeUnderpaymentTolerancePercentText } from "@/lib/underpayment_tolerance_percent_text"
 import type { AccountChainSettings, AccountSession, ListedChain, UpdateAccountRequest } from "@/lib/api_types"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
+import { describeUnderpaymentTolerancePercentProblem, normalizeUnderpaymentTolerancePercentText } from "@/pages/invoice_creation/invoice_options"
 
 const inputClassName = "h-12 w-full min-w-0 rounded-xl px-3.5 text-base"
 const secondsPerMinute = 60
