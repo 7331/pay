@@ -41,7 +41,7 @@ class InvoiceSchedule(Base):
     # The invoice terms, as ``POST /invoices`` takes them and resolved the same way when the schedule was made
     # (``NewInvoice``): fixed on the schedule, so a later settings change moves none of its invoices.
     amount: Mapped[str] = mapped_column(String(40))
-    # USD, EUR or a coin symbol.
+    # USD, EUR or a coin symbol as its network spells it (``USDC.e``).
     currency: Mapped[str] = mapped_column(String(16))
     chain_keys: Mapped[list[str]] = mapped_column(ARRAY(String(32)))
     defaulted_chains: Mapped[bool] = mapped_column(Boolean)
@@ -73,7 +73,7 @@ class InvoiceSchedule(Base):
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_invoice_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     last_invoice_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The refusal code of the last failed attempt (``price_unavailable``, ``webhook_not_set``, ...), cleared by the next
+    # The error code of the last failed attempt (``price_unavailable``, ``callback_url_needs_webhook``, ...), cleared by the next
     # invoice made; failures in a row space the retries out.
     last_failure_code: Mapped[str | None] = mapped_column(String(64))
     last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

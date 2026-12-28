@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           ulimit -s unlimited 2>/dev/null || true
           uvx "semgrep==${SEMGREP_VERSION}" scan --config semgrep/house-rules.yaml --metrics=off --quiet --json \
-            semgrep/tests/house_rules_bad.py semgrep/tests/bad_presenters.py semgrep/tests/typed_logging_bad.py \
+            semgrep/tests/house_rules_bad.py semgrep/tests/bad_presenters.py \
             > "$RUNNER_TEMP/house-rules-selftest.json"
           REPORT="$RUNNER_TEMP/house-rules-selftest.json" python3 - <<'PY'
           import json, os, pathlib, re, sys

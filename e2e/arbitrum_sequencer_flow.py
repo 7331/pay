@@ -31,12 +31,12 @@ class ArbitrumSequencerScenarios:
 
     def scenarios(self) -> Scenarios:
         return {
-            "scenario_sequencer_refusal_blocks_a_healthy_fallback": (
-                self.scenario_sequencer_refusal_blocks_a_healthy_fallback
+            "scenario_sequencer_error_blocks_a_healthy_fallback": (
+                self.scenario_sequencer_error_blocks_a_healthy_fallback
             ),
         }
 
-    async def scenario_sequencer_refusal_blocks_a_healthy_fallback(self) -> dict[str, object]:
+    async def scenario_sequencer_error_blocks_a_healthy_fallback(self) -> dict[str, object]:
         chain = self.stack.chain
         invoice = await self.stack.api.create_invoice(amount="1", currency="USD", asset_symbols=["ETH", "USDC"])
         # The second endpoint really reports up on mainnet. Before the fix its answer could override the fork's down.
@@ -69,7 +69,7 @@ class ArbitrumSequencerScenarios:
                 )
                 if label != "healthy":
                     self.checks.require(
-                        reply.json().get("code") == "price_unavailable", message=f"{label}: wrong refusal"
+                        reply.json().get("detail") == "price_unavailable", message=f"{label}: wrong refusal"
                     )
                     refusals.append(label)
         finally:

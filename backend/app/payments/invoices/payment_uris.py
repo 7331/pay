@@ -3,13 +3,13 @@ from urllib.parse import quote
 from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
-    EvmChainConfiguration,
+    EVMChainConfiguration,
     MoneroChainConfiguration,
 )
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 
-class PaymentUriBuilder:
+class PaymentURIBuilder:
     """Payment URIs (PLAN.md sections 10 and 14): EIP-681 on an EVM chain, wallet2's ``monero:`` URI on a Monero
     chain."""
 
@@ -40,7 +40,7 @@ class PaymentUriBuilder:
                 return self.build_monero_payment_uri(
                     subaddress=deposit_address, asset=asset, amount_piconero=amount, note=note
                 )
-            case EvmChainConfiguration():
+            case EVMChainConfiguration():
                 if asset.token_address is None:
                     value = self.decimal_amount_formatter.to_scientific_text(amount)
                     return f"ethereum:{deposit_address}@{chain.chain_id}?value={value}"

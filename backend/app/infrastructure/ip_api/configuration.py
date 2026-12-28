@@ -4,7 +4,7 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class IpApiSettings(BaseSettings):
+class IPAPISettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="PAY_", extra="ignore", hide_input_in_errors=True)
 
     # Empty means no lookup is possible; sign-up screening then admits or refuses by PAY_SCREENING_FAIL_CLOSED.

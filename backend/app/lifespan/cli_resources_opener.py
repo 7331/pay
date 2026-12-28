@@ -5,7 +5,7 @@ from app.config import ApplicationSettings
 from app.infrastructure.postgres.client import Database
 from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
 from app.lifespan.operator_key_ring_reader import OperatorKeyRingReader
-from app.lifespan.resources import CliDatabaseResources, CliInvoiceResources
+from app.lifespan.resources import CLIDatabaseResources, CLIInvoiceResources
 from app.lifespan.store_opener import StoreOpener
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.service import ChainsService
@@ -14,7 +14,7 @@ from app.payments.invoices.wiring import InvoiceWiring
 DATABASE_POOL_SIZE = 1
 
 
-class CliResourcesOpener:
+class CLIResourcesOpener:
     """Opens what one CLI command needs, and no more. No command checks a callback URL, so none reads the fork e2e's
     private hosts switch."""
 
@@ -32,7 +32,7 @@ class CliResourcesOpener:
         )
 
     @asynccontextmanager
-    async def open_cli_invoice_resources(self) -> AsyncGenerator[CliInvoiceResources]:
+    async def open_cli_invoice_resources(self) -> AsyncGenerator[CLIInvoiceResources]:
         async with AsyncExitStack() as exit_stack:
             application_settings = ApplicationSettings()
             database, redis_client = await StoreOpener().open_stores(
@@ -41,14 +41,14 @@ class CliResourcesOpener:
                 application_name="pay-cli",
                 pool_size=DATABASE_POOL_SIZE,
             )
-            yield CliInvoiceResources(
+            yield CLIInvoiceResources(
                 database=database,
                 redis_client=redis_client,
                 invoice_wiring=await self.open_invoice_wiring(exit_stack, application_settings=application_settings),
             )
 
     @asynccontextmanager
-    async def open_cli_database(self) -> AsyncGenerator[CliDatabaseResources]:
+    async def open_cli_database(self) -> AsyncGenerator[CLIDatabaseResources]:
         """Postgres alone, with no Redis or RPC: ``record-operator-alert`` must work while either is down."""
         application_settings = ApplicationSettings()
         database = Database(
@@ -59,7 +59,7 @@ class CliResourcesOpener:
         )
         try:
             await database.assert_at_head()
-            yield CliDatabaseResources(
+            yield CLIDatabaseResources(
                 database=database,
                 public_base_url=application_settings.public_base_url.rstrip("/"),
                 chains_service=ChainsService(chains=EnabledChainsReader().read_enabled_chains()),

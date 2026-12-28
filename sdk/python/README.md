@@ -22,7 +22,8 @@ Make an API token in Settings (it asks for your passkey and shows the token once
 pass it in, as a `str` or a pydantic `SecretStr`: the SDK reads no environment variable.
 
 ```python
-from pay_7331 import PayClient
+from pay_7331.client import PayClient
+from pay_7331.invoices.invoice_checker import InvoiceChecker
 
 PAY_API_TOKEN = "pay_tok_..."
 
@@ -31,7 +32,7 @@ with PayClient(PAY_API_TOKEN) as pay:
     print(invoice.url)  # send the customer here
 
     invoice = pay.invoices.get(invoice.id)
-    if invoice.is_paid:
+    if InvoiceChecker().is_paid(invoice):
         ...  # fulfil order-1042
 ```
 
@@ -40,7 +41,7 @@ With asyncio every call has the same name and arguments:
 ```python
 import asyncio
 
-from pay_7331 import AsyncPayClient
+from pay_7331.async_client import AsyncPayClient
 
 PAY_API_TOKEN = "pay_tok_..."
 
@@ -54,7 +55,9 @@ async def create_checkout() -> str:
 print(asyncio.run(create_checkout()))
 ```
 
-The sandbox has testnets and its own accounts and tokens: `PayClient(token, base_url=pay_7331.SANDBOX_BASE_URL)`.
+The sandbox has testnets and its own accounts and tokens: `PayClient(token, base_url=SANDBOX_BASE_URL)`, with
+`SANDBOX_BASE_URL` from `pay_7331.transport.api_protocol`. The answers' types are in `pay_7331.models` and
+`pay_7331.enums`.
 
 ## Webhooks
 
@@ -65,7 +68,7 @@ signature and timestamp and returns its event. A plain
 ```python
 from aiohttp import web
 
-from pay_7331 import WebhookVerificationError, WebhookVerifier
+from pay_7331.webhook_verifier import WebhookVerifier
 
 webhook_verifier = WebhookVerifier("whsec_...")
 processed_event_ids: set[str] = set()  # use your database: a retry has the same id
@@ -74,7 +77,7 @@ processed_event_ids: set[str] = set()  # use your database: a retry has the same
 async def receive_pay_webhook(request: web.Request) -> web.Response:
     try:
         event = webhook_verifier.verify(await request.read(), headers=request.headers, accept_tests=True)
-    except WebhookVerificationError:
+    except ValueError:
         return web.Response(status=400)
     if event.is_test or event.id in processed_event_ids:
         return web.Response(status=204)
@@ -90,7 +93,7 @@ web.run_app(application, port=8080)
 ```
 
 - **Tests look real.** "Send test event" in Settings signs a paid invoice that does not exist. `accept_tests` has no
-  default so that you decide: with `False` a test is a `WebhookVerificationError`, with `True` you check
+  default so that you decide: with `False` a test is a `ValueError`, with `True` you check
   `event.is_test`, as above.
 - Pass the body exactly as received: JSON parsed and written again does not match its signature.
 - Deliveries can repeat and arrive out of order. Store `event.id` with the work it starts, and answer 2xx quickly.
@@ -133,8 +136,8 @@ Refunding a payer is not here: the API takes it only from a signed-in browser, n
 - **Amounts** are `str`, `Decimal` or `int` going out and `Decimal` coming back. A float is a `TypeError`.
 - **Statuses** are enums that are also strings: `invoice.status == InvoiceStatus.PAID` and `invoice.status == "paid"`
   are the same test. A status the API adds later arrives as a plain string.
-- **An invoice answers** `is_paid` (fulfil the order), `is_payable` (the customer can still pay at `invoice.url` and
-  no payment is on its way; it goes by this machine's clock) and `is_cancellable`.
+- **`InvoiceChecker`** answers `is_paid(invoice)` (fulfil the order), `is_payable(invoice)` (the customer can still pay
+  at `invoice.url` and no payment is on its way; it goes by this machine's clock) and `is_cancellable(invoice)`.
 - **The CSV export** is streamed, never held in memory:
 
   ```python
@@ -144,26 +147,36 @@ Refunding a payer is not here: the API takes it only from a signed-in browser, n
 
 ## Errors
 
-A refusal is a `PayApiError` with the API's `code` and `message`, the HTTP `status_code`, and `retry_after_seconds`
-when the API said when to try again:
+The SDK has no error classes of its own:
 
-| Status | Class |
+| What happened | What is raised |
 | --- | --- |
-| 400 | `PayValidationError` |
-| 401 | `PayAuthenticationError` |
-| 403 | `PayPermissionError` |
-| 404 | `PayNotFoundError` |
-| 409 | `PayConflictError` |
-| 429 | `PayRateLimitedError` |
-| 5xx | `PayServerError` |
+| The API answered an error | `httpx.HTTPStatusError` |
+| No answer: a timeout, no connection | another `httpx.HTTPError`, such as `httpx.ConnectTimeout` |
+| An answer or a signed webhook this release cannot read | pydantic's `ValidationError` |
+| A webhook that does not check out | `ValueError` |
 
-No answer, such as a timeout or a refused connection, is `PayTransportError`. An answer or a signed webhook this SDK
-cannot read, such as a proxy's page, is `PayResponseError`. All of them, and `WebhookVerificationError`, are
-`PayError`. None of their messages holds the token.
+An error answer is a code to branch on. 400 and 404 are about the request, 401 about the token, 429 about limits (its
+`Retry-After` header says how many seconds to wait) and 503 about something that is down:
+
+```python
+import httpx
+
+try:
+    pay.invoices.cancel(invoice.id)
+except httpx.HTTPStatusError as error:
+    if error.response.status_code != 400 or error.response.json()["detail"] != "invoice_has_payment":
+        raise
+    ...  # the customer paid in the meantime
+```
+
+After a timeout the request may still have reached the API. No error holds the token: the SDK takes it off the request
+once it is sent, and drops the lower-level errors that saw it.
 
 **Nothing is retried for you.** Reads are safe to repeat. So is `pay.invoices.create` with an `order_id` and
 `pay.deposit_addresses.create`, which answer the one already made. A schedule with an `order_id_prefix` is not made
-twice either: the second create is a `PayConflictError`. A repeated `pay.payment_links.create` makes a second link.
+twice either: the second create is a 400
+`order_id_prefix_used_by_schedule`. A repeated `pay.payment_links.create` makes a second link.
 
 ## Your own httpx client
 

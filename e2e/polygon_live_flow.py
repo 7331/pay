@@ -193,7 +193,7 @@ class PolygonLiveFlow:
 
     async def settle_abandoned_refund(self, invoice_id: str, *, operation_id: str, nonce_taking_hash: str) -> int:
         if not self.has_operator_account():
-            self.log.print_refusal(f"{OPERATOR_ACCOUNT_API_TOKEN_MISSING}; not starting")
+            self.log.print_error(f"{OPERATOR_ACCOUNT_API_TOKEN_MISSING}; not starting")
             return 2
         # The abandoned refund's invoice was made with the operator account's token, so it is read with it.
         self.live.gateway.operator_account_invoice_ids.add(invoice_id)
@@ -214,7 +214,7 @@ class PolygonLiveFlow:
         known_scenarios = {scenario.name: scenario for scenario in self.list_scenarios()}
         unknown_names = [name for name in scenario_names if name not in known_scenarios]
         if unknown_names:
-            self.log.print_refusal(f"unknown scenarios {unknown_names}; known: {list(known_scenarios)}")
+            self.log.print_error(f"unknown scenarios {unknown_names}; known: {list(known_scenarios)}")
             return 2
         scenarios = [known_scenarios[name] for name in scenario_names or known_scenarios]
         # Left out before the float checks and the payer's funding, so they neither refuse the run nor cost it.
@@ -228,9 +228,9 @@ class PolygonLiveFlow:
             scenarios = [scenario for scenario in scenarios if not scenario.needs_operator_account]
             for name, skipped_result in skipped_results.items():
                 self.log.write(name, phase="end", **skipped_result)
-        refusal = await self.find_refusal(scenarios)
+        refusal = await self.find_start_problem(scenarios)
         if refusal is not None:
-            self.log.print_refusal(refusal)
+            self.log.print_error(refusal)
             return 2
         operator_address = self.live.accounts.operator.address
         operator_balance_before = await self.live.chain.read_native_balance(operator_address)
@@ -248,13 +248,13 @@ class PolygonLiveFlow:
         )
         return 0 if all(result["outcome"] != "failed" for result in results.values()) else 1
 
-    async def find_refusal(self, scenarios: list[PolygonLiveScenario]) -> str | None:
+    async def find_start_problem(self, scenarios: list[PolygonLiveScenario]) -> str | None:
         """Why the run must not start, or None."""
         # First, so a crashed run's taken-but-unsent nonce is filled even while the watcher's operations wait behind it
         # (they would never leave "in flight" otherwise); a nonce an operation holds is skipped.
-        nonce_refusal = await self.live.operator.prepare_nonces()
-        if nonce_refusal is not None:
-            return f"{nonce_refusal}; not starting"
+        nonce_problem = await self.live.operator.prepare_nonces()
+        if nonce_problem is not None:
+            return f"{nonce_problem}; not starting"
         in_flight = await self.live.operator.count_operations_in_flight()
         if in_flight:
             return f"{in_flight} operations in flight; not starting"

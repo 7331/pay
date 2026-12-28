@@ -1,7 +1,7 @@
 from pydantic import SecretStr
 
 
-class BearerApiTokenReader:
+class BearerAPITokenReader:
     """Reads the bearer token of an ``Authorization`` header, before anything checks it."""
 
     def read_bearer_api_token(self, authorization_header: str | None) -> SecretStr | None:

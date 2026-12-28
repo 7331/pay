@@ -1,34 +1,6 @@
-"""Sending an account's claimed Discord messages (2026-10-13; PLAN.md section 8.4).
-
-Each is a POST of its stored JSON body to Execute Webhook (discord_webhook_urls.py), through the same resolve-and-check
-as a webhook (receiver_address_resolver.py), no redirects, ``ATTEMPT_TIMEOUT_SECONDS``. One account's messages go one after
-another, in event order, and stop at the first that is not delivered or that spends the webhook's rate limit: the rest
-are held back unsent, due when the account's sends may go again (delivery_service.py), so none overtakes an earlier
-one. The whole of an account's sends stops at ``DISCORD_SENDS_TIMEOUT_SECONDS``, well inside the claim's lease, and the
-rest are held back the same way. Discord's answers
-(https://github.com/discord/discord-api-docs/blob/main/developers/topics/rate-limits.mdx):
-
-- 2xx: delivered (``wait=true`` answers 200 once the message is saved). When ``X-RateLimit-Remaining`` is 0, the account's next messages wait
-  until ``X-RateLimit-Reset-After`` seconds from now ("should parse response headers to prevent hitting the limit").
-- 429: retried after the body's ``retry_after`` (else the ``Retry-After`` header), outside the retry schedule, and the
-  account's next messages wait as long ("rely on the ``Retry-After`` header or ``retry_after`` field"). ``"global":
-  true``, or no JSON body, pauses every account's sends (store.py).
-- Any 404, or JSON ``code`` 10015 (Unknown Webhook) or 50027 (Invalid Webhook Token, which comes with a 401)
-  (https://github.com/discord/discord-api-docs/blob/main/developers/topics/opcodes-and-status-codes.mdx, "JSON Error
-  Codes"): the webhook (or the thread it posts to) was deleted or its token is wrong. "If a webhook returns a 404
-  status you should not attempt to use it again - repeated attempts to do so will result in a temporary restriction"
-  (rate-limits.mdx), so the delivery fails at once and the loop marks the webhook deleted (discord_service.py);
-  nothing more is sent to it.
-- 400: Discord refused this message's body. Sending the same body again gets the same answer, so it fails at once
-  instead of holding the account's later messages for the whole retry schedule. JSON ``code`` 220001 ("Webhooks
-  posted to forum channels must have a thread_name or thread_id") is named apart, so /settings can say to paste the
-  URL with ``?thread_id=``.
-- Anything else (5xx, a 401 or 403 without one of those codes, a timeout): a failure on the retry schedule.
-
-A 401, 403 or 429 not scoped ``shared`` counts toward Discord's invalid request limit per IP (store.py). Clients must
-send ``User-Agent: DiscordBot ($url, $versionNumber)`` (reference.mdx, "User Agent"). Nothing logs the URL (it carries
-the token) or the body.
-"""
+"""Sends one account's Discord messages in order and stops at the first that fails or spends the rate limit, so none
+overtakes an earlier one (PLAN.md section 8.4). A 404 or a wrong token means the webhook is gone and a 400 means Discord
+rejects this text, so neither is sent again. The URL holds the token, so the URL and the body are never logged."""
 
 import asyncio
 from datetime import datetime
@@ -36,7 +8,7 @@ from datetime import datetime
 import httpx
 
 from app.payments.account_webhooks.discord_answer_reader import DiscordAnswerReader
-from app.payments.account_webhooks.discord_webhook_urls import DiscordWebhookUrlTranslator
+from app.payments.account_webhooks.discord_webhook_urls import DiscordWebhookURLTranslator
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason
 from app.payments.account_webhooks.models import (
     AccountDiscordSendResult,
@@ -70,7 +42,7 @@ class AccountDiscordMessageSender:
         self.api_base_url = api_base_url
         self.receiver_address_resolver = ReceiverAddressResolver(allow_private_hosts=allow_private_hosts)
         self.discord_send_pause_store = discord_send_pause_store
-        self.discord_webhook_url_translator = DiscordWebhookUrlTranslator()
+        self.discord_webhook_url_translator = DiscordWebhookURLTranslator()
         self.discord_answer_reader = DiscordAnswerReader()
 
     async def send_discord_message(
@@ -84,9 +56,9 @@ class AccountDiscordMessageSender:
             api_base_url=self.api_base_url,
         )
         match await self.receiver_address_resolver.resolve_receiver_address(execute_webhook_url):
-            case AccountWebhookFailureReason() as refusal_reason:
+            case AccountWebhookFailureReason() as failure_reason:
                 outcome = AttemptOutcome(
-                    delivered=False, response_status=None, failure_reason=refusal_reason, receiver_host=""
+                    delivered=False, response_status=None, failure_reason=failure_reason, receiver_host=""
                 )
                 return DiscordMessageAnswer(outcome=outcome, rate_limit_hold_until=None)
             case CheckedReceiverAddress() as checked_address:

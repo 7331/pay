@@ -1,7 +1,7 @@
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.csv_time_formatter import CsvTimeFormatter
+from app.payments.invoices.csv_time_formatter import CSVTimeFormatter
 from app.payments.invoices.invoice_export_batch import InvoiceExportBatch
 from app.payments.invoices.invoice_export_movement_row_builder import InvoiceExportMovementRowBuilder
 from app.payments.invoices.invoice_export_payment_row_builder import InvoiceExportPaymentRowBuilder
@@ -19,7 +19,7 @@ class InvoiceExportRowBuilder:
         self.chain_facts_service = ChainFactsService()
         self.payment_row_builder = InvoiceExportPaymentRowBuilder()
         self.movement_row_builder = InvoiceExportMovementRowBuilder()
-        self.csv_time_formatter = CsvTimeFormatter()
+        self.csv_time_formatter = CSVTimeFormatter()
         self.spreadsheet_text_neutralizer = SpreadsheetTextNeutralizer()
         self.decimal_amount_formatter = DecimalAmountFormatter()
 

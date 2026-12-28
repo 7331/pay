@@ -1,28 +1,6 @@
-"""The Discord message an invoice event or an operator alert becomes (2026-10-13; PLAN.md section 8.4).
-
-One line in /activity's words (frontend ``invoice_descriptions.ts``, the same titles as there):
-``**Paid**: 5.00 USD (5.00 USDC) · Logo design · https://pay.7331.org/i/inv_...``. Only what the account already sees
-on /activity: no payer address, no IP, no metadata or order id. The note is the maker's own text but may come from
-an API token's server, so Discord markdown in it is escaped and ``allowed_mentions`` parses nothing: an ``@everyone``,
-role or user mention in a note never pings anyone (message.mdx, "Allowed Mentions Object": a webhook parses user
-mentions by default, ``{"parse": []}`` suppresses all). ``SUPPRESS_EMBEDS`` (``1 << 2``, message.mdx "Message
-Flags") keeps the invoice link from unfurling into a preview card. ``content`` is at most 2000 characters
-(webhook.mdx, "Execute Webhook"); https://github.com/discord/discord-api-docs/tree/main/developers/resources.
-
-An ``operator.alert`` (only ever on the operator's account) is one line too: ``**Needs the operator** (arbitrum,
-treasury low): <message> · Reminder every 1 h while it lasts (Settings, Discord) · https://pay.7331.org/activity``,
-the chain (``host`` for the host's backup alerts, which have none), the kind in words and the alert's own sentence,
-which says what is wrong and what to do, with the Safe's or key's address to send to; a reminder starts
-``**Still needs the operator**`` and says since when, as a Discord timestamp (``<t:unix:f>``, shown in the reader's
-own time zone; reference.mdx, "Message Formatting"). All three are our own text, so only ``*``, ``~``, ``|`` and ``\\``
-are escaped: a quoted shell command shows as code, and a copied alert carries no backslashes (2026-10-18). The owner
-could not tell what an alert was about (2026-10-18), hence the reminder line and the link.
-
-Every message is sent as ``pay-7331`` (``username``, "override the default username of the webhook", e.g. Discord's
-default "Spidey Bot"; webhook.mdx "Execute Webhook", which documents no limits for it; a webhook's own name follows the
-nickname rules of user.mdx "Usernames and Nicknames", up to 80 characters, never "clyde" or "discord"; webhook.mdx
-"Create Webhook").
-"""
+"""Turns an event into the one line Discord shows, in the words of ``/activity`` (PLAN.md section 8.4). A note is free
+text, so its markdown is escaped and no mention is parsed: an ``@everyone`` in it pings nobody. An invoice line never
+has a payer address, an IP, an order id or metadata."""
 
 from datetime import datetime
 import re

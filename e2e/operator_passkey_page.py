@@ -4,7 +4,7 @@ import re
 
 from account_settings_page import PASSKEY_STEP_TIMEOUT_MILLISECONDS
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from playwright.async_api import CDPSession, Page, Route, expect
 
 
@@ -21,7 +21,7 @@ class OperatorPasskeyPage:
         self.api = stack.api
         self.http_client = stack.http_client
         self.compose = stack.compose
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def enroll_by_link(self) -> None:
         """The operator's account lost its only passkey with the browser that signed it up: the operator mints an
@@ -64,7 +64,7 @@ class OperatorPasskeyPage:
         await expect(passkey_rows).to_have_count(2, timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
         await self.page.click("#settings_add_passkey_button")
         await expect(passkey_rows).to_have_count(3, timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
-        await self.check_changes_refused_on_session_alone(approval_credential=approval_credentials[0])
+        await self.check_changes_need_a_passkey_check(approval_credential=approval_credentials[0])
         enrolled_passkey_row = passkey_rows.filter(has=self.page.get_by_test_id("settings_current_passkey_badge"))
         await enrolled_passkey_row.get_by_test_id("settings_delete_passkey_button").click()
         await self.page.get_by_test_id("settings_confirm_delete_passkey_button").click()
@@ -95,7 +95,7 @@ class OperatorPasskeyPage:
             message=f"DELETE /account/passkeys/{{id}} answered {delete_reply.status_code}",
         )
 
-    async def check_changes_refused_on_session_alone(self, *, approval_credential: object) -> None:
+    async def check_changes_need_a_passkey_check(self, *, approval_credential: object) -> None:
         """The stack's session cookie, with an addition's approval it did not sign and that was already used: no new
         passkey's options (spent), no deletion (made for another purpose), and none without an approval."""
         replayed_reply = await self.http_client.post(
@@ -104,7 +104,7 @@ class OperatorPasskeyPage:
             headers=self.api.account_headers,
         )
         self.checks.require(
-            replayed_reply.status_code == 400 and replayed_reply.json().get("code") == "passkey_challenge_expired",
+            replayed_reply.status_code == 400 and replayed_reply.json().get("detail") == "passkey_challenge_expired",
             message=f"replayed approval for new passkey options: {replayed_reply.status_code} {replayed_reply.text[:200]}",
         )
         passkeys_reply = await self.http_client.get(
@@ -127,6 +127,6 @@ class OperatorPasskeyPage:
         )
         # A request body that fails validation is 400 `validation_error` here (app/shared/exception_handlers.py), not 422.
         self.checks.require(
-            unapproved_reply.status_code == 400 and unapproved_reply.json().get("code") == "validation_error",
+            unapproved_reply.status_code == 400 and unapproved_reply.json().get("detail") == "validation_error",
             message=f"new passkey options with no approval: {unapproved_reply.status_code} {unapproved_reply.text[:200]}",
         )

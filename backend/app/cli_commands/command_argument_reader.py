@@ -2,7 +2,7 @@ from eth_utils import to_checksum_address
 import typer
 
 from app.payments.chains.configuration import EnabledChainsReader
-from app.payments.chains.models import ChainConfiguration, EvmChainConfiguration
+from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 
 
 class CommandArgumentReader:
@@ -18,7 +18,7 @@ class CommandArgumentReader:
 
     def require_chain_with_operator_keys(self, chain_key: str) -> None:
         match self.get_enabled_chain(chain_key):
-            case EvmChainConfiguration():
+            case EVMChainConfiguration():
                 return
             case _:
                 raise typer.BadParameter(

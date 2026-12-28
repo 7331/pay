@@ -4,14 +4,14 @@ import asyncio
 import re
 import time
 
-from gateway_api import GatewayApi
+from gateway_api import GatewayAPI
 from stack_compose import StackCompose
 
 
 class GatewayDatabase:
     """Statements through ``psql`` in the stack's postgres container."""
 
-    def __init__(self, compose: StackCompose, *, api: GatewayApi) -> None:
+    def __init__(self, compose: StackCompose, *, api: GatewayAPI) -> None:
         self.compose = compose
         self.api = api
 
@@ -23,7 +23,7 @@ class GatewayDatabase:
     async def expire_invoice_now(self, invoice_id: str, *, signed_out: bool = False) -> None:
         """Five minutes is the shortest lifetime: move the deadline and let the watcher expire it. ``signed_out`` reads
         the payer's view, for an invoice of an account other than the stack's own."""
-        await self.run_sql(f"update invoices set expires_at = now() - interval '1 second' where id = '{invoice_id}'")  # noqa: S608
+        await self.run_sql(f"update invoices set expires_at = now() - interval '1 day' where id = '{invoice_id}'")  # noqa: S608
         await self.api.wait_for_invoice(
             invoice_id,
             description="expired",

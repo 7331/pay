@@ -6,7 +6,7 @@ import io
 import re
 
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 INVOICE_EXPORT_COLUMNS = [
     "row_kind", "occurred_at", "invoice_id", "invoice_created_at", "order_id", "invoice_status",
@@ -28,7 +28,7 @@ class InvoiceExportCheck:
     def __init__(self, stack: ForkStack, *, bearer_headers: dict[str, str]) -> None:
         self.stack = stack
         self.checks = stack.checks
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.bearer_headers = bearer_headers
         self.url = f"{stack.api.url}/invoices/export.csv"
 

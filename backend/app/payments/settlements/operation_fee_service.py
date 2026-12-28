@@ -1,7 +1,7 @@
 import math
 
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.models import SettlementPassReadings
 from app.payments.settlements.tables import OutgoingAttempt
 
@@ -21,7 +21,7 @@ class OperationFeeService:
     def raise_fee(self, previous: int, *, current: int) -> int:
         return max(math.ceil(previous * FEE_BUMP_NUMERATOR / FEE_BUMP_DENOMINATOR), current)
 
-    def compute_fee_caps(self, chain: EvmChainConfiguration, *, readings: SettlementPassReadings) -> tuple[int, int]:
+    def compute_fee_caps(self, chain: EVMChainConfiguration, *, readings: SettlementPassReadings) -> tuple[int, int]:
         """(max fee, tip) per PLAN.md section 5, neither above the chain's fee cap."""
         if readings.suggested_max_priority_fee_per_gas is None:
             raise ValueError("the pass read no priority fee suggestion")
@@ -36,7 +36,7 @@ class OperationFeeService:
         return min(2 * readings.block_heads.latest.base_fee_per_gas + priority_fee, fee_cap), priority_fee
 
     def compute_replacement_fee_caps(
-        self, chain: EvmChainConfiguration, *, newest_attempt: OutgoingAttempt, readings: SettlementPassReadings
+        self, chain: EVMChainConfiguration, *, newest_attempt: OutgoingAttempt, readings: SettlementPassReadings
     ) -> tuple[int, int] | None:
         """(max fee, tip) of a replacement: both raised by the replacement margin over the newest attempt, at least the
         current ones, under the chain's fee cap; None when a full raise no longer fits (the attempt waits for the base

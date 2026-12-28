@@ -1,13 +1,12 @@
-// The calm "Confirming" ring: a track, an arc that eases most of the way round while the block is not final yet,
-// and a slow breathing glow; the center holds whatever the screen puts there (the amount received). The finished
-// state is the paid screen's check, so the arc never claims 100%. Reduced motion shows the arc filled that far, still.
-// A Monero invoice counts its confirmations (PLAN.md section 14), so its screen passes how far round the arc stands.
+// The calm "Confirming" ring: an arc that eases most of the way round while the block is not final yet; the center holds
+// whatever the screen puts there. The finished state is the paid screen's check, so the arc never claims 100%. A Monero
+// invoice counts its confirmations, so its screen passes how far round the arc stands.
 import { motion, useReducedMotion } from "motion/react"
 import type { ReactNode } from "react"
 
 import { cn } from "@/lib/class_names"
 
-// How far round the arc settles while waiting for `finalized` (seconds on Polygon, PLAN.md section 1).
+// How far round the arc settles while waiting for `finalized` (seconds on Polygon).
 const waitingArcFraction = 0.72
 
 export function ConfirmingProgressRing({

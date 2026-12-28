@@ -2,7 +2,7 @@
 MAXIMUM_ACCOUNT_ID = 2**63 - 1
 
 
-class OperatorAccountIdsParser:
+class OperatorAccountIDsParser:
     """Reads ``PAY_OPERATOR_ACCOUNT_IDS`` (``InvoiceSettings.operator_account_ids_text``): account ids, comma-separated."""
 
     def split_account_id_texts(self, operator_account_ids_text: str) -> list[str]:
@@ -12,7 +12,7 @@ class OperatorAccountIdsParser:
             if account_id_text.strip()
         ]
 
-    def refuse_invalid_operator_account_ids(self, operator_account_ids_text: str) -> None:
+    def raise_if_operator_account_ids_are_invalid(self, operator_account_ids_text: str) -> None:
         account_id_texts = self.split_account_id_texts(operator_account_ids_text)
         if not all(
             account_id_text.isascii()

@@ -1,10 +1,9 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from app.models import ProcessLoopPassFailed, ProcessLoopStopped
-from app.shared.logging import EventLogger
+import structlog
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class ProcessLoopRunner:
@@ -20,7 +19,7 @@ class ProcessLoopRunner:
             try:
                 more_work_waiting = await run_pass() is False
             except Exception:
-                logger.exception(ProcessLoopPassFailed(loop_name=loop_name))
+                logger.warning("A process loop pass failed; the loop goes on", loop_name=loop_name, exc_info=True)
                 more_work_waiting = False
             if not more_work_waiting:
                 await asyncio.sleep(interval_seconds)
@@ -34,5 +33,5 @@ class ProcessLoopRunner:
         except asyncio.CancelledError:
             raise
         except BaseException:
-            logger.exception(ProcessLoopStopped(loop_name=loop_name))
+            logger.exception("A process loop died", loop_name=loop_name)
             raise

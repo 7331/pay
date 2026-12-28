@@ -26,7 +26,7 @@ from fork_chains import ForkChains
 from fork_stack import ForkStack
 from fork_stack_settings import ForkStackSettings
 from fork_state_cache_container import ForkStateCacheContainer
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from parallel_flow_lane import LaneFlow, ParallelFlowLane
 from polygon_fork_flow import PolygonForkScenarios
 import uvloop
@@ -147,7 +147,7 @@ class AllFlowsRun:
 
     def report(self, results: dict[str, dict[str, object]], *, scenario_names: list[str], cache_counts: str) -> int:
         """Print each flow's outcome and every failure; the exit code."""
-        documents = JsonDocuments()
+        documents = JSONDocuments()
         passed_names: set[str] = set()
         failures = []
         for flow_name, flow_results in results.items():

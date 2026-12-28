@@ -1,8 +1,6 @@
-// The account's Monero wallets for `/activity`'s Needs you (PLAN.md section 14, 2026-10-14): loaded once and again with
-// each debounced reload after live events, so a wallet whose run of unpaid subaddresses reached the lookahead warning
-// asks for the wider lookahead, and stops asking once the receiver taps "I set it". Only while `/chains` lists a Monero
-// chain: a Polygon-only deployment never asks. A load failure shows nothing: the invoice list already says when the API
-// is down.
+// The account's Monero wallets for `/activity`'s Needs you, read again after live events: a wallet whose run of unpaid
+// subaddresses reached the lookahead warning asks for the wider lookahead until the receiver taps "I set it". Only while
+// `/chains` lists a Monero chain. A load failure shows nothing: the invoice list already says when the API is down.
 import { useCallback, useEffect, useState } from "react"
 
 import { useChainList } from "@/hooks/use_chain_list"
@@ -19,7 +17,7 @@ export function useAccountMoneroWallets(liveReloadCount: number) {
     () =>
       readEveryMoneroWallet().then(
         ({ moneroWallets: loadedMoneroWallets }) => setMoneroWallets(loadedMoneroWallets),
-        () => undefined,
+        (loadFailure: unknown) => console.warn("Couldn't load the Monero wallets for Needs you.", loadFailure),
       ),
     [],
   )
@@ -27,7 +25,7 @@ export function useAccountMoneroWallets(liveReloadCount: number) {
     if (moneroChainIsEnabled) void loadMoneroWallets()
   }, [loadMoneroWallets, liveReloadCount, moneroChainIsEnabled])
 
-  // Throws the API's refusal for the caller to show.
+  // Throws the API's error for the caller to show.
   const confirmWidenedLookahead = useCallback(async (chainId: string) => {
     const updatedWalletSettings = await confirmMoneroLookahead(chainId)
     const updatedWallet = updatedWalletSettings.wallet

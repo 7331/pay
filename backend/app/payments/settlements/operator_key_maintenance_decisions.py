@@ -1,6 +1,6 @@
 from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration, TopUpRule
+from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration, TopUpRule
 from app.payments.settlements.enums import OperationKind, OperatorKeyStatus
 from app.payments.settlements.models import OperatorKeyFinding, OperatorKeyReadings
 from app.payments.settlements.operation_facts_service import OperationFactsService
@@ -20,8 +20,8 @@ class OperatorKeyMaintenanceDecisions:
     def list_top_up_sending_addresses(
         self, key_addresses: OperatorKeyAddresses, *, readings: OperatorKeyReadings
     ) -> list[str]:
-        """Keys that may send a top-up this look, for themselves or for a key with no gas (module docstring of
-        ``operator_key_maintenance_service.py``): active, not used elsewhere, and not backing off a failure of its own."""
+        """Keys that may send a top-up this look, for themselves or for a key with no gas: active, not used elsewhere, and
+        not backing off a failure of its own."""
         failed_sender_addresses = {
             operation.operator_address
             for operation in readings.recently_failed_top_ups
@@ -36,11 +36,12 @@ class OperatorKeyMaintenanceDecisions:
         ]
 
     def read_remaining_native_by_sending_address(
-        self, chain: EvmChainConfiguration, *, readings: OperatorKeyReadings, sending_addresses: list[str]
+        self, chain: EVMChainConfiguration, *, readings: OperatorKeyReadings, sending_addresses: list[str]
     ) -> dict[str, int]:
-        """The native coin each sending key holds, before the top-ups decided this look take their gas from it."""
+        """The native coin each sending key has free: what it holds less what its unmined transactions may cost, before
+        the top-ups decided this look take their gas from it."""
         return {
-            address: native_balance
+            address: native_balance - readings.unmined_native_cost_by_address.get(address, 0)
             for address in sending_addresses
             if (
                 native_balance := readings.balances.get(address, {}).get(
@@ -52,7 +53,7 @@ class OperatorKeyMaintenanceDecisions:
 
     def build_key_used_elsewhere_finding(
         self,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         *,
         address: str,
         state: OperatorKeyStateValue | None,
@@ -71,7 +72,7 @@ class OperatorKeyMaintenanceDecisions:
 
     def find_busy_top_up_asset_symbols(self, address: str, *, readings: OperatorKeyReadings) -> set[str | None]:
         """The assets a key already has a top-up for: active, failed not by its sender's fault, or final in a block the
-        balance read cannot show yet (still busy, module docstring of ``operator_key_maintenance_service.py``)."""
+        balance read cannot show yet."""
         unseen_final_top_ups = [
             operation
             for operation in readings.recently_final_top_ups
@@ -94,10 +95,21 @@ class OperatorKeyMaintenanceDecisions:
         }
 
     def choose_top_up_sender_address(
-        self, address: str, *, gas_cost: int, sending_addresses: list[str], remaining_native_by_address: dict[str, int]
+        self,
+        address: str,
+        *,
+        gas_cost: int,
+        readings: OperatorKeyReadings,
+        sending_addresses: list[str],
+        remaining_native_by_address: dict[str, int],
     ) -> str | None:
-        """The key itself when it may send and can pay the gas, else the other sending key with the most native coin."""
-        if address in sending_addresses and remaining_native_by_address.get(address, 0) >= gas_cost:
+        """The key itself when it may send and can pay the gas, else the other sending key with the most native coin.
+        Never a key with an unmined nonce for itself: its top-up would wait behind a transaction that may be stuck."""
+        if (
+            address in sending_addresses
+            and not self.operator_key_facts_service.has_unmined_nonce(readings, address=address)
+            and remaining_native_by_address.get(address, 0) >= gas_cost
+        ):
             return address
         return self.find_other_top_up_sender(
             address,
@@ -106,9 +118,26 @@ class OperatorKeyMaintenanceDecisions:
             sending_addresses=sending_addresses,
         )
 
+    def can_top_itself_up_later(
+        self,
+        chain: EVMChainConfiguration,
+        *,
+        address: str,
+        gas_cost: int,
+        readings: OperatorKeyReadings,
+        sending_addresses: list[str],
+    ) -> bool:
+        """The key holds enough for its own top-up's gas and sends it once its unmined transactions are mined."""
+        native_symbol = self.chain_facts_service.get_native_asset(chain).symbol
+        return (
+            address in sending_addresses
+            and self.operator_key_facts_service.has_unmined_nonce(readings, address=address)
+            and (readings.balances.get(address, {}).get(native_symbol) or 0) >= gas_cost
+        )
+
     def build_top_up_gas_short_finding(
         self,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         *,
         label: str,
         rule: TopUpRule,
@@ -127,7 +156,7 @@ class OperatorKeyMaintenanceDecisions:
 
     def build_allowance_exhausted_finding(
         self,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         *,
         label: str,
         rule: TopUpRule,

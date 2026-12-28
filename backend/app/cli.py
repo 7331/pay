@@ -1,59 +1,11 @@
-"""The operator CLI: ``python -m app.cli`` (PLAN.md section 2).
-
-- ``sweep-invoice <invoice id> [--skip-token USDC ...]``: clears ``sweep_blocked`` and records a sweep the watcher
-  sends. ``--skip-token`` (a configured token's symbol, repeatable) leaves that token out even when the deposit holds
-  it: one token whose transfer reverts (USDC blacklists the deposit or the destination, or is paused) reverts the
-  whole ``forwardAll``, native coin and every other token included, so the owner sweeps the rest without it. The
-  native coin is always forwarded and cannot be skipped. The skipped token stays in the deposit and the next sweep
-  that lists it fails again (``sweep_blocked``), so ``reconcile`` keeps showing it until it moves (2026-10-13).
-- ``sweep-static-deposit-address <sda_...> [--skip-token USDC ...] [--clear-skipped-tokens]``: the same for a
-  static deposit address whose sweep failed (``sweep_blocked``; PLAN.md section 17). Its ``--skip-token`` coins are
-  kept on the address, so its later automatic sweeps leave them out too; ``--clear-skipped-tokens`` forgets them.
-- ``refunds list-needing-owner``: refunds that ended unproven (``needs_owner``) or wait for float
-  (``waiting_for_float``, which may never be sendable), with nonce and signed attempts.
-- ``refunds mark-paid <operation id> --transaction-hash 0x...``: ``final``, after the chain shows that transaction
-  moved the reserved amount to the recipient.
-- ``refunds mark-unpaid <operation id> --nonce-taken-by 0x...``: ``failed``, which frees the reserved amount, once
-  the chain shows that finalized operator transaction at the refund's nonce, none of its attempts and paying nothing
-  to the recipient, so no attempt can ever mine. "No endpoint shows a receipt" alone is no proof: a pruned node
-  forgets old transactions (2026-10-09). A ``waiting_for_float`` refund that never signed an attempt used no nonce
-  and takes no flag. Still refused while the nonce is unused or any endpoint shows an attempt's receipt (PLAN.md
-  section 6).
-- ``recover-deposit --invoice-id inv_... --destination 0x... [--chain polygon]`` or ``recover-deposit --from-log
-  FILE`` (``-`` is stdin; the ``invoice_create`` lines of ``docker logs pay-7331-api``): for a deposit Postgres no
-  longer knows, derives the salt from ``PAY_INVOICE_SALT_SEED``, predicts the address through the factory, prints its
-  balance in every configured asset and the ``sweepToDestination`` call that would move it (PLAN.md section 3,
-  2026-10-12). Read-only and needs no database; it sends nothing. Its output holds the salt: anyone with it can sweep
-  that deposit early (to its destination only), so keep it off public channels.
-- ``reconcile [--chain polygon]``: read only; every check of ``ReconciliationService`` (the watcher's progress and
-  heartbeat, the price feeds, stuck or failed sweeps and refunds, the operator float against refunds waiting for it,
-  outcomes never applied to their invoice, stray money with no sender, long-deferred automatic refunds, Postgres's WAL
-  archiving failing or stalled, money left in deposits whose payment window is over), a short table per check, exit 0
-  when nothing needs the operator and 1 otherwise, so a cron can run it (2026-10-12). It prints addresses, never a key.
-- ``record-operator-alert --kind backup_failed|backup_restore_drill_failed [--detail "result=exit-code ..."]``: an
-  ``operator.alert`` on the operator's account from the host's backup units, through the watcher's recorder and its
-  once-per-problem rule with reminders (``host_operator_alerts.py``; 2026-10-12). Needs Postgres only, so the units run
-  it in the api container (``docker exec``). Exit 1 when ``PAY_OPERATOR_ACCOUNT_IDS`` is empty or its first id names no
-  account: then the WARNING log line on stderr is the only trace.
-- ``download-coin-logos [--chain polygon]``: writes each configured asset's logo to
-  ``frontend/public/coin_logos/<symbol lowercased>.png`` from CoinGecko's token list (by token address, decimals
-  checked against chains.toml); run by hand when the asset list changes and commit the files. Nothing fetches logos
-  or the list at runtime.
-- ``mint-passkey-enrollment-link <username> [--expires-minutes 15]``: prints a one-time link that adds a passkey to
-  that account without signing in, the account recovery path (``passkey_enrollment_link_service.py``, 2026-10-15). It
-  writes at once like the other commands; a new link replaces the account's unused ones. The link holds its token, so
-  it goes only to the account's owner.
-- ``operator list-keys|retire-key|unfreeze-key|fill-abandoned-nonces`` and ``treasury
-  create-safe|setup-transactions|execute-setup|status`` (``cli_commands/operator_key_commands.py`` and
-  ``treasury_commands.py`` describe each): the refund and sweeper keys and the treasury Safe that tops them up (PLAN.md
-  section 5.1, 2026-10-13). ``reconcile`` prints the key report too.
-"""
+"""The operator's commands, ``python -m app.cli`` in the watcher container. PLAN.md section 2 names the section that
+says when to use each one, and ``--help`` says how."""
 
 from datetime import timedelta
 import re
 from typing import Annotated
 
-from starlette.exceptions import HTTPException
+from fastapi import HTTPException
 import typer
 import uvloop
 
@@ -73,9 +25,7 @@ from app.payments.chain_watcher.host_operator_alerts import (
     HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH,
     HOST_OPERATOR_ALERT_DETAIL_PATTERN,
 )
-from app.payments.invoices.logged_invoice_creation_reader import LoggedInvoiceCreationReader
 from app.payments.invoices.models import DepositRecoveryRequest
-from app.shared.api_refusal_reader import ApiRefusalReader
 from app.shared.logging_configurator import LoggingConfigurator
 
 cli_application = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -118,7 +68,7 @@ def recover_deposit_command(
             raise typer.BadParameter(
                 "give either --from-log or --invoice-id with --destination", param_hint="--from-log"
             )
-        recovery_requests = LoggedInvoiceCreationReader().read_logged_invoice_creations(from_log)
+        recovery_requests = DepositRecoveryCommand().read_logged_invoice_creations(from_log)
         if not recovery_requests:
             typer.echo("no invoice_create line naming a deposit address in that log", err=True)
             raise typer.Exit(1)
@@ -293,8 +243,8 @@ def retire_key_command(
                 chain, operator_address=CommandArgumentReader().read_checksum_address(address, option_name="--address")
             )
         )
-    except HTTPException as error:
-        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
+    except (HTTPException, ValueError) as error:
+        typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
 
 
@@ -316,8 +266,8 @@ def unfreeze_key_command(
                 reason=reason,
             )
         )
-    except HTTPException as error:
-        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
+    except (HTTPException, ValueError) as error:
+        typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
 
 
@@ -353,8 +303,8 @@ def create_safe_command(
                 ),
             )
         )
-    except HTTPException as error:
-        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
+    except (HTTPException, ValueError) as error:
+        typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
 
 
@@ -366,8 +316,8 @@ def setup_transactions_command(
     CommandArgumentReader().require_chain_with_operator_keys(chain)
     try:
         uvloop.run(TreasuryCommands().print_setup_transactions(chain))
-    except HTTPException as error:
-        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
+    except (HTTPException, ValueError) as error:
+        typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
 
 
@@ -384,8 +334,8 @@ def execute_setup_command(
     owner_private_key = TreasuryCommands().read_owner_private_key(owner_key_environment_variable)
     try:
         succeeded = uvloop.run(TreasuryCommands().execute_setup(chain, owner_private_key=owner_private_key))
-    except HTTPException as error:
-        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
+    except (HTTPException, ValueError) as error:
+        typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
     if not succeeded:
         raise typer.Exit(1)
@@ -399,8 +349,8 @@ def status_command(
     CommandArgumentReader().require_chain_with_operator_keys(chain)
     try:
         healthy = uvloop.run(TreasuryCommands().print_status(chain))
-    except HTTPException as error:
-        typer.echo(ApiRefusalReader().read_api_refusal(error).message, err=True)
+    except (HTTPException, ValueError) as error:
+        typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
     if not healthy:
         raise typer.Exit(1)

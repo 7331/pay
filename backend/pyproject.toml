@@ -221,7 +221,7 @@ source_modules = ["app.**.tables"]
 forbidden_modules = ["fastapi", "starlette"]
 
 [[tool.importlinter.contracts]]
-name = "The watcher never imports FastAPI or request dependencies"
+name = "The watcher never imports request dependencies"
 type = "forbidden"
 source_modules = [
     "app.watcher",
@@ -231,7 +231,7 @@ source_modules = [
     "app.payments.chain_watcher",
     "app.payments.settlements",
 ]
-forbidden_modules = ["fastapi", "app.**.dependencies"]
+forbidden_modules = ["app.**.dependencies"]
 
 [[tool.importlinter.contracts]]
 name = "Only app.payments.invoices imports its models and repository"

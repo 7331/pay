@@ -1,23 +1,7 @@
-"""Chainlink ``AggregatorV3Interface`` reads: ``latestRoundData`` and ``decimals`` of every requested feed in one
-Multicall3 ``aggregate3`` at ``latest``.
-
-The price endpoints may be another chain's (Amoy reads Polygon mainnet feeds over its own ``EvmRpcClient``, PLAN.md
-section 1); Polygon's reads share the watcher's client (``lifespan/invoice_wiring_opener.py``). A read fails over inside itself,
-since it is a request's, not a watcher tick's: it walks the endpoints from the client's current one in a local order
-and moves that shared cursor only to an endpoint that answered fresh, so concurrent reads never push each other past
-a good endpoint (2026-10-14).
-It fails over on a stale answer too (2026-10-13): ``latest`` is the endpoint's own head ("the latest proposed block",
-https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), so an endpoint lagging minutes behind the tip
-serves the round of minutes ago, as its ``updatedAt`` ("Timestamp of when the round was updated",
-https://docs.chain.link/data-feeds/api-reference) shows, while another endpoint may be current.
-
-A rollup's read carries its L2 Sequencer Uptime Feed in the same Multicall3 (2026-10-14, PLAN.md section 15): answer 1
-means the sequencer is down, ``startedAt`` 0 means the feed is not initialized (Arbitrum only), and for
-``SEQUENCER_GRACE_PERIOD_SECONDS`` after ``startedAt`` the prices are refused too, as Chainlink's example does
-(``GRACE_PERIOD_TIME = 3600``, ``if (timeSinceUp <= GRACE_PERIOD_TIME) revert``,
-https://docs.chain.link/data-feeds/l2-sequencer-feeds). An observed refusal stops the read immediately, since a lagging
-endpoint may still show the old up status and must not override a down or recovering sequencer.
-"""
+"""Reads Chainlink prices, every feed in one call. A node that lags shows an old price as if it were current, so a stale
+answer moves on to the next node like a failed one, and so does a feed that reverts or answers nonsense. On a rollup we
+read the sequencer's status in the same call and stop at once when it is down or only just back: another node may still
+show the old "up" and must not overrule it (https://docs.chain.link/data-feeds/l2-sequencer-feeds)."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -26,16 +10,14 @@ from decimal import Decimal
 from eth_abi import decode
 from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector
+import httpx
+import structlog
 
-from app.infrastructure.chainlink_api.enums import ChainlinkFailureKind
-from app.infrastructure.chainlink_api.failure_builder import ChainlinkFailureBuilder
-from app.infrastructure.chainlink_api.models import ChainlinkEndpointStale, ChainlinkSequencerRefused, FeedReading
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.chainlink_api.models import FeedReading
+from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 LATEST_ROUND_DATA_SELECTOR = function_signature_to_4byte_selector("latestRoundData()")
 DECIMALS_SELECTOR = function_signature_to_4byte_selector("decimals()")
@@ -44,10 +26,10 @@ SEQUENCER_GRACE_PERIOD_SECONDS = 3600
 SEQUENCER_ANSWER_UP = 0
 
 
-class ChainlinkApiClient:
+class ChainlinkAPIClient:
     """Chainlink price feeds read over the EVM JSON-RPC client (PLAN.md section 1); no price API."""
 
-    def __init__(self, *, rpc_client: EvmRpcClient) -> None:
+    def __init__(self, *, rpc_client: EVMRPCClient) -> None:
         self.rpc_client = rpc_client
 
     async def read_feeds(
@@ -57,13 +39,9 @@ class ChainlinkApiClient:
         maximum_age_seconds_by_feed: Sequence[int] | None = None,
         sequencer_uptime_feed: str | None = None,
     ) -> list[FeedReading]:
-        """The latest answer of each feed, in order. Tries every endpoint once before giving up. With
-        ``maximum_age_seconds_by_feed`` (one limit per feed, in order, since a slow feed such as XMR/USD has a 24 h
-        heartbeat beside 27 s ones), an endpoint with any answer older than its feed's limit is failed over like a
-        down one; when no endpoint is fresh, the readings least past their limits come back and the caller judges
-        them. With ``sequencer_uptime_feed`` its status is read in the same call. An observed refusal raises
-        ``sequencer_unavailable`` immediately: a lagging endpoint must not override a down or recovering sequencer.
-        Transport failures still fail over."""
+        """The latest answer of each feed, in order, all from one node, with every node tried once.
+        ``maximum_age_seconds_by_feed`` has one limit per feed, since a slow feed updates daily and a fast one every 27
+        seconds. When no node is fresh you get the least stale readings and decide yourself."""
         calls = [
             call
             for feed_address in feed_addresses
@@ -76,6 +54,7 @@ class ChainlinkApiClient:
             calls.append(Multicall3Call(target=sequencer_uptime_feed, call_data=LATEST_ROUND_DATA_SELECTOR))
         least_overdue_readings: list[FeedReading] | None = None
         least_overdue_seconds = 0
+        last_error: httpx.HTTPError | None = None
         endpoints = self.rpc_client.endpoints
         start_index = self.rpc_client.current_endpoint_index
         # One clock for the whole read, so the least-overdue pick compares endpoints alike.
@@ -84,54 +63,63 @@ class ChainlinkApiClient:
             endpoint_index = (start_index + offset) % len(endpoints)
             try:
                 results = await endpoints[endpoint_index].aggregate3(calls, block_hash=None)
-            except ConnectionError as error:
-                if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
-                    raise
-                continue
-            if sequencer_uptime_feed is not None:
-                endpoint_refusal = self.find_sequencer_refusal(results[-1], now_timestamp=read_started_at)
-                if endpoint_refusal is not None:
-                    logger.emit(ChainlinkSequencerRefused(endpoint_index=endpoint_index, reason=endpoint_refusal))
-                    raise ChainlinkFailureBuilder().build(
-                        ChainlinkFailureKind.SEQUENCER_UNAVAILABLE, message=endpoint_refusal
-                    )
-            readings = [
-                self.parse_feed_reading(
-                    feed_address, round_result=results[2 * index], decimals_result=results[2 * index + 1]
+                sequencer_problem = (
+                    self.find_sequencer_problem(results[-1], now_timestamp=read_started_at)
+                    if sequencer_uptime_feed is not None
+                    else None
                 )
-                for index, feed_address in enumerate(feed_addresses)
-            ]
+                # A sequencer that is down stops the read below, whatever this node's prices look like.
+                readings = (
+                    self.parse_feed_readings(feed_addresses, results=results) if sequencer_problem is None else []
+                )
+            except httpx.HTTPError as error:
+                last_error = error
+                logger.warning(
+                    "A price endpoint gave no usable answer; trying the next endpoint",
+                    endpoint_index=endpoint_index,
+                    error=str(error),
+                )
+                continue
+            if sequencer_problem is not None:
+                logger.warning(
+                    "The rollup's sequencer uptime feed refuses prices",
+                    endpoint_index=endpoint_index,
+                    reason=sequencer_problem,
+                )
+                raise httpx.RemoteProtocolError(sequencer_problem)
             if maximum_age_seconds_by_feed is None or not readings:
-                self.rpc_client.current_endpoint_index = endpoint_index
+                self.rpc_client.move_on_to(endpoint_index, from_index=start_index)
                 return readings
             overdue_seconds, age_seconds = self.measure_most_overdue_seconds(
                 readings, maximum_age_seconds_by_feed=maximum_age_seconds_by_feed, now_timestamp=read_started_at
             )
             if overdue_seconds <= 0:
-                self.rpc_client.current_endpoint_index = endpoint_index
+                self.rpc_client.move_on_to(endpoint_index, from_index=start_index)
                 return readings
-            logger.emit(ChainlinkEndpointStale(endpoint_index=endpoint_index, age_seconds=age_seconds))
+            logger.warning(
+                "A price endpoint served a Chainlink answer older than allowed; trying the next endpoint",
+                endpoint_index=endpoint_index,
+                age_seconds=age_seconds,
+            )
             if least_overdue_readings is None or overdue_seconds < least_overdue_seconds:
                 least_overdue_readings = readings
                 least_overdue_seconds = overdue_seconds
         if least_overdue_readings is not None:
             return least_overdue_readings
-        raise ChainlinkFailureBuilder().build(
-            ChainlinkFailureKind.FEED_UNREADABLE, message="no price endpoint answered"
-        )
+        raise httpx.TransportError(f"no price endpoint gave a usable answer, the last one: {last_error}")
 
-    def find_sequencer_refusal(self, sequencer_result: Multicall3Result, *, now_timestamp: int) -> str | None:
+    def find_sequencer_problem(self, sequencer_result: Multicall3Result, *, now_timestamp: int) -> str | None:
         """Why the sequencer feed's ``latestRoundData`` refuses prices; None when the sequencer is up and has been for
-        more than the grace period. A feed that reverts or answers nonsense refuses too: nothing says the sequencer is
-        up."""
+        more than the grace period. A feed that reverts or answers nonsense says nothing about the sequencer, so this
+        raises and no price of that node is used."""
         if not sequencer_result.succeeded:
-            return "the sequencer uptime feed reverted"
+            raise httpx.RemoteProtocolError("the sequencer uptime feed reverted")
         try:
             _, answer, started_at, _, _ = decode(
                 ["uint80", "int256", "uint256", "uint256", "uint80"], sequencer_result.return_data
             )
-        except DecodingError:
-            return "the sequencer uptime feed returned undecodable data"
+        except DecodingError as error:
+            raise httpx.RemoteProtocolError("the sequencer uptime feed returned undecodable data") from error
         if answer != SEQUENCER_ANSWER_UP:
             return "the sequencer is reported down"
         if started_at == 0:
@@ -140,26 +128,31 @@ class ChainlinkApiClient:
             return f"the sequencer came back {max(0, now_timestamp - started_at)} s ago, inside its grace period"
         return None
 
+    def parse_feed_readings(
+        self, feed_addresses: Sequence[str], *, results: Sequence[Multicall3Result]
+    ) -> list[FeedReading]:
+        """Each feed's reading out of its two results, the round and then the decimals."""
+        return [
+            self.parse_feed_reading(
+                feed_address, round_result=results[2 * index], decimals_result=results[2 * index + 1]
+            )
+            for index, feed_address in enumerate(feed_addresses)
+        ]
+
     def parse_feed_reading(
         self, feed_address: str, *, round_result: Multicall3Result, decimals_result: Multicall3Result
     ) -> FeedReading:
         if not (round_result.succeeded and decimals_result.succeeded):
-            raise ChainlinkFailureBuilder().build(
-                ChainlinkFailureKind.FEED_UNREADABLE, message=f"feed {feed_address} reverted"
-            )
+            raise httpx.RemoteProtocolError(f"feed {feed_address} reverted")
         try:
             _, answer, _, updated_at, _ = decode(
                 ["uint80", "int256", "uint256", "uint256", "uint80"], round_result.return_data
             )
             (decimals,) = decode(["uint8"], decimals_result.return_data)
         except Exception as error:  # eth_abi raises several decoding errors
-            raise ChainlinkFailureBuilder().build(
-                ChainlinkFailureKind.FEED_UNREADABLE, message=f"feed {feed_address} returned undecodable data"
-            ) from error
+            raise httpx.RemoteProtocolError(f"feed {feed_address} returned undecodable data") from error
         if answer <= 0:
-            raise ChainlinkFailureBuilder().build(
-                ChainlinkFailureKind.FEED_UNREADABLE, message=f"feed {feed_address} answered {answer}"
-            )
+            raise httpx.RemoteProtocolError(f"feed {feed_address} answered {answer}")
         return FeedReading(
             feed_address=feed_address, price=Decimal(answer).scaleb(-decimals), updated_at_timestamp=updated_at
         )

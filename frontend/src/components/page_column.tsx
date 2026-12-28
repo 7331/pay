@@ -1,16 +1,8 @@
-// The one layout every screen uses: full-bleed on a phone, a centered card-like column on a wide screen (never
-// stretched). It is an app shell (2026-10-21: the whole screen could be dragged, and the header and footer were
-// not anchored): the column is fixed to the viewport and the document never scrolls, so the top bar stays at the top and `footer` (the
-// screen's one or two buttons) at the bottom, and only the content between them scrolls. `overscroll-behavior: contain`
-// keeps that scroll from chaining to the page; iOS Safari ignores it on a box with nothing to scroll
-// (https://webkit.org/b/243452), which is why the bars sit outside the scroller instead of relying on it. A hairline
-// shows under the top bar or over the footer while content is hidden there, so a row cut off at a bar reads as "more
-// under here". On a short screen (a phone on its side) pinned bars would leave a sliver of content, so there the whole
-// column scrolls instead (the `short-screen` variant, index.css). Signed in on `/`, `/activity` and `/settings` the
-// account's tab bar closes the column under the footer, over the safe-area inset (hooks/use_account_tab_bar_is_shown.ts
-// says where); every other page, the payer's above all, never gets it. Inside `PageContentRisesInContext` the content
-// and footer slide in when the column mounts while the top bar stays put: the payer page swaps screens by remounting
-// them, and the brand must not blink with every state change.
+// The one layout every screen uses, an app shell: the document never scrolls, the top bar and `footer` stay put and only
+// the content between them scrolls. The bars sit outside the scroller because iOS Safari ignores `overscroll-behavior`
+// on a box with nothing to scroll (https://webkit.org/b/243452). On a short screen the whole column scrolls instead,
+// since pinned bars would leave a sliver of content. Inside `PageContentRisesInContext` only the content and footer
+// move on mount: the payer page swaps screens by remounting them, and the brand must not blink each time.
 import { motion } from "motion/react"
 import { use, type ReactNode } from "react"
 

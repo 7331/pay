@@ -1,10 +1,12 @@
 import base64
 import binascii
 from datetime import datetime
+from http import HTTPStatus
 import re
 
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
+from fastapi import HTTPException
+
+from app.shared.enums import RequestErrorCode
 
 # Only the base64url alphabet and its padding: Python 3.15 drops (with a FutureWarning, an untyped stderr line) the
 # characters ``urlsafe_b64decode`` used to refuse, so anything else is refused here first.
@@ -28,12 +30,13 @@ class InvoiceCursorCodec:
             moment_text, row_id = self.decode_url_safe_base64_text(cursor).split("|", 1)
             return datetime.fromisoformat(moment_text), row_id
         except (ValueError, binascii.Error) as error:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR, message="cursor: not a cursor this API returned"
-            ) from error
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CURSOR_INVALID) from error
 
     def decode_url_safe_base64_text(self, text: str) -> str:
         """``ValueError`` (``binascii.Error`` is one) for anything ``encode_next_cursor`` did not write."""
         if URL_SAFE_BASE64_TEXT_PATTERN.fullmatch(text) is None:
             raise ValueError("not base64url")
-        return base64.urlsafe_b64decode(text.encode()).decode()
+        decoded_text = base64.urlsafe_b64decode(text.encode()).decode()
+        if "\x00" in decoded_text:
+            raise ValueError("a cursor holds no NUL character, which Postgres text cannot store")
+        return decoded_text

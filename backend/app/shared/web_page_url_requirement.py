@@ -4,7 +4,7 @@ from pydantic import GetCoreSchemaHandler
 from pydantic_core import core_schema
 
 
-class WebPageUrlRequirement:
+class WebPageURLRequirement:
     """Annotates a string that must be an http(s) URL with a host: a page's link to it can never run script
     (``javascript:``, ``data:``)."""
 

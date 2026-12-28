@@ -1,16 +1,6 @@
-"""The money rules of PLAN.md sections 4 and 6, computed from values alone: crediting a finalized rise in gross
-received, the remainder, and who may get what back.
-
-- Each finalized rise in gross received is a credit. A fiat invoice values it at the quote live at the block time of
-  the newest final payment in the rise (the finalized head's time for a rise no payment row explains), else at the
-  feed price when the watcher sees it final; a crypto invoice counts base units.
-- Paid once the shortfall is at most ``accuracy_percent`` of the amount. Whatever comes after the amount due is
-  filled is excess; an excess worth at least ``minimum_refund_usd`` makes the invoice overpaid.
-- Refund allocation: final payments in chain order fill the amount due first, the rest belongs to its sender, minus
-  what was already refunded to that sender. Received money no final payment row explains (a contract's internal
-  transfer, or a payment whose attribution lags) is an unknown sender's and comes last; it is never stored as a row,
-  so a late attributed row cannot make the rows sum past what was received, and it is never refunded automatically.
-"""
+"""The money rules of PLAN.md sections 4 and 6, worked out from values alone. Payments fill the amount due in chain
+order, and what is left belongs to whoever sent it, less what already went back to them. Money no payment explains comes
+last and is never sent back automatically, since we do not know whose it is."""
 
 from collections.abc import Sequence
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
@@ -79,8 +69,7 @@ class RefundableSplit(BaseModel):
 
 
 class InvoiceAccountingService:
-    """The money rules (module docstring): what a credit makes of an invoice, what is still to pay, and each sender's
-    refundable part."""
+    """What a credit makes of an invoice, what is still to pay, and each sender's refundable part."""
 
     def convert_to_whole_units(self, base_units: int, *, decimals: int) -> Decimal:
         return Decimal(base_units).scaleb(-decimals)

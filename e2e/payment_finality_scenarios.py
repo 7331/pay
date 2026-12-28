@@ -6,11 +6,11 @@ from datetime import UTC, datetime
 from eth_account import Account
 from eth_utils import keccak
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 
 class PaymentFinalityScenarios:
-    """Payments a reorg drops or moves, and one that is final only after its quote lapsed."""
+    """Payments a reorg drops or moves, and those that are final only after a quote or a deadline passed."""
 
     def __init__(self, stack: ForkStack) -> None:
         self.checks = stack.checks
@@ -18,11 +18,12 @@ class PaymentFinalityScenarios:
         self.network = stack.chain.network
         self.api = stack.api
         self.database = stack.database
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.reorged_payer = stack.accounts.create()
         self.quote_payer = stack.accounts.create()
         self.reorged_token_payer = stack.accounts.create()
         self.other_token_sender = stack.accounts.create()
+        self.top_up_payer = stack.accounts.create()
 
     async def scenario_payment_reorged_out_before_finality(self) -> dict[str, object]:
         payer = self.reorged_payer.address
@@ -151,6 +152,64 @@ class PaymentFinalityScenarios:
         account_event_types = await self.database.wait_for_account_events(invoice_id, expected_types={"invoice.paid"})
         return {"invoice_id": invoice_id, "status": invoice["status"], "payment_block_timestamp": payment_block_timestamp,
                 "paid_wei": halved_amount_due_wei, "account_events": account_event_types}  # fmt: skip
+
+    async def scenario_top_up_final_after_the_deadline(self) -> dict[str, object]:
+        """Half paid, then the rest mined a second before ``underpaid_open_until`` and final only after it: the invoice
+        stays open while the top-up is not final, then it is paid and swept once, with nothing flagged late."""
+        payer = self.top_up_payer.address
+        invoice = await self.api.create_invoice(
+            amount="2",
+            currency=self.network.native_symbol,
+            asset_symbols=[self.network.native_symbol],
+            destination_address=Account.create().address,
+            note="e2e top-up final after the deadline",
+        )
+        invoice_id = str(invoice["id"])
+        deposit_address = str(invoice["deposit_address"])
+        await self.chain.wait_for_receipt(
+            await self.chain.send_transaction(sender=payer, to=deposit_address, value_wei=self.network.native_unit_wei)
+        )
+        await self.api.wait_for_invoice(
+            invoice_id, description="underpaid", condition=lambda current: current["status"] == "underpaid"
+        )
+        await self.chain.pause_mining()
+        try:
+            top_up_hash = await self.chain.send_transaction(
+                sender=payer, to=deposit_address, value_wei=self.network.native_unit_wei
+            )
+            await self.chain.call("evm_mine")
+            receipt = await self.chain.wait_for_receipt(top_up_hash)
+            top_up_block = await self.chain.call("eth_getBlockByNumber", receipt["blockNumber"], False)
+            top_up_block_timestamp = int(str(self.documents.read_value(top_up_block, "timestamp")), 16)
+            await self.database.run_sql(
+                f"UPDATE invoices SET expires_at = to_timestamp({top_up_block_timestamp + 1}), "
+                f"underpaid_open_until = to_timestamp({top_up_block_timestamp + 1}) WHERE id = '{invoice_id}'",
+            )
+            # Several watcher ticks past the deadline by the clock, with the top-up still only at `latest`.
+            await asyncio.sleep(max(0.0, top_up_block_timestamp + 1 - datetime.now(UTC).timestamp()) + 6)
+            open_state = await self.database.run_sql(
+                f"SELECT status || ' ' || (closed_at IS NULL) FROM invoices WHERE id = '{invoice_id}'"
+            )
+            self.checks.require(
+                open_state == "underpaid true", message=f"past the deadline: {open_state}, expected underpaid and open"
+            )
+        finally:
+            await self.chain.resume_mining()
+        invoice = await self.api.wait_for_invoice(
+            invoice_id, description="final sweep", condition=self.api.is_last_sweep_final
+        )
+        self.checks.require(
+            invoice["status"] == "paid" and invoice["amount_received"] == "2" and not invoice["has_late_payment"],
+            message=f"status {invoice['status']}, received {invoice['amount_received']}, "
+            f"late {invoice['has_late_payment']}, expected paid, 2 and nothing late",
+        )
+        account_event_types = await self.database.wait_for_account_events(
+            invoice_id, expected_types={"invoice.underpaid", "invoice.paid", "invoice.swept"}
+        )
+        self.checks.require(
+            account_event_types.count("invoice.paid") == 1, message=f"account events {account_event_types}"
+        )
+        return {"invoice_id": invoice_id, "top_up": top_up_hash, "account_events": account_event_types}
 
     def find_transfer_log_index(self, receipt: object, *, recipient: str) -> int:
         """The log index of the USDC Transfer to ``recipient`` in a receipt."""

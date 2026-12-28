@@ -22,7 +22,7 @@ from eth_account import Account
 from flow_command import Scenarios
 from fork_stack import ForkStack
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from static_deposit_addresses import StaticDepositAddresses
 from webhook_signature_check import WebhookSignatureCheck
 
@@ -43,7 +43,7 @@ class StaticDepositAddressScenarios:
         self.checks = stack.checks
         self.database = stack.database
         self.network = stack.chain.network
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
 
     def scenarios(self) -> Scenarios:

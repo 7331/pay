@@ -1,13 +1,7 @@
-// `/`, the one screen that makes a link (PLAN.md section 10), sentence-shaped with no labels the content already
-// explains: the big amount with $1/$2/$5/$10 under it, where the money goes (required signed out;
-// signed in the payout address, shown short until "Change", or the last link's receiver after "Make another"), a quiet
-// "+ Add a note" once the address is valid, and one row of the accepted coins that opens their sheet. Signed in,
-// "Options" beside "+ Add a note" opens every other invoice option (invoice_options_sheet.tsx); `/?options=1` (where
-// the old `/new` goes) opens it too. "Create link" posts `POST /api/v1/public/invoices` signed out,
-// `POST /api/v1/invoices` signed in, `POST /api/v1/payment-links` for more than one payer (or
-// `POST /api/v1/schedules` with "Repeat" set, then `/activity`'s repeating invoices), and goes to the new
-// invoice's (or link's) page under the share overlay, so the address bar is the link. A wrong value shows under its own
-// field (an option's in the options sheet, which opens at it); only a refusal from the API shows by the button.
+// `/`, the one screen that makes a link: the big amount, where the money goes, a note and the accepted coins. Signed in,
+// "Options" opens every other invoice option (invoice_options_sheet.tsx), and so does `/?options=1`, where the old
+// `/new` goes. "Create link" goes to the new invoice's (or link's) page under the share overlay, so the address bar is
+// the link. A wrong value shows under its own field; only an error from the API shows by the button.
 import { Plus, SlidersHorizontal, Wallet } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import { useEffect, useState, type FormEvent } from "react"
@@ -19,6 +13,7 @@ import { ReceiverAddressField } from "@/components/receiver_address_field"
 import { SiteTopBar } from "@/components/site_top_bar"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
@@ -26,8 +21,7 @@ import { listChainsForMaker, pickStartingNetworkIds, useChainList } from "@/hook
 import { readReceiverAddressForNextInvoice, useNavigateToCreatedInvoice } from "@/hooks/use_created_invoice_share"
 import { useNavigateToCreatedPaymentLink } from "@/hooks/use_created_payment_link_share"
 import { addressPattern, formatFiatAmount, shortenHexString } from "@/lib/amount_formatting"
-import { fetchApiJson, sessionHasEnded } from "@/lib/api_client"
-import type { AccountInvoice, AccountSchedule, AccountPaymentLink, PublicInvoice } from "@/lib/api_types"
+import { sessionHasEnded } from "@/lib/api_client"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { describeInvoiceCreationError } from "@/lib/invoice_creation_errors"
 import { formatPrice, isMoneyCurrency } from "@/lib/invoice_price"
@@ -36,6 +30,7 @@ import { cn } from "@/lib/class_names"
 import { AcceptedCoinsRow } from "@/pages/invoice_creation/accepted_coins_row"
 import { describeAmountUnit, type AmountUnit } from "@/pages/invoice_creation/amount_unit"
 import { BigAmountField } from "@/pages/invoice_creation/big_amount_field"
+import { createAccountInvoice, createPaymentLink, createPublicInvoice, createSchedule } from "@/pages/invoice_creation/invoice_creation_requests"
 import {
   checkInvoiceOptions,
   defaultInvoiceOptions,
@@ -62,7 +57,20 @@ function describeAmountProblem(amountText: string, amountUnit: AmountUnit, curre
   return ""
 }
 
+const maximumNoteLength = 500
+
+// A new form whenever an account is left (signed out, or another one signed in): nothing typed for one account, its
+// receiver above all, goes into the next one's link. A visitor who signs in keeps what they typed.
 export function InvoiceCreationPage() {
+  const username = useAccountSession().accountSession?.username ?? null
+  const [formOwner, setFormOwner] = useState({ username, formNumber: 0 })
+  if (formOwner.username !== username) {
+    setFormOwner({ username, formNumber: formOwner.username === null ? formOwner.formNumber : formOwner.formNumber + 1 })
+  }
+  return <InvoiceCreationForm key={formOwner.formNumber} />
+}
+
+function InvoiceCreationForm() {
   const { accountSession, refreshAccountSession, setSignUpPayoutAddressSuggestion } = useAccountSession()
   const { chains: listedChains, chainLoadError } = useChainList()
   const makerChains = listChainsForMaker(listedChains, accountSession)
@@ -72,14 +80,15 @@ export function InvoiceCreationPage() {
   const [amountText, setAmountText] = useState("5")
   // null until typed: the last link's receiver after "Make another", else signed in the payout address, signed out
   // empty.
-  const [typedReceiverAddress, setTypedReceiverAddress] = useState<string | null>(() =>
-    readReceiverAddressForNextInvoice(pageLocation.state),
-  )
+  const [typedReceiverAddress, setTypedReceiverAddress] = useState<string | null>(null)
   const [receiverAddressIsBeingChanged, setReceiverAddressIsBeingChanged] = useState(false)
   const [noteText, setNoteText] = useState("")
+  const [noteError, setNoteError] = useState("")
   const [noteFieldIsShown, setNoteFieldIsShown] = useState(false)
-  // null until the maker taps a network: every EVM network (the payer picks one, PLAN.md section 15).
+  // null until the maker taps a network: every EVM network (the payer picks one).
   const [pickedNetworkIds, setPickedNetworkIds] = useState<string[] | null>(null)
+  // The one network of a coin-priced link, once picked; kept apart, so going back to dollars has every network again.
+  const [coinPriceNetworkId, setCoinPriceNetworkId] = useState<string | null>(null)
   // The coins the maker ticked, by network id; a network without an entry starts from its saved or default coins.
   const [pickedSymbolsByNetworkId, setPickedSymbolsByNetworkId] = useState<Record<string, string[]>>({})
   const [optionsSheetIsOpen, setOptionsSheetIsOpen] = useState(false)
@@ -106,7 +115,10 @@ export function InvoiceCreationPage() {
   const currencyIsCoin = !isMoneyCurrency(effectiveOptions.currencyCode)
   const amountUnit = describeAmountUnit(effectiveOptions.currencyCode, networkCoins)
   // Coin-denominated amounts name one network; fiat amounts let the payer choose among networks.
-  const acceptingNetworks = currencyIsCoin ? listNetworksOfferingSymbol(selectedNetworks, effectiveOptions.currencyCode).slice(0, 1) : selectedNetworks
+  const coinPriceNetwork =
+    listNetworksOfferingSymbol(makerChains ?? [], effectiveOptions.currencyCode).find((network) => network.id === coinPriceNetworkId) ??
+    listNetworksOfferingSymbol(selectedNetworks, effectiveOptions.currencyCode).at(0)
+  const acceptingNetworks = currencyIsCoin ? (coinPriceNetwork ? [coinPriceNetwork] : []) : selectedNetworks
   // Each network keeps its own ticks: USDC can be accepted on Polygon alone. A coin-priced link is that coin everywhere.
   const acceptedSymbolsByNetworkId: Record<string, string[]> = Object.fromEntries(
     acceptingNetworks.map((network) => [
@@ -114,7 +126,11 @@ export function InvoiceCreationPage() {
       currencyIsCoin ? [effectiveOptions.currencyCode] : readNetworkAcceptedSymbols(network, pickedSymbolsByNetworkId, accountSession),
     ]),
   )
-  const receiverAddress = typedReceiverAddress ?? accountSession?.payout_address ?? ""
+  const receiverAddress =
+    typedReceiverAddress ??
+    readReceiverAddressForNextInvoice(pageLocation.state, accountSession?.username ?? null) ??
+    accountSession?.payout_address ??
+    ""
   const receiverAddressIsValid = paysMoneroWallet || addressPattern.test(receiverAddress.trim())
   const receiverAddressIsPayoutAddress =
     accountSession !== null && receiverAddress.trim().toLowerCase() === accountSession.payout_address.toLowerCase()
@@ -122,10 +138,11 @@ export function InvoiceCreationPage() {
   const payerQuantity = accountSession ? readPayerQuantity(invoiceOptions.payerQuantityText) : 1
   const changedOptionWords = accountSession ? summarizeChangedInvoiceOptions(invoiceOptions) : []
 
-  // Signing up from here prefills the payout address with the receiver already typed.
+  // Signing up from here prefills the payout address with the receiver a signed-out visitor typed.
+  const signUpPayoutAddress = accountSession === null && receiverAddressIsValid ? receiverAddress.trim() : ""
   useEffect(() => {
-    setSignUpPayoutAddressSuggestion(receiverAddressIsValid ? receiverAddress.trim() : "")
-  }, [receiverAddress, receiverAddressIsValid, setSignUpPayoutAddressSuggestion])
+    setSignUpPayoutAddressSuggestion(signUpPayoutAddress)
+  }, [signUpPayoutAddress, setSignUpPayoutAddressSuggestion])
 
   function changeOptionsSheetIsOpen(nextIsOpen: boolean) {
     setOptionsSheetIsOpen(nextIsOpen)
@@ -133,10 +150,6 @@ export function InvoiceCreationPage() {
   }
 
   function changeInvoiceOptions(changedOptions: Partial<InvoiceOptions>) {
-    if (changedOptions.currencyCode && !isMoneyCurrency(changedOptions.currencyCode)) {
-      const coinNetworks = listNetworksOfferingSymbol(selectedNetworks, changedOptions.currencyCode)
-      if (coinNetworks.length > 0) setPickedNetworkIds([coinNetworks[0].id])
-    }
     // The currency can make a quantity wrong.
     if (changedOptions.currencyCode !== undefined && changedOptions.currencyCode !== invoiceOptions.currencyCode) clearOptionFieldError("payerQuantity")
     setInvoiceOptions((currentOptions) => ({ ...currentOptions, ...changedOptions }))
@@ -146,13 +159,16 @@ export function InvoiceCreationPage() {
   // A network ticked or unticked in the Accept sheet. Every network keeps its own coin ticks (a network that comes back
   // has them still), so nothing is merged or widened here.
   function changeSelectedNetworkIds(nextNetworkIds: string[]) {
+    setFormError("")
+    const nextNetworks = (makerChains ?? []).filter((chain) => nextNetworkIds.includes(chain.id))
+    const [nextCoinPriceNetwork] = currencyIsCoin ? listNetworksOfferingSymbol(nextNetworks, effectiveOptions.currencyCode) : []
+    if (nextCoinPriceNetwork) {
+      setCoinPriceNetworkId(nextCoinPriceNetwork.id)
+      return
+    }
     setPickedNetworkIds(nextNetworkIds)
     // A coin currency the new networks don't list goes back to dollars.
-    const nextCoins = listCoinsAcrossNetworks((makerChains ?? []).filter((chain) => nextNetworkIds.includes(chain.id)))
-    if (currencyIsCoin && !nextCoins.some((coin) => coin.symbol === effectiveOptions.currencyCode)) {
-      changeInvoiceOptions({ currencyCode: defaultInvoiceOptions.currencyCode })
-    }
-    setFormError("")
+    if (currencyIsCoin) changeInvoiceOptions({ currencyCode: defaultInvoiceOptions.currencyCode })
   }
 
   function changeNetworkAcceptedSymbols(networkId: string, nextSymbols: string[]) {
@@ -189,8 +205,11 @@ export function InvoiceCreationPage() {
     else if (!receiverAddressIsValid) nextReceiverAddressError = "That's not a full address: 0x and then 40 letters and digits (0-9, a-f)."
     setAmountError(nextAmountError)
     setReceiverAddressError(nextReceiverAddressError)
+    // Counted as the API counts, in code points: an emoji is one.
+    const nextNoteError = [...noteText.trim()].length > maximumNoteLength ? `The note is too long: at most ${maximumNoteLength} characters.` : ""
+    setNoteError(nextNoteError)
     setFormError("")
-    if (nextAmountError || nextReceiverAddressError || acceptingNetworks.length === 0) return
+    if (nextAmountError || nextReceiverAddressError || nextNoteError || acceptingNetworks.length === 0) return
 
     let checkedOptions: CheckedInvoiceOptions | null = null
     if (accountSession) {
@@ -205,99 +224,48 @@ export function InvoiceCreationPage() {
     setIsCreating(true)
     try {
       // The page unmounts on the way, so isCreating stays set: no second tap in between.
-      if (!checkedOptions) await createPublicInvoice(normalizedAmount, trimmedReceiverAddress)
-      else if (checkedOptions.repeatInterval) await createSchedule(normalizedAmount, trimmedReceiverAddress, checkedOptions, checkedOptions.repeatInterval)
-      else if (checkedOptions.payerQuantity > 1) await createPaymentLink(normalizedAmount, trimmedReceiverAddress, checkedOptions)
-      else await createAccountInvoice(normalizedAmount, trimmedReceiverAddress, checkedOptions)
+      const invoiceRequest = {
+        amount: normalizedAmount,
+        currencyCode: effectiveOptions.currencyCode,
+        acceptedSymbolsByNetworkId,
+        receiverAddress: paysMoneroWallet ? undefined : trimmedReceiverAddress,
+        noteText: noteText.trim(),
+      }
+      if (!checkedOptions) {
+        const createdInvoice = await createPublicInvoice(invoiceRequest)
+        await navigateToCreatedInvoice(createdInvoice, {
+          amountText: formatFiatAmount(normalizedAmount, "USD"),
+          noteText: invoiceRequest.noteText,
+          receiverAddress: trimmedReceiverAddress,
+        })
+      } else if (checkedOptions.repeatInterval) {
+        await createSchedule(invoiceRequest, checkedOptions)
+        toast.success("Repeating invoice set up. The first one comes within a minute.")
+        await navigate("/activity#schedules")
+      } else if (checkedOptions.payerQuantity > 1) {
+        const createdPaymentLink = await createPaymentLink(invoiceRequest, checkedOptions)
+        await navigateToCreatedPaymentLink(createdPaymentLink, {
+          amountText: `${formatPrice(createdPaymentLink.price) ?? ""} × ${checkedOptions.payerQuantity}`,
+          noteText: invoiceRequest.noteText,
+        })
+      } else {
+        const createdInvoice = await createAccountInvoice(invoiceRequest, checkedOptions)
+        await navigateToCreatedInvoice(createdInvoice, {
+          amountText: formatPrice(createdInvoice.price) ?? "",
+          noteText: invoiceRequest.noteText,
+          // An XMR invoice's destination is the Monero wallet, never an EVM receiver "Make another" could prefill.
+          receiverAddress: paysMoneroWallet ? "" : createdInvoice.destination_address,
+        })
+      }
       // Signed in, the ticked coins of a money-priced link are now the account's starting coins.
       if (accountSession) void refreshAccountSession()
     } catch (createError) {
       if (sessionHasEnded(createError)) await refreshAccountSession()
-      setFormError(describeInvoiceCreationError(createError))
+      setFormError(
+        describeInvoiceCreationError(createError, { amountText: normalizedAmount, currencyCode: effectiveOptions.currencyCode }),
+      )
       setIsCreating(false)
     }
-  }
-
-  async function createPublicInvoice(normalizedAmount: string, trimmedReceiverAddress: string) {
-    const createdInvoice = await fetchApiJson<PublicInvoice>("/api/v1/public/invoices", {
-      method: "POST",
-      body: {
-        price: { amount: normalizedAmount, currency: "USD" },
-        accepted_assets: acceptedSymbolsByNetworkId,
-        destination_address: trimmedReceiverAddress,
-        note: noteText.trim() || undefined,
-      },
-    })
-    await navigateToCreatedInvoice(createdInvoice, {
-      amountText: formatFiatAmount(normalizedAmount, "USD"),
-      noteText: noteText.trim(),
-      receiverAddress: trimmedReceiverAddress,
-    })
-  }
-
-  // The account's fields every invoice and quantity link share; JSON.stringify drops the undefined ones.
-  function buildAccountRequestBody(normalizedAmount: string, trimmedReceiverAddress: string, checkedOptions: CheckedInvoiceOptions) {
-    return {
-      price: { amount: normalizedAmount, currency: invoiceOptions.currencyCode },
-      accepted_assets: acceptedSymbolsByNetworkId,
-      // Left out on an XMR link: it pays the account's Monero wallet.
-      destination_address: paysMoneroWallet ? undefined : trimmedReceiverAddress,
-      allow_contract_destination: checkedOptions.allowContractDestination,
-      note: noteText.trim() || undefined,
-      lifetime_seconds: checkedOptions.lifetimeSeconds,
-      underpayment_tolerance_percent: checkedOptions.underpaymentTolerancePercent,
-      return_url: checkedOptions.returnUrl,
-    }
-  }
-
-  async function createAccountInvoice(normalizedAmount: string, trimmedReceiverAddress: string, checkedOptions: CheckedInvoiceOptions) {
-    const createdInvoice = await fetchApiJson<AccountInvoice>("/api/v1/invoices", {
-      method: "POST",
-      body: {
-        ...buildAccountRequestBody(normalizedAmount, trimmedReceiverAddress, checkedOptions),
-        order_id: checkedOptions.orderId,
-        underpaid_open_until: checkedOptions.underpaidOpenUntil,
-        metadata: checkedOptions.metadata,
-      },
-    })
-    await navigateToCreatedInvoice(createdInvoice, {
-      amountText: formatPrice(createdInvoice.price) ?? "",
-      noteText: noteText.trim(),
-      // An XMR invoice's destination is the Monero wallet, never an EVM receiver "Make another" could prefill.
-      receiverAddress: paysMoneroWallet ? "" : createdInvoice.destination_address,
-    })
-  }
-
-  async function createPaymentLink(normalizedAmount: string, trimmedReceiverAddress: string, checkedOptions: CheckedInvoiceOptions) {
-    const createdPaymentLink = await fetchApiJson<AccountPaymentLink>("/api/v1/payment-links", {
-      method: "POST",
-      body: { ...buildAccountRequestBody(normalizedAmount, trimmedReceiverAddress, checkedOptions), quantity: checkedOptions.payerQuantity },
-    })
-    await navigateToCreatedPaymentLink(createdPaymentLink, {
-      amountText: `${formatPrice(createdPaymentLink.price) ?? ""} × ${checkedOptions.payerQuantity}`,
-      noteText: noteText.trim(),
-    })
-  }
-
-  // A repeating invoice's first one is made by the watcher within a minute and goes to the account's webhook; `/` opens
-  // `/activity`'s repeating invoices, under its Links tab, where it shows.
-  async function createSchedule(
-    normalizedAmount: string,
-    trimmedReceiverAddress: string,
-    checkedOptions: CheckedInvoiceOptions,
-    repeatInterval: NonNullable<CheckedInvoiceOptions["repeatInterval"]>,
-  ) {
-    await fetchApiJson<AccountSchedule>("/api/v1/schedules", {
-      method: "POST",
-      body: {
-        ...buildAccountRequestBody(normalizedAmount, trimmedReceiverAddress, checkedOptions),
-        interval: repeatInterval,
-        order_id_prefix: checkedOptions.orderId,
-        metadata: checkedOptions.metadata,
-      },
-    })
-    toast.success("Repeating invoice set up. The first one comes within a minute.")
-    await navigate("/activity#schedules")
   }
 
   const repeatLabel = accountSession ? repeatIntervalChoices.find((choice) => choice.value && choice.value === invoiceOptions.repeatInterval)?.label : undefined
@@ -380,7 +348,7 @@ export function InvoiceCreationPage() {
           )}
           <AcceptedCoinsRow
             makerNetworks={makerChains}
-            selectedNetworks={selectedNetworks}
+            selectedNetworks={currencyIsCoin ? acceptingNetworks : selectedNetworks}
             acceptingNetworks={acceptingNetworks}
             onSelectedNetworkIdsChange={changeSelectedNetworkIds}
             acceptedSymbolsByNetworkId={acceptedSymbolsByNetworkId}
@@ -402,14 +370,21 @@ export function InvoiceCreationPage() {
                   <Input
                     id="note_input"
                     aria-label="Note for the payer"
-                    maxLength={500}
+                    aria-invalid={Boolean(noteError) || undefined}
+                    aria-describedby={noteError ? "note_error" : undefined}
                     autoComplete="off"
                     autoFocus
                     placeholder="e.g. Logo design, invoice 14"
                     value={noteText}
-                    onChange={(changeEvent) => setNoteText(changeEvent.target.value)}
+                    onChange={(changeEvent) => {
+                      setNoteText(changeEvent.target.value)
+                      setNoteError("")
+                    }}
                     className="h-12 rounded-xl px-3.5 text-base"
                   />
+                  <FieldError id="note_error" className="mt-2">
+                    {noteError}
+                  </FieldError>
                 </div>
               </motion.div>
             ) : null}

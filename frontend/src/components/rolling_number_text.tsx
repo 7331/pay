@@ -1,9 +1,7 @@
-// A shown amount that appears at its value and rolls only when it changes (a $5 invoice never flashes "$4.62" while
-// counting up from zero, UX pass 2026-10-11), and always lands on
-// `formatDisplayText(decimalText)` exactly: the in-between frames are display only (a float, never money math), the
-// last frame is the API's string. The text is a Motion value rendered as the child of a motion element, so the
-// frames skip React renders (https://motion.dev/docs/react-animation). Reduced motion shows the end value at once.
-// Give the wrapper `tabular-nums` so the digits keep their width while they roll.
+// A shown amount that rolls only when it changes, never up from zero on arrival, and always lands on
+// `formatDisplayText(decimalText)` exactly: the in-between frames are display only (a float, never money math). A Motion
+// value as the child of a motion element skips React renders (https://motion.dev/docs/react-animation). Give the
+// wrapper `tabular-nums` so the digits keep their width while they roll.
 import { animate, motion, useMotionValue, useReducedMotion } from "motion/react"
 import { useEffect, useRef } from "react"
 

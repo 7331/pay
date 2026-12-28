@@ -1,33 +1,13 @@
-"""Calls to Safe v1.4.1 and Safe's Allowance Module v0.1.1, encoded here as raw calldata (no web3 contract objects),
-knowing nothing about operator keys or invoices (PLAN.md section 5, treasury).
-
-Every signature below is copied from the source it cites, read 2026-10-13:
-
-- Allowance Module: https://github.com/safe-global/safe-modules/blob/allowance/v0.1.1/modules/allowances/contracts/AllowanceModule.sol
-  (``setAllowance``, ``executeAllowanceTransfer``, ``getTokenAllowance``, ``addDelegate``, ``removeDelegate``,
-  ``delegates``). Its ``ISafe safe`` parameter is an ``address`` in the ABI. An empty ``signature`` makes
-  ``recoverSignature`` return ``msg.sender``, so a delegate that sends the transaction itself needs no signature.
-  Anyone may send it with the delegate's signature over ``generateTransferHash`` instead (an operator key that has
-  gas, for one that has none, 2026-10-13); the transfer still pays only ``to``, and ``payment`` stays 0.
-- Safe: https://github.com/safe-global/safe-smart-account/blob/v1.4.1/contracts/Safe.sol (``setup``,
-  ``execTransaction``, ``nonce``; ``Enum.Operation`` is a ``uint8``), base/ModuleManager.sol (``enableModule``,
-  ``isModuleEnabled``), base/OwnerManager.sol (``getOwners``, ``getThreshold``).
-- proxies/SafeProxyFactory.sol (``createProxyWithNonce``, ``proxyCreationCode``): the proxy's CREATE2 salt is
-  ``keccak256(abi.encodePacked(keccak256(initializer), saltNonce))`` and its init code
-  ``abi.encodePacked(proxyCreationCode, uint256(uint160(singleton)))``.
-- libraries/MultiSendCallOnly.sol (``multiSend(bytes)``): each call packed as ``uint8 operation`` (0, a call),
-  ``address to``, ``uint256 value``, ``uint256 dataLength``, ``bytes data``.
-- An owner's pre-validated signature (``checkNSignatures``, ``v == 1``): ``r`` is the owner's address, ``s`` zero,
-  accepted when ``msg.sender`` is that owner (https://docs.safe.global/advanced/smart-account-signatures).
-"""
+"""Encodes calls to the treasury Safe (v1.4.1) and its Allowance Module (v0.1.1). A delegate that sends the transfer
+itself needs no signature; with its signature any other key can send it and pay the gas, and the money still goes only
+to ``to``."""
 
 from eth_abi import decode, encode
 from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector, keccak, to_checksum_address
+import httpx
 
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
-from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
 from app.infrastructure.safe_api.models import SafeCall, TokenAllowance
 
@@ -69,7 +49,7 @@ OPERATION_CALL = 0
 OPERATION_DELEGATE_CALL = 1
 
 
-class SafeApiClient:
+class SafeAPIClient:
     """Encodes the calls the treasury makes and decodes what the Safe and the Allowance Module answer; stateless."""
 
     def token_or_zero(self, token_address: str | None) -> str:
@@ -295,7 +275,7 @@ class SafeApiClient:
 
     async def predict_safe_proxy_address(
         self,
-        endpoint: EvmRpcEndpoint,
+        endpoint: EVMRPCEndpoint,
         *,
         proxy_factory_address: str,
         singleton_address: str,
@@ -308,9 +288,7 @@ class SafeApiClient:
             ["bytes"], await endpoint.call_contract(proxy_factory_address, call_data=PROXY_CREATION_CODE_SELECTOR)
         )
         if not creation_code:
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message="the Safe proxy factory returned no proxy creation code"
-            )
+            raise httpx.RemoteProtocolError("the Safe proxy factory returned no proxy creation code")
         init_code = creation_code + int(singleton_address, 16).to_bytes(32, "big")
         salt = keccak(keccak(initializer) + salt_nonce.to_bytes(32, "big"))
         address_hash = keccak(

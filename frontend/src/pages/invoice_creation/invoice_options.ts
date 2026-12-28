@@ -1,18 +1,14 @@
-// The signed-in account's invoice options on `/` (PLAN.md sections 7 and 10), the fields of `POST /api/v1/invoices`
-// beyond the amount, receiver, note, networks and coins: currency, how many payers, repeat, time to pay, return link,
-// top-ups deadline, accepted shortfall, order id, metadata and the contract tick. Their defaults, their checks (each wrong one
-// gets its own sentence, shown under its field in the options sheet) and the short summary `/` shows of the changed ones.
-// Time to pay and the shortfall start empty, "Network default": nothing is sent, and each network takes the account's
-// setting for it in `/settings`' "Coins and networks" sheet, else the server's (PLAN.md section 4); a typed value is for
-// this invoice. Only an empty field means the default: minutes the browser could not read and a shortfall that is not a
-// number are field errors, and a decimal comma ("0,5") is read as a point.
+// The signed-in account's invoice options on `/`: their defaults, their checks (each wrong one gets its own sentence
+// under its field) and the short summary `/` shows of the changed ones. Time to pay and the shortfall start empty,
+// "Network default": nothing is sent, and each network takes the account's setting for it, else the server's. Only an
+// empty field means the default, so minutes the browser could not read are a field error.
 
-import { normalizeUnderpaymentTolerancePercentText } from "@/lib/underpayment_tolerance_percent_text"
+import { describeUnderpaymentTolerancePercentProblem, normalizeUnderpaymentTolerancePercentText } from "@/lib/underpayment_tolerance_percent_text"
 import type { ScheduleInterval } from "@/lib/api_types"
 import { isMoneyCurrency } from "@/lib/invoice_price"
 
-// "Never" makes one invoice; the others make a schedule (`POST /api/v1/schedules`, PLAN.md section
-// 18) that makes a new one each day, week or month from now, for the account to send its payer (2026-10-21).
+// "Never" makes one invoice; the others make a schedule (`POST /api/v1/schedules`) that makes a new one each day, week
+// or month from now, for the account to send its payer.
 export const repeatIntervalChoices: { value: "" | ScheduleInterval; label: string }[] = [
   { value: "", label: "Never" },
   { value: "daily", label: "Daily" },
@@ -35,7 +31,7 @@ export interface InvoiceOptions {
   lifetimeMinutesText: string
   // The minutes field holds text its browser could not read as a number (`validity.badInput`), so its value reads "".
   lifetimeMinutesTextIsUnreadable: boolean
-  // 1 makes a one-off invoice; more makes a quantity link that many payers pay, each once (2026-10-11).
+  // 1 makes a one-off invoice; more makes a quantity link that many payers pay, each once.
   payerQuantityText: string
   // "" for a one-off invoice.
   repeatInterval: "" | ScheduleInterval
@@ -68,6 +64,7 @@ export const invoiceOptionInputIds = {
   repeatInterval: "repeat_interval_never",
   lifetimeMinutes: "lifetime_minutes_input",
   returnUrl: "return_url_input",
+  underpaidOpenUntil: "underpaid_open_until_input",
   underpaymentTolerancePercent: "underpayment_tolerance_percent_input",
   metadata: "metadata_input",
 } as const
@@ -116,6 +113,10 @@ function describeRepeatProblem(options: InvoiceOptions, payerQuantity: number | 
   return ""
 }
 
+function isWebPageUrl(urlText: string): boolean {
+  return URL.canParse(urlText) && /^https?:$/.test(new URL(urlText).protocol)
+}
+
 // Checks every option at once, so each wrong one gets its own message.
 export function checkInvoiceOptions(options: InvoiceOptions): {
   fieldErrors: InvoiceOptionFieldErrors
@@ -133,13 +134,14 @@ export function checkInvoiceOptions(options: InvoiceOptions): {
     fieldErrors.lifetimeMinutes = "Pick a time, type whole minutes from 5 to 720 (12 hours), or leave it empty for the network default."
   }
   const trimmedReturnUrl = options.returnUrl.trim()
-  if (trimmedReturnUrl && !URL.canParse(trimmedReturnUrl)) fieldErrors.returnUrl = "That isn't a full link: start it with https://"
-  const underpaymentTolerancePercentText = normalizeUnderpaymentTolerancePercentText(options.underpaymentTolerancePercentText)
-  const underpaymentTolerancePercentIsNetworkDefault = underpaymentTolerancePercentText === ""
-  const underpaymentTolerancePercent = Number(underpaymentTolerancePercentText)
-  if (!underpaymentTolerancePercentIsNetworkDefault && !(/^\d+(\.\d+)?$/.test(underpaymentTolerancePercentText) && underpaymentTolerancePercent >= 0 && underpaymentTolerancePercent <= 5)) {
-    fieldErrors.underpaymentTolerancePercent = "From 0 to 5 percent, or empty for the network default."
+  if (trimmedReturnUrl && !isWebPageUrl(trimmedReturnUrl)) fieldErrors.returnUrl = "That isn't a full link: start it with https://"
+  const underpaidOpenUntil = options.underpaidOpenUntilLocal ? new Date(options.underpaidOpenUntilLocal) : null
+  // The API reads years up to 9999; a longer one is no date at all to `Date`.
+  if (underpaidOpenUntil && !(underpaidOpenUntil.getTime() < Date.UTC(10000, 0, 1))) {
+    fieldErrors.underpaidOpenUntil = "That date is too far away. Check the year."
   }
+  const underpaymentTolerancePercentProblem = describeUnderpaymentTolerancePercentProblem(options.underpaymentTolerancePercentText)
+  if (underpaymentTolerancePercentProblem) fieldErrors.underpaymentTolerancePercent = underpaymentTolerancePercentProblem
   let metadata: unknown = undefined
   if (options.metadataText.trim()) {
     try {
@@ -158,8 +160,8 @@ export function checkInvoiceOptions(options: InvoiceOptions): {
       payerQuantity,
       repeatInterval: options.repeatInterval || undefined,
       lifetimeSeconds: lifetimeMinutesIsNetworkDefault ? undefined : lifetimeMinutes * 60,
-      underpaymentTolerancePercent: underpaymentTolerancePercentIsNetworkDefault ? undefined : underpaymentTolerancePercentText,
-      underpaidOpenUntil: options.underpaidOpenUntilLocal ? new Date(options.underpaidOpenUntilLocal).toISOString() : undefined,
+      underpaymentTolerancePercent: normalizeUnderpaymentTolerancePercentText(options.underpaymentTolerancePercentText) || undefined,
+      underpaidOpenUntil: underpaidOpenUntil?.toISOString(),
       returnUrl: trimmedReturnUrl || undefined,
       orderId: options.orderId.trim() || undefined,
       metadata,

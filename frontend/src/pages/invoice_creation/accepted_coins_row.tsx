@@ -1,10 +1,7 @@
-// "Accept" on `/` as one tappable row: the ticked coins' logos overlapping, their symbols ("POL, USDC, USDT") and a
-// chevron, with the ticked networks under them ("on Polygon, Arbitrum") once the maker has more than one to choose from.
-// A tap opens a sheet (a Drawer on a phone, a Dialog on a wide screen) with the network toggles when there are several
-// (PLAN.md section 15: the payer picks the network, so every EVM network starts ticked; Monero, for an account with a
-// wallet, stands alone) and one coin picker per ticked network (components/accepted_coin_picker.tsx), each starting from
-// that network's saved or default coins, so USDC can be accepted on Polygon alone. A coin-priced invoice is paid in that
-// coin only, so the row shows it and the sheet's coin toggles are locked.
+// "Accept" on `/` as one tappable row of the ticked coins and networks. A tap opens a sheet with the network toggles when
+// there are several (the payer picks the network, so every EVM network starts ticked; Monero stands alone) and one coin
+// picker per ticked network, so USDC can be accepted on Polygon alone. A coin-priced invoice is paid in that coin only,
+// so the sheet's coin toggles are locked.
 import { ChevronRight } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 

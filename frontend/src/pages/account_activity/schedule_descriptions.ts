@@ -14,7 +14,7 @@ export function describeScheduleAmount(schedule: AccountSchedule): string {
 
 // "Monthly · next Nov 20", "Weekly · 3 of 12 made", "Daily · paused"; the end reached reads "12 made".
 export function describeScheduleTiming(schedule: AccountSchedule): string {
-  const intervalText = scheduleIntervalLabels[schedule.interval] ?? schedule.interval
+  const intervalText = scheduleIntervalLabels[schedule.interval]
   const madeText =
     schedule.ends_after_invoice_count === null
       ? `${schedule.created_invoice_count} made`

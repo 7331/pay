@@ -6,7 +6,7 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 from fork_stack import ForkStack
 from invoice_refunds import InvoiceRefunds
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from settlement_records import SettlementRecords
 from stack_accounts import DEV_ADDRESSES
 
@@ -25,7 +25,7 @@ class RefundScenarios:
         self.database = stack.database
         self.compose = stack.compose
         self.refunds = InvoiceRefunds(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.abandoned_refund_payer = stack.accounts.create()
         self.float_payer = stack.accounts.create()
         self.eip7702_payer = stack.accounts.create()
@@ -259,7 +259,7 @@ class RefundScenarios:
         )
         # The fork cannot wait out a real window; the window ends in the database instead.
         await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 second' WHERE id = '{invoice_id}'"
+            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{invoice_id}'"
         )
         offer_reply = await self.http_client.post(f"{self.api.url}/public/invoices/{invoice_id}/refund-offers")
         self.checks.require(

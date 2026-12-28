@@ -1,10 +1,9 @@
-from starlette.exceptions import HTTPException
+from fastapi import HTTPException
 import typer
 
-from app.lifespan.cli_resources_opener import CliResourcesOpener
+from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.payments.invoices.service import InvoiceService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.api_refusal_reader import ApiRefusalReader
 
 
 class SweepCommands:
@@ -13,7 +12,7 @@ class SweepCommands:
     async def sweep_invoice(self, invoice_id: str, *, skipped_asset_symbols: list[str]) -> None:
         try:
             async with (
-                CliResourcesOpener().open_cli_invoice_resources() as resources,
+                CLIResourcesOpener().open_cli_invoice_resources() as resources,
                 resources.database.session_factory() as session,
                 session.begin(),
             ):
@@ -23,8 +22,8 @@ class SweepCommands:
                 recorded = await invoice_service.sweep_invoice_by_hand(
                     invoice_id, skipped_asset_symbols=skipped_asset_symbols
                 )
-        except HTTPException as error:
-            typer.echo(f"refused: {ApiRefusalReader().read_api_refusal(error).message}", err=True)
+        except (HTTPException, ValueError) as error:
+            typer.echo(f"refused: {error}", err=True)
             raise typer.Exit(1) from error
         self.print_outcome(invoice_id, recorded=recorded, skipped_asset_symbols=skipped_asset_symbols)
 
@@ -33,7 +32,7 @@ class SweepCommands:
     ) -> None:
         try:
             async with (
-                CliResourcesOpener().open_cli_invoice_resources() as resources,
+                CLIResourcesOpener().open_cli_invoice_resources() as resources,
                 resources.database.session_factory() as session,
                 session.begin(),
             ):
@@ -45,8 +44,8 @@ class SweepCommands:
                     skipped_asset_symbols=skipped_asset_symbols,
                     clears_skipped_tokens=clears_skipped_tokens,
                 )
-        except HTTPException as error:
-            typer.echo(f"refused: {ApiRefusalReader().read_api_refusal(error).message}", err=True)
+        except (HTTPException, ValueError) as error:
+            typer.echo(f"refused: {error}", err=True)
             raise typer.Exit(1) from error
         self.print_outcome(static_deposit_address_id, recorded=recorded, skipped_asset_symbols=skipped_asset_symbols)
 

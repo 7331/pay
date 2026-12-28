@@ -1,8 +1,7 @@
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.settlements.tables import OutgoingOperation
 
@@ -32,14 +31,13 @@ class OperationGasService:
         self.operation_facts_service = OperationFactsService()
 
     def compute_native_transfer_gas_limit(self, estimated_gas: int) -> int:
-        """21,000 for a native transfer to a plain account; else the estimate with a margin. On a rollup the node's
-        estimate of a plain transfer is above 21,000, since it includes the L1 data fee as gas (24,296 on Arbitrum One,
-        2026-10-14), and a limit of 21,000 would not pay it; the estimate is always asked for, never assumed."""
+        """21,000 for a plain native transfer, else the node's estimate with a margin. On a rollup the estimate also
+        covers posting to the parent chain, so 21,000 would not be enough there."""
         if estimated_gas <= NATIVE_TRANSFER_GAS:
             return NATIVE_TRANSFER_GAS
         return estimated_gas * GAS_LIMIT_MARGIN_NUMERATOR // GAS_LIMIT_MARGIN_DENOMINATOR + GAS_LIMIT_MARGIN_FLAT
 
-    def compute_treasury_return_gas_reserve(self, chain: EvmChainConfiguration, *, estimated_gas: int | None) -> int:
+    def compute_treasury_return_gas_reserve(self, chain: EVMChainConfiguration, *, estimated_gas: int | None) -> int:
         """Wei a native treasury return leaves on its key: the headroom times the gas limit its estimate asks for, at the
         chain's fee cap (``TREASURY_RETURN_GAS_RESERVE_HEADROOM``); the fixed fallback gas when there is no estimate."""
         gas = (
@@ -50,39 +48,30 @@ class OperationGasService:
         return gas * self.chain_facts_service.get_maximum_fee_per_gas_wei(chain)
 
     async def read_native_return_gas_estimates(
-        self, endpoint: EvmRpcEndpoint, *, chain: EvmChainConfiguration, key_addresses: list[str]
+        self, endpoint: EVMRPCEndpoint, *, chain: EVMChainConfiguration, key_addresses: list[str]
     ) -> dict[str, int | None]:
-        """``eth_estimateGas`` of a native transfer from each key to the treasury Safe, as a retired key's return would
-        send it. The amount is not known yet (it is what is left after the reserve this estimate sizes), so the estimate
-        is of a transfer of nothing, which no balance can refuse; the first attempt estimates the real amount again and
-        checks the balance against it (runner_service.py). None when the node says it reverts or the key cannot pay."""
+        """Each key's estimated gas for returning its native coin to the treasury Safe, None when the node cannot
+        estimate it. We estimate a transfer of nothing, because the real amount is only known once this gas is set
+        aside, and the first attempt checks the real one again."""
         if chain.treasury.treasury_safe_address is None:
             return {}
         estimates: dict[str, int | None] = {}
         for key_address in key_addresses:
-            try:
-                estimates[key_address] = await endpoint.estimate_gas(
-                    sender_address=key_address,
-                    target_address=chain.treasury.treasury_safe_address,
-                    call_data=b"",
-                    value=0,
-                )
-            except ConnectionError as error:
-                match EvmRpcFailureReader().find_kind(error):
-                    case EvmRpcFailureKind.EXECUTION_REVERTED | EvmRpcFailureKind.INSUFFICIENT_FUNDS:
-                        estimates[key_address] = None
-                    case _:
-                        raise
+            estimate = await endpoint.estimate_gas(
+                sender_address=key_address,
+                target_address=chain.treasury.treasury_safe_address,
+                call_data=b"",
+                value=0,
+            )
+            match estimate:
+                case GasEstimateProblem():
+                    estimates[key_address] = None
+                case gas:
+                    estimates[key_address] = gas
         return estimates
 
-    async def key_covers_value_and_gas(
-        self, endpoint: EvmRpcEndpoint, *, operator_address: str, value: int, gas_cost: int
-    ) -> bool:
-        """The key's native balance at ``latest`` pays ``value`` and ``gas_cost``, as a node checks a transaction."""
-        return await endpoint.read_native_balance(operator_address) >= value + gas_cost
-
     def compute_gas_limit(
-        self, operation: OutgoingOperation, *, chain: EvmChainConfiguration, call_data: bytes, estimated_gas: int
+        self, operation: OutgoingOperation, *, chain: EVMChainConfiguration, call_data: bytes, estimated_gas: int
     ) -> int:
         """``compute_native_transfer_gas_limit`` for a native transfer. A native transfer can cost more than 21,000 (an
         EIP-7702 account or a contract runs code on receipt; 21,000 reverted there, 2026-10-09), and a sweep gets

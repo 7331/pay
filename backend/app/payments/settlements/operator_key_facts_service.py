@@ -40,6 +40,12 @@ class OperatorKeyFactsService:
         state = next((state for state in readings.key_states if state.operator_address == address), None)
         return state.status if state is not None else OperatorKeyStatus.ACTIVE
 
+    def has_unmined_nonce(self, readings: OperatorKeyReadings, *, address: str) -> bool:
+        """The key signed a transaction that is not mined yet, so whatever it signs next waits behind it."""
+        latest_nonce = readings.latest_nonce_by_address.get(address)
+        next_nonce = readings.next_nonce_by_address.get(address)
+        return latest_nonce is not None and next_nonce is not None and next_nonce > latest_nonce
+
     def is_used_elsewhere(self, readings: OperatorKeyReadings, *, address: str) -> bool:
         """Its ``latest`` nonce is past the allocator's. A key with no state row yet (``reconcile`` before the watcher
         saw it) is adopted, not frozen, on sight."""

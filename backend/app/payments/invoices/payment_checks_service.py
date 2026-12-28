@@ -1,40 +1,25 @@
-"""PaymentChecksService: the payer's "I paid" (PLAN.md section 7.1).
+"""The payer's "I paid" (PLAN.md section 7.1). It says what the chain shows and never credits an invoice, which stays
+the watcher's job. The one thing it writes is final money in another coin, proven by a transaction hash, so the
+automatic refund rules can send it back."""
 
-Without a hash it rereads the invoice's deposit at once, in every configured asset, at ``latest`` and at the
-finalized block (one Multicall3 ``aggregate3`` each, as the watcher reads balances), and says what shows: a rise in the
-invoice's coin (confirming), money already counted, another coin not final yet, another coin already recorded, or
-nothing. Another coin that is final but not recorded answers nothing: the payer is then asked for the hash, and the
-hash records it.
+from http import HTTPStatus
 
-With a hash it reads the transaction over the chain's endpoints (``transaction_readings``) and says what the chain
-shows of it for this deposit. The check never credits an invoice: crediting stays the watcher's, from finalized
-balances. The one write is stray money in a listed coin, final, into this deposit, recorded exactly as the operator's
-``record-stray-payment-from-transaction`` does, after which the automatic refund rules apply. No nudge to the watcher:
-it reads every open deposit every tick (``poll_interval_seconds``, 2 s on Polygon), so a confirming payment counts on
-the tick after it is final anyway.
-
-An XMR invoice is checked from its ``monero_payments`` rows and, given a txid, by the scanner sidecar
-(``monero_payment_checks.py``; PLAN.md section 14).
-
-The route is a public write, so the API's per-IP budget for ``POST /api/v1/public/*`` (10 a minute) limits how often
-one client fans out these RPC reads.
-"""
-
+from fastapi import HTTPException
+import httpx
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.enums import ChainTransactionState, PaymentCheckOutcome
+from app.payments.invoices.enums import ChainTransactionState, InvoiceErrorCode, PaymentCheckOutcome
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.models import (
     ChainTransactionReading,
-    InvoicePaymentChecked,
     PaymentCheckResponse,
     PaymentCheckResult,
 )
@@ -43,12 +28,10 @@ from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice
 from app.payments.invoices.transaction_readings import ChainTransactionReader
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
+from app.shared.enums import RequestErrorCode
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 TRANSACTION_STATE_OUTCOMES = {
     ChainTransactionState.UNKNOWN: PaymentCheckOutcome.TRANSACTION_UNKNOWN,
@@ -74,9 +57,7 @@ class PaymentChecksService:
     ) -> PaymentCheckResponse:
         invoice = await self.invoice_service.get_invoice(invoice_id)
         if invoice.asset_symbol is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.INVOICE_STATE_CONFLICT, message="the invoice has no payment address yet; pick a coin first"
-            )
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         chain = self.invoice_service.chains_service.get_chain(invoice.chain_key)
         match chain:
             case MoneroChainConfiguration():
@@ -89,12 +70,11 @@ class PaymentChecksService:
                     chain=self.invoice_service.chains_service.get_evm_chain(chain.key),
                     transaction_hash_text=transaction_hash_text,
                 )
-        logger.emit(
-            InvoicePaymentChecked(
-                invoice_id=invoice.id,
-                outcome=result.outcome.value,
-                with_transaction_hash=transaction_hash_text is not None,
-            ),
+        logger.info(
+            "The payer's I-paid check answered",
+            invoice_id=invoice.id,
+            outcome=result.outcome.value,
+            with_transaction_hash=transaction_hash_text is not None,
         )
         asset = (
             ChainFactsService().find_asset(chain, symbol=result.asset_symbol)
@@ -111,22 +91,20 @@ class PaymentChecksService:
         )
 
     async def check_evm_invoice_payment(
-        self, invoice: Invoice, *, chain: EvmChainConfiguration, transaction_hash_text: str | None
+        self, invoice: Invoice, *, chain: EVMChainConfiguration, transaction_hash_text: str | None
     ) -> PaymentCheckResult:
         try:
             if transaction_hash_text is None:
                 return await self.reread_deposit(invoice, chain=chain)
             return await self.check_transaction(invoice, chain=chain, transaction_hash_text=transaction_hash_text)
-        except ConnectionError as error:
-            if not EvmRpcFailureReader().is_unavailable(error):
-                raise
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.SERVICE_UNAVAILABLE, message="the chain could not be reached; try again shortly"
+        except httpx.HTTPError as error:
+            raise HTTPException(
+                status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE
             ) from error
 
     # The deposit, reread at once
 
-    async def reread_deposit(self, invoice: Invoice, *, chain: EvmChainConfiguration) -> PaymentCheckResult:
+    async def reread_deposit(self, invoice: Invoice, *, chain: EVMChainConfiguration) -> PaymentCheckResult:
         """Fresh first: a rise in the invoice's coin, then another coin not final yet, then what is counted, then
         another coin already recorded. Each asset's gross is its balance plus what finalized sweeps moved out, and
         another coin's is net of what its stray rows explain."""
@@ -138,7 +116,7 @@ class PaymentChecksService:
             for asset in chain.assets
         ]
 
-        async def read_balances(endpoint: EvmRpcEndpoint) -> tuple[list[Multicall3Result], list[Multicall3Result]]:
+        async def read_balances(endpoint: EVMRPCEndpoint) -> tuple[list[Multicall3Result], list[Multicall3Result]]:
             block_heads = await endpoint.read_block_heads()
             latest = await endpoint.aggregate3(balance_calls, block_hash=block_heads.latest.hash)
             finalized = await endpoint.aggregate3(balance_calls, block_hash=block_heads.finalized.hash)
@@ -200,7 +178,7 @@ class PaymentChecksService:
     # A transaction hash
 
     async def check_transaction(
-        self, invoice: Invoice, *, chain: EvmChainConfiguration, transaction_hash_text: str
+        self, invoice: Invoice, *, chain: EVMChainConfiguration, transaction_hash_text: str
     ) -> PaymentCheckResult:
         transaction_hash = self.chain_transaction_reader.normalize_transaction_hash(transaction_hash_text)
         if transaction_hash is None:

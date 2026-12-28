@@ -8,7 +8,7 @@ from eth_account import Account
 from flow_command import Scenarios
 from fork_stack import ForkStack
 from gateway_pages import GatewayPages
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from network_choice import NetworkChoice
 from network_choice_pages import NetworkChoicePages
 from playwright.async_api import Browser, Route, expect
@@ -29,15 +29,15 @@ class NetworkRaceScenarios:
         self.pages = GatewayPages()
         self.choice = NetworkChoice(stack)
         self.choice_pages = NetworkChoicePages(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     def scenarios(self) -> Scenarios:
         return {
             "scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expiry": (
                 self.scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expiry
             ),
-            "scenario_pair_is_one_way_and_a_racing_second_pick_is_refused": (
-                self.scenario_pair_is_one_way_and_a_racing_second_pick_is_refused
+            "scenario_pair_is_one_way_and_a_racing_second_pick_fails": (
+                self.scenario_pair_is_one_way_and_a_racing_second_pick_fails
             ),
         }
 
@@ -76,14 +76,14 @@ class NetworkRaceScenarios:
             ]
         )
         statuses = [reply.status_code for reply in replies]
-        self.stack.log.write("link_race", statuses=statuses, codes=[reply.json().get("code") for reply in replies])
+        self.stack.log.write("link_race", statuses=statuses, codes=[reply.json().get("detail") for reply in replies])
         self.checks.require(
-            sorted(statuses) == [201, 409], message=f"two networks racing for the last slot answered {statuses}"
+            sorted(statuses) == [201, 400], message=f"two networks racing for the last slot answered {statuses}"
         )
         winning_reply = next(reply for reply in replies if reply.status_code == 201)
-        losing_reply = next(reply for reply in replies if reply.status_code == 409)
+        losing_reply = next(reply for reply in replies if reply.status_code == 400)
         self.checks.require(
-            losing_reply.json()["code"] == "sold_out", message=f"the losing request: {losing_reply.text}"
+            losing_reply.json()["detail"] == "sold_out", message=f"the losing request: {losing_reply.text}"
         )
         holder_invoice_id = str(winning_reply.json()["id"])
         winning_chain = self.polygon if statuses[0] == 201 else self.arbitrum
@@ -112,7 +112,7 @@ class NetworkRaceScenarios:
                 slot_url, json={"asset_symbol": "USDC", "chain_id": chain.chain_key}
             )
             self.checks.require(
-                refused.status_code == 409 and refused.json()["code"] == "sold_out",
+                refused.status_code == 400 and refused.json()["detail"] == "sold_out",
                 message=f"{chain.name}: {refused.status_code}",
             )
         payer_page = await run.open_phone_page()
@@ -127,7 +127,7 @@ class NetworkRaceScenarios:
 
         # Zero-pay expiry frees it (the deadline moved like polygon_fork_flow's late scenario; the watcher expires it).
         await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 second' WHERE id = '{holder_invoice_id}'"  # noqa: S608
+            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{holder_invoice_id}'"  # noqa: S608
         )
         expired_invoice = await self.api.wait_for_invoice(
             holder_invoice_id, description="expired", condition=lambda current: current["status"] == "expired"
@@ -184,7 +184,7 @@ class NetworkRaceScenarios:
         reply.raise_for_status()
         return reply.json()
 
-    async def scenario_pair_is_one_way_and_a_racing_second_pick_is_refused(self) -> dict[str, object]:
+    async def scenario_pair_is_one_way_and_a_racing_second_pick_fails(self) -> dict[str, object]:
         """5. Two picks at once (API), then a stale second tab (browser)."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="pair_one_way")
         destination = Account.create().address
@@ -200,11 +200,11 @@ class NetworkRaceScenarios:
             ]
         )
         statuses = [reply.status_code for reply in replies]
-        self.stack.log.write("pick_race", statuses=statuses, codes=[reply.json().get("code") for reply in replies])
-        self.checks.require(sorted(statuses) == [200, 409], message=f"two picks at once answered {statuses}")
-        losing_reply = next(reply for reply in replies if reply.status_code == 409)
+        self.stack.log.write("pick_race", statuses=statuses, codes=[reply.json().get("detail") for reply in replies])
+        self.checks.require(sorted(statuses) == [200, 400], message=f"two picks at once answered {statuses}")
+        losing_reply = next(reply for reply in replies if reply.status_code == 400)
         self.checks.require(
-            losing_reply.json()["code"] == "invoice_state_conflict", message=f"the losing pick: {losing_reply.text}"
+            losing_reply.json()["detail"] == "asset_already_picked", message=f"the losing pick: {losing_reply.text}"
         )
         winning_chain = self.polygon if statuses[0] == 200 else self.arbitrum
         losing_chain = self.arbitrum if winning_chain is self.polygon else self.polygon
@@ -221,7 +221,7 @@ class NetworkRaceScenarios:
         for chain in (losing_chain, winning_chain):
             again = await self.choice.pick_pair(invoice_id, chain=chain)
             self.checks.require(
-                again.status_code == 409 and again.json()["code"] == "invoice_state_conflict",
+                again.status_code == 400 and again.json()["detail"] == "asset_already_picked",
                 message=f"a repeat pick on {chain.name}: {again.status_code} {again.text}",
             )
         still = await self.choice.read_invoice_row(invoice_id)
@@ -256,7 +256,7 @@ class NetworkRaceScenarios:
             await stale_page.get_by_test_id("invoice_deposit_address").count() == 0,
             message="the refused tab shows an address",
         )
-        await run.take_screenshot(stale_page, moment="stale_tab_refused")
+        await run.take_screenshot(stale_page, moment="stale_tab_error")
         self.checks.require(
             self.documents.read_value(await self.api.read_public_invoice(tab_invoice_id), "chain", "id")
             == self.arbitrum.chain_key,
@@ -291,6 +291,6 @@ class NetworkRaceScenarios:
                 "screenshots": run.screenshot_paths}  # fmt: skip
 
     def check_no_page_errors_except_conflicts(self, run: BrowserScenarioRun) -> None:
-        """A refused pick is a 409 the browser logs as a console error; any other page error fails the run."""
-        unexpected = [error for error in run.page_errors if "status of 409" not in error]
+        """A refused pick is a 400 the browser logs as a console error; any other page error fails the run."""
+        unexpected = [error for error in run.page_errors if "status of 400" not in error]
         self.checks.require(not unexpected, message=f"the pages reported errors: {unexpected}")

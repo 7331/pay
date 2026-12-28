@@ -6,6 +6,8 @@ from fastapi import APIRouter, Query, Response
 from pydantic import JsonValue
 
 from app.payments.accounts.dependencies import AccountAccessDependency
+from app.payments.accounts.enums import AccountErrorCode
+from app.payments.chains.enums import ChainErrorCode
 from app.payments.invoices.dependencies import MoneroWalletSettingsServiceDependency
 from app.payments.invoices.models import (
     ConfirmMoneroLookaheadRequest,
@@ -13,7 +15,8 @@ from app.payments.invoices.models import (
     MoneroWalletSettingsResponse,
     SetMoneroWalletRequest,
 )
-from app.shared.enums import ApiErrorCode
+from app.payments.monero_wallets.enums import MoneroWalletErrorCode
+from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX
 
@@ -21,9 +24,9 @@ monero_wallet_router = APIRouter(prefix=API_PREFIX, tags=["monero wallet"])
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MONERO_CHAIN_ERRORS = (
-    ApiErrorCode.VALIDATION_ERROR,
-    ApiErrorCode.CHAIN_NOT_ENABLED,
-    ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+    RequestErrorCode.VALIDATION_ERROR,
+    ChainErrorCode.CHAIN_NOT_ENABLED,
+    ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED,
 )
 
 
@@ -45,7 +48,7 @@ async def read_account_monero_wallet(
 
 @monero_wallet_router.post(
     "/account/monero-wallet/change-options",
-    responses=ErrorResponseDescriber().describe_error_responses(*MONERO_CHAIN_ERRORS, ApiErrorCode.ORIGIN_MISMATCH),
+    responses=ErrorResponseDescriber().describe_error_responses(*MONERO_CHAIN_ERRORS, AccountErrorCode.ORIGIN_MISMATCH),
 )
 async def create_account_monero_wallet_change_options(
     options_request: MoneroWalletChangeOptionsRequest,
@@ -65,16 +68,16 @@ async def create_account_monero_wallet_change_options(
     "/account/monero-wallet",
     responses=ErrorResponseDescriber().describe_error_responses(
         *MONERO_CHAIN_ERRORS,
-        ApiErrorCode.MONERO_ADDRESS_INVALID,
-        ApiErrorCode.MONERO_VIEW_KEY_MISMATCH,
-        ApiErrorCode.PASSKEY_RESPONSE_INVALID,
-        ApiErrorCode.PASSKEY_CHALLENGE_EXPIRED,
-        ApiErrorCode.ORIGIN_MISMATCH,
-        ApiErrorCode.PASSKEY_NOT_FOR_THIS_ACCOUNT,
-        ApiErrorCode.MONERO_WALLET_UNCHANGED,
-        ApiErrorCode.MONERO_ADDRESS_TAKEN,
-        ApiErrorCode.MONERO_WALLET_CHANGE_CONFLICT,
-        ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
+        MoneroWalletErrorCode.MONERO_ADDRESS_INVALID,
+        MoneroWalletErrorCode.MONERO_VIEW_KEY_MISMATCH,
+        AccountErrorCode.PASSKEY_RESPONSE_INVALID,
+        AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED,
+        AccountErrorCode.ORIGIN_MISMATCH,
+        AccountErrorCode.PASSKEY_NOT_FOR_THIS_ACCOUNT,
+        MoneroWalletErrorCode.MONERO_WALLET_UNCHANGED,
+        MoneroWalletErrorCode.MONERO_ADDRESS_TAKEN,
+        MoneroWalletErrorCode.MONERO_WALLET_CHANGE_CONFLICT,
+        RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE,
     ),
 )
 async def set_account_monero_wallet(
@@ -99,7 +102,7 @@ async def set_account_monero_wallet(
 @monero_wallet_router.post(
     "/account/monero-wallet/lookahead-confirmations",
     responses=ErrorResponseDescriber().describe_error_responses(
-        *MONERO_CHAIN_ERRORS, ApiErrorCode.ORIGIN_MISMATCH, ApiErrorCode.MONERO_WALLET_MISSING
+        *MONERO_CHAIN_ERRORS, AccountErrorCode.ORIGIN_MISMATCH, MoneroWalletErrorCode.MONERO_WALLET_MISSING
     ),
 )
 async def confirm_account_monero_wallet_lookahead(

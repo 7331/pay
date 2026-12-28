@@ -1,15 +1,9 @@
-"""The sidecar's answers, only the fields this client reads.
-
-Typed log records of sidecar calls: the route and the failure kind, never a body, an address or a key.
-"""
+"""The sidecar's answers, only the fields this client reads."""
 
 from datetime import datetime
 from enum import StrEnum
-import logging
 
 from pydantic import BaseModel, ConfigDict
-
-from app.shared.logging import LogEvent
 
 
 class MoneroWalletCheckResult(BaseModel):
@@ -31,10 +25,9 @@ class MoneroSubaddressResult(BaseModel):
 
 
 class MoneroChainHealthEntry(BaseModel):
-    """One chain of ``GET /healthz`` (``xmr-scanner/README.md``). The tips come from the last completed tick only and
-    are null before one: ``tip_height`` from the preferred node, ``confirmed_tip_height`` the lower of that and a node
-    of another operator (null when none answered). ``last_completed_tick_at`` is Unix seconds (pydantic reads it as a
-    UTC datetime). ``ok``: a tick completed within 3 poll intervals and no watched wallet is unusable."""
+    """One chain of the scanner's ``GET /healthz`` (``xmr-scanner/README.md``). ``confirmed_tip_height`` is the lower of
+    our node's tip and another operator's, so one node's tip never makes money final. Both tips are null before the
+    first completed tick, and the confirmed one also when no other operator answered."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -79,14 +72,9 @@ class MoneroChainHealth(BaseModel):
 
 
 class MoneroTransactionCheckOutcome(StrEnum):
-    """What ``POST /v1/transaction-checks`` found of a txid the payer pasted for one invoice (PLAN.md section 14): it
-    fetched the transaction, decoded its outputs with the invoice wallet's view key and checked it on a second
-    operator. ``counted``: a ``monero_payments`` row of that txid and invoice is already in a block; ``confirming``:
-    pays the invoice's subaddress, in the pool or in a block not recorded yet (the sidecar writes the row then);
-    ``other_address``: nothing of it pays this subaddress; ``not_found``: no node knows the txid; ``failed``: proven
-    only: a double spend was flagged, or the second operators disagree and none confirms; ``unavailable``: nothing
-    was proven (no node answered, out of time, a wallet key that does not open), so the API answers 503 and the
-    payer tries again."""
+    """What the scanner found of a transaction the payer pasted. ``confirming`` pays this invoice but is not recorded in
+    a block yet, and ``other_address`` pays someone else. ``failed`` means proven bad (a double spend, or two node
+    operators disagree), while ``unavailable`` means nothing was proven and the payer can try again."""
 
     COUNTED = "counted"
     CONFIRMING = "confirming"
@@ -106,12 +94,3 @@ class MoneroTransactionCheck(BaseModel):
     outcome: MoneroTransactionCheckOutcome
     amount_piconero: int | None
     confirmations: int | None
-
-
-class MoneroSidecarRequestFailed(LogEvent):
-    level = logging.WARNING
-    message = "A Monero sidecar request failed"
-    operation = "monero_sidecar"
-    route: str
-    failure_kind: str
-    http_status: int | None

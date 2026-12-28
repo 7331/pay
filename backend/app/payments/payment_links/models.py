@@ -1,7 +1,4 @@
-"""Quantity link request bodies and resources. Amounts are decimal strings.
-
-Typed log records of the payment_links domain. Ids and counts only; never a note or a client IP.
-"""
+"""Quantity link request bodies and resources. Amounts are decimal strings."""
 
 from datetime import datetime
 
@@ -18,20 +15,19 @@ from app.payments.invoices.models import (
     PaymentOption,
 )
 from app.payments.payment_links.enums import PaymentLinkStatus
-from app.shared.logging import LogEvent
-from app.shared.models import ApiRequest, ApiResponse, MultilineText, WebPageUrl
+from app.shared.models import APIRequest, APIResponse, MultilineText, WebPageURL
 
 MAXIMUM_PAYMENT_LINK_QUANTITY = 1000
 
 
-class PaymentLinkPriceRequest(ApiRequest):
+class PaymentLinkPriceRequest(APIRequest):
     """What each payer's invoice asks, in ``USD`` or ``EUR`` (in any case): a coin-priced link is not offered."""
 
     amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
     currency: str = Field(pattern=r"^([Uu][Ss][Dd]|[Ee][Uu][Rr])$")
 
 
-class CreatePaymentLinkRequest(ApiRequest):
+class CreatePaymentLinkRequest(APIRequest):
     price: PaymentLinkPriceRequest
     accepted_assets: AcceptedAssets | None = Field(
         default=None,
@@ -46,10 +42,10 @@ class CreatePaymentLinkRequest(ApiRequest):
     # account's saved default for the chain the payer picks, as it stands when that payer taps, else the server's.
     lifetime_seconds: InvoiceLifetimeSeconds | None = None
     underpayment_tolerance_percent: AccuracyPercent | None = None
-    return_url: WebPageUrl | None = None
+    return_url: WebPageURL | None = None
 
 
-class CreatePaymentLinkInvoiceRequest(ApiRequest):
+class CreatePaymentLinkInvoiceRequest(APIRequest):
     """The payer's pick: a coin on a network. ``chain_id`` may be left out only when the coin is offered on one
     network."""
 
@@ -57,7 +53,7 @@ class CreatePaymentLinkInvoiceRequest(ApiRequest):
     asset_symbol: AssetSymbol
 
 
-class PaymentLinkPublicResponse(ApiResponse):
+class PaymentLinkPublicResponse(APIResponse):
     id: str
     url: str
     status: PaymentLinkStatus
@@ -85,37 +81,7 @@ class PaymentLinkAccountResponse(PaymentLinkPublicResponse):
     closed_at: datetime | None
 
 
-class PaymentLinkPageResponse(ApiResponse):
+class PaymentLinkPageResponse(APIResponse):
     items: list[PaymentLinkAccountResponse]
     # Fetches the page after this one; null once there is none.
     next_cursor: str | None
-
-
-class PaymentLinkCreated(LogEvent):
-    message = "Quantity link created"
-    operation = "payment_link_create"
-    payment_link_id: str
-    chain_key: str
-    quantity: int
-
-
-class PaymentLinkInvoiceCreated(LogEvent):
-    message = "A payer took a slot of a quantity link"
-    operation = "payment_link_invoice"
-    payment_link_id: str
-    invoice_id: str
-    slots_held: int
-    quantity: int
-
-
-class PaymentLinkSoldOutRefused(LogEvent):
-    message = "A payer was refused: every slot of the quantity link is paid or held"
-    operation = "payment_link_invoice"
-    payment_link_id: str
-    quantity: int
-
-
-class PaymentLinkClosed(LogEvent):
-    message = "Quantity link closed by its account"
-    operation = "payment_link_close"
-    payment_link_id: str

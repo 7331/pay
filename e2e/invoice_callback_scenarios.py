@@ -9,7 +9,7 @@ from account_settings_page import AccountSettingsPage
 from eth_account import Account
 from fork_stack import ForkStack
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from playwright.async_api import async_playwright
 from signed_webhook_deliveries import SignedWebhookDeliveries
 
@@ -31,7 +31,7 @@ class InvoiceCallbackScenarios:
         self.webhook_receiver = stack.webhook_receiver
         self.passkey_session = stack.passkey_session
         self.deliveries = SignedWebhookDeliveries(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
 
     async def scenario_api_token_merchant_routes_and_invoice_callback(self) -> dict[str, object]:
@@ -68,7 +68,8 @@ class InvoiceCallbackScenarios:
                         f"{self.api.url}/invoices", json=invoice_fields, headers=bearer_headers
                     )
                     self.checks.require(
-                        no_webhook_reply.status_code == 409 and no_webhook_reply.json()["code"] == "webhook_not_set",
+                        no_webhook_reply.status_code == 400
+                        and no_webhook_reply.json()["detail"] == "callback_url_needs_webhook",
                         message=f"callback_url with no webhook: {no_webhook_reply.status_code} {no_webhook_reply.text[:200]}",
                     )
                     webhook_secret = await AccountSettingsPage(page).set_webhook(self.webhook_receiver.url)

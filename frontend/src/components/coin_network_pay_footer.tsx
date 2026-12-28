@@ -1,8 +1,6 @@
 // The coin choice's footer on `/i/` and `/l/`: the forward button names the coin, its amount and the network ("Pay 5.00
-// USDC on Polygon"), and that one tap is the payer's confirmation of coin and network before the address shows
-// (2026-10-12; one screen with the pick since 2026-10-14). Under it one muted line, then "Back" while the pick can
-// still change, or else the screen's own back (the seller's "Back to shop", 2026-10-21). It rises in once a coin is
-// picked and sticks to the bottom, in view however many coins are listed.
+// USDC on Polygon"), and that one tap is the payer's confirmation of coin and network before the address shows. Under
+// it "Back" while the pick can still change, else the screen's own back. It sticks to the bottom once a coin is picked.
 import { ArrowLeft } from "lucide-react"
 import type { ReactNode } from "react"
 

@@ -8,17 +8,9 @@ from app.payments.invoices.tables import Invoice
 
 
 class InvoicePaymentTermsResolver:
-    """An invoice's payment window and accepted shortfall per offered chain (PLAN.md section 4), resolved once when it is
-    made and never again, so a later settings change moves no invoice (as the payout address).
-
-    Per chain: the maker's value when the request named one (it applies to every chain), else the account's saved default
-    for that chain, else the server's (``DEFAULT_INVOICE_LIFETIME_SECONDS``, ``DEFAULT_ACCURACY_PERCENT``). An invoice
-    schedule always names its window (its own, else 12 hours), so only its shortfall can come from the account. A
-    signed-out invoice has no account and takes the server's. One chain: its terms are the invoice's. Several chains: the
-    invoice waits for the payer's pick with the longest window among them (so no chain's window is cut short) and the
-    first chain's shortfall, which nothing reads before a pick (there is no deposit yet); each chain's terms are kept in
-    ``payment_terms_by_chain``, and the pick takes the chosen chain's (``invoice_asset_choice.py``).
-    """
+    """An invoice's payment window and accepted shortfall on each offered chain (PLAN.md section 4). The maker's value
+    comes first, then the account's saved one, then the server's. They are worked out once when the invoice is made, so
+    changing your settings later moves no invoice."""
 
     def resolve_payment_terms_by_chain(
         self,

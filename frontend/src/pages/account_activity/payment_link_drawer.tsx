@@ -1,11 +1,9 @@
-// One of the account's quantity links in a drawer (2026-10-11): sold N of M, the link (copy, share, open), the payers'
-// invoices under it (`GET /api/v1/payment-links/{id}/invoices`), and "Close link" after a confirm (`POST .../close`): no new
-// payer after that, invoices already made run their course.
+// One of the account's quantity links in a drawer: sold N of M, the link (copy, share, open), the payers' invoices under
+// it, and "Close link" after a confirm: no new payer after that, invoices already made run their course.
 import { Ban, Check, Copy, ExternalLink, Share } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import { toast } from "sonner"
 
-import { copyTextToClipboard } from "@/components/tap_to_copy_button"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,6 +19,7 @@ import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
+import { useLinkSharing } from "@/hooks/use_link_sharing"
 import { describeError, fetchApiJson } from "@/lib/api_client"
 import type { AccountPaymentLink } from "@/lib/api_types"
 import { formatShortTime } from "@/lib/time_formatting"
@@ -30,6 +29,20 @@ import { describePaymentLinkAmount, describePaymentLinkSales } from "@/pages/acc
 import { PaymentLinkStatusBadge } from "@/pages/account_activity/payment_link_status_badge"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
+
+function PaymentLinkSharingButtons({ paymentLink }: { paymentLink: AccountPaymentLink }) {
+  const { copyFeedback, copyButtonText, copyLink, shareLink } = useLinkSharing({ linkUrl: paymentLink.url, amountText: describePaymentLinkAmount(paymentLink) })
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-2">
+      <Button id="copy_payment_link_button" variant="secondary" className={touchTargetButtonClassName} onClick={() => void copyLink()}>
+        {copyFeedback === "copied" ? <Check /> : <Copy />} {copyButtonText}
+      </Button>
+      <Button variant="secondary" className={touchTargetButtonClassName} onClick={() => void shareLink()}>
+        <Share /> Share
+      </Button>
+    </div>
+  )
+}
 
 export function PaymentLinkDrawer({
   paymentLink,
@@ -44,33 +57,6 @@ export function PaymentLinkDrawer({
   onPaymentLinkChange(nextPaymentLink: AccountPaymentLink): void
 }) {
   const [isClosing, setIsClosing] = useState(false)
-  const [linkWasCopied, setLinkWasCopied] = useState(false)
-  const copiedResetTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(copiedResetTimer.current), [])
-  const browserCanShare = typeof navigator.share === "function"
-  async function copyPaymentLink(linkUrl: string) {
-    try {
-      await copyTextToClipboard(linkUrl)
-    } catch {
-      toast.error("Couldn't copy: select the link and copy it.")
-      return
-    }
-    setLinkWasCopied(true)
-    window.clearTimeout(copiedResetTimer.current)
-    copiedResetTimer.current = window.setTimeout(() => setLinkWasCopied(false), 1600)
-  }
-
-  async function sharePaymentLink(linkUrl: string, amountText: string) {
-    if (!browserCanShare) {
-      await copyPaymentLink(linkUrl)
-      return
-    }
-    try {
-      await navigator.share({ title: `Pay ${amountText}`, url: linkUrl })
-    } catch (shareError) {
-      if ((shareError as Error).name !== "AbortError") await copyPaymentLink(linkUrl)
-    }
-  }
 
   async function closePaymentLink(paymentLinkToClose: AccountPaymentLink) {
     setIsClosing(true)
@@ -106,14 +92,7 @@ export function PaymentLinkDrawer({
             <p data-testid="payment_link_drawer_link" className="mt-3 px-1 font-mono text-xs break-all text-muted-foreground select-all">
               {paymentLink.url}
             </p>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <Button id="copy_payment_link_button" variant="secondary" className={touchTargetButtonClassName} onClick={() => void copyPaymentLink(paymentLink.url)}>
-                {linkWasCopied ? <Check /> : <Copy />} {linkWasCopied ? "Copied" : "Copy link"}
-              </Button>
-              <Button variant="secondary" className={touchTargetButtonClassName} onClick={() => void sharePaymentLink(paymentLink.url, describePaymentLinkAmount(paymentLink))}>
-                <Share /> Share
-              </Button>
-            </div>
+            <PaymentLinkSharingButtons paymentLink={paymentLink} />
             <Separator className="my-4" />
             <h2 className="mb-2 px-1 text-sm font-medium text-muted-foreground">Payers</h2>
             <DrawerInvoiceList
@@ -122,7 +101,7 @@ export function PaymentLinkDrawer({
               invoicesPath={`/api/v1/payment-links/${encodeURIComponent(paymentLink.id)}/invoices`}
               reloadCount={reloadCount}
               emptyText="Nobody yet. Share the link."
-              loadErrorLead="Can't load the payers"
+              listName="the payers"
               describeRow={(payerInvoice) => ({
                 title: payerInvoice.asset?.symbol ?? "No coin yet",
                 line: [formatShortTime(payerInvoice.created_at), describeInvoiceLine({ ...payerInvoice, note: "" })].filter(Boolean).join(" · "),

@@ -1,6 +1,5 @@
-// One customer's deposit address in a drawer (PLAN.md section 17): the address to copy, where its money goes,
-// and its newest payments (`GET /api/v1/deposit-addresses/{id}`, 100 at most). An address has no off switch: every
-// final payment to it is counted (PLAN.md section 17).
+// One customer's deposit address in a drawer: the address to copy, where its money goes, and its newest payments (100 at
+// most). An address has no off switch: every final payment to it is counted.
 import { AnimatePresence, motion } from "motion/react"
 import { useEffect, useState } from "react"
 
@@ -77,7 +76,7 @@ export function DepositAddressDrawer({
                 <DepositAddressHeldUpBadge depositAddress={shownAddress} />
               </div>
               <DrawerDescription className="text-[15px] tabular-nums">
-                {formatFiatAmount(shownAddress.total_received_usd, "USD")} received · {shownAddress.asset_symbols.join(", ")} on {shownAddress.chain.name}
+                {formatFiatAmount(shownAddress.total_received_usd, "USD")} received · {shownAddress.asset_symbols.join(", ")} {shownAddress.chain ? `on ${shownAddress.chain.name}` : "on a network that is switched off"}
               </DrawerDescription>
             </DrawerHeader>
             <TapToCopyButton
@@ -106,14 +105,15 @@ export function DepositAddressDrawer({
                       <motion.div key={payment.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} transition={popSpring}>
                         <Item asChild size="sm" className="min-h-14 rounded-none border-b-border">
                           <a
-                            href={payment.transaction_hash ? buildExplorerTransactionUrl(shownAddress.chain.explorer_url, payment.transaction_hash) : undefined}
+                            href={payment.transaction_hash && shownAddress.chain ? buildExplorerTransactionUrl(shownAddress.chain.explorer_url, payment.transaction_hash) : undefined}
                             target="_blank"
                             rel="noopener noreferrer"
                             data-testid="deposit_address_payment_row"
                           >
                             <ItemContent className="min-w-0">
                               <ItemTitle className={cn("tabular-nums", !payment.is_credited && "text-muted-foreground")}>
-                                {formatDecimalForDisplay(payment.amount)} {payment.asset_symbol}
+                                {payment.amount === null ? null : `${formatDecimalForDisplay(payment.amount)} `}
+                                {payment.asset_symbol}
                                 {payment.is_credited && payment.value_usd ? <span className="font-normal text-muted-foreground"> · {formatFiatAmount(payment.value_usd, "USD")}</span> : null}
                               </ItemTitle>
                               <ItemDescription className="line-clamp-2">{describeDepositAddressPaymentLine(payment)}</ItemDescription>

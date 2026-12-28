@@ -6,7 +6,7 @@ import re
 from fork_chains import ForkChain
 from fork_stack import ForkStack
 import httpx
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 
 class NetworkChoice:
@@ -17,7 +17,7 @@ class NetworkChoice:
         self.checks = stack.checks
         self.api = stack.api
         self.database = stack.database
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     def list_offered_pairs(self, invoice_or_link: dict[str, object]) -> list[tuple[str, str]]:
         """(chain key, coin symbol) of every payment option, in the order the API gave them."""
@@ -82,7 +82,7 @@ class NetworkChoice:
         )
         qr_reply = await self.stack.http_client.get(f"{self.api.url}/public/invoices/{invoice_id}/qr.svg")
         self.checks.require(
-            qr_reply.status_code == 409, message=f"a QR before the pick answered {qr_reply.status_code}"
+            qr_reply.status_code == 400, message=f"a QR before the pick answered {qr_reply.status_code}"
         )
 
     async def read_invoice_row(self, invoice_id: str) -> dict[str, str]:

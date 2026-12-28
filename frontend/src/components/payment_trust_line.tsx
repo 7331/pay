@@ -1,8 +1,6 @@
-// One quiet line under the coin choice (`/i/` and `/l/`) answering "is this a scam?" (UX pass 2026-10-11): tapping it
-// opens three sentences on where the money goes in the shared ResponsiveSheet (a Drawer on a phone, a Dialog from
-// 768 px). On EVM the sentences hold because a deposit address is a CREATE2 forwarder with the receiver baked in and no
-// owner (PLAN.md section 3); on Monero because the address is a subaddress of the receiver's own wallet and the server
-// holds a view key only (PLAN.md section 14).
+// One quiet line under the coin choice answering "is this a scam?"; a tap opens three sentences on where the money goes.
+// On EVM they hold because a deposit address is a CREATE2 forwarder with the receiver baked in and no owner; on Monero
+// because the address is a subaddress of the receiver's own wallet and the server holds a view key only.
 import { ShieldCheck } from "lucide-react"
 import { useState } from "react"
 

@@ -2,6 +2,7 @@ from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
 from app.config import ApplicationSettings
 from app.infrastructure.postgres.client import Database
@@ -9,12 +10,6 @@ from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
 from app.lifespan.operator_key_ring_reader import OperatorKeyRingReader
 from app.lifespan.resources import WatcherResources
 from app.lifespan.store_opener import StoreOpener
-from app.models import (
-    ChainNotReadyForWatching,
-    MoneroChainsIdle,
-    OperatorAccountNotConfigured,
-    OperatorAccountNotFound,
-)
 from app.payments.account_webhooks.configuration import AccountWebhookConfigurationReader
 from app.payments.accounts.service import AccountService
 from app.payments.chain_watcher.monero_service import MoneroChainWatcherService
@@ -25,27 +20,22 @@ from app.payments.chain_watcher.static_deposit_scan_service import StaticDeposit
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.settlements.models import SettlementOutcome, StaticDepositSweepOutcome
+from app.payments.settlements.models import OperationValue, StaticDepositSweepOutcome
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.runner_service import SettlementRunner
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 DATABASE_POOL_SIZE = 3
 
 
 class WatcherResourcesOpener:
-    """Opens the watcher process's clients once and wires its chain watchers.
-
-    Startup refuses a schema behind Alembic head, an RPC endpoint serving another chain id, and a chain with a factory
-    address but no operator key. A chain with no factory address yet is logged once and not watched (no invoice can exist
-    on it: invoice creation refuses with ``factory_not_deployed``). Migrations are a deploy step (the compose ``migrate``
-    service).
-    """
+    """Opens the watcher's clients once and wires its chain watchers. It does not start with a schema behind Alembic
+    head, a node on another chain id, or a chain that has a factory but no operator key. A chain with no factory yet is
+    logged and not watched, since no invoice can exist on it."""
 
     async def log_operator_account_problems(
         self, database: Database, *, wiring: InvoiceWiring, operator_account_ids: tuple[int, ...]
@@ -53,7 +43,10 @@ class WatcherResourcesOpener:
         """Once at watcher start: a WARNING when ``PAY_OPERATOR_ACCOUNT_IDS`` is empty, and one for each id it lists that
         no account has."""
         if not operator_account_ids:
-            logger.emit(OperatorAccountNotConfigured(missing_setting="PAY_OPERATOR_ACCOUNT_IDS"))
+            logger.warning(
+                "No operator account configured; operator alerts are only logged and no invoice gets float refunds",
+                missing_setting="PAY_OPERATOR_ACCOUNT_IDS",
+            )
             return
         async with database.session_factory() as session:
             account_service = AccountService(
@@ -61,7 +54,11 @@ class WatcherResourcesOpener:
             )
             missing_account_ids = await account_service.list_missing_account_ids(operator_account_ids)
         for missing_account_id in missing_account_ids:
-            logger.emit(OperatorAccountNotFound(account_id=missing_account_id, setting="PAY_OPERATOR_ACCOUNT_IDS"))
+            logger.warning(
+                "A configured operator account id names no account",
+                account_id=missing_account_id,
+                setting="PAY_OPERATOR_ACCOUNT_IDS",
+            )
 
     @asynccontextmanager
     async def open_watcher_resources(self) -> AsyncGenerator[WatcherResources]:
@@ -86,10 +83,10 @@ class WatcherResourcesOpener:
             watched_chains = []
             for chain in invoice_wiring.chains_service.evm_chains:
                 if chain.key not in invoice_wiring.factory_clients:
-                    logger.emit(
-                        ChainNotReadyForWatching(
-                            chain_key=chain.key, missing_setting=f"PAY_FACTORY_ADDRESS_{chain.key.upper()}"
-                        ),
+                    logger.warning(
+                        "Chain enabled but not deployed yet; the watcher skips it",
+                        chain_key=chain.key,
+                        missing_setting=f"PAY_FACTORY_ADDRESS_{chain.key.upper()}",
                     )
                     continue
                 if chain.key not in operator_key_rings:
@@ -100,24 +97,23 @@ class WatcherResourcesOpener:
 
             monero_watched_chains = invoice_wiring.chains_service.monero_chains
             if monero_watched_chains and not invoice_wiring.monero_sidecar_is_configured:
-                logger.emit(
-                    MoneroChainsIdle(
-                        chain_keys=[chain.key for chain in monero_watched_chains],
-                        missing_setting="PAY_MONERO_SIDECAR_URL",
-                    ),
+                logger.warning(
+                    "Monero chains enabled with no scanner sidecar configured; the watcher leaves them idle",
+                    chain_keys=[chain.key for chain in monero_watched_chains],
+                    missing_setting="PAY_MONERO_SIDECAR_URL",
                 )
                 monero_watched_chains = []
             await self.log_operator_account_problems(
                 database,
                 wiring=invoice_wiring,
-                operator_account_ids=OperatorAccountIdsParser().parse_operator_account_ids(
+                operator_account_ids=OperatorAccountIDsParser().parse_operator_account_ids(
                     invoice_wiring.invoice_settings.operator_account_ids_text
                 ),
             )
 
-            async def apply_settlement_outcome_to_invoice(session: AsyncSession, *, outcome: SettlementOutcome) -> None:
+            async def apply_settlement_outcome_to_invoice(session: AsyncSession, *, operation: OperationValue) -> None:
                 readings_service = ChainReadingsService(session, redis=redis_client.client, wiring=invoice_wiring)
-                await readings_service.apply_settlement_outcomes([outcome])
+                await readings_service.apply_settlement_outcomes([operation])
 
             async def apply_static_deposit_sweep_outcome(
                 session: AsyncSession, *, outcome: StaticDepositSweepOutcome

@@ -1,20 +1,12 @@
-"""AccountEventService: each account's event feed (PLAN.md section 8.1).
-
-``record_account_event`` writes a row on the caller's session, so it commits with the change it describes; an
-invoice made signed out has no account, so its rows are kept and streamed to nobody. ``change_payout_address`` changes
-the account's payout address behind its fresh passkey check and records ``account.payout_address_changed`` (no invoice)
-in the same transaction, so the account's activity always shows it; it lives here because this
-domain sits above accounts. ``enroll_passkey_by_link`` adds a passkey through an operator-minted
-enrollment link and records ``account.passkey_enrolled_by_link`` (2026-10-15), here for the same reason, as do
-``add_passkey`` and ``delete_passkey`` (each behind its own fresh passkey check), which record
-``account.passkey_added`` and ``account.passkey_deleted``.
-``list_account_events_page`` pages the account's history back by event id (``GET
-/events``). The SSE stream's source is ``stream_service.py``.
-"""
+"""Each account's events (PLAN.md section 8.1). An event is written in the transaction of the change it describes, so
+you never get one without the other. An invoice made signed out has no account, so its events are kept and shown to
+nobody."""
 
 from datetime import datetime
+from http import HTTPStatus
 import re
 
+from fastapi import HTTPException
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,12 +26,10 @@ from app.payments.accounts.models import (
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
+from app.shared.enums import RequestErrorCode
 
 # An event's public id: the SSE id, `Last-Event-ID` and the page cursor (the last event of the page).
 ACCOUNT_EVENT_PUBLIC_ID_PATTERN = re.compile(r"evt_[1-9A-HJ-NP-Za-km-z]{22}")
-INVALID_CURSOR_MESSAGE = "cursor: not a cursor this API returned"
 
 
 class AccountEventService:
@@ -68,15 +58,14 @@ class AccountEventService:
             else None
         )
         if account_event_id is None:
-            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=INVALID_CURSOR_MESSAGE)
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CURSOR_INVALID)
         return account_event_id
 
     async def list_account_events_page(
         self, account_id: int, *, cursor: str | None, page_size: int, webhook_events_only: bool = False
     ) -> AccountEventPageResponse:
-        """The account's events, newest first, ``page_size`` a page; keyset by id, so rows recorded meanwhile never
-        shift a page. One row past the page is read to tell whether an older page exists. ``webhook_events_only``
-        (an API token): the events the webhook sends (``webhook_event_scope.py``)."""
+        """The account's events, newest first, paged by id so new ones never shift a page. With ``webhook_events_only``
+        (an API token) you get only the events the webhook sends."""
         account_events = await self.repository.list_account_events_page(
             account_id,
             before_event_id=await self.resolve_account_event_cursor(account_id, cursor=cursor) if cursor else None,

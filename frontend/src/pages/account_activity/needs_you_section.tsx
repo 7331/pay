@@ -1,8 +1,6 @@
-// `/activity`'s "Needs you" (2026-10-14): the loaded invoices that wait on the account, each one sentence
-// (describeInvoiceNeedingAccount) and "Resolve", which opens the invoice's overlay; and a Monero wallet whose run of
-// unpaid subaddresses reached the lookahead warning, with the exact widening line and "I set it" (PLAN.md section 14).
-// Nothing shows while none does. Its own component so the clock that ends an underpaid invoice's window re-renders only
-// this.
+// `/activity`'s "Needs you": the loaded invoices that wait on the account, and a Monero wallet whose run of unpaid
+// subaddresses reached the lookahead warning. Nothing shows while none does. Its own component so the clock that ends an
+// underpaid invoice's window re-renders only this.
 import { CircleAlert } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import { useState } from "react"

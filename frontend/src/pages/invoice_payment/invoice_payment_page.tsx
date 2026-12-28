@@ -1,9 +1,8 @@
-// `/i/:invoice_id`, the payer's page (PLAN.md section 10): one screen per state, at most a forward and a back button,
-// no username anywhere. Polls while the invoice can change; a status change slides the next screen in. The tab that
-// just made the invoice lands here with the share overlay on top (its history entry says so); everyone else gets the
-// payer page alone.
-import { Fragment, useState, type ReactNode } from "react"
-import { Link, useLocation, useNavigate, useParams } from "react-router"
+// `/i/:invoice_id`, the payer's page: one screen per state, at most a forward and a back button, no username anywhere.
+// Polls while the invoice can change. The tab that just made the invoice lands here with the share overlay on top (its
+// history entry says so); everyone else gets the payer page alone.
+import { Fragment, useState } from "react"
+import { Link, useParams } from "react-router"
 
 import { InterfaceLabelsContext } from "@/components/interface_labels_context"
 import { PageColumn } from "@/components/page_column"
@@ -11,12 +10,6 @@ import { PageContentRisesInContext } from "@/components/page_content_rises_in_co
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useAccountOwnsResource } from "@/hooks/use_account_owns_resource"
-import {
-  buildCreatedInvoiceHistoryState,
-  buildMakeAnotherInvoiceHistoryState,
-  readCreatedInvoiceShare,
-} from "@/hooks/use_created_invoice_share"
 import { useCurrentTimeEverySecond } from "@/hooks/use_current_time_every_second"
 import { useInvoicePolling } from "@/hooks/use_invoice_polling"
 import { usePayerDocumentLanguage } from "@/hooks/use_payer_document_language"
@@ -27,8 +20,7 @@ import {
   rememberCoinNetworkConfirmation,
 } from "@/lib/coin_network_confirmation"
 import { InvoiceCoinChoiceScreen } from "@/pages/invoice_payment/coin_choice_screen"
-import { CreatorShareOverlay } from "@/pages/invoice_payment/creator_share_overlay"
-import { InvoiceMakerViewContext, type InvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
+import { CreatorShareLayer } from "@/pages/invoice_payment/creator_share_layer"
 import { useInvoicePageActions } from "@/pages/invoice_payment/invoice_page_actions"
 import { InvoiceStatusHeading, InvoiceTopBar } from "@/pages/invoice_payment/invoice_screen_parts"
 import { classifyInvoiceView } from "@/pages/invoice_payment/invoice_view_rules"
@@ -49,56 +41,14 @@ import { cn } from "@/lib/class_names"
 /** @public */
 export function InvoicePaymentPage() {
   usePayerDocumentLanguage()
+  const { invoiceId = "" } = useParams()
   return (
-    <CreatorShareLayer>
+    <CreatorShareLayer accountApiPath={`/api/v1/invoices/${encodeURIComponent(invoiceId)}`}>
       <InterfaceLabelsContext value={readPayerStrings().interfaceLabels}>
-        <InvoicePaymentScreens />
+        {/* The key: another invoice starts afresh, with none of this one's wallet or check state. */}
+        <InvoicePaymentScreens key={invoiceId} invoiceId={invoiceId} />
       </InterfaceLabelsContext>
     </CreatorShareLayer>
-  )
-}
-
-// Opens the share overlay for the creating tab and gives its top bar the way back to it; tells the screens when the
-// viewer made the invoice (that tab, or the signed-in account that owns it). Closing the overlay is written into the
-// history entry, so a reload of that entry shows the payer view with the share icon rather than the overlay again.
-function CreatorShareLayer({ children }: { children: ReactNode }) {
-  const { invoiceId = "" } = useParams()
-  const pageLocation = useLocation()
-  const navigate = useNavigate()
-  const createdInvoiceShare = readCreatedInvoiceShare(pageLocation.state)
-  const [shareOverlayIsOpen, setShareOverlayIsOpen] = useState(() => createdInvoiceShare !== null && !createdInvoiceShare.shareOverlayWasClosed)
-  const accountOwnsInvoice = useAccountOwnsResource(createdInvoiceShare ? null : `/api/v1/invoices/${encodeURIComponent(invoiceId)}`)
-
-  function changeShareOverlayOpen(nextIsOpen: boolean) {
-    setShareOverlayIsOpen(nextIsOpen)
-    if (!nextIsOpen && createdInvoiceShare && !createdInvoiceShare.shareOverlayWasClosed) {
-      void navigate(pageLocation.pathname, {
-        replace: true,
-        state: buildCreatedInvoiceHistoryState({ ...createdInvoiceShare, shareOverlayWasClosed: true }),
-      })
-    }
-  }
-
-  const invoiceMakerView: InvoiceMakerView = {
-    viewerMadeThisInvoice: createdInvoiceShare !== null || accountOwnsInvoice,
-    reopenCreatorShare: createdInvoiceShare ? () => setShareOverlayIsOpen(true) : null,
-  }
-  return (
-    <InvoiceMakerViewContext value={invoiceMakerView}>
-      {children}
-      {createdInvoiceShare ? (
-        <CreatorShareOverlay
-          createdInvoiceShare={createdInvoiceShare}
-          isOpen={shareOverlayIsOpen}
-          onOpenChange={changeShareOverlayOpen}
-          onMakeAnother={() =>
-            void navigate(createdInvoiceShare.madeOnPath, {
-              state: buildMakeAnotherInvoiceHistoryState(createdInvoiceShare.receiverAddress),
-            })
-          }
-        />
-      ) : null}
-    </InvoiceMakerViewContext>
   )
 }
 
@@ -120,9 +70,8 @@ function useCoinNetworkConfirmation(invoice: PublicInvoice | null): {
   return { coinNetworkIsConfirmed, confirmCoinNetwork }
 }
 
-function InvoicePaymentScreens() {
-  const { invoiceId = "" } = useParams()
-  const { invoice, loadErrorMessage, connectionProblemMessage, applyInvoiceAndResumePolling } = useInvoicePolling(invoiceId)
+function InvoicePaymentScreens({ invoiceId }: { invoiceId: string }) {
+  const { invoice, loadError, connectionProblemMessage, applyInvoiceAndResumePolling } = useInvoicePolling(invoiceId)
   const currentTimeMilliseconds = useCurrentTimeEverySecond()
   const pageActions = useInvoicePageActions(invoice, applyInvoiceAndResumePolling)
   const { coinNetworkIsConfirmed, confirmCoinNetwork } = useCoinNetworkConfirmation(invoice)
@@ -140,17 +89,17 @@ function InvoicePaymentScreens() {
       <PageColumn
         topBar={<InvoiceTopBar />}
         footer={
-          loadErrorMessage ? (
+          loadError ? (
             <Button asChild variant="secondary" className={cn(primaryActionButtonClassName, "w-full")}>
               <Link to="/">{payerStrings.makeYourOwnInvoice}</Link>
             </Button>
           ) : undefined
         }
       >
-        {loadErrorMessage ? (
+        {loadError ? (
           <section className="flex flex-1 flex-col items-center justify-center gap-2 pb-16 text-center">
-            <InvoiceStatusHeading title={payerStrings.thisLinkDoesNotWork} />
-            <p className="text-[15px] text-muted-foreground">{loadErrorMessage}</p>
+            <InvoiceStatusHeading title={loadError.linkIsDead ? payerStrings.thisLinkDoesNotWork : payerStrings.pageCouldNotLoad} />
+            <p className="text-[15px] text-muted-foreground">{loadError.message}</p>
           </section>
         ) : (
           <section aria-busy="true" className="flex flex-col items-center gap-4 pt-10">
@@ -164,27 +113,19 @@ function InvoicePaymentScreens() {
     )
   }
 
-  const viewKind = classifyInvoiceView(invoice)
+  const invoiceViewKind = classifyInvoiceView(invoice)
+  // A coin fixed without this tab's tap (one coin only, or committed elsewhere) is confirmed on the coin screen first.
+  const viewKind = invoiceViewKind === "send_payment" && !coinNetworkIsConfirmed ? "choose_coin" : invoiceViewKind
   // currentTimeMilliseconds re-renders the page each second, so a deadline passing switches the screen by itself.
   const screen = (() => {
     switch (viewKind) {
       case "send_payment":
-        if (coinNetworkIsConfirmed) {
-          return (
-            <InvoiceSendPaymentScreen
-              invoice={invoice}
-              currentTimeMilliseconds={currentTimeMilliseconds}
-              pageActions={pageActions}
-              onOpenPaymentCheck={openPaymentCheck}
-            />
-          )
-        }
-        // A coin fixed without this tab's tap (one coin only, or committed elsewhere): the same screen, to confirm.
         return (
-          <InvoiceCoinChoiceScreen
+          <InvoiceSendPaymentScreen
             invoice={invoice}
-            onInvoiceChange={applyInvoiceAndResumePolling}
-            onCoinNetworkConfirmed={confirmCoinNetwork}
+            currentTimeMilliseconds={currentTimeMilliseconds}
+            pageActions={pageActions}
+            onOpenPaymentCheck={openPaymentCheck}
           />
         )
       case "choose_coin":

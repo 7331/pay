@@ -1,45 +1,22 @@
-"""Request budgets (PLAN.md section 9), GCRA in Redis.
+"""How many requests you may make (PLAN.md section 9). A valid API token is counted by its account, since a server sits
+on one IP, and everyone else by network. When Redis is down everyone gets in, because this only stops abuse and must not
+take the API down."""
 
-Per client network (the salted hash of an IPv4 address or an IPv6 /64, app/shared/request.py): 120 requests per minute
-on every route but health and ``/static/`` (a page load fetches about a dozen assets, 2026-10-09), and 10 per minute on
-public writes (``POST /api/v1/public/...``, invoice creation included, the account's ``POST /api/v1/invoices``,
-``POST /api/v1/payment-links``, ``POST /api/v1/deposit-addresses`` and ``POST /api/v1/schedules``, and
-the sign-up, sign-in, add-passkey, delete-passkey, passkey-enrollment-link, payout-address-change, API-token and
-webhook passkey steps). From IPv6, public writes are also counted over the address's whole /48 together:
-``PAY_PUBLIC_WRITES_PER_MINUTE_PER_IPV6_48`` (default 60), since one holder of a /48 has 65,536 /64s. IPv4 has no such
-bucket.
-
-Per account for a valid API token on the routes it opens (invoices 2026-10-12; the CSV export, cancel,
-accept-partial-payment, quantity links and the event list 2026-10-21; deposit addresses, PLAN.md section 17;
-schedules, section 18): an account's server sits on one IP, so its budgets follow the account, not the network, and
-the per-network public-write budget does not apply. 120 requests per minute per account, and
-``PAY_API_TOKEN_INVOICE_CREATES_PER_MINUTE`` (default 60) on the creations together: ``POST /api/v1/invoices``, ``POST
-/api/v1/payment-links``, ``POST /api/v1/deposit-addresses`` and ``POST /api/v1/schedules``. A
-token is valid when its SHA-256 names a row (one indexed read); an invalid one is budgeted like any request and the
-route answers 401.
-
-The CSV export (``GET /api/v1/invoices/export.csv``, 2026-10-21) reads every invoice of the account, so it has a budget
-of its own on top: ``INVOICE_EXPORTS_PER_WINDOW`` a minute, per account for a token and per network otherwise.
-
-Fail open: the budget is an abuse backstop, and a Redis outage must not take the API down with it. A token lookup that
-fails (Postgres down) leaves the request on the per-network budgets.
-"""
-
+from http import HTTPStatus
 import re
 
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import Request
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.lifespan.dependencies import resources_of
-from app.lifespan.resources import ApiResources
-from app.payments.accounts.api_token_service import AccountApiTokenService
-from app.payments.accounts.bearer_api_token_reader import BearerApiTokenReader
-from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.lifespan.resources import APIResources
+from app.payments.accounts.api_token_service import AccountAPITokenService
+from app.payments.accounts.bearer_api_token_reader import BearerAPITokenReader
 from app.shared.client_network import ClientNetworkHasher
-from app.shared.enums import ApiErrorCode
-from app.shared.error_responder import ErrorResponder
+from app.shared.enums import RequestErrorCode
 from app.shared.request import RequestReader
 
 REQUESTS_PER_WINDOW_PER_IP = 120
@@ -100,6 +77,8 @@ PUBLIC_WRITE_PATHS = frozenset(
 # `%205`), so a format check here would let such a spelling reach the route uncounted.
 # POST /api/v1/account/passkeys/{id}/deletion-options and /deletion: a fresh passkey check's two steps.
 ACCOUNT_PASSKEY_DELETION_PATH_PATTERN = re.compile(r"/api/v1/account/passkeys/[^/]+/(deletion-options|deletion)")
+# POST /api/v1/account/webhook/deliveries/{id}/resend posts to someone else's server, like a test event.
+ACCOUNT_WEBHOOK_RESEND_PATH_PATTERN = re.compile(r"/api/v1/account/webhook/deliveries/[^/]+/resend")
 
 ACCOUNT_EVENTS_PATH = "/api/v1/events"
 # The creations an API token's per-account create budget counts.
@@ -179,14 +158,12 @@ class RateLimitRequestsMiddleware:
                     f"invoice_export:{client_hash}", limit=INVOICE_EXPORTS_PER_WINDOW, window_seconds=WINDOW_SECONDS
                 )
         if retry_after_seconds > 0:
-            refusal = ErrorResponder().api_refusal_response(
-                ApiRefusalBuilder().build(
-                    ApiErrorCode.RATE_LIMITED,
-                    message="too many requests; slow down",
-                    retry_after_seconds=retry_after_seconds,
-                )
+            response = JSONResponse(
+                {"detail": RequestErrorCode.RATE_LIMITED},
+                status_code=HTTPStatus.TOO_MANY_REQUESTS,
+                headers={"Cache-Control": "no-store", "Retry-After": str(retry_after_seconds)},
             )
-            await refusal(scope, receive, send)
+            await response(scope, receive, send)
             return
         await self.app(scope, receive, send)
 
@@ -195,10 +172,11 @@ class RateLimitRequestsMiddleware:
             path.startswith(PUBLIC_WRITE_PREFIX)
             or path in PUBLIC_WRITE_PATHS
             or ACCOUNT_PASSKEY_DELETION_PATH_PATTERN.fullmatch(path) is not None
+            or ACCOUNT_WEBHOOK_RESEND_PATH_PATTERN.fullmatch(path) is not None
         )
 
     def is_api_token_route(self, method: str, *, path: str) -> bool:
-        """The routes an API token opens (the ones taking ``AccountOrApiTokenAccessDependency``): ``POST`` and ``GET`` of
+        """The routes an API token opens (the ones taking ``AccountOrAPITokenAccessDependency``): ``POST`` and ``GET`` of
         ``/api/v1/invoices``, ``/api/v1/payment-links``, ``/api/v1/deposit-addresses`` and
         ``/api/v1/schedules``, ``GET`` of one invoice, one deposit address, one link or schedule and the invoices of
         either, the CSV export and ``/api/v1/events``, and ``POST`` of an invoice's cancel and accept-partial-payment, a link's
@@ -219,17 +197,17 @@ class RateLimitRequestsMiddleware:
             or ACCOUNT_SCHEDULE_ACTION_PATH_PATTERN.fullmatch(path) is not None
         )
 
-    async def find_api_token_account_id(self, request: Request, *, resources: ApiResources) -> int | None:
+    async def find_api_token_account_id(self, request: Request, *, resources: APIResources) -> int | None:
         """The account of a valid bearer token on an API token route, else None (no token, another route, a bad token, or
         Postgres unreachable)."""
         if not self.is_api_token_route(request.method, path=request.url.path):
             return None
-        api_token = BearerApiTokenReader().read_bearer_api_token(request.headers.get("authorization"))
+        api_token = BearerAPITokenReader().read_bearer_api_token(request.headers.get("authorization"))
         if api_token is None:
             return None
         try:
             async with resources.database.session_factory() as session, session.begin():
-                return await AccountApiTokenService(
+                return await AccountAPITokenService(
                     session,
                     public_base_url=resources.invoice_wiring.public_base_url,
                     chains_service=resources.chains_service,

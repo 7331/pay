@@ -1,22 +1,22 @@
-"""PaymentLinkService: quantity links, on one session.
-
-A payer's tap on a coin takes a slot: under a ``FOR UPDATE`` lock on the link row the slots held are counted and, while
-one is free, a normal invoice is made through ``InvoiceService.create_invoice`` (the per-IP open-invoice cap and its
-advisory lock included) in the same transaction. A second payer racing for the last slot waits on the row
-lock and then counts the first one's committed invoice, so a link never hands out more slots than its quantity. Lock
-order is link row, then the client network's advisory lock; nothing takes them the other way round.
-"""
+"""Quantity links: up to N payers, each with an invoice of their own. A tap locks the link, counts the slots taken and
+makes the invoice in one transaction, so a link never hands out more than its quantity. The link is always locked before
+the payer's network."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from http import HTTPStatus
 
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
-from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
+from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
-from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.enums import ChainErrorCode
+from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.account_invoice_offer_resolver import AccountInvoiceOfferResolver
+from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.invoice_amount_rules import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.invoice_cursor_codec import InvoiceCursorCodec
 from app.payments.invoices.invoice_facts_service import InvoiceFactsService
@@ -30,26 +30,21 @@ from app.payments.invoices.models import (
 from app.payments.invoices.offered_chains import OfferedChainsResolver
 from app.payments.invoices.offered_pair_finder import OfferedPairFinder
 from app.payments.invoices.service import InvoiceService
-from app.payments.payment_links.enums import PaymentLinkStatus
+from app.payments.monero_wallets.enums import MoneroWalletErrorCode
+from app.payments.payment_links.enums import PaymentLinkErrorCode, PaymentLinkStatus
 from app.payments.payment_links.models import (
     CreatePaymentLinkRequest,
     PaymentLinkAccountResponse,
-    PaymentLinkClosed,
-    PaymentLinkCreated,
-    PaymentLinkInvoiceCreated,
     PaymentLinkPageResponse,
     PaymentLinkPublicResponse,
-    PaymentLinkSoldOutRefused,
 )
 from app.payments.payment_links.repository import PaymentLinkRepository
 from app.payments.payment_links.tables import PaymentLink
-from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.base_unit_converter import BaseUnitConverter
-from app.shared.enums import ApiErrorCode
-from app.shared.identifiers import PublicIdGenerator
-from app.shared.logging import EventLogger
+from app.shared.enums import RequestErrorCode
+from app.shared.identifiers import PublicIDGenerator
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class PaymentLinkService:
@@ -61,18 +56,24 @@ class PaymentLinkService:
         self.chains_service = invoice_service.chains_service
 
     def get_offered_assets_by_chain(self, payment_link: PaymentLink) -> dict[str, list[str]]:
-        """The link's offered chains and coins; a row from before migration 0027 offers its own chain and coins."""
-        return InvoiceFactsService().put_first_chain_first(
+        """The link's offered chains and coins, without a chain that is switched off now; a row from before migration
+        0027 offers its own chain and coins."""
+        offered_assets_by_chain = InvoiceFactsService().put_first_chain_first(
             payment_link.offered_assets_by_chain or {payment_link.chain_key: list(payment_link.assets)},
             first_chain_key=payment_link.chain_key,
         )
+        return {
+            chain_key: asset_symbols
+            for chain_key, asset_symbols in offered_assets_by_chain.items()
+            if chain_key in self.chains_service.chains_by_key
+        }
 
     # Presenting
 
     def decide_status(self, payment_link: PaymentLink, *, counts: PaymentLinkInvoiceCounts) -> PaymentLinkStatus:
         if payment_link.closed_at is not None or payment_link.account_id is None:
             return PaymentLinkStatus.CLOSED
-        if counts.paid >= payment_link.quantity:
+        if counts.slots_held_for_good >= payment_link.quantity:
             return PaymentLinkStatus.SOLD_OUT
         if counts.slots_held >= payment_link.quantity:
             return PaymentLinkStatus.ALL_TAKEN
@@ -81,11 +82,12 @@ class PaymentLinkService:
     async def present_public(
         self, payment_link: PaymentLink, *, counts: PaymentLinkInvoiceCounts
     ) -> PaymentLinkPublicResponse:
+        offered_assets_by_chain = self.get_offered_assets_by_chain(payment_link)
         estimated_value, payment_options = await self.invoice_service.read_fiat_payment_options(
             payment_link.fiat_amount,
             fiat_currency=payment_link.fiat_currency,
-            first_chain_key=payment_link.chain_key,
-            offered_assets_by_chain=self.get_offered_assets_by_chain(payment_link),
+            first_chain_key=next(iter(offered_assets_by_chain), payment_link.chain_key),
+            offered_assets_by_chain=offered_assets_by_chain,
         )
         status = self.decide_status(payment_link, counts=counts)
         return PaymentLinkPublicResponse(
@@ -109,7 +111,7 @@ class PaymentLinkService:
         address stored at creation stands only if the account has no active wallet there any more."""
         if payment_link.account_id is None:
             return payment_link.destination_address
-        match self.chains_service.get_chain(payment_link.chain_key):
+        match self.chains_service.chains_by_key.get(payment_link.chain_key):
             case MoneroChainConfiguration():
                 monero_wallet = await self.invoice_service.monero_wallet_service.find_active_wallet(
                     payment_link.account_id, chain_key=payment_link.chain_key
@@ -152,9 +154,7 @@ class PaymentLinkService:
     async def get_payment_link(self, payment_link_id: str, *, lock: bool = False) -> PaymentLink:
         payment_link = await self.repository.find_payment_link(payment_link_id, lock=lock)
         if payment_link is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.PAYMENT_LINK_NOT_FOUND, message="No payment link with that id."
-            )
+            raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND)
         return payment_link
 
     async def get_account_payment_link(
@@ -163,21 +163,17 @@ class PaymentLinkService:
         """The account's own link; another's is not found, as if it did not exist."""
         payment_link = await self.get_payment_link(payment_link_id, lock=lock)
         if payment_link.account_id != account_id:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.PAYMENT_LINK_NOT_FOUND, message="No payment link with that id."
-            )
+            raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND)
         return payment_link
 
     # The account
 
     async def create_payment_link(
-        self, link_request: CreatePaymentLinkRequest, *, account_access: AccountAccess | AccountApiTokenAccess
+        self, link_request: CreatePaymentLinkRequest, *, account_access: AccountAccess | AccountAPITokenAccess
     ) -> tuple[PaymentLinkAccountResponse, dict[str, list[str]]]:
-        """The view and the coins each offered chain accepts (the account's new starting ticks there). Checked as an
-        invoice would be (fiat amount, coins, destination on every offered chain) so every payer's invoice can be made;
-        with no ``accepted_assets`` a chain that cannot be reached is left out, as on an invoice. On a Monero chain the account needs an active Monero wallet (``monero_wallet_missing`` without one) and the scanner
-        sidecar must answer (503 ``monero_sidecar_unavailable`` otherwise, as an XMR invoice would be refused); each
-        payer's tap takes the wallet active then, and the account view shows that one (PLAN.md section 14)."""
+        """Makes a link after the checks an invoice gets, so every payer's invoice can be made. On Monero the account
+        needs an active wallet and the scanner must answer, and each payer's invoice takes the wallet active at their
+        tap. Returns the link and each offered chain's coins."""
         account_id = account_access.account_id
         currency = link_request.price.currency.upper()
         offer = AccountInvoiceOfferResolver().resolve_account_invoice_offer(
@@ -197,28 +193,22 @@ class PaymentLinkService:
         chain = self.chains_service.get_chain(next(iter(offered)))
         for offered_chain_key in offered:
             match self.chains_service.get_chain(offered_chain_key):
-                case EvmChainConfiguration() if offered_chain_key not in self.invoice_service.wiring.factory_clients:
-                    raise ApiRefusalBuilder().build(
-                        ApiErrorCode.FACTORY_NOT_DEPLOYED,
-                        message=f"no deposit factory is configured on {offered_chain_key} yet",
-                    )
+                case EVMChainConfiguration() if offered_chain_key not in self.invoice_service.wiring.factory_clients:
+                    raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.FACTORY_NOT_DEPLOYED)
                 case _:
                     pass
-        amount = BaseUnitConverter().parse_decimal_amount(link_request.price.amount, field_name="price.amount")
+        amount = BaseUnitConverter().parse_decimal_amount(link_request.price.amount)
         if amount != amount.quantize(Decimal("0.01")):
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR, message="price.amount: at most 2 decimals for a fiat currency"
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.AMOUNT_HAS_TOO_MANY_DECIMALS
             )
         if amount < MINIMUM_FIAT_INVOICE_AMOUNT:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR,
-                message=f"price.amount: the smallest invoice is {MINIMUM_FIAT_INVOICE_AMOUNT} {currency}",
-            )
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.AMOUNT_BELOW_MINIMUM)
         offered_symbols = {
             chain_key: [asset.symbol for asset in chain_assets] for chain_key, chain_assets in offered.items()
         }
         match chain:
-            case EvmChainConfiguration():
+            case EVMChainConfiguration():
                 evm_deposit_targets = self.invoice_service.evm_deposit_targets
                 destination_address, passed_chains = await evm_deposit_targets.check_destination_on_offered_chains(
                     link_request.destination_address or account_access.payout_address,
@@ -235,7 +225,7 @@ class PaymentLinkService:
         first_chain_key = next(iter(offered_symbols))
         payment_link = await self.repository.insert_payment_link(
             PaymentLink(
-                id=PublicIdGenerator().generate_public_id("lnk_"),
+                id=PublicIDGenerator().generate_public_id("lnk_"),
                 account_id=account_id,
                 chain_key=first_chain_key,
                 assets=offered_symbols[first_chain_key],
@@ -250,13 +240,16 @@ class PaymentLinkService:
                 accuracy_percent=link_request.underpayment_tolerance_percent,
             )
         )
-        logger.emit(
-            PaymentLinkCreated(
-                payment_link_id=payment_link.id, chain_key=first_chain_key, quantity=payment_link.quantity
-            ),
+        logger.info(
+            "Quantity link created",
+            payment_link_id=payment_link.id,
+            chain_key=first_chain_key,
+            quantity=payment_link.quantity,
         )
         return (
-            await self.present_account(payment_link, counts=PaymentLinkInvoiceCounts(slots_held=0, paid=0)),
+            await self.present_account(
+                payment_link, counts=PaymentLinkInvoiceCounts(slots_held=0, slots_held_for_good=0, paid=0)
+            ),
             offered_symbols,
         )
 
@@ -266,14 +259,11 @@ class PaymentLinkService:
             account_id, chain_key=chain_key
         )
         if monero_wallet is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.MONERO_WALLET_MISSING, message="monero_wallet: set a Monero wallet in settings first"
-            )
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=MoneroWalletErrorCode.MONERO_WALLET_MISSING)
         match await self.invoice_service.wiring.monero_sidecar.read_chain_health(chain_key):
             case MoneroSidecarFailureKind():
-                raise ApiRefusalBuilder().build(
-                    ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
-                    message="the Monero scanner is not available right now; try again later",
+                raise HTTPException(
+                    status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE
                 )
             case _:
                 return monero_wallet.primary_address
@@ -317,7 +307,7 @@ class PaymentLinkService:
         if payment_link.closed_at is None:
             payment_link.closed_at = datetime.now(UTC)
             await self.repository.session.flush()
-            logger.emit(PaymentLinkClosed(payment_link_id=payment_link.id))
+            logger.info("Quantity link closed by its account", payment_link_id=payment_link.id)
         return await self.present_account(payment_link, counts=await self.count_invoices(payment_link))
 
     # The payer
@@ -329,13 +319,11 @@ class PaymentLinkService:
     async def create_payment_link_invoice(
         self, payment_link_id: str, *, chain_key: str | None, asset_symbol: str, client_ip_address: str
     ) -> InvoicePublicResponse:
-        """Take a slot: the payer's own invoice in the picked coin on the picked chain, its quote live at once. 409 ``sold_out`` when every
-        slot is paid or held by an open invoice, 409 ``payment_link_closed`` once closed."""
+        """Take a slot: the payer's own invoice in the picked coin on the picked chain, its quote live at once. 400 ``sold_out`` when every
+        slot is paid or held by an open invoice, 400 ``payment_link_closed`` once closed."""
         payment_link = await self.get_payment_link(payment_link_id, lock=True)
         if payment_link.closed_at is not None or payment_link.account_id is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.PAYMENT_LINK_CLOSED, message="this link is closed; ask the seller for a new one"
-            )
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=PaymentLinkErrorCode.PAYMENT_LINK_CLOSED)
         # The pair is checked and the slot counted and taken under the link row lock, so a payer racing for the last
         # slot cannot oversell it whichever chain it picks.
         chosen_chain_key, chosen_symbol = OfferedPairFinder().find_offered_pair(
@@ -344,12 +332,12 @@ class PaymentLinkService:
         # Counted under the row lock, after any earlier holder of it committed (READ COMMITTED reads afresh).
         counts = await self.count_invoices(payment_link)
         if counts.slots_held >= payment_link.quantity:
-            logger.emit(
-                PaymentLinkSoldOutRefused(payment_link_id=payment_link.id, quantity=payment_link.quantity),
+            logger.info(
+                "A payer was refused: every slot of the quantity link is paid or held",
+                payment_link_id=payment_link.id,
+                quantity=payment_link.quantity,
             )
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.SOLD_OUT, message="sold out: every one of these is paid or being paid"
-            )
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=PaymentLinkErrorCode.SOLD_OUT)
         invoice = await self.invoice_service.create_invoice(
             NewInvoice(
                 chain_keys=[chosen_chain_key],
@@ -368,12 +356,11 @@ class PaymentLinkService:
             ),
             client_ip_address=client_ip_address,
         )
-        logger.emit(
-            PaymentLinkInvoiceCreated(
-                payment_link_id=payment_link.id,
-                invoice_id=invoice.id,
-                slots_held=counts.slots_held + 1,
-                quantity=payment_link.quantity,
-            ),
+        logger.info(
+            "A payer took a slot of a quantity link",
+            payment_link_id=payment_link.id,
+            invoice_id=invoice.id,
+            slots_held=counts.slots_held + 1,
+            quantity=payment_link.quantity,
         )
         return await self.invoice_service.read_public_invoice(invoice.id)

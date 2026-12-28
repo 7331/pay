@@ -45,9 +45,10 @@ export function InvoiceOptionsSheet({
   // The coins a link can be priced in: the ticked networks' combined list.
   coins: ChainAsset[]
 }) {
-  function changeCheckedOption(fieldName: InvoiceOptionFieldName, changedOptions: Partial<InvoiceOptions>) {
+  // `fieldNames`: every field whose error can be about this option.
+  function changeCheckedOption(fieldNames: InvoiceOptionFieldName[], changedOptions: Partial<InvoiceOptions>) {
     onOptionsChange(changedOptions)
-    onFieldErrorClear(fieldName)
+    fieldNames.forEach(onFieldErrorClear)
   }
 
   return (
@@ -97,7 +98,7 @@ export function InvoiceOptionsSheet({
               value={options.payerQuantityText}
               aria-invalid={Boolean(fieldErrors.payerQuantity) || undefined}
               aria-describedby={fieldErrors.payerQuantity ? "quantity_error" : undefined}
-              onChange={(changeEvent) => changeCheckedOption("payerQuantity", { payerQuantityText: changeEvent.target.value })}
+              onChange={(changeEvent) => changeCheckedOption(["payerQuantity", "repeatInterval"], { payerQuantityText: changeEvent.target.value })}
               className={inputClassName}
             />
           </Field>
@@ -118,7 +119,7 @@ export function InvoiceOptionsSheet({
             onValueChange={(pickedValue) => {
               if (!pickedValue) return
               const repeatInterval = pickedValue === "never" ? "" : (pickedValue as InvoiceOptions["repeatInterval"])
-              changeCheckedOption("repeatInterval", { repeatInterval })
+              changeCheckedOption(["repeatInterval"], { repeatInterval })
             }}
             className="grid w-full grid-cols-4"
             aria-label="Repeat"
@@ -151,7 +152,7 @@ export function InvoiceOptionsSheet({
             spacing={0}
             value={lifetimePresets.some((lifetimePreset) => lifetimePreset.minutes === options.lifetimeMinutesText) ? options.lifetimeMinutesText : ""}
             // Tapping the picked preset again goes back to the chain default.
-            onValueChange={(presetMinutes) => changeCheckedOption("lifetimeMinutes", { lifetimeMinutesText: presetMinutes, lifetimeMinutesTextIsUnreadable: false })}
+            onValueChange={(presetMinutes) => changeCheckedOption(["lifetimeMinutes"], { lifetimeMinutesText: presetMinutes, lifetimeMinutesTextIsUnreadable: false })}
             className="grid w-full grid-cols-5"
             aria-label="Time to pay presets"
           >
@@ -179,7 +180,7 @@ export function InvoiceOptionsSheet({
               aria-invalid={Boolean(fieldErrors.lifetimeMinutes) || undefined}
               aria-describedby={fieldErrors.lifetimeMinutes ? "lifetime_minutes_error" : undefined}
               value={options.lifetimeMinutesText}
-              onChange={(changeEvent) => changeCheckedOption("lifetimeMinutes", { lifetimeMinutesText: changeEvent.target.value, lifetimeMinutesTextIsUnreadable: changeEvent.target.validity.badInput })}
+              onChange={(changeEvent) => changeCheckedOption(["lifetimeMinutes"], { lifetimeMinutesText: changeEvent.target.value, lifetimeMinutesTextIsUnreadable: changeEvent.target.validity.badInput })}
               // React skips onChange while the value stays "", as it does when the browser cannot read what is typed.
               onInput={(inputEvent) => onOptionsChange({ lifetimeMinutesTextIsUnreadable: inputEvent.currentTarget.validity.badInput })}
               className="px-3.5 text-base"
@@ -200,19 +201,22 @@ export function InvoiceOptionsSheet({
             aria-invalid={Boolean(fieldErrors.returnUrl) || undefined}
             aria-describedby={fieldErrors.returnUrl ? "return_url_error" : undefined}
             value={options.returnUrl}
-            onChange={(changeEvent) => changeCheckedOption("returnUrl", { returnUrl: changeEvent.target.value })}
+            onChange={(changeEvent) => changeCheckedOption(["returnUrl"], { returnUrl: changeEvent.target.value })}
             className={inputClassName}
           />
           <FieldError id="return_url_error">{fieldErrors.returnUrl}</FieldError>
         </Field>
-        <Field>
+        <Field data-invalid={Boolean(fieldErrors.underpaidOpenUntil) || undefined}>
           <FieldLabel htmlFor="underpaid_open_until_input">Top-ups open until</FieldLabel>
           <TemporalInput
             id="underpaid_open_until_input"
             type="datetime-local"
+            aria-invalid={Boolean(fieldErrors.underpaidOpenUntil) || undefined}
+            aria-describedby={fieldErrors.underpaidOpenUntil ? "underpaid_open_until_error" : undefined}
             value={options.underpaidOpenUntilLocal}
-            onChange={(changeEvent) => changeCheckedOption("payerQuantity", { underpaidOpenUntilLocal: changeEvent.target.value })}
+            onChange={(changeEvent) => changeCheckedOption(["underpaidOpenUntil", "payerQuantity", "repeatInterval"], { underpaidOpenUntilLocal: changeEvent.target.value })}
           />
+          <FieldError id="underpaid_open_until_error">{fieldErrors.underpaidOpenUntil}</FieldError>
         </Field>
         <Field data-invalid={Boolean(fieldErrors.underpaymentTolerancePercent) || undefined}>
           <FieldLabel htmlFor="underpayment_tolerance_percent_input">Accepted shortfall, %</FieldLabel>
@@ -225,7 +229,7 @@ export function InvoiceOptionsSheet({
             aria-invalid={Boolean(fieldErrors.underpaymentTolerancePercent) || undefined}
             aria-describedby={fieldErrors.underpaymentTolerancePercent ? "underpayment_tolerance_percent_error" : "underpayment_tolerance_percent_description"}
             value={options.underpaymentTolerancePercentText}
-            onChange={(changeEvent) => changeCheckedOption("underpaymentTolerancePercent", { underpaymentTolerancePercentText: changeEvent.target.value })}
+            onChange={(changeEvent) => changeCheckedOption(["underpaymentTolerancePercent"], { underpaymentTolerancePercentText: changeEvent.target.value })}
             className={inputClassName}
           />
           {fieldErrors.underpaymentTolerancePercent ? (
@@ -242,7 +246,7 @@ export function InvoiceOptionsSheet({
             placeholder="e.g. 1042"
             aria-describedby="order_id_description"
             value={options.orderId}
-            onChange={(changeEvent) => changeCheckedOption("payerQuantity", { orderId: changeEvent.target.value })}
+            onChange={(changeEvent) => changeCheckedOption(["payerQuantity", "repeatInterval"], { orderId: changeEvent.target.value })}
             className={inputClassName}
           />
           <FieldDescription id="order_id_description">
@@ -259,7 +263,7 @@ export function InvoiceOptionsSheet({
             aria-invalid={Boolean(fieldErrors.metadata) || undefined}
             aria-describedby={fieldErrors.metadata ? "metadata_error" : undefined}
             value={options.metadataText}
-            onChange={(changeEvent) => changeCheckedOption("metadata", { metadataText: changeEvent.target.value })}
+            onChange={(changeEvent) => changeCheckedOption(["metadata", "payerQuantity"], { metadataText: changeEvent.target.value })}
             className="min-h-12 rounded-xl px-3.5 py-3 font-mono text-sm"
           />
           <FieldError id="metadata_error">{fieldErrors.metadata}</FieldError>

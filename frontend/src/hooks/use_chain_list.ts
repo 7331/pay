@@ -1,4 +1,4 @@
-// GET /api/v1/chains, once per page load: the chains and their coins in the server's order (PLAN.md section 7.1).
+// GET /api/v1/chains, once per page load: the chains and their coins in the server's order.
 import { useEffect, useState } from "react"
 
 import { describeError, fetchApiJson } from "@/lib/api_client"
@@ -34,15 +34,14 @@ export function useChainList(): { chains: ListedChain[] | null; chainLoadError: 
 }
 
 // The chains this maker can make a link on: every EVM chain, and a Monero chain only for an account with a Monero
-// wallet on it, which is exactly when the session has accepted coins for that chain (PLAN.md section 14). Signed out,
-// EVM only.
+// wallet on it, which is exactly when the session has accepted coins for that chain.
 export function listChainsForMaker(chains: ListedChain[] | null, accountSession: AccountSession | null): ListedChain[] | null {
   if (chains === null) return null
   return chains.filter((chain) => chain.kind === "evm" || Boolean(accountSession?.chain_settings[chain.id]?.accepted_assets))
 }
 
-// The networks a new link starts on: every EVM network the maker can use (the payer picks one, PLAN.md section 15), else
-// the first the maker can use (a deployment with only Monero).
+// The networks a new link starts on: every EVM network the maker can use (the payer picks one), else the first the maker
+// can use (a deployment with only Monero).
 export function pickStartingNetworkIds(makerChains: ListedChain[] | null): string[] {
   if (!makerChains) return []
   const evmChainIds = makerChains.filter((chain) => chain.kind === "evm").map((chain) => chain.id)

@@ -20,7 +20,7 @@ from app.payments.invoices.models import (
 from app.payments.invoices.monero_invoice_presenter import MoneroInvoicePresenter
 from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.payment_options import PaymentOptionPresenter
-from app.payments.invoices.payment_uris import PaymentUriBuilder
+from app.payments.invoices.payment_uris import PaymentURIBuilder
 from app.payments.invoices.refund_offer_presenter import RefundOfferPresenter
 from app.payments.invoices.stray_payment_presenter import StrayPaymentPresenter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -33,7 +33,7 @@ class InvoicePresenter:
     def __init__(self) -> None:
         self.chain_presenter = ChainPresenter()
         self.payment_option_presenter = PaymentOptionPresenter()
-        self.payment_uri_builder = PaymentUriBuilder()
+        self.payment_uri_builder = PaymentURIBuilder()
         self.invoice_amount_due_calculator = InvoiceAmountDueCalculator()
         self.invoice_price_presenter = InvoicePricePresenter()
         self.invoice_movements_presenter = InvoiceMovementsPresenter()
@@ -60,8 +60,11 @@ class InvoicePresenter:
             is_partial_payment_accepted=invoice.partial,
             has_late_payment=invoice.late_payment,
             is_sweep_blocked=invoice.sweep_blocked,
-            # By the pick itself: a coin the gateway no longer lists still names its network.
-            chain=self.chain_presenter.present_chain(chain) if invoice.asset_symbol is not None else None,
+            # By the pick itself: a coin the gateway no longer lists still names its network. A network switched off
+            # has nothing to show.
+            chain=self.chain_presenter.present_chain(chain)
+            if chain is not None and invoice.asset_symbol is not None
+            else None,
             asset=self.chain_presenter.present_asset(payment_asset) if payment_asset is not None else None,
             payment_options=self.present_payment_options(snapshot),
             deposit_address=invoice.deposit_address if show_payment else None,
@@ -89,22 +92,32 @@ class InvoicePresenter:
                 amount=remaining,
                 note=invoice.note,
             )
-            if payment_asset is not None and remaining is not None
+            if chain is not None and payment_asset is not None and remaining is not None
             else None,
             payments=self.present_public_payments(snapshot),
             sweeps=self.invoice_movements_presenter.present_sweeps(snapshot),
             refunds=self.invoice_movements_presenter.present_refunds(snapshot, hide_superseded_failures=True),
             refund_offer=self.refund_offer_presenter.present_refund_offer(snapshot),
             stray_payments=self.stray_payment_presenter.present_stray_payments(snapshot),
-            is_payment_seen=any(
-                MoneroPaymentRules().is_seen_by_payer(monero_payment, now=datetime.now(UTC))
-                for monero_payment in snapshot.monero_payments
-            ),
+            is_payment_seen=self.is_payment_on_its_way(snapshot),
             confirmations=monero_confirmations[0] if monero_confirmations is not None else None,
             required_confirmations=monero_confirmations[1] if monero_confirmations is not None else None,
             seller_support_contact=self.present_seller_support_contact(snapshot.seller_support_contact),
             created_at=invoice.created_at,
             updated_at=invoice.updated_at,
+            closed_at=invoice.closed_at,
+        )
+
+    def is_payment_on_its_way(self, snapshot: InvoiceSnapshot) -> bool:
+        """Also money that no transaction explains (a contract sent it): it shows in the balance alone."""
+        invoice = snapshot.invoice
+        return invoice.closed_at is None and (
+            invoice.latest_gross_base_units > invoice.received_base_units
+            or any(not payment.final for payment in snapshot.payments)
+            or any(
+                MoneroPaymentRules().is_seen_by_payer(monero_payment, now=datetime.now(UTC))
+                for monero_payment in snapshot.monero_payments
+            )
         )
 
     def present_account_invoice(self, snapshot: InvoiceSnapshot) -> InvoiceAccountResponse:
@@ -148,6 +161,7 @@ class InvoicePresenter:
             seller_support_contact=public_invoice_response.seller_support_contact,
             created_at=public_invoice_response.created_at,
             updated_at=public_invoice_response.updated_at,
+            closed_at=public_invoice_response.closed_at,
             destination_address=invoice.destination_address,
             order_id=invoice.order_id,
             metadata=invoice.private_metadata,
@@ -173,7 +187,11 @@ class InvoicePresenter:
             return []
         return self.payment_option_presenter.present_payment_options(
             snapshot.offered_chains,
-            offered_assets_by_chain=InvoiceFactsService().get_offered_assets_by_chain(invoice),
+            offered_assets_by_chain={
+                chain_key: asset_symbols
+                for chain_key, asset_symbols in InvoiceFactsService().get_offered_assets_by_chain(invoice).items()
+                if chain_key in snapshot.offered_chains
+            },
             prices_by_chain=snapshot.option_prices_by_chain,
             fiat_amount=invoice.fiat_amount,
             fiat_currency=invoice.fiat_currency,

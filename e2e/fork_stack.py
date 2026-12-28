@@ -37,10 +37,10 @@ from flow_log import FlowLog
 from fork_chain_client import ForkChainClient
 from fork_chains import ForkChains
 from fork_stack_settings import ForkStackSettings
-from gateway_api import GatewayApi
+from gateway_api import GatewayAPI
 from gateway_database import GatewayDatabase
 import httpx
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from playwright.async_api import Browser, async_playwright
 from playwright.async_api import Error as PlaywrightError
 from pydantic import BaseModel
@@ -101,7 +101,7 @@ class ForkStack:
             for network in self.chains.enabled
         }
         self.chain = self.clients[self.chains.primary.chain_key]
-        self.api = GatewayApi(
+        self.api = GatewayAPI(
             self.addresses.api_url,
             chain_key=self.chains.primary.chain_key,
             http_client=self.http_client,
@@ -138,7 +138,7 @@ class ForkStack:
         except AssertionError as error:
             results["stack"] = {"passed": False, "error": str(error)}
         finally:
-            results_text = JsonDocuments().format_indented(results)
+            results_text = JSONDocuments().format_indented(results)
             self.write_results(results_text)
             if not self.keep_stack:
                 await self.stop()

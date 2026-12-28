@@ -1,12 +1,5 @@
-"""IpApiKeyAlertService: the API alerts the operator once ip-api rejects the sign-up screening key (2026-10-13).
-
-The pro key is prepaid and "has to be manually renewed" (https://members.ip-api.com/faq); once it expires, every
-lookup fails and screening admits every sign-up unchecked (or, with ``PAY_SCREENING_FAIL_CLOSED``, refuses every
-sign-up). Screening leaves a Redis marker on each rejection (``sign_up_screening/ip_api_key_rejection_service.py``); once a
-minute (``IP_API_KEY_CHECK_INTERVAL_SECONDS``) the API reads it and records an ``operator.alert`` of kind
-``ip_api_key_rejected`` through ``OperatorAlertRecorder`` (once while it lasts, then at the reminder cadence), which the operator's /activity and
-Discord show. Redis not answering is logged and checks nothing.
-"""
+"""Tells the operator when ip-api rejects the sign-up screening key. The key is prepaid and expires without notice, and
+from then on every sign-up gets in unchecked, or nobody does with ``PAY_SCREENING_FAIL_CLOSED``."""
 
 from collections.abc import Callable
 import re
@@ -14,17 +7,17 @@ import re
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
-from app.payments.chain_watcher.models import IpApiKeyRejectionUnreadable, ReconciliationFinding
+from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import (
     IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
 from app.payments.chains.service import ChainsService
-from app.payments.sign_up_screening.ip_api_key_rejection_service import IpApiKeyRejectionService
-from app.shared.logging import EventLogger
+from app.payments.sign_up_screening.ip_api_key_rejection_service import IPAPIKeyRejectionService
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 IP_API_MESSAGE_MARKUP_PATTERN = re.compile(r"[\[\]<>`]")
 
@@ -34,7 +27,7 @@ IP_API_KEY_REJECTED_ALERT_KIND = "ip_api_key_rejected"
 type SessionFactory = Callable[[], AsyncSession]
 
 
-class IpApiKeyAlertService:
+class IPAPIKeyAlertService:
     def __init__(
         self,
         *,
@@ -44,7 +37,7 @@ class IpApiKeyAlertService:
         public_base_url: str,
         chains_service: ChainsService,
     ) -> None:
-        self.ip_api_key_rejection_service = IpApiKeyRejectionService(redis)
+        self.ip_api_key_rejection_service = IPAPIKeyRejectionService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
             operator_alert_account_id=operator_alert_account_id,
@@ -58,7 +51,7 @@ class IpApiKeyAlertService:
         try:
             ip_api_message = await self.ip_api_key_rejection_service.find_recent_ip_api_key_rejection()
         except RedisError:
-            logger.emit(IpApiKeyRejectionUnreadable())
+            logger.warning("The API could not read the ip-api key rejection marker from Redis; this check is skipped")
             return
         if ip_api_message is None:
             return

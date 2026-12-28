@@ -1,14 +1,13 @@
 import asyncio
 
+import structlog
+
 from app.lifespan.process_loop_runner import ProcessLoopRunner
 from app.lifespan.resources import WatcherResources
 from app.lifespan.watcher_resources_opener import WatcherResourcesOpener
-from app.models import WatcherProcessStarted, WatcherProcessStopped
-from app.payments.chain_watcher.models import WatcherLockHeldElsewhere
 from app.payments.invoice_schedules.runner_service import SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # pg_try_advisory_lock key: "pay-7331 watcher".
 WATCHER_ADVISORY_LOCK_KEY = 7331_0001
@@ -55,15 +54,14 @@ class WatcherLifespan:
             while True:
                 async with resources.database.hold_advisory_lock(WATCHER_ADVISORY_LOCK_KEY) as lock_taken:
                     if lock_taken:
-                        logger.emit(
-                            WatcherProcessStarted(
-                                chain_keys=[watcher.chain.key for watcher in resources.chain_watchers]
-                            ),
+                        logger.info(
+                            "Watcher process started",
+                            chain_keys=[watcher.chain.key for watcher in resources.chain_watchers],
                         )
                         try:
                             await self.run_watcher_loops(resources)
                         finally:
-                            logger.emit(WatcherProcessStopped())
+                            logger.info("Watcher process stopped")
                         return
-                logger.emit(WatcherLockHeldElsewhere())
+                logger.warning("Another watcher holds the advisory lock; this one idles")
                 await asyncio.sleep(LOCK_RETRY_SECONDS)

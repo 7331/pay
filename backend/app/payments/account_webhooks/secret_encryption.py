@@ -1,14 +1,6 @@
-"""Webhook secrets at rest (2026-10-12): the API signs every delivery with the account's secret, so it must be
-recoverable, unlike a token's hash. It is sealed with AES-256-GCM through ``app.shared.sealed_bytes_cipher`` (a random
-96-bit nonce per seal, the account id as associated data so a sealed secret cannot be moved to another account's row) under
-a key derived with HKDF-SHA256 from ``PAY_INVOICE_SALT_SEED`` (RFC 5869 section 3.2: distinct ``info`` gives
-independent keys from one secret). No new setting: that seed is already required, never rotated and kept off the
-machine, and a database dump alone opens no secret. The wire format (nonce, then ciphertext and tag) is the one rows
-written before the move to ``sealed_bytes`` carry.
-
-A Discord webhook's token (2026-10-13) is sealed the same way under its own key (another ``info``): it is the only
-thing that lets anyone post to the account's channel, and it must be read back to send.
-"""
+"""Seals webhook secrets and Discord tokens in the database. We must read them back to sign and send, so a hash is not
+enough. Each kind has its own key from ``PAY_INVOICE_SALT_SEED`` and a sealed value opens only on its own account's row,
+so a database dump alone opens nothing."""
 
 import base64
 import secrets

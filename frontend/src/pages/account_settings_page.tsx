@@ -1,12 +1,6 @@
-// `/settings`, the signed-in account's settings (PLAN.md sections 7 and 10) as rows that each show a short value and
-// open their own sheet (2026-10-14), in groups by what the account is doing: "Getting paid" (the payout address,
-// changed only behind a fresh passkey check, and "Coins and networks", one section per network with its coins, its
-// invoice defaults and, on a Monero network, its wallet and confirmations: account_chain_settings_sheet.tsx), "Payer
-// page" (the support contact), "Security" (the passkeys, account_passkey_settings.tsx), "Connect" (the Discord channel
-// webhook, the webhook for the account's own server and its API tokens, which sit with the webhook they serve) and
-// "Records" (the CSV export). Each sheet saves its own fields (`PATCH /api/v1/account`; making a link saves
-// its coins too) or acts at once.
-import { Fingerprint } from "lucide-react"
+// `/settings`, the signed-in account's settings as rows that each show a short value and open their own sheet, grouped by
+// what the account is doing. Each sheet saves its own fields (`PATCH /api/v1/account`) or acts at once; the payout
+// address changes only behind a fresh passkey check.
 import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
@@ -18,6 +12,7 @@ import { AccountPasskeySettings } from "@/components/account_passkey_settings"
 import { AccountSettingsRow } from "@/components/account_settings_row"
 import { AccountWebhookSettings } from "@/components/account_webhook_settings"
 import { PageColumn } from "@/components/page_column"
+import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
 import { ReceiverAddressField } from "@/components/receiver_address_field"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { SignInGate } from "@/components/sign_in_gate"
@@ -33,9 +28,9 @@ import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
 import { saveAccountSettings } from "@/lib/account_settings_requests"
-import { describeError, findRefusedFieldName, sessionHasEnded } from "@/lib/api_client"
+import { describeError, findApiError, sessionHasEnded } from "@/lib/api_client"
 import type { AccountSession } from "@/lib/api_types"
-import { changePayoutAddressWithPasskey, describePasskeyError, passkeysAreSupported } from "@/lib/passkey_access"
+import { changePayoutAddressWithPasskey, describePasskeyError } from "@/lib/passkey_access"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
 
@@ -84,7 +79,8 @@ export function AccountSettingsPage() {
       </PageColumn>
     )
   }
-  return <SignedInAccountSettings accountSession={accountSession} />
+  // Keyed by account: another account's sign-in starts with nothing of this one's open or typed.
+  return <SignedInAccountSettings key={accountSession.username} accountSession={accountSession} />
 }
 
 function SignedInAccountSettings({ accountSession }: { accountSession: AccountSession }) {
@@ -228,15 +224,7 @@ function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { current
             <AlertDescription>{changeError}</AlertDescription>
           </Alert>
         ) : null}
-        <Button
-          id="settings_confirm_payout_address_button"
-          type="submit"
-          className={cn(primaryActionButtonClassName, "mt-6 w-full")}
-          disabled={passkeyPromptIsOpen || !passkeysAreSupported()}
-        >
-          {passkeyPromptIsOpen ? <Spinner /> : <Fingerprint />}
-          {passkeyPromptIsOpen ? "Waiting for your passkey…" : "Confirm with passkey"}
-        </Button>
+        <PasskeyConfirmButtons confirmButtonId="settings_confirm_payout_address_button" passkeyPromptIsOpen={passkeyPromptIsOpen} />
       </form>
     </ResponsiveSheet>
   )
@@ -276,7 +264,8 @@ function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSessi
       setTypedSupportContact(null)
       onClose()
     } catch (saveFailure) {
-      if (findRefusedFieldName(saveFailure) === "support_contact") setSupportContactError(supportContactHint)
+      const apiError = findApiError(saveFailure)
+      if (apiError?.field === "support_contact" || apiError?.code === "support_contact_invalid") setSupportContactError(supportContactHint)
       else setSaveError(describeError(saveFailure))
     } finally {
       setIsSaving(false)
@@ -296,7 +285,6 @@ function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSessi
           <FieldLabel htmlFor="settings_support_contact_input">Email, Telegram @name or https:// link</FieldLabel>
           <Input
             id="settings_support_contact_input"
-            maxLength={supportContactMaximumLength}
             autoComplete="off"
             spellCheck={false}
             autoCapitalize="off"

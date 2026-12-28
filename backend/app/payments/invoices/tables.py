@@ -1,8 +1,5 @@
-"""Invoices, the payments attributed to them, and the factory's DepositSwept events (PLAN.md sections 4 and 11).
-
-Amounts are base units of the invoice's asset (``BaseUnits``, numeric(78,0)); fiat amounts are numeric(20,2). The
-running fiat valuation of credits keeps 18 decimals so rounding can never flip a status.
-"""
+"""Invoices, their payments and the factory's sweep events (PLAN.md sections 4 and 11). Amounts are in the coin's base
+units, and the running fiat total keeps 18 decimals so rounding never flips a status."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -45,6 +42,8 @@ class Invoice(Base):
         Index("ix_invoices_chain_key_open", "chain_key", postgresql_where=text("closed_at IS NULL")),
         Index("ix_invoices_created_at_id", "created_at", "id"),
         Index("ix_invoices_account_id_created_at_id", "account_id", "created_at", "id"),
+        # `GET /invoices?paid_from=`.
+        Index("ix_invoices_account_id_paid_at", "account_id", "paid_at", postgresql_where=text("paid_at IS NOT NULL")),
         # `GET /invoices?order_id_prefix=` (2026-10-15): the collation is not C, so the unique index cannot serve LIKE.
         Index(
             "ix_invoices_account_id_order_id_pattern",
@@ -235,10 +234,9 @@ class InvoicePayment(Base):
 
 
 class InvoiceStrayPayment(Base):
-    """Money that reached a live invoice's deposit in an asset the invoice did not ask for (INC-001, 2026-10-11), in
-    that asset's base units. Shown to the payer and the account and swept to the destination with the rest; never
-    credited: no accounting reads this table, so it can never change the invoice's status or amounts.
-    ``transaction_hash`` and ``sender`` are None for a native rise no transaction explains (a contract sent it)."""
+    """Money that reached an invoice's deposit in a coin it did not ask for. No accounting reads this table, so it never
+    changes the invoice's status or amounts. ``transaction_hash`` and ``sender`` are None for native coin that no
+    transaction explains, which a contract sent."""
 
     __tablename__ = "invoice_stray_payments"
     __table_args__ = (
@@ -286,9 +284,9 @@ class DepositSweepEvent(Base):
 
 
 class MoneroPayment(Base):
-    """One output that paid a Monero invoice's subaddress, as the scanner sidecar found it (PLAN.md section 14). It
-    lives here, not in monero_wallets: it hangs off an invoice, and the invoices domain is the one that locks the
-    invoice row and credits it. Deduplicated by output public key (the burning bug); credited from block data only."""
+    """One output that paid an XMR invoice, written by the scanner and credited from block data only (PLAN.md section
+    14). The output public key is unique, because of two outputs with the same key only one can ever be spent (the
+    burning bug)."""
 
     __tablename__ = "monero_payments"
     __table_args__ = (
@@ -333,10 +331,8 @@ class MoneroPayment(Base):
 
 
 class MoneroScanCursor(Base):
-    """Where the scanner sidecar's loop stands on one Monero chain (PLAN.md section 14): the last block it scanned and
-    that block's hash. The sidecar resumes after it on start (from the tip when there is no row), writes it each tick
-    and rewinds it when a block vanishes. Only the sidecar writes it; it lives beside ``monero_payments``, the table
-    it feeds."""
+    """The last block the scanner read on a Monero chain, so a restart reads the blocks it missed (PLAN.md section 14).
+    Only the scanner writes it."""
 
     __tablename__ = "monero_scan_cursors"
 

@@ -7,7 +7,7 @@ from browser_scenario_run import BROWSER_LOCALE, BrowserScenarioRun
 from flow_command import Scenarios
 from fork_stack import ForkStack
 from gateway_pages import GatewayPages
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from playwright.async_api import Browser, Page, ViewportSize, expect
 from scenario_invoices import ScenarioInvoices
 
@@ -41,7 +41,7 @@ class SettingsPageScenarios:
         self.api = stack.api
         self.public_base_url = stack.addresses.public_base_url
         self.pages = GatewayPages()
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
 
     def scenarios(self) -> Scenarios:
@@ -80,7 +80,7 @@ class SettingsPageScenarios:
                 message=f"an API invoice with its own terms: {explicit_invoice}",
             )
             link_invoice_id = await self.check_link_payer_invoice_takes_chain_defaults()
-            await self.check_chain_default_refusals()
+            await self.check_chain_default_errors()
             run.check_no_page_errors()
             return {"form_invoice_id": form_invoice["id"], "defaulted_invoice_id": defaulted_invoice["id"],
                     "explicit_invoice_id": explicit_invoice["id"], "link_invoice_id": link_invoice_id,
@@ -233,7 +233,7 @@ class SettingsPageScenarios:
         close_reply.raise_for_status()
         return str(link_invoice["id"])
 
-    async def check_chain_default_refusals(self) -> None:
+    async def check_chain_default_errors(self) -> None:
         """An unknown network and a shortfall out of bounds are refused."""
         unknown_reply = await self.stack.http_client.patch(
             f"{self.api.url}/account",
@@ -241,7 +241,7 @@ class SettingsPageScenarios:
             headers=self.api.account_headers,
         )
         self.checks.require(
-            unknown_reply.status_code == 400 and unknown_reply.json()["code"] == "chain_not_enabled",
+            unknown_reply.status_code == 400 and unknown_reply.json()["detail"] == "chain_not_enabled",
             message=f"an unknown network answered {unknown_reply.status_code} {unknown_reply.text}",
         )
         bounds_reply = await self.stack.http_client.patch(

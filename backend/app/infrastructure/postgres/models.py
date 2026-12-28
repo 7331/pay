@@ -1,13 +1,8 @@
-"""What the server itself reports about its WAL archiving (``wal_archiver.py``).
-
-Typed log records of the PostgreSQL engine.
-"""
+"""What the server itself reports about its WAL archiving (``wal_archiver.py``)."""
 
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
-
-from app.shared.logging import LogEvent
 
 
 class WalArchiverStatus(BaseModel):
@@ -33,8 +28,3 @@ class WalArchiverStatus(BaseModel):
     # https://www.postgresql.org/docs/18/functions-info.html (pg_postmaster_start_time).
     server_started_time: datetime
     database_time: datetime
-
-
-class DatabaseClosed(LogEvent):
-    message = "Database engine closed"
-    operation = "database_close"

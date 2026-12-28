@@ -1,73 +1,35 @@
-"""The bases of every request and response body: snake_case on the wire (PLAN.md section 7.1).
+"""The bases of every request and response body: snake_case on the wire (PLAN.md section 7.1)."""
 
-Typed log records of shared's request plumbing: the error handlers. A domain's records live in its own
-``models.py``; the processes' records in ``app/models.py``.
-"""
-
-import logging
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.shared.control_character_refusal import ControlCharacterRefusal
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import LogEvent
-from app.shared.web_page_url_requirement import WebPageUrlRequirement
+from app.shared.web_page_url_requirement import WebPageURLRequirement
 
 
-class ApiRequest(BaseModel):
+class APIRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class ApiResponse(BaseModel):
+class APIResponse(BaseModel):
     # A field with a default is still always sent, so the response schema lists it as required
     # (https://docs.pydantic.dev/latest/api/config/#pydantic.config.ConfigDict.json_schema_serialization_defaults_required).
     model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
 
 
-class ErrorResponse(ApiResponse):
-    """The body of every error answer: a stable ``code`` to branch on and a message that is safe to show."""
-
-    code: str
-    message: str
-
-
-class ApiRefusal(BaseModel):
-    """Why the API refuses a request: what ``ErrorResponse`` answers, and what a command shows the operator."""
-
-    model_config = ConfigDict(frozen=True)
-
-    code: ApiErrorCode
-    message: str
-
-
 # A URL the pages link to, such as an invoice's return_url (2026-10-09: it took javascript: before).
-WebPageUrl = Annotated[str, Field(max_length=2048), WebPageUrlRequirement()]
+WebPageURL = Annotated[str, Field(max_length=2048), WebPageURLRequirement()]
 
-# No whitespace at either end, so an identifier is stored and looked up exactly as sent.
-IDENTIFIER_PATTERN = r"^\S(?:.*\S)?$"
+# No control characters (Unicode's Cc: C0, DEL and C1). PostgreSQL text cannot hold NUL
+# (https://www.postgresql.org/docs/current/datatype-character.html), and the others have no business in a label.
+SINGLE_LINE_PATTERN = r"^[^\x00-\x1f\x7f-\x9f]*$"
+# The same, except tab, line feed and carriage return.
+MULTILINE_PATTERN = r"^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]*$"
+# No control characters, and no whitespace at either end, so an identifier is stored and looked up exactly as sent.
+IDENTIFIER_PATTERN = r"^[^\s\x00-\x1f\x7f-\x9f](?:[^\x00-\x1f\x7f-\x9f]*[^\s\x00-\x1f\x7f-\x9f])?$"
 
 # Free text a person typed, trimmed: one line, or several. Length limits stay on each field.
-SingleLineText = Annotated[str, StringConstraints(strip_whitespace=True), ControlCharacterRefusal()]
-MultilineText = Annotated[
-    str,
-    StringConstraints(strip_whitespace=True),
-    ControlCharacterRefusal(allows_tabs_and_line_breaks=True),
-]
-# A caller's own identifier, such as an order id: never trimmed (a lookup matches it exactly), so whitespace at either
-# end is refused instead, and so are control characters.
-IdentifierText = Annotated[str, Field(pattern=IDENTIFIER_PATTERN), ControlCharacterRefusal()]
-
-
-class UnhandledError(LogEvent):
-    level = logging.ERROR
-    message = "Unhandled error"
-    operation = "request_error"
-    route: str
-
-
-class RedisUnavailable(LogEvent):
-    level = logging.WARNING
-    message = "Redis unavailable during a request"
-    operation = "request_error"
-    route: str
+SingleLineText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=SINGLE_LINE_PATTERN)]
+MultilineText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=MULTILINE_PATTERN)]
+# A caller's own identifier, such as an order id: never trimmed, since a lookup matches it exactly.
+IdentifierText = Annotated[str, Field(pattern=IDENTIFIER_PATTERN)]

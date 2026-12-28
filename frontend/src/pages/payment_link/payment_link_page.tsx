@@ -1,9 +1,6 @@
-// `/l/:payment_link_id`, a quantity link's payer page (2026-10-11): up to N payers, each with an invoice of their own.
-// Dumb simple like `/i/`: the amount, the note, how many are left, the coins; a tap selects, "Pay 2.00 USDC on Polygon"
-// takes a slot (`POST /public/payment-links/{id}/invoices`) and goes on to that invoice's send screen, the tap being
-// the payer's confirmation of coin and network there too (2026-10-14); "Back" deselects. Viewing the page takes
-// nothing, so a bot reading links holds no slot. The tab that made the link lands here under the share
-// overlay; the maker (that tab, or the signed-in account that owns it) sees the payer view with the commit disabled.
+// `/l/:payment_link_id`, a quantity link's payer page: up to N payers, each with an invoice of their own. A tap selects a
+// coin; "Pay 2.00 USDC on Polygon" takes a slot and goes on to that invoice's send screen, the tap being the payer's
+// confirmation of coin and network there too. Viewing the page takes nothing, so a bot reading links holds no slot.
 import { ArrowLeft, ArrowRight, RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate, useParams } from "react-router"
@@ -17,14 +14,9 @@ import { RollingNumberText } from "@/components/rolling_number_text"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { useAccountOwnsResource } from "@/hooks/use_account_owns_resource"
-import {
-  buildCreatedInvoiceHistoryState,
-  buildInvoicePagePath,
-  buildMakeAnotherInvoiceHistoryState,
-  readCreatedInvoiceShare,
-} from "@/hooks/use_created_invoice_share"
+import { buildInvoicePagePath } from "@/hooks/use_created_invoice_share"
 import { buildPaymentLinkTakenInvoiceHistoryState, readPaymentLinkTakenInvoiceId } from "@/hooks/use_created_payment_link_share"
+import type { PageLoadError } from "@/hooks/use_invoice_polling"
 import { usePayerDocumentLanguage } from "@/hooks/use_payer_document_language"
 import { fetchApiJson, findApiError } from "@/lib/api_client"
 import type { PublicInvoice, PublicPaymentLink } from "@/lib/api_types"
@@ -35,13 +27,15 @@ import { readPayerStrings } from "@/lib/payer_language"
 import { buildPaymentOptionKey, groupPaymentOptionsByCoin } from "@/lib/payment_options"
 import { pickPayerAmountFontSizeClassName } from "@/lib/payer_amount_sizing"
 import { cn } from "@/lib/class_names"
-import { CreatorShareOverlay } from "@/pages/invoice_payment/creator_share_overlay"
-import { InvoiceMakerViewContext, useInvoiceMakerView, type InvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
+import { CreatorShareLayer } from "@/pages/invoice_payment/creator_share_layer"
+import { useInvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
 import { InvoiceTopBar } from "@/pages/invoice_payment/invoice_screen_parts"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 
-// Refusals that mean the link changed under the payer: show its fresh state rather than an error line.
-const slotRefusalCodes = new Set(["sold_out", "payment_link_closed"])
+const loadRetryMilliseconds = 3000
+
+// Codes that mean the link changed under the payer: show its fresh state rather than an error line.
+const slotGoneCodes = new Set(["sold_out", "payment_link_closed"])
 
 function publicPaymentLinkApiPath(paymentLinkId: string, suffix = ""): string {
   return `/api/v1/public/payment-links/${encodeURIComponent(paymentLinkId)}${suffix}`
@@ -52,44 +46,12 @@ function publicPaymentLinkApiPath(paymentLinkId: string, suffix = ""): string {
 export function PaymentLinkPage() {
   usePayerDocumentLanguage()
   const { paymentLinkId = "" } = useParams()
-  const pageLocation = useLocation()
-  const navigate = useNavigate()
-  const createdLinkShare = readCreatedInvoiceShare(pageLocation.state)
-  const [shareOverlayIsOpen, setShareOverlayIsOpen] = useState(() => createdLinkShare !== null && !createdLinkShare.shareOverlayWasClosed)
-  const accountOwnsLink = useAccountOwnsResource(createdLinkShare ? null : `/api/v1/payment-links/${encodeURIComponent(paymentLinkId)}`)
-
-  function changeShareOverlayOpen(nextIsOpen: boolean) {
-    setShareOverlayIsOpen(nextIsOpen)
-    if (!nextIsOpen && createdLinkShare && !createdLinkShare.shareOverlayWasClosed) {
-      void navigate(pageLocation.pathname, {
-        replace: true,
-        state: buildCreatedInvoiceHistoryState({ ...createdLinkShare, shareOverlayWasClosed: true }),
-      })
-    }
-  }
-
-  const makerView: InvoiceMakerView = {
-    viewerMadeThisInvoice: createdLinkShare !== null || accountOwnsLink,
-    reopenCreatorShare: createdLinkShare ? () => setShareOverlayIsOpen(true) : null,
-  }
   return (
-    <InvoiceMakerViewContext value={makerView}>
+    <CreatorShareLayer accountApiPath={`/api/v1/payment-links/${encodeURIComponent(paymentLinkId)}`}>
       <InterfaceLabelsContext value={readPayerStrings().interfaceLabels}>
-        <PaymentLinkScreens paymentLinkId={paymentLinkId} />
+        <PaymentLinkScreens key={paymentLinkId} paymentLinkId={paymentLinkId} />
       </InterfaceLabelsContext>
-      {createdLinkShare ? (
-        <CreatorShareOverlay
-          createdInvoiceShare={createdLinkShare}
-          isOpen={shareOverlayIsOpen}
-          onOpenChange={changeShareOverlayOpen}
-          onMakeAnother={() =>
-            void navigate(createdLinkShare.madeOnPath, {
-              state: buildMakeAnotherInvoiceHistoryState(createdLinkShare.receiverAddress),
-            })
-          }
-        />
-      ) : null}
-    </InvoiceMakerViewContext>
+    </CreatorShareLayer>
   )
 }
 
@@ -99,7 +61,7 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
   const { viewerMadeThisInvoice: viewerMadeThisLink } = useInvoiceMakerView()
   const takenInvoiceId = readPaymentLinkTakenInvoiceId(pageLocation.state)
   const [paymentLink, setPaymentLink] = useState<PublicPaymentLink | null>(null)
-  const [loadErrorMessage, setLoadErrorMessage] = useState("")
+  const [loadError, setLoadError] = useState<PageLoadError | null>(null)
   // The picked (network, coin) pair's key; null until a tap.
   const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(null)
   const [isCommitting, setIsCommitting] = useState(false)
@@ -113,20 +75,25 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
       fetchApiJson<PublicPaymentLink>(publicPaymentLinkApiPath(paymentLinkId)).then(
         (loadedPaymentLink) => {
           setPaymentLink(loadedPaymentLink)
-          setLoadErrorMessage("")
+          setLoadError(null)
         },
-        (loadError: unknown) =>
-          setLoadErrorMessage(
-            findApiError(loadError)?.httpStatus === 404
-              ? readPayerStrings().checkYouHaveTheWholeLink
-              : describePayerError(loadError),
-          ),
+        (readError: unknown) => {
+          const httpStatus = findApiError(readError)?.httpStatus
+          const linkIsDead = httpStatus === 400 || httpStatus === 404
+          setLoadError({ linkIsDead, message: linkIsDead ? readPayerStrings().checkYouHaveTheWholeLink : describePayerError(readError) })
+        },
       ),
     [paymentLinkId],
   )
   useEffect(() => {
     void loadPaymentLink()
   }, [loadPaymentLink])
+  // A failed first load that isn't the link's fault is asked again until it works.
+  useEffect(() => {
+    if (paymentLink || !loadError || loadError.linkIsDead) return
+    const retryTimer = window.setTimeout(() => void loadPaymentLink(), loadRetryMilliseconds)
+    return () => window.clearTimeout(retryTimer)
+  }, [paymentLink, loadError, loadPaymentLink])
 
   async function reloadPaymentLink() {
     setIsReloading(true)
@@ -154,7 +121,7 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
       await navigate(buildInvoicePagePath(payerInvoice.id))
     } catch (takeSlotError) {
       setIsCommitting(false)
-      if (slotRefusalCodes.has(findApiError(takeSlotError)?.code ?? "")) {
+      if (slotGoneCodes.has(findApiError(takeSlotError)?.code ?? "")) {
         setSelectedOptionKey(null)
         await loadPaymentLink()
         return
@@ -168,17 +135,17 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
       <PageColumn
         topBar={<InvoiceTopBar />}
         footer={
-          loadErrorMessage ? (
+          loadError ? (
             <Button asChild variant="secondary" className={cn(primaryActionButtonClassName, "w-full")}>
               <Link to="/">{payerStrings.makeYourOwnInvoice}</Link>
             </Button>
           ) : undefined
         }
       >
-        {loadErrorMessage ? (
+        {loadError ? (
           <section className="flex flex-1 flex-col items-center justify-center gap-2 pb-16 text-center">
-            <PaymentLinkStatusHeading title={payerStrings.thisLinkDoesNotWork} />
-            <p className="text-[15px] text-muted-foreground">{loadErrorMessage}</p>
+            <PaymentLinkStatusHeading title={loadError.linkIsDead ? payerStrings.thisLinkDoesNotWork : payerStrings.pageCouldNotLoad} />
+            <p className="text-[15px] text-muted-foreground">{loadError.message}</p>
           </section>
         ) : (
           <section aria-busy="true" className="flex flex-col items-center gap-4 pt-10">
@@ -230,7 +197,7 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
   if (paymentLink.status !== "open") {
     const closedScreenCopy = {
       all_taken: { title: payerStrings.allTakenForNow, line: payerStrings.allTakenForNowLine },
-      sold_out: { title: payerStrings.soldOut, line: payerStrings.allArePaidFor(paymentLink.quantity) },
+      sold_out: { title: payerStrings.soldOut, line: payerStrings.noneLeft },
       closed: { title: payerStrings.linkClosed, line: payerStrings.linkClosedLine },
     }[paymentLink.status]
     return (
@@ -238,9 +205,16 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
         topBar={topBar}
         footer={
           paymentLink.status === "all_taken" ? (
-            <Button id="payment_link_check_again_button" variant="secondary" className={cn(primaryActionButtonClassName, "w-full")} disabled={isReloading} onClick={() => void reloadPaymentLink()}>
-              {isReloading ? <Spinner /> : <RefreshCw />} {payerStrings.checkAgain}
-            </Button>
+            <>
+              {loadError ? (
+                <p id="payment_link_check_again_error" role="alert" className="text-center text-sm text-destructive">
+                  {loadError.message}
+                </p>
+              ) : null}
+              <Button id="payment_link_check_again_button" variant="secondary" className={cn(primaryActionButtonClassName, "w-full")} disabled={isReloading} onClick={() => void reloadPaymentLink()}>
+                {isReloading ? <Spinner /> : <RefreshCw />} {payerStrings.checkAgain}
+              </Button>
+            </>
           ) : undefined
         }
       >

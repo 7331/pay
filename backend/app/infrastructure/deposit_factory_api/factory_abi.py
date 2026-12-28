@@ -4,19 +4,19 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from app.infrastructure.deposit_factory_api.models import AbiArtifact, AbiEntry
+from app.infrastructure.deposit_factory_api.models import ABIArtifact, ABIEntry
 
 FACTORY_ABI_PATH = Path(__file__).resolve().parents[4] / "contracts" / "abi" / "DepositForwarderFactory.json"
 # `forge inspect ... abi --json` writes the array; a full artifact nests it under "abi".
-FACTORY_ABI_ADAPTER = TypeAdapter(list[AbiEntry] | AbiArtifact)
+FACTORY_ABI_ADAPTER = TypeAdapter(list[ABIEntry] | ABIArtifact)
 
 
-class FactoryAbi:
+class FactoryABI:
     """The factory's ABI entries, read from ``FACTORY_ABI_PATH``."""
 
     def __init__(self) -> None:
         match FACTORY_ABI_ADAPTER.validate_json(FACTORY_ABI_PATH.read_bytes()):
-            case AbiArtifact() as artifact:
+            case ABIArtifact() as artifact:
                 self.entries = artifact.abi
             case entries:
                 self.entries = entries

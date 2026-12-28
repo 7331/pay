@@ -19,10 +19,9 @@ export interface paths {
         head?: never;
         /**
          * Update Account
-         * @description The signed-in account's settings: per network, the coins its invoices start with ticked, the payment window and
-         *     accepted shortfall they take when their maker sets none and, on a Monero network, the confirmations they count final
-         *     at; and the support contact its payers see. Only the fields sent change. Answers the session view as ``GET
-         *     /sessions/current`` would after the change. The payout address is not here: it changes only behind a fresh passkey
+         * @description Changes your account's settings and answers the session view: per network the starting coins, the payment window,
+         *     the accepted shortfall and on Monero the confirmations that count as final, plus the support contact your payers
+         *     see. Only the fields you send change. The payout address is not here, since it changes only behind a fresh passkey
          *     check (``PUT /account/payout-address``).
          */
         patch: operations["update_account"];
@@ -341,7 +340,7 @@ export interface paths {
         /**
          * Create Delete Passkey Options
          * @description WebAuthn request options for the fresh passkey check that approves deleting this passkey only; 404
-         *     ``account_passkey_not_found``, 409 ``last_passkey``.
+         *     ``account_passkey_not_found``, 400 ``last_passkey``.
          */
         post: operations["create_delete_passkey_options"];
         delete?: never;
@@ -629,9 +628,10 @@ export interface paths {
         };
         /**
          * Stream Account Events
-         * @description The account's events as they happen, as Server-Sent Events, behind the passkey session (an API token cannot
-         *     open one). First the events after ``Last-Event-ID`` (none on a first connect), then ``caught_up``, then each new
-         *     event. A session holds a few streams open at once; one more answers 429 ``too_many_event_streams``.
+         * @description The account's events as they happen, as Server-Sent Events, for a signed-in session only (an API token cannot
+         *     open one). You first get the newest 50 events, or those after ``Last-Event-ID`` when you send one, then
+         *     ``caught_up``, then each new event. A session can hold three streams open at once, and one more answers 429
+         *     ``too_many_event_streams``.
          */
         get: operations["stream_account_events"];
         put?: never;
@@ -652,19 +652,18 @@ export interface paths {
         /**
          * List Account Invoices
          * @description Newest first, by session or API token. ``order_id`` narrows it to the one invoice made with it (0 or 1 items),
-         *     ``order_id_prefix`` to those whose ``order_id`` starts with it (paged); not both.
+         *     ``order_id_prefix`` to those whose ``order_id`` starts with it (paged); not both. ``paid_from`` leaves only those paid
+         *     then or later, whenever they were made; a time without a zone is UTC.
          */
         get: operations["list_account_invoices"];
         put?: never;
         /**
          * Create Account Invoice
-         * @description The account's invoice, by its session or its API token. A repeated ``order_id`` answers the
-         *     invoice made with it. Made in the browser, a fiat one's coins become the account's starting coins (a
-         *     coin amount's single coin was no pick, so it saves nothing); a server's invoices change no
-         *     setting. Without ``accepted_assets`` it offers every enabled EVM network, in the account's saved coins there or, for
-         *     a coin price, that coin, so ``price`` alone makes an invoice. ``lifetime_seconds`` and
-         *     ``underpayment_tolerance_percent`` apply to every offered network; left out, each network takes the account's saved
-         *     default for it, else the server's (30 minutes, 1%).
+         * @description Makes an invoice on your account, by session or API token, and a repeated ``order_id`` answers the invoice
+         *     already made with it. Left out, ``accepted_assets`` offers every enabled EVM network with your saved coins there
+         *     (or, for a price in a coin, that coin), and ``lifetime_seconds`` and ``underpayment_tolerance_percent`` take your
+         *     saved default for each network, else 30 minutes and 1%. In the browser a fiat invoice's coins become your starting
+         *     coins, while an API token changes no setting.
          */
         post: operations["create_account_invoice"];
         delete?: never;
@@ -808,7 +807,7 @@ export interface paths {
         /**
          * Create Passkey Enrollment Options
          * @description Registration options (``PublicKeyCredentialCreationOptionsJSON``) for the link's account, as when adding a
-         *     passkey; 404 ``passkey_enrollment_link_unknown``, 410 ``passkey_enrollment_link_used`` or ``_expired``.
+         *     passkey; 404 ``passkey_enrollment_link_not_found``, 400 ``passkey_enrollment_link_used`` or ``_expired``.
          */
         post: operations["create_passkey_enrollment_options"];
         delete?: never;
@@ -913,11 +912,11 @@ export interface paths {
         put?: never;
         /**
          * Create Public Invoice
-         * @description Anyone's USD invoice on the networks ``accepted_assets`` names, or else every enabled EVM network, in the coins
-         *     ticked on each or else every coin of it; the payer picks the network and coin. Signed out the receiver address is
-         *     required; signed in it defaults to the account's payout address, the invoice is the
-         *     account's and each offered chain's coins become the account's starting coins there, and each offered chain takes the
-         *     account's saved payment window and shortfall for it (else the server's: 30 minutes, 1%).
+         * @description Makes a USD invoice, signed in or not, and the payer picks the network and coin from ``accepted_assets``, or from
+         *     every coin of every enabled EVM network when you leave it out. Signed out ``destination_address`` is required, and
+         *     each network has a 30 minute payment window and a 1% accepted shortfall. Signed in it defaults to your payout
+         *     address, the invoice is yours, its coins become your starting coins, and each network takes the window and shortfall
+         *     you saved for it, if any.
          */
         post: operations["create_public_invoice"];
         delete?: never;
@@ -1305,11 +1304,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        AccountApiTokenListResponse: {
-            items: components["schemas"]["AccountApiTokenResponse"][];
+        AccountAPITokenListResponse: {
+            items: components["schemas"]["AccountAPITokenResponse"][];
             next_cursor: string | null;
         };
-        AccountApiTokenResponse: {
+        AccountAPITokenResponse: {
             /** Format: date-time */
             created_at: string;
             id: string;
@@ -1411,7 +1410,7 @@ export interface components {
         /** @enum {string} */
         AccountWebhookDeliveryStatus: "pending" | "delivered" | "failed";
         /** @enum {string} */
-        AccountWebhookFailureReason: "http_status" | "timeout" | "connection_failed" | "unresolvable_host" | "refused_address" | "no_webhook" | "rate_limited" | "discord_webhook_deleted" | "discord_refused_message" | "discord_thread_required" | "receiver_gone";
+        AccountWebhookFailureReason: "http_status" | "timeout" | "connection_failed" | "unresolvable_host" | "address_not_public" | "no_webhook" | "rate_limited" | "discord_webhook_deleted" | "discord_message_invalid" | "discord_thread_required" | "receiver_gone";
         AccountWebhookResponse: {
             disabled_at: string | null;
             latest_deliveries: components["schemas"]["AccountWebhookDeliveryResponse"][];
@@ -1476,7 +1475,7 @@ export interface components {
          * @description POST /account/api-tokens: the token's name and `credential.toJSON()` of the PublicKeyCredential that
          *     navigator.credentials.get() returned for `POST /account/api-tokens/creation-options`.
          */
-        CreateApiTokenRequest: {
+        CreateAPITokenRequest: {
             credential: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
@@ -1538,10 +1537,9 @@ export interface components {
             underpayment_tolerance_percent?: number | string | null;
         };
         /**
-         * @description `/`'s one-tap invoice: a USD amount in the coins the maker ticked on each network, or with no
-         *     ``accepted_assets`` in every coin of every enabled EVM network with a deposit factory. Signed out the receiver
-         *     address is required; signed in it defaults to the account's payout address. No webhook, no metadata, no order
-         *     id.
+         * @description A USD invoice anyone can make, in the coins ticked on each network, or without ``accepted_assets`` in every coin
+         *     of every enabled EVM network with a deposit factory. Signed out ``destination_address`` is required, and signed in
+         *     it defaults to the account's payout address.
          */
         CreatePublicInvoiceRequest: {
             /** @description The networks the payer picks from, in order, each with its coins, or null for every coin of the network. Left out or null, every enabled EVM network with every coin. */
@@ -1582,7 +1580,7 @@ export interface components {
             success_url?: string | null;
             underpayment_tolerance_percent?: number | string | null;
         };
-        CreatedAccountApiTokenResponse: {
+        CreatedAccountAPITokenResponse: {
             /** Format: date-time */
             created_at: string;
             id: string;
@@ -1595,7 +1593,7 @@ export interface components {
             next_cursor: string | null;
         };
         DepositAddressPayment: {
-            amount: string;
+            amount: string | null;
             asset_price_usd: string | null;
             asset_symbol: string;
             block_number: number;
@@ -1611,7 +1609,7 @@ export interface components {
         DepositAddressResponse: {
             address: string;
             asset_symbols: string[];
-            chain: components["schemas"]["InvoiceChain"];
+            chain: components["schemas"]["InvoiceChain"] | null;
             /** Format: date-time */
             created_at: string;
             customer_reference: string;
@@ -1631,10 +1629,11 @@ export interface components {
             label: string;
             token: string;
         };
-        /** @description The body of every error answer: a stable ``code`` to branch on and a message that is safe to show. */
-        ErrorResponse: {
-            code: string;
-            message: string;
+        Error: {
+            /** @description The stable code of the reason, to branch on. */
+            detail: string;
+            /** @description Only with `validation_error`: the request's field that is wrong, such as `price.amount`. */
+            field?: string;
         };
         /**
          * @description What is asked is worth this in USD and EUR; the one it is priced in is exact, any other null while no feed
@@ -1661,6 +1660,7 @@ export interface components {
             asset: components["schemas"]["ChainAsset"] | null;
             callback_url: string | null;
             chain: components["schemas"]["InvoiceChain"] | null;
+            closed_at: string | null;
             confirmations: number | null;
             /** Format: date-time */
             created_at: string;
@@ -1746,6 +1746,7 @@ export interface components {
             amount_remaining: string | null;
             asset: components["schemas"]["ChainAsset"] | null;
             chain: components["schemas"]["InvoiceChain"] | null;
+            closed_at: string | null;
             confirmations: number | null;
             /** Format: date-time */
             created_at: string;
@@ -1994,7 +1995,7 @@ export interface components {
          * @description ``payment`` encodes the EIP-681 URI; ``address`` only the deposit address, for wallets that read no more.
          * @enum {string}
          */
-        QrKind: "payment" | "address";
+        QRKind: "payment" | "address";
         /** @description Every rate at once: ``next_cursor`` is always null. */
         RateListResponse: {
             items: components["schemas"]["AssetRateResponse"][];
@@ -2138,10 +2139,9 @@ export interface components {
             username: string;
         };
         /**
-         * @description What becomes of a stray payment:
-         *     ``automatic`` goes back to its sender from the float once final (its refund shows in ``refunds``);
-         *     ``receiver_settles`` went to someone else's address with the sweep; ``owner_settles`` came from a contract or an
-         *     unknown sender; ``below_minimum`` is too small to send back.
+         * @description What happens to money in a coin the invoice did not ask for. ``automatic`` goes back to its sender once final and
+         *     then shows in ``refunds``, and ``receiver_settles`` went to the receiver's address with the sweep. ``owner_settles``
+         *     came from a contract or an unknown sender, and ``below_minimum`` is too little to send back.
          * @enum {string}
          */
         StrayRefundHandling: "automatic" | "receiver_settles" | "owner_settles" | "below_minimum";
@@ -2162,13 +2162,13 @@ export interface components {
         WebhookTestEventType: "webhook.test" | "invoice.payment_detected" | "invoice.underpaid" | "invoice.paid" | "invoice.overpaid" | "invoice.expired" | "invoice.cancelled" | "invoice.swept" | "invoice.sweep_failed" | "invoice.late_payment" | "invoice.stray_payment" | "schedule.invoice_created" | "deposit_address.payment_received" | "deposit_address.stray_payment" | "deposit_address.swept" | "deposit_address.sweep_failed";
     };
     responses: {
-        /** @description Signed in, but not allowed: a session's change sent from another origin, for one. */
-        Forbidden: {
+        /** @description The request is not valid: `validation_error` with the `field` that is wrong, `origin_mismatch` for a session's change sent from another origin, or the reason the request cannot be done. */
+        BadRequest: {
             headers: {
                 [name: string]: unknown;
             };
             content: {
-                "application/json": components["schemas"]["ErrorResponse"];
+                "application/json": components["schemas"]["Error"];
             };
         };
         /** @description Over a request budget; code `rate_limited`. */
@@ -2178,10 +2178,10 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
-                "application/json": components["schemas"]["ErrorResponse"];
+                "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description No credentials, or a session or API token that is unknown, expired or revoked. */
+        /** @description No credentials (`unauthorized`), a session that ended (`account_session_expired`) or whose account is gone (`account_gone`), or an API token that is unknown or revoked (`api_token_invalid`). */
         Unauthorized: {
             headers: {
                 /** @description The challenge: `Bearer` on the routes that take an API token, else `Cookie` naming the session cookie. */
@@ -2189,16 +2189,7 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
-                "application/json": components["schemas"]["ErrorResponse"];
-            };
-        };
-        /** @description The request's path, query or body is not valid; code `validation_error`. */
-        ValidationFailed: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["ErrorResponse"];
+                "application/json": components["schemas"]["Error"];
             };
         };
     };
@@ -2234,9 +2225,16 @@ export interface operations {
                     "application/json": components["schemas"]["AccountSessionResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `support_contact_invalid`, `no_asset_picked`, `chain_not_enabled`, `chain_kind_not_supported`, `asset_not_supported`, `monero_wallet_missing`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2255,7 +2253,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AccountApiTokenListResponse"];
+                    "application/json": components["schemas"]["AccountAPITokenListResponse"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -2271,7 +2269,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateApiTokenRequest"];
+                "application/json": components["schemas"]["CreateAPITokenRequest"];
             };
         };
         responses: {
@@ -2281,12 +2279,19 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CreatedAccountApiTokenResponse"];
+                    "application/json": components["schemas"]["CreatedAccountAPITokenResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_not_for_this_account`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2310,8 +2315,8 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2333,9 +2338,8 @@ export interface operations {
                 };
                 content?: never;
             };
-            400: components["responses"]["ValidationFailed"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2383,10 +2387,26 @@ export interface operations {
                     "application/json": components["schemas"]["AccountDiscordWebhookResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `discord_webhook_url_invalid`, `discord_webhook_in_use`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_not_for_this_account`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            429: components["responses"]["RateLimited"];
+            /** @description Codes: `too_many_discord_webhook_changes`, `rate_limited`. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     remove_account_discord_webhook: {
@@ -2405,8 +2425,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2430,8 +2450,8 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2457,9 +2477,16 @@ export interface operations {
                     "application/json": components["schemas"]["AccountDiscordWebhookResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `not_operator_account`, `discord_webhook_not_set`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2481,8 +2508,16 @@ export interface operations {
                     "application/json": components["schemas"]["AccountWebhookDeliveryResponse"];
                 };
             };
+            /** @description Codes: `origin_mismatch`, `discord_webhook_not_set`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2512,7 +2547,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -2541,34 +2576,16 @@ export interface operations {
                     "application/json": components["schemas"]["MoneroWalletSettingsResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `chain_not_enabled`, `chain_kind_not_supported`, `monero_address_invalid`, `monero_view_key_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`. */
+            /** @description Codes: `validation_error`, `chain_not_enabled`, `chain_kind_not_supported`, `monero_address_invalid`, `monero_view_key_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`, `origin_mismatch`, `passkey_not_for_this_account`, `monero_wallet_unchanged`, `monero_address_taken`, `monero_wallet_change_conflict`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`, `passkey_not_for_this_account`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `monero_wallet_unchanged`, `monero_address_taken`, `monero_wallet_change_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             429: components["responses"]["RateLimited"];
             /** @description Codes: `monero_sidecar_unavailable`. */
             503: {
@@ -2576,7 +2593,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -2605,25 +2622,16 @@ export interface operations {
                     };
                 };
             };
-            /** @description Codes: `validation_error`, `chain_not_enabled`, `chain_kind_not_supported`. */
+            /** @description Codes: `validation_error`, `chain_not_enabled`, `chain_kind_not_supported`, `origin_mismatch`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2649,34 +2657,16 @@ export interface operations {
                     "application/json": components["schemas"]["MoneroWalletSettingsResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `chain_not_enabled`, `chain_kind_not_supported`. */
+            /** @description Codes: `validation_error`, `chain_not_enabled`, `chain_kind_not_supported`, `origin_mismatch`, `monero_wallet_missing`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `monero_wallet_missing`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2724,9 +2714,16 @@ export interface operations {
                     "application/json": components["schemas"]["AccountPasskeyResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_already_registered`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2750,8 +2747,8 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2779,9 +2776,16 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_not_for_this_account`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2809,9 +2813,25 @@ export interface operations {
                     "application/json": components["schemas"]["AccountPasskeyResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
+            /** @description Codes: `account_passkey_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2837,9 +2857,25 @@ export interface operations {
                 };
                 content?: never;
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_not_for_this_account`, `last_passkey`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
+            /** @description Codes: `account_passkey_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2865,9 +2901,8 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2893,9 +2928,16 @@ export interface operations {
                     "application/json": components["schemas"]["AccountSessionResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `payout_address_invalid`, `payout_address_is_deposit_address`, `payout_address_unchanged`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_not_for_this_account`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2923,9 +2965,16 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `payout_address_invalid`, `payout_address_is_deposit_address`, `payout_address_unchanged`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2973,9 +3022,16 @@ export interface operations {
                     "application/json": components["schemas"]["ChangedAccountWebhookResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `webhook_url_invalid`, `webhook_url_not_public`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_not_for_this_account`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2995,8 +3051,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -3020,8 +3076,8 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -3045,9 +3101,25 @@ export interface operations {
                     "application/json": components["schemas"]["AccountWebhookDeliveryResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `webhook_not_set`, `webhook_disabled`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
+            /** @description Codes: `webhook_delivery_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -3073,9 +3145,16 @@ export interface operations {
                     "application/json": components["schemas"]["ChangedAccountWebhookResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_not_for_this_account`, `webhook_not_set`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -3101,9 +3180,16 @@ export interface operations {
                     "application/json": components["schemas"]["AccountWebhookDeliveryResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `event_type_not_supported`, `webhook_not_set`, `webhook_disabled`, `chain_not_enabled`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -3129,8 +3215,25 @@ export interface operations {
                     "application/json": components["schemas"]["AccountSessionResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_already_registered`, `username_taken`, `sign_up_country_not_allowed`, `sign_up_data_centre_not_allowed`, `sign_up_vpn_not_allowed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
+            /** @description Codes: `sign_up_screening_unavailable`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     create_sign_up_options: {
@@ -3157,8 +3260,25 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `username_taken`, `payout_address_invalid`, `payout_address_is_deposit_address`, `sign_up_country_not_allowed`, `sign_up_data_centre_not_allowed`, `sign_up_vpn_not_allowed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
+            /** @description Codes: `sign_up_screening_unavailable`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     list_chains: {
@@ -3206,13 +3326,13 @@ export interface operations {
                     "application/json": components["schemas"]["DepositAddressPageResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `chain_not_enabled`. */
+            /** @description Codes: `validation_error`, `conflicting_fields`, `cursor_invalid`, `chain_not_enabled`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3241,42 +3361,24 @@ export interface operations {
                     "application/json": components["schemas"]["DepositAddressResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `destination_refused`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`. */
+            /** @description Codes: `validation_error`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `origin_mismatch`, `deposit_address_limit_reached`, `factory_not_deployed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `deposit_address_limit_reached`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             429: components["responses"]["RateLimited"];
-            /** @description Codes: `factory_not_deployed`, `service_unavailable`. */
+            /** @description Codes: `service_unavailable`. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -3307,7 +3409,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3317,7 +3419,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -3344,7 +3446,15 @@ export interface operations {
                     "application/json": components["schemas"]["AccountEventPageResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `cursor_invalid`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["RateLimited"];
         };
@@ -3369,7 +3479,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["RateLimited"];
         };
@@ -3380,6 +3490,7 @@ export interface operations {
                 status?: components["schemas"]["InvoiceStatus"] | null;
                 order_id?: string | null;
                 order_id_prefix?: string | null;
+                paid_from?: string | null;
                 limit?: number;
                 cursor?: string | null;
             };
@@ -3398,13 +3509,13 @@ export interface operations {
                     "application/json": components["schemas"]["InvoicePageResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `conflicting_fields`, `cursor_invalid`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3433,34 +3544,16 @@ export interface operations {
                     "application/json": components["schemas"]["InvoiceAccountResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `destination_refused`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`. */
+            /** @description Codes: `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `crypto_price_needs_one_asset`, `no_asset_picked`, `monero_with_other_chains`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `factory_not_deployed`, `callback_url_needs_webhook`, `webhook_url_invalid`, `webhook_url_not_public`, `origin_mismatch`, `invoice_not_replaceable`, `monero_wallet_missing`, `monero_wallet_change_conflict`, `monero_lookahead_exhausted`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_not_replaceable`, `monero_wallet_missing`, `monero_wallet_change_conflict`, `monero_lookahead_exhausted`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             /** @description Codes: `too_many_open_invoices`, `rate_limited`. */
             429: {
                 headers: {
@@ -3468,16 +3561,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Codes: `factory_not_deployed`, `price_unavailable`, `service_unavailable`, `monero_sidecar_unavailable`. */
+            /** @description Codes: `price_unavailable`, `service_unavailable`, `monero_sidecar_unavailable`. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -3504,13 +3597,13 @@ export interface operations {
                     "text/csv": string;
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `time_range_invalid`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3543,7 +3636,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3553,7 +3646,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -3579,41 +3672,23 @@ export interface operations {
                     "application/json": components["schemas"]["InvoiceAccountResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `origin_mismatch`, `invoice_not_underpaid`, `invoice_already_refunded`, `chain_not_enabled`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             /** @description Codes: `invoice_not_found`. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -3639,41 +3714,23 @@ export interface operations {
                     "application/json": components["schemas"]["InvoiceAccountResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `origin_mismatch`, `invoice_cancelled`, `invoice_expired`, `invoice_has_payment`, `invoice_payment_underway`, `chain_not_enabled`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             /** @description Codes: `invoice_not_found`. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -3703,41 +3760,23 @@ export interface operations {
                     "application/json": components["schemas"]["InvoiceAccountResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `origin_mismatch`, `amount_invalid`, `amount_has_too_many_decimals`, `refund_amount_too_large`, `refund_receiver_paid_directly`, `nothing_to_refund`, `invoice_payment_underway`, `chain_not_enabled`, `asset_not_supported`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             /** @description Codes: `invoice_not_found`. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `refund_not_allowed`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -3765,7 +3804,24 @@ export interface operations {
                     "application/json": components["schemas"]["AccountSessionResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`, `passkey_already_registered`, `passkey_enrollment_link_expired`, `passkey_enrollment_link_used`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Codes: `passkey_enrollment_link_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -3793,7 +3849,24 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `passkey_enrollment_link_expired`, `passkey_enrollment_link_used`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Codes: `passkey_enrollment_link_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -3818,13 +3891,13 @@ export interface operations {
                     "application/json": components["schemas"]["PaymentLinkPageResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `cursor_invalid`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3853,42 +3926,24 @@ export interface operations {
                     "application/json": components["schemas"]["PaymentLinkAccountResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `destination_refused`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`. */
+            /** @description Codes: `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `no_asset_picked`, `monero_with_other_chains`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `origin_mismatch`, `monero_wallet_missing`, `factory_not_deployed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `monero_wallet_missing`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             429: components["responses"]["RateLimited"];
-            /** @description Codes: `factory_not_deployed`, `monero_sidecar_unavailable`, `service_unavailable`. */
+            /** @description Codes: `monero_sidecar_unavailable`, `service_unavailable`. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -3919,7 +3974,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3929,7 +3984,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -3955,32 +4010,23 @@ export interface operations {
                     "application/json": components["schemas"]["PaymentLinkAccountResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `origin_mismatch`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             /** @description Codes: `payment_link_not_found`. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4009,13 +4055,13 @@ export interface operations {
                     "application/json": components["schemas"]["InvoicePageResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `cursor_invalid`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -4025,7 +4071,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4053,16 +4099,15 @@ export interface operations {
                     "application/json": components["schemas"]["InvoicePublicResponse"];
                 };
             };
-            /** @description Codes: `destination_required`, `validation_error`, `destination_refused`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`. */
+            /** @description Codes: `destination_required`, `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `crypto_price_needs_one_asset`, `no_asset_picked`, `monero_with_other_chains`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `factory_not_deployed`, `origin_mismatch`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
-            403: components["responses"]["Forbidden"];
             /** @description Codes: `too_many_open_invoices`, `public_invoice_capacity_reached`, `rate_limited`. */
             429: {
                 headers: {
@@ -4070,16 +4115,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Codes: `factory_not_deployed`, `price_unavailable`, `service_unavailable`. */
+            /** @description Codes: `price_unavailable`, `service_unavailable`. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -4110,7 +4155,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Codes: `invoice_not_found`. */
@@ -4119,7 +4164,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4149,13 +4194,13 @@ export interface operations {
                     "application/json": components["schemas"]["PaymentCheckResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `asset_not_picked`, `chain_not_enabled`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Codes: `invoice_not_found`. */
@@ -4164,26 +4209,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
-            /** @description Codes: `service_unavailable`. */
+            /** @description Codes: `service_unavailable`, `monero_sidecar_unavailable`. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -4212,13 +4248,13 @@ export interface operations {
                     "application/json": components["schemas"]["InvoicePublicResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `chain_kind_not_supported`. */
+            /** @description Codes: `validation_error`, `chain_kind_not_supported`, `invoice_cancelled`, `invoice_expired`, `asset_already_picked`, `chain_required`, `chain_not_enabled`, `asset_not_supported`, `amount_below_asset_minimum`, `factory_not_deployed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Codes: `invoice_not_found`. */
@@ -4227,26 +4263,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
-            /** @description Codes: `factory_not_deployed`, `price_unavailable`, `service_unavailable`. */
+            /** @description Codes: `price_unavailable`, `service_unavailable`. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -4254,7 +4281,7 @@ export interface operations {
     read_invoice_qr_code: {
         parameters: {
             query?: {
-                kind?: components["schemas"]["QrKind"];
+                kind?: components["schemas"]["QRKind"];
             };
             header?: never;
             path: {
@@ -4273,13 +4300,13 @@ export interface operations {
                     "image/svg+xml": string;
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `asset_not_picked`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Codes: `invoice_not_found`. */
@@ -4288,16 +4315,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4323,13 +4341,13 @@ export interface operations {
                     "application/json": components["schemas"]["InvoicePublicResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `quote_not_refreshable`, `quote_blocked_by_refund`, `chain_not_enabled`, `asset_not_supported`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Codes: `invoice_not_found`. */
@@ -4338,16 +4356,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `invoice_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4357,7 +4366,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -4382,13 +4391,13 @@ export interface operations {
                     "application/json": components["schemas"]["RefundOfferListResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `refund_receiver_paid_directly`, `refund_too_early`, `refund_underway`, `nothing_to_refund`, `invoice_payment_underway`, `chain_not_enabled`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Codes: `invoice_not_found`. */
@@ -4397,16 +4406,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `refund_not_allowed`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4416,7 +4416,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -4445,13 +4445,13 @@ export interface operations {
                     "application/json": components["schemas"]["InvoicePublicResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `refund_signature_invalid`. */
+            /** @description Codes: `validation_error`, `refund_signature_invalid`, `refund_offer_used`, `refund_amount_too_large`, `refund_receiver_paid_directly`, `nothing_to_refund`, `invoice_payment_underway`, `chain_not_enabled`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Codes: `invoice_not_found`, `refund_offer_not_found`. */
@@ -4460,16 +4460,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `refund_offer_used`, `refund_not_allowed`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4501,7 +4492,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Codes: `payment_link_not_found`. */
@@ -4510,7 +4501,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4540,13 +4531,13 @@ export interface operations {
                     "application/json": components["schemas"]["InvoicePublicResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `sold_out`, `payment_link_closed`, `chain_required`, `chain_not_enabled`, `asset_not_supported`, `amount_below_asset_minimum`, `monero_wallet_missing`, `monero_wallet_change_conflict`, `monero_lookahead_exhausted`, `factory_not_deployed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Codes: `payment_link_not_found`. */
@@ -4555,35 +4546,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Codes: `sold_out`, `payment_link_closed`, `invoice_state_conflict`, `monero_wallet_missing`, `monero_lookahead_exhausted`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `too_many_open_invoices`, `rate_limited`. */
+            /** @description Codes: `too_many_open_invoices`, `public_invoice_capacity_reached`, `rate_limited`. */
             429: {
                 headers: {
                     "Retry-After": components["headers"]["RetryAfter"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Codes: `factory_not_deployed`, `price_unavailable`, `monero_sidecar_unavailable`, `service_unavailable`. */
+            /** @description Codes: `price_unavailable`, `monero_sidecar_unavailable`, `service_unavailable`. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -4630,13 +4612,13 @@ export interface operations {
                     "application/json": components["schemas"]["SchedulePageResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `cursor_invalid`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -4665,42 +4647,24 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `destination_refused`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`. */
+            /** @description Codes: `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `crypto_price_needs_one_asset`, `monero_with_other_chains`, `no_asset_picked`, `conflicting_fields`, `time_range_invalid`, `callback_url_needs_webhook`, `webhook_url_invalid`, `webhook_url_not_public`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `schedule_needs_evm_chain`, `origin_mismatch`, `too_many_schedules`, `order_id_prefix_used_by_invoice`, `order_id_prefix_used_by_schedule`, `factory_not_deployed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `too_many_schedules`, `order_id_prefix_taken`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             429: components["responses"]["RateLimited"];
-            /** @description Codes: `factory_not_deployed`, `service_unavailable`. */
+            /** @description Codes: `service_unavailable`. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -4731,7 +4695,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -4741,7 +4705,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4767,41 +4731,23 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `origin_mismatch`, `schedule_cancelled`, `schedule_completed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             /** @description Codes: `schedule_not_found`. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `schedule_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4830,13 +4776,13 @@ export interface operations {
                     "application/json": components["schemas"]["InvoicePageResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `cursor_invalid`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -4846,7 +4792,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4872,41 +4818,23 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `origin_mismatch`, `schedule_cancelled`, `schedule_completed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             /** @description Codes: `schedule_not_found`. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `schedule_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4932,41 +4860,23 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleResponse"];
                 };
             };
-            /** @description Codes: `validation_error`. */
+            /** @description Codes: `validation_error`, `origin_mismatch`, `schedule_cancelled`, `schedule_completed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Codes: `origin_mismatch`. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
             /** @description Codes: `schedule_not_found`. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Codes: `schedule_state_conflict`. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             429: components["responses"]["RateLimited"];
@@ -4994,7 +4904,24 @@ export interface operations {
                     "application/json": components["schemas"]["AccountSessionResponse"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            /** @description Codes: `validation_error`, `origin_mismatch`, `passkey_response_invalid`, `passkey_challenge_expired`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Codes: `passkey_unknown`, `passkey_account_gone`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -5058,8 +4985,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
         };
     };

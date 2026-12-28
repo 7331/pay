@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
-from app.shared.identifiers import PublicIdGenerator
+from app.shared.identifiers import PublicIDGenerator
 
 ACCOUNT_EVENT_PUBLIC_ID_PREFIX = "evt_"
 
@@ -29,7 +29,7 @@ class AccountEvent(Base):
     # The event's id on the wire (`evt_...`, migration 0036): the SSE `id`, `Last-Event-ID` and the webhook-id.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_EVENT_PUBLIC_ID_PREFIX),
+        default=lambda: PublicIDGenerator().generate_public_id(ACCOUNT_EVENT_PUBLIC_ID_PREFIX),
         server_default=text(f"generate_public_id('{ACCOUNT_EVENT_PUBLIC_ID_PREFIX}')"),
     )
     # None for an event about the account itself (`account.payout_address_changed`; migration 0011).
@@ -38,7 +38,7 @@ class AccountEvent(Base):
     account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="SET NULL"))
     event_type: Mapped[str] = mapped_column(String(64))
     # The account's Invoice resource as it was at the change; for an account event, what changed.
-    data: Mapped[JsonValue] = mapped_column(JSONB)
+    data: Mapped[JsonValue] = mapped_column(JSONB, nullable=False)
     # The insert's own time, not its transaction's start: the stream re-reads a recent window by it.
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False

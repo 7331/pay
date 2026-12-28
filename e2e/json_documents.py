@@ -7,7 +7,7 @@ from pydantic import TypeAdapter
 from pydantic_core import to_json
 
 
-class JsonDocuments:
+class JSONDocuments:
     """Answers stay the plain objects the API sent: the scenarios check the wire itself (which keys are there, null or
     absent, the exact text of an amount), which a model would smooth over. These methods read a part of one with a
     known shape and raise when the shape is another."""

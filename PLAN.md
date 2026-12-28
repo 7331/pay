@@ -87,8 +87,9 @@ finalize, the events recorded, swept to the destination, underpay plus top-up, o
   check would alert on, 2026-10-13). A quote refuses a feed older than the chain's
   `maximum_price_age_seconds`, and one stale feed refuses every price of the chain, so only fast-heartbeat feeds
   (27 s on Polygon) are listed. A read at `latest` sees the endpoint's own head, so an endpoint lagging behind the tip
-  serves an old round: a stale answer fails the read over to the next endpoint like a down one, and a quote is refused
-  only when no endpoint gives a fresh answer (2026-10-13).
+  serves an old round: a stale answer fails the read over to the next endpoint like a down one, and so does a feed that
+  reverts or answers nonsense there. All prices of one read come from one endpoint, and a quote is refused only when no
+  endpoint gives a fresh, complete answer (2026-10-13).
   Amoy has some feeds but no POL/USD (Chainlink's directory, 2026-10-13), so Amoy reads the mainnet feeds through a
   mainnet RPC (prices only).
 - Batch reads: Multicall3 `0xcA11bde05977b3631167028862bE2a173976CA11` (deployed on Polygon and Amoy, checked
@@ -112,7 +113,7 @@ finalize, the events recorded, swept to the destination, underpay plus top-up, o
 |---|---|---|
 | api | `uvicorn app.main:app --workers ${PAY_API_WORKERS:-2}` | REST API, the pages, QR SVGs, the account event stream (one shared poller per process, section 8.1); webhook and Discord delivery every 2 s, the watcher liveness and ip-api key checks once a minute (sections 8.2-8.4, 9), stopped within 5 s on shutdown (`--timeout-graceful-shutdown`), in every worker: deliveries claim rows with `SKIP LOCKED`, operator alerts record under an advisory lock (2026-10-13) |
 | watcher | `python -m app.watcher` | per chain: watch deposits, send sweeps and refunds; once a minute the operator key look (leak check, treasury top-ups, retired keys' returns, section 5.1); every 15 s the invoice schedules' due invoices (section 18); a Redis heartbeat per completed tick (its container healthcheck, `python -m app.watcher_healthcheck`) and operator alerts once a minute |
-| cli | `python -m app.cli ...` in the watcher container (`docker exec pay-7331-watcher ...`; the api's holds no operator key, section 5.1) | the operator's tools: `reconcile` (read only, exit 1 when something needs the operator), sweep one invoice by hand, settle a `needs_owner` refund, record stray money from a transaction hash, find a deposit again without Postgres (`recover-deposit`), fetch the coin logos, record a host alert (`record-operator-alert`, the backup units), the operator keys (`operator list-keys`, `retire-key`, `unfreeze-key`) and the treasury Safe (`treasury create-safe`, `setup-transactions`, `execute-setup`, `status`; section 5.1) |
+| cli | `python -m app.cli ...` in the watcher container (`docker exec pay-7331-watcher ...`; the api's holds no operator key, section 5.1) | the operator's tools: `reconcile` (read only, exit 1 when something needs the operator), sweep one invoice by hand, settle a `needs_owner` refund, record stray money from a transaction hash, find a deposit again without Postgres (`recover-deposit`), sweep a static deposit address (`sweep-static-deposit-address`, section 17), let an account back in (`mint-passkey-enrollment-link`, section 7), fetch the coin logos, record a host alert (`record-operator-alert`, the backup units), the operator keys (`operator list-keys`, `retire-key`, `unfreeze-key`, `fill-abandoned-nonces`) and the treasury Safe (`treasury create-safe`, `setup-transactions`, `execute-setup`, `status`; section 5.1) |
 
 One replica each; the watcher holds a Postgres advisory lock so a second copy idles. Postgres is the only source of
 truth (accounts, invoices, payments seen, outgoing transactions, account events). Redis holds copies with TTLs only
@@ -128,7 +129,9 @@ writes each key once. Not a plain `archive_command` either: that is a hand-rolle
 restore tooling. The owner hears of a failure (2026-10-12): the watcher's once-a-minute checks read `pg_stat_archiver`
 and alert `wal_archiving_failing` or `wal_archiving_stalled` (section 5 step 8), and a failed backup or restore drill
 runs `docker exec pay-7331-api python -m app.cli record-operator-alert --kind backup_failed` (or
-`backup_restore_drill_failed`) from its systemd unit, beside its marker file and journal line; each is an
+`backup_restore_drill_failed`) from its systemd unit, beside its marker file and journal line. The command needs
+Postgres only, and exits 1 when `PAY_OPERATOR_ACCOUNT_IDS` is empty or its first id names no account (its stderr line is
+then the only trace). Each is an
 `operator.alert` (section 8), shown on the owner's `/activity` and sent to the operator account's Discord (section 8.4).
 
 ## 3. Deposit addresses (contracts/)
@@ -178,7 +181,8 @@ contract DepositForwarderFactory {     // no owner, no admin, no upgrade
   balances and the `sweepToDestination` call, and sends nothing; it needs no database. The Docker log sits on the same
   disk, so this covers a lost database, not a lost disk (that needs the WAL archive, section 2). The salt stays secret:
   `sweepToDestination` is permissionless, so anyone holding one could sweep that deposit (to its destination only)
-  before the watcher has read and settled it.
+  before the watcher has read and settled it. The printed sweep call holds the salt, so keep the command's output out of
+  public channels.
 - The backend refuses a destination that is zero, the factory or a deposit address, and one with code unless the
   request sets `allow_contract_destination` (a Safe receives native coin fine).
 
@@ -234,7 +238,11 @@ amounts are `numeric(20,2)`. Only configured assets are accepted (no fee-on-tran
 | `expired` | nothing final by `expires_at` (a `confirming` invoice waits for finality first) |
 | `cancelled` | cancelled by its account with nothing received, or an underpaid amount refunded in full |
 
-- Underpaid stays open until `underpaid_open_until` (null = forever, the default). The invoice's
+- Underpaid stays open until `underpaid_open_until` (null = forever, the default). The watcher closes it once the
+  finalized block's own time is past that moment and every final payment is credited, never by the clock: a top-up
+  mined before the deadline is final by then, so it counts and can still make the invoice `paid`. The close so comes a
+  finality lag after the deadline (seconds on Polygon, about 15 minutes on Arbitrum), and a top-up a reorg dropped
+  holds nothing up. The invoice's
   account may `accept-partial-payment` (refused once a refund was made on the invoice, 2026-10-09); on an operator-destination
   invoice the payer may ask for the partial amount back once `expires_at` has passed (section 6). A signed-out
   invoice's underpaid money stays in the deposit for top-ups; it reaches the receiver when topped up, when anyone runs
@@ -257,14 +265,14 @@ amounts are `numeric(20,2)`. Only configured assets are accepted (no fee-on-tran
   the invoice): money paid between expiry and replacement would then count as on time, and money the rescan already
   flagged late and swept would be credited again by the reopened invoice's gross; a new address for the same id would
   need a second salt per invoice and would drop the first deposit from every place that reads one deposit per invoice.
-  Refused (409 `invoice_not_replaceable`) once money ever reached the old invoice (a payment or stray row, final or
+  Refused (400 `invoice_not_replaceable`) once money ever reached the old invoice (a payment or stray row, final or
   not, `has_late_payment`, or any credited or seen gross) or its deposit holds, at `latest`, at least the minimum sweep
   amount of any coin its chain is configured with (one Multicall3 read under the row lock, so money mined since the
   watcher's last pass counts too): a fresh invoice could make that payer pay twice, so the account settles it first.
   A payment still in the mempool cannot be seen: it lands later as late money on the old invoice, so a
   `has_late_payment` on a replaced order means the payer paid twice and the account settles the second payment with
   them. An XMR invoice is checked on its recorded rows only. Any other status, or `replace_expired` left out, returns the current invoice unchanged, as
-  before. Under the per-account lock (a token) or none (a session), the old row is locked `FOR UPDATE` before
+  before. Under the per-account lock (every request with an `order_id`, by session or token), the old row is locked `FOR UPDATE` before
   anything is checked and stays locked until the new row is in, so two such requests make one invoice; the loser returns
   the winner's. One current invoice per order: `ux_invoices_account_id_order_id_current`, unique `(account_id,
   order_id)` where `refreshed_into_invoice_id` is null (migration 0032), which `?order_id=` and a repeated `order_id`
@@ -272,7 +280,7 @@ amounts are `numeric(20,2)`. Only configured assets are accepted (no fee-on-tran
   chain for it.
 - Sweeps: everything that reaches a deposit goes to its destination, because the contract allows nothing else. The
   watcher sweeps once an invoice is `paid` or `overpaid` (`accept-partial-payment` makes it `paid`) and its finalized deposit
-  holds money, and when an underpaid invoice closes (refunded, or `underpaid_open_until` passed) if its last reading
+  holds money, and when an underpaid invoice closes (refunded, or past `underpaid_open_until` with nothing still on its way to finality) if its last reading
   holds at least the minimum sweep (2026-10-09, live: a third party had emptied it, and the gateway paid a sweep of
   nothing); it leaves an underpaid deposit alone so top-ups go to a codeless address.
 - Late and stray money: every deposit address ever made is rescanned (Multicall3, all configured assets, at the
@@ -295,7 +303,9 @@ amounts are `numeric(20,2)`. Only configured assets are accepted (no fee-on-tran
   for is handled the same way. Only money past what the invoice already counted is late: all that ever reached the
   deposit in an asset (its balance plus finalized sweeps) against `received_base_units` in the invoice's own asset
   and its stray rows in any other (2026-10-13: a lapsed underpaid invoice's credited USDC, left in the deposit by
-  `sweep-invoice --skip-token USDC`, was flagged late). Nothing is ever left unwatched.
+  `sweep-invoice --skip-token USDC`, was flagged late). Money that comes after the close but before the closing sweep
+  leaves with that sweep, so the rescan never sees it in the deposit: the sweep's final event is held against the same
+  counted total and flags it, once. Nothing is ever left unwatched.
 - Stray money on a live invoice (INC-001, 2026-10-11; a 25 USDC invoice got POL instead and the payer page showed
   nothing): the watcher sees money in any other configured coin within a tick (section 5) and records it as
   `invoice_stray_payments` rows (asset, sender, tx, block, final). It is never credited and never changes the status
@@ -321,6 +331,11 @@ Per chain, every `poll_interval_seconds` (default 2, about a block), against one
 switches between ticks, never inside one):
 
 1. Read `latest` and `finalized` (number and hash). A finalized number lower than the last processed one is ignored.
+   A `latest` block over 60 s old means the node stopped following the chain: the tick fails and the next one uses the
+   next node. While every node is that old no tick completes, so nothing expires and the API alerts
+   `watcher_not_ticking` (step 8). A local fork is exempt: its clock trails by the age of the block it was forked at.
+   An unpaid invoice expires once the `latest` block just read is past its deadline by that block's own time, never by
+   the clock, so a payment mined in time always counts.
 2. One Multicall3 `aggregate3` pinned to the finalized block hash (EIP-1898, https://eips.ethereum.org/EIPS/eip-1898)
    and one at `latest` for every open invoice: `getEthBalance` or the token's `balanceOf` (chunks of 500).
 3. `eth_getLogs` for the factory's `DepositSwept` up to the finalized block (five ranges of up to 2,000 blocks a
@@ -328,7 +343,8 @@ switches between ticks, never inside one):
    count is halved, down to 100 blocks, and stays narrowed while ticks stay on that endpoint; a refusal at 100 blocks
    or under (so any at the tip) and a history refusal fail the tick, so the next one runs on the next endpoint
    (2026-10-12, section 1). Token Transfer reads (step 5) do the same. Both log streams reread the last 32 finalized
-   blocks every tick, since a load-balanced endpoint can answer part of a range without an error (2026-10-13).
+   blocks every tick, since a load-balanced endpoint can answer part of a range without an error (2026-10-13); a
+   cursor never moves back, also when a tick stops halfway through that reread.
 4. Hand the readings to the invoices service, which applies section 4 and writes status changes, sweep requests and
    event rows in one transaction. Then the rescan reads one slice of each tier's pass, recent and old (section 4,
    late and stray money; 2026-10-13).
@@ -339,6 +355,11 @@ switches between ticks, never inside one):
    balance rose and matching `tx.to`, kept only when its receipt succeeded (a reverted one moved nothing,
    2026-10-09). A sweep can hide a rise at `latest` (swept 0.3, paid 0.3: the same balance), so a deposit whose
    finalized gross rose past what was credited also gets the blocks finalized since the last tick (2026-10-09, live).
+   Money never waits for its sender: a tick reads at most 50 blocks for new rises and 50 of what earlier ticks left,
+   and the blocks still to read are rows of `native_sender_scans`, written in the transaction that credits the balance,
+   so a restarted watcher goes on where it stopped. A node that does not serve whole blocks costs only the sender's
+   name that tick, and the next tick uses another node; blocks no node served for a day are given up. An overpaid
+   invoice's automatic refund is decided once its sender is found, also when the invoice closed meanwhile.
    A Transfer read whose `toBlock` is past the answering node's head (a load balancer's backend a block behind) stops
    that tick's reads at the finalized block instead of failing the tick (2026-10-13).
    A rise no direct transaction explains (a contract sent it) is the unknown sender's share, never a row
@@ -358,7 +379,8 @@ switches between ticks, never inside one):
    no extra eth_call below 500 calls); a rise is matched by the same block scan, from the last reading's block, into
    native stray rows; a rise no transaction explains is one stray row with no sender. Stray rows go final by the same
    per-transaction check, and one with no transaction whose block left the chain is deleted (INC-001, 2026-10-11).
-   A rise the scan cannot reach (more than 200 blocks back, a stalled watcher) is a no-sender row too, so the owner
+   A stray sender found by a later tick takes its amount over from the no-sender row, so the money is counted once.
+   A rise the scan cannot reach (more than 400 s of blocks back, a stalled watcher) is a no-sender row too, so the owner
    settles it; `record-stray-payment-from-transaction` later attributes it, shrinking that row by what the proven
    transaction sent at or before its block. A token deposit whose native balance read failed is not applied that
    tick, so its scan never skips blocks (2026-10-12).
@@ -388,7 +410,10 @@ switches between ticks, never inside one):
    Gas limit (2026-10-09): the estimate plus 25% and 10,000; a sweep 40,000 more per configured asset (dust landing
    between estimate and send, or a replacement listing a token received since, adds a transfer); exactly 21,000 for a native transfer to a plain account, the estimate
    rule when the recipient runs code (an EIP-7702 account, a contract). A native refund's float check runs before its
-   estimate; an operator that cannot pay a sweep's gas leaves it waiting.
+   estimate. No nonce is taken before the key's balance covers the transaction's value, its gas limit at the fee cap
+   it is signed with, and the same of the key's other unmined transactions (`settlements/operator_funds_service.py`;
+   a node counts those too). A sweep its key cannot pay for waits as `pending` and goes out by itself once the key has
+   the money or fees fall; a replacement the key cannot pay for is not signed, and the last attempt is sent again.
    A pass's chain reads do not grow as serial calls per operation (2026-10-13, for chains with ~17-minute
    finality, where operations wait in `mined` for hundreds of ticks): before the first step, one JSON-RPC batch reads
    the receipt of every `broadcast` attempt and of every `mined` operation whose block is final, then, only when a
@@ -398,7 +423,9 @@ switches between ticks, never inside one):
    (`settlements/pass_readings.py`, 2026-10-13). Per operation stay only the reads that
    decide money or a nonce: a sweep's held tokens, a refund's float, the gas estimate, the pending nonce count right
    before the nonce is taken, and the every-endpoint receipt check before an unproven end (the tick's endpoint
-   asked again). Each operation's step runs on its own, so one failing never stalls the others. An operation's new
+   asked again). Each operation's step runs on its own, so one failing never stalls the others. When a step fails on
+   the node (a read, an estimate or a send it does not answer or turns away), the tick still completes and the next one
+   uses another node; a node saying the key has too little money is an answer, not a failure. An operation's new
    status (`final`, `failed`, `needs_owner`, `waiting_for_float`) commits in one transaction with its effect on the
    invoice (`sweep_blocked`, an underpaid invoice's cancel) and its events, so a crash or error between them rolls both back and the next pass resolves it
    again, never twice (2026-10-12).
@@ -449,8 +476,9 @@ get it from another sender next look). A top-up another key sends for a key that
 on, resending the stored call: the frozen key signs nothing, the sender's nonce is used, and the leaked delegate could
 pull that allowance itself anyway until the owner removes it. Its refunds and other key
 operations end by the nonce-taken-elsewhere path; a refund is never issued again this way. A nonce an operation ended
-unused stays a gap before the key's next one, so `operator unfreeze-key` and `operator retire-key` refuse a frozen
-key with one until `operator fill-abandoned-nonces` (the owner's call, not the runner's: the key may have leaked)
+unused stays a gap before the key's next one, so `operator unfreeze-key` and `operator retire-key` refuse a
+key with one (checked with the key's state row locked; the runner locks the same row and gives up a nonce only while
+the key is still frozen) until `operator fill-abandoned-nonces` (the owner's call, not the runner's: the key may have leaked)
 used each by a 0-value transfer to itself, priced over the stored attempts at that nonce
 (`abandoned_nonce_service.py`). The freeze alert tells
 the owner to remove the key's Allowance Module delegate at once (`treasury setup-transactions` lists its
@@ -476,7 +504,8 @@ by the owner tops the keys up through Safe's Allowance Module, so the server nev
 allowances can pull. Each key is the module's delegate with a daily allowance per asset of its role (`resetTimeMin`
 1440); a key pulls for itself (`executeAllowanceTransfer` with itself as `to` and `delegate`, an empty signature, no
 relayer payment), so no other key or address can be paid from the Safe. A key too short of gas for its own top-up
-(a new sweeper starts empty, 2026-10-14) has it sent by the active key with the most native coin left that look,
+(a new sweeper starts empty, 2026-10-14), or with a transaction not mined yet that the top-up would wait behind, has it
+sent by the active key with the most native coin free that look (none such: it waits for its own transactions to mine),
 carrying the needy key's delegate signature over the module's transfer hash at its allowance nonce: still only to
 that key, never with a payment; a replacement resends the first attempt's call, never a new signature, since the
 signature does not bind its sender. Once a minute, per active key and per
@@ -491,17 +520,22 @@ every key's balance in each top-up asset and its gas, the Safe's balances, every
 keys' allowances), `top_up_gas_short` (neither the key nor another active key can pay a top-up's gas: the owner funds
 one by hand), `top_up_failed`, `operation_stuck` (a key operation unresolved for 30 minutes); both name a relayed
 top-up's sender too.
-`operator retire-key`: no new work; once its last operation ends the watcher returns the key's top-up tokens, then
-its native coin less 60,000 gas at the fee cap, to the configured Safe only (`treasury_return`; the runner refuses any
-other recipient). A return that fails waits 30 minutes for that key and alerts `treasury_return_failed`. `treasury_return`, `top_up` and `treasury_safe_creation` operations have no invoice.
+`operator retire-key`: no new work; once its signed transactions are final the watcher returns the key's top-up tokens, then
+its native coin less twice the gas limit the node's estimate asks for at the fee cap (60,000 gas when the node gives no
+estimate), to the configured Safe only (`treasury_return`; the runner refuses any
+other recipient). Refunds a retired refund key never signed do not hold its return up: they wait for a new refund key
+and go out from that one; the command says so. A return that fails waits 30 minutes for that key and alerts `treasury_return_failed`. `treasury_return`, `top_up` and `treasury_safe_creation` operations have no invoice.
 
 Treasury CLI: `treasury create-safe --owner-address` (never an operator key's address) records a `treasury_safe_creation` the watcher sends from the
 refund key: a SafeL2 proxy from SafeProxyFactory `createProxyWithNonce` with owners [owner], threshold 1 and the
 CompatibilityFallbackHandler, its `saltNonce` keccak("pay-7331 treasury", chain id, owner), so the same owner gets the
-same address every run. `treasury setup-transactions` prints a Safe Transaction Builder batch (version 1.0, with the
+same address every run. The refund key pays the gas, so it needs a little of the native coin first; then set
+`PAY_TREASURY_SAFE_ADDRESS_<CHAIN>` to the printed address and restart the watcher. `treasury setup-transactions`
+prints a Safe Transaction Builder batch (version 1.0, with the
 builder's `meta.checksum`) of what the Safe still lacks: `enableModule`, `addDelegate` per active key, `setAllowance`
-per key and asset, `removeDelegate` (allowances too) for frozen, retired and no longer configured keys; the owner
-loads it in the Safe app. `treasury execute-setup --owner-key-environment-variable NAME` (never an operator key's
+per key and asset, `removeDelegate` (allowances too) for frozen, retired and no longer configured keys. The
+batch goes to stdout and what each call does to stderr: the owner checks those lines, then loads the batch in the
+Safe app. `treasury execute-setup --owner-key-environment-variable NAME` (never an operator key's
 variable or address) sends the same calls as one `execTransaction`
 delegatecall to MultiSendCallOnly with the owner's pre-validated signature (`v` 1, sent by the owner): fork e2e and
 test Safes only. `treasury status` and `operator list-keys` show owners, module, delegates, balances and allowances;
@@ -538,7 +572,7 @@ a refund the float cannot cover waits as `waiting_for_float` and a
   other invoice the swept money is the receiver's, and a float refund on top would be free money from the float, so: no
   automatic overpay refund (the watcher's pass returns early), no refund offer (`refund_offer.unavailable_reason` is
   `receiver_settles`), `refund-offers`, `refund-requests` and the account's `POST /invoices/{id}/refunds` are refused
-  with `refund_not_allowed`. The receiver settles with the payer. The one gate is `InvoiceService.allows_float_refunds`
+  with `refund_receiver_paid_directly`. The receiver settles with the payer. The one gate is `InvoiceService.allows_float_refunds`
   (`pays_the_operator` in refund_eligibility_service.py), checked where a refund is offered, recorded and paid
   automatically.
 
@@ -553,7 +587,9 @@ a refund the float cannot cover waits as `waiting_for_float` and a
   unknown senders are settled by the owner.
 - Signed request: offered for an `overpaid` excess the automatic refund did not pay, and for the whole of an
   `underpaid` invoice (each sender their own part) once its payment window (`expires_at`) has passed (a
-  refund closes the invoice, so earlier anyone could drain the float or close a payer's open invoice). Only when the amount is at least `minimum_refund_usd` and
+  refund closes the invoice, so earlier anyone could drain the float or close a payer's open invoice). While a top-up
+  is seen but not final yet, no offer and no refund is made (400 `invoice_payment_underway`): the refund would close the
+  invoice under it. Only when the amount is at least `minimum_refund_usd` and
   the sender is a plain account (no code; contract wallets such as Safes are settled by the owner by hand, since they
   cannot `personal_sign`).
 - Payer path: `POST /public/invoices/{id}/refund-offers` returns the exact text to sign and creates one offer (nonce,
@@ -584,7 +620,8 @@ a refund the float cannot cover waits as `waiting_for_float` and a
   the amount stays reserved, `refund.needs_owner` is recorded. The operator settles it from the CLI (2026-10-09):
   `refunds list-needing-owner` shows the nonce and every signed attempt; `refunds mark-paid <id> --transaction-hash`
   makes it `final` (and records `invoice.refunded`) once the chain shows that finalized transaction moved exactly the
-  reserved amount to the recipient, from any sender; `refunds mark-unpaid <id> --nonce-taken-by <hash>` makes it
+  reserved amount to the recipient, from any sender, in a block no older than the refund (the refund's own attempts
+  aside), and is no other operation's attempt; `refunds mark-unpaid <id> --nonce-taken-by <hash>` makes it
   `failed`, which offers the amount again, only once the chain shows that transaction was sent by the operator, has
   exactly the refund's nonce, is none of its signed attempts, moved nothing to the recipient, and sits at or below
   the finalized block. Every attempt shares that nonce, so none of them can ever mine. "No endpoint shows a receipt"
@@ -607,10 +644,10 @@ payout address, the webhooks, the API tokens, the Monero wallet) and the float r
 first behind a fresh passkey check.
 The cookie is `__Host-pay_account_session`, HttpOnly, Secure,
 SameSite=Strict, 30 days, only its SHA-256 stored. A request with any method but GET, HEAD or OPTIONS that carries the
-cookie must also carry `Origin` equal to `PAY_PUBLIC_BASE_URL`'s origin, else 403 `origin_mismatch`. Errors are
-`{"code", "message"}`. A list answers `{"items": [...], "next_cursor"}`; a paged one takes `limit` (1-200, default 50)
+cookie must also carry `Origin` equal to `PAY_PUBLIC_BASE_URL`'s origin, else 400 `origin_mismatch`. Errors are
+`{"detail": "<code>"}`. A list answers `{"items": [...], "next_cursor"}`; a paged one takes `limit` (1-200, default 50)
 and `cursor`, and `next_cursor` is null only when nothing is left (always, on a list that is not paged). A request
-field the API does not know is 400 `validation_error` naming it. Public ids are random (a type prefix + 22 base58 characters), never sequential: `inv_`
+field the API does not know is 400 `validation_error` with it as `field`. Public ids are random (a type prefix + 22 base58 characters), never sequential: `inv_`
 invoices, `lnk_` links, `sda_` deposit addresses, `sch_` schedules, and since migration 0036 `evt_` account events,
 `pk_` passkeys, `tok_` API tokens and `whd_` webhook deliveries. Their integer keys stay internal (ordering, joins)
 and are not sent, except as the `webhook-id` of a delivery queued before migration 0036.
@@ -621,8 +658,8 @@ payer pages. Sign-up is open to anyone.
 
 - Passkeys (WebAuthn, py_webauthn; RP id the host of `PAY_PUBLIC_BASE_URL`, discoverable credentials, user verification
   required, WebAuthn `user.name` the username, `user.id` a random 32-byte handle): `POST /accounts/registration-options`
-  (`username`, `payout_address`; 409 `username_taken`) then `POST /accounts` (`label`, `credential`) creates the account
-  (both screened, section 9: 403 `sign_up_refused`, 503 `sign_up_screening_unavailable`)
+  (`username`, `payout_address`; 400 `username_taken`) then `POST /accounts` (`label`, `credential`) creates the account
+  (both screened, section 9: 400 `sign_up_vpn_not_allowed`, `sign_up_data_centre_not_allowed` or `sign_up_country_not_allowed`, 503 `sign_up_screening_unavailable`)
   and its first passkey and sets the cookie. Signed in, adding and deleting a passkey each take a fresh passkey check
   (as the payout address change below), so a stolen session can neither add the thief's passkey nor delete the
   owner's: `POST /account/passkeys/addition-options` (no body; request options naming the account's passkeys) then
@@ -630,7 +667,7 @@ payer pages. Sign-up is open to anyone.
   `POST /account/passkeys` (`label`, `credential`) add one more and record `account.passkey_added`;
   `POST /account/passkeys/{id}/deletion-options` (no body; a check bound to that passkey) then
   `POST /account/passkeys/{id}/deletion` (`{"credential"}`; 204) deletes it, its sessions end with it, and records
-  `account.passkey_deleted` (the last passkey is refused, 409 `last_passkey`). `GET /account/passkeys` lists them.
+  `account.passkey_deleted` (the last passkey is refused, 400 `last_passkey`). `GET /account/passkeys` lists them.
   Challenges are Postgres rows (`passkey_challenges`), 10 minutes, deleted by the verify that uses them; a sign-up's
   username and payout address wait on its challenge row, so nothing is made until the passkey is verified. The
   browser's prompt timeout is 300,000 ms and challenges live like the range's upper limit (W3C WebAuthn Level 3,
@@ -640,11 +677,12 @@ payer pages. Sign-up is open to anyone.
 - Passkey enrollment links, the account recovery path (2026-10-15): the operator runs `python -m app.cli
   mint-passkey-enrollment-link <username> [--expires-minutes 15]`, which prints `<origin>/enroll-passkey#<token>`
   (the token in the fragment, never sent to the server; only its SHA-256 stored; a new link deletes the account's
-  unused ones). The page posts the token to `POST /passkey-enrollment-links/registration-options` (`{"token"}`; the
+  unused ones). Whoever holds the link can add a passkey, so give it only to the account's owner.
+  The page posts the token to `POST /passkey-enrollment-links/registration-options` (`{"token"}`; the
   "add a passkey" options of the link's account) and the new credential to `POST /passkey-enrollment-links/passkeys`
   (`token`, `label`, `credential`), which adds the passkey, marks the link used, records
   `account.passkey_enrolled_by_link` and sets the cookie. Public, rate limited as public writes; 404
-  `passkey_enrollment_link_unknown`, 410 `passkey_enrollment_link_used` or `passkey_enrollment_link_expired`.
+  `passkey_enrollment_link_not_found`, 400 `passkey_enrollment_link_used` or `passkey_enrollment_link_expired`.
 - Sessions: `POST /sessions/authentication-options` and `POST /sessions` (`credential`, a discoverable credential;
   sets the cookie); `GET /sessions/current` and `DELETE /sessions/current` (signs out, clears the cookie).
 - Settings (2026-10-11): `PATCH /account` changes only the fields it is sent and returns the session view.
@@ -673,10 +711,10 @@ payer pages. Sign-up is open to anyone.
   /account/webhook/deliveries/{id}/resend` (202). Session only.
   `GET` answers `{"url", "disabled_at", "latest_deliveries"}`; `PUT` and the rotation add `secret`, set when a new one
   was made (the first set, a rotation), else null. `disabled_at` is set once the receiver answered 410 Gone, and then
-  the test and resend routes are 409 `webhook_disabled` until a `PUT` sets the URL again (2026-10-13).
+  the test and resend routes are 400 `webhook_disabled` until a `PUT` sets the URL again (2026-10-13).
 - The Discord webhook (2026-10-13, section 8.4): `GET`, `PUT` (`url`, `credential`) and `DELETE
   /account/discord-webhook`, `POST /account/discord-webhook/change-options` (no body), `POST
-  /account/discord-webhook/test-messages` (202; 409 `discord_webhook_not_set` with none, or one Discord deleted) and
+  /account/discord-webhook/test-messages` (202; 400 `discord_webhook_not_set` with none, or one Discord deleted) and
   `PUT /account/discord-webhook/operator-alert-repeat` (`{"operator_alert_repeat_hours"}`, 0-168, section 8.2).
   `GET` and both `PUT`s answer `{"discord_webhook_id", "discord_thread_id", "status": "active" | "deleted_in_discord",
   "deleted_in_discord_at", "latest_message", "operator_alert_repeat_hours"}` (all null with none; `latest_message` a
@@ -691,7 +729,7 @@ payer pages. Sign-up is open to anyone.
   live in the invoices domain, which reads `monero_payments` for the gap and sits above accounts, account events and
   monero wallets. Refusals: `monero_address_invalid`, `monero_view_key_mismatch`, `chain_kind_not_supported` (400),
   `chain_not_enabled` (400), `monero_wallet_unchanged`, `monero_address_taken`, `monero_wallet_change_conflict`,
-  `monero_wallet_missing` (409), `monero_sidecar_unavailable` (503: no `PAY_MONERO_SIDECAR_URL` or no answer from it;
+  `monero_wallet_missing` (400), `monero_sidecar_unavailable` (503: no `PAY_MONERO_SIDECAR_URL` or no answer from it;
   nothing is saved unchecked).
 - The two sign-up routes, the two sign-in routes, the three add-passkey routes, the two delete-passkey routes,
   `POST /invoices` and every POST or PUT under `/account/api-tokens`, `/account/webhook` and
@@ -713,9 +751,10 @@ Account (the session's own invoices only; another account's id is 404):
   `url_success`; 2026-10-21), `callback_url` (this invoice's events, section 8.3; 2026-10-21), `metadata` (private
   JSON). Returns the Invoice. By an API token (section 8.3) the per-IP cap is skipped for the per-account ones, and the
   coins are not saved as the account's default.
-- `GET /invoices/{id}`, `GET /invoices?status=&order_id=&order_id_prefix=&limit=&cursor=` (newest first; `order_id`
+- `GET /invoices/{id}`, `GET /invoices?status=&order_id=&order_id_prefix=&paid_from=&limit=&cursor=` (newest first; `order_id`
   gives 0 or 1 invoice; `order_id_prefix`, 1-128 chars matched literally, pages the invoices whose `order_id` starts
-  with it, over `ix_invoices_account_id_order_id_pattern`; both at once is 400 `validation_error`; 2026-10-15), `POST
+  with it, over `ix_invoices_account_id_order_id_pattern`; both at once is 400 `validation_error`; 2026-10-15;
+  `paid_from` leaves those whose `paid_at` is then or later, over `ix_invoices_account_id_paid_at`; 2026-12-28), `POST
   /invoices/{id}/cancel`, `POST /invoices/{id}/accept-partial-payment`, `POST /invoices/{id}/refunds` (section 6;
   session only: it pays from the float).
 - `GET /invoices/export.csv?status=&created_from=&created_before=` (2026-10-21): the account's invoices and their money
@@ -745,7 +784,7 @@ Account (the session's own invoices only; another account's id is 404):
   and `underpaid_open_until`, plus `interval` `daily`, `weekly` or `monthly`, `starts_at` (default now),
   `order_id_prefix` and at most one of `ends_after_invoice_count` (1-10000) and `ends_at`; 201), `GET /schedules`
   (newest first, paged), `GET /schedules/{id}`, `GET /schedules/{id}/invoices` (newest period first, paged) and `POST
-  /schedules/{id}/pause`, `/resume` and `/cancel` (409 `schedule_state_conflict` on an ended one). Session or API
+  /schedules/{id}/pause`, `/resume` and `/cancel` (400 `schedule_cancelled` or `schedule_completed` on an ended one). Session or API
   token; the create is a public write and counts in a token's create budget.
 - Deposit addresses (2026-10-21, section 17): `POST /deposit-addresses`, `GET /deposit-addresses` and
   `GET /deposit-addresses/{id}`.
@@ -762,7 +801,7 @@ Public (rate-limited; never screened, only sign-up is, section 9):
 - `GET /public/invoices/{id}/qr.svg?kind=payment|address`.
 - `POST /public/invoices/{id}/payment-option` (`chain_id`, `asset_symbol`): pick a coin on a chain while
   `awaiting_asset`; starts the quote and the lifetime.
-- `POST /public/invoices/{id}/quote`: a fresh quote for the remainder of an underpaid fiat invoice whose quote lapsed.
+- `POST /public/invoices/{id}/quote`: a fresh quote for the remainder of an underpaid fiat invoice whose quote lapsed, until its `underpaid_open_until`.
 - `POST /public/invoices/{id}/refund-offers` (returns the messages to sign) and
   `POST /public/invoices/{id}/refund-requests` (the signature); operator-destination invoices only (section 6).
 - `POST /public/invoices/{id}/payment-checks`: the payer's "I paid" (2026-10-12). No hash: the deposit is
@@ -772,12 +811,12 @@ Public (rate-limited; never screened, only sign-up is, section 9):
   `record-stray-payment-from-transaction` does, and the refund rules follow. A public write, so rate limited per IP.
 - `GET /public/payment-links/{id}`: a quantity link as the payer sees it. `POST /public/payment-links/{id}/invoices`
   (`chain_id`, `asset_symbol`) takes a slot: under a row lock on the link it counts the slots held and makes the payer's invoice in that
-  coin (capped like any creation), else 409 `sold_out`; 409 `payment_link_closed` once closed.
+  coin (capped like any creation), else 400 `sold_out`; 400 `payment_link_closed` once closed.
 - `GET /chains`: the chains a new invoice can go to (a deposit factory deployed, in `PAY_ENABLED_CHAINS` order, so the
   first is the one `/`'s public invoices use), their assets, decimals, explorer base URL, so pages derive nothing by hand. Each asset's logo is
   `/static/coin_logos/<symbol lowercased>.png` (`usdc.e.png`), committed under `frontend/public/coin_logos/` by the
   CLI's `download-coin-logos`, run by hand from CoinGecko's keyless token list (2026-10-11); nothing fetches logos at
-  runtime.
+  runtime. It matches a coin by its token address, checks its decimals against chains.toml, and you commit the files.
 - `GET /rates` (2026-10-21): every coin of every chain in `GET /chains` at the price a quote would use now (the same
   Chainlink read and 30-second Redis copy, so the stablecoin peg rule holds), `Cache-Control: public, max-age=10`, so
   a rate is at most about 40 s old;
@@ -788,8 +827,10 @@ The Invoice resource: `id`, `url`, `status`, `is_partial_payment_accepted`, `has
 `amount_received` and `amount_remaining` (asset units), `price` (`amount`, `currency`), `estimated_value` (`usd` and
 `eur` equivalents), `note`, `order_id`, `expires_at`, `underpaid_open_until`, `payments` (`transaction_hash`,
 `from_address`, amount, `is_final`), `sweeps` and `refunds` (`transaction_hash`, asset, amount, status),
-`refund_offer` (who can ask how much back, or why nobody can), `stray_payments` (2026-10-11), `created_at`,
-`updated_at`. The public view drops `destination_address`, `metadata` and `order_id`. `refund_offer` is always an
+`refund_offer` (who can ask how much back, or why nobody can), `stray_payments` (2026-10-11), `closed_at` (null while
+money still counts for it; an `underpaid` invoice keeps its status when it closes; 2026-12-28), `created_at`,
+`updated_at`. `is_payment_seen` is true while money is on its way and not counted yet, on every chain, and false once
+closed (2026-12-28). The public view drops `destination_address`, `metadata` and `order_id`. `refund_offer` is always an
 object (section 7.1).
 
 ### 7.1 Wire shapes (the frontend and backend both build against these)
@@ -819,12 +860,14 @@ Times are ISO 8601 UTC strings; asset and fiat amounts are decimal strings. `GET
                "status": "pending"}],
   "refund_offer": {"is_available": false, "unavailable_reason": "not_overpaid", "senders": []},
   "stray_payments": [], "confirmations": null, "required_confirmations": null, "seller_support_contact": null,
-  "created_at": "2026-10-09T12:00:00Z", "updated_at": "2026-10-09T12:05:00Z"
+  "closed_at": null, "created_at": "2026-10-09T12:00:00Z", "updated_at": "2026-10-09T12:05:00Z"
 }
 ```
 
 - `chain`, `asset`, `deposit_address`, `quote`, `payment_uri` and `amount_*` are null while `awaiting_asset`: the
-  invoice names no network until the payer's pick. `amount_remaining` is "0" once paid. `payment_uri` asks for
+  invoice names no network until the payer's pick. They are null too, and `sweeps` and `refunds` empty, while the
+  invoice's chain is switched off (`PAY_ENABLED_CHAINS`), since its coins' decimals are unknown then; the invoice still
+  shows in lists, and an invoice or link that offers other chains goes on with those. `amount_remaining` is "0" once paid. `payment_uri` asks for
   `amount_remaining`.
 - `payment_options` is filled only while `awaiting_asset` on a fiat invoice, `[{"chain": {...}, "asset": {...},
   "amount": "5.00"}]`: each offered coin on each chain, the maker's first chain first and each chain's coins in the
@@ -861,8 +904,7 @@ Times are ISO 8601 UTC strings; asset and fiat amounts are decimal strings. `GET
   else null; 2026-10-21, section 18).
 - `success_url` (2026-10-21) is null unless the invoice was made with one; the payer page links it once paid, else
   `return_url`, and shows `return_url` as its back button only while nothing was paid, seen or sent from the page.
-- Monero invoices (section 14, 2026-10-14): `is_payment_seen` (a pool transaction pays the subaddress and is not in a
-  block yet; false on every EVM invoice), `confirmations` and `required_confirmations` (the newest credited output's
+- Monero invoices (section 14, 2026-10-14): `confirmations` and `required_confirmations` (the newest credited output's
   count at the tip the watcher last read, 0 while nothing is credited, and the count at which money moves; both null on
   every EVM invoice and until the pick). Credited outputs show in `payments` with `from_address` null (ring signatures hide it).
   `deposit_address` holds the subaddress and `destination_address` the receiver's primary address (both columns are 106
@@ -881,7 +923,8 @@ Times are ISO 8601 UTC strings; asset and fiat amounts are decimal strings. `GET
 - A quantity link (`GET /public/payment-links/{id}`): `{"id": "lnk_...", "url": ".../l/lnk_...", "status": "open",
   "quantity": 10, "slots_left": 7, "payment_options": [...], "price": {"amount": "5.00", "currency": "USD"},
   "estimated_value": {"usd": "5.00", "eur": "4.46"}, "note": "...", "created_at": "..."}`; `status`
-  is `open`, `all_taken` (no slot free, some held by unpaid invoices that may expire), `sold_out` (every slot paid)
+  is `open`, `all_taken` (no slot free, some held by unpaid invoices that may expire), `sold_out` (every slot
+  held for good: paid, or closed with money on it)
   or `closed`. The account view adds `destination_address`, `lifetime_seconds` and `underpayment_tolerance_percent`
   (null when made without them: each payer's invoice takes its chain's default, and the invoice's own `expires_at` and
   `underpayment_tolerance_percent` say what it got), `return_url`, `slots_held`, `paid_count`, `closed_at`. Its payers'
@@ -910,8 +953,8 @@ Times are ISO 8601 UTC strings; asset and fiat amounts are decimal strings. `GET
   yet), `payment_after_close` (late, never counted), `wrong_coin_recorded`, `wrong_coin_confirming`,
   `unlisted_token`, `other_address` (nothing into this deposit; never says whether it paid another deposit),
   `transaction_failed` (receipt status 0), `transaction_not_mined`, `transaction_unknown` (no endpoint knows it),
-  `hash_malformed` (not `0x` and 64 hex: a Tron, Solana or Bitcoin id), and for the reread `nothing_found`. 409
-  `invoice_state_conflict` before a coin is picked, 503 `service_unavailable` when no endpoint answers.
+  `hash_malformed` (not `0x` and 64 hex: a Tron, Solana or Bitcoin id), and for the reread `nothing_found`. 400
+  `asset_not_picked` before a coin is picked, 503 `service_unavailable` when no endpoint answers.
 - A request names a chain by its id (`chain_id`, `"polygon"`), and so does a flat row; elsewhere `chain` is the chain
   object, whose `evm_chain_id` is the number wallets use (null on Monero).
 - `GET /api/v1/rates` returns `{"items": [{"chain_id": "polygon", "asset_symbol": "USDC", "usd": "1", "eur":
@@ -953,18 +996,22 @@ Times are ISO 8601 UTC strings; asset and fiat amounts are decimal strings. `GET
   `default_accepted_assets`, and null on a Monero chain the account has no active wallet on (2026-10-14). `GET
   /sessions/current` answers `null` signed out (no 401, which every page load would log as a console error). Refusals:
   `passkey_response_invalid`, `passkey_challenge_expired` (400), `passkey_unknown`, `account_session_expired`,
-  `unauthorized` (401), `origin_mismatch` (403), `account_passkey_not_found` (404), `passkey_already_registered`,
-  `username_taken`, `last_passkey` (409), `passkey_not_for_this_account` (403, the payout address change signed by
+  `account_gone`, `passkey_account_gone`, `unauthorized` (401), `origin_mismatch` (400), `account_passkey_not_found` (404), `passkey_already_registered`,
+  `username_taken`, `last_passkey` (400), `passkey_not_for_this_account` (400, the payout address change signed by
   another account's passkey).
 - The public view carries `seller_support_contact`: `{"kind": "email" | "telegram" | "url", "display_text",
   "href"}` (`mailto:...`, `https://t.me/name` or the https link) when the invoice's account set one, else null; never
   the username (2026-10-11).
-- Errors: HTTP status plus `{"code": "invoice_not_found", "message": "No invoice with that id."}`.
+- Errors: HTTP status plus `{"detail": "invoice_not_found"}`; a field of the wrong shape is 400 `{"detail":
+  "validation_error", "field": "price.amount"}`, never repeating what was sent. A client branches on the code and writes
+  its own sentence. 400 or 404, but for sign-in (401), limits (429) and outages (503).
 
 Pages are one React app built by Vite into `frontend/dist/` (2026-10-11): the API answers `/`, `/i/{id}`, `/l/{id}`, `/new`,
 `/activity` and `/settings` with `frontend/dist/index.html`, `/static/` maps to `frontend/dist/`, and the app routes on the client
 and fetches the JSON above. Every page and every `/static/` file carries the same CSP (`frame-ancestors 'none'`),
-`Referrer-Policy` and `nosniff`, so `/static/index.html` is no looser than `/` (2026-10-13).
+`Referrer-Policy` and `nosniff`, so `/static/index.html` is no looser than `/` (2026-10-13). `/static/` answers
+`Cache-Control: no-cache` (checked again by ETag), so a deploy's pages and scripts change together; only the hashed files
+under `/static/assets/` are kept for a year. A Cloudflare cache rule must bypass the edge for `/static/`.
 
 ## 8. Events
 
@@ -1001,7 +1048,8 @@ back to the row id to resume). A connection reads
 only its backlog, on its own short transactions; new rows come from one shared poller per API process
 (`account_events/stream_service.py`, 2026-10-13), which every 2 s, and only while a stream is open, re-checks every
 open stream's session in one query (a sign-out or a deleted passkey ends the stream) and reads the new rows of every
-subscribed account in another, re-reading the last 2 minutes so a row committed after a higher id is not missed, then
+subscribed account in another, re-reading the last 2 minutes so a row committed after a higher id is not missed
+(one committed later than that is not streamed and shows on the page's next load), then
 hands each row to its account's open streams through in-process queues. A connection subscribes before its backlog
 read and skips ids it already sent, so the handoff has no gap and no duplicate. A stream whose queue fills (1,000
 events, a page that stopped reading) is closed and its page reconnects with `Last-Event-ID`. A session holds at most 3
@@ -1087,7 +1135,7 @@ For an account's own server: it makes the invoice, sends the payer to its
 - Per-invoice callbacks (2026-10-21, Cryptomus `url_callback`): `POST /invoices` may name a `callback_url`. It meets
   the webhook URL's rules (`split_webhook_url`: https, a host, no user info or fragment, no IP literal or `localhost`
   off the public internet; resolved and checked again at every send) and needs the account's webhook, whose secret
-  signs it: without one 409 `webhook_not_set`, rather than making a secret nobody has seen. In addition to the account
+  signs it: without one 400 `callback_url_needs_webhook`, rather than making a secret nobody has seen. In addition to the account
   webhook, not instead: the account's server keeps every event, and the callback gets its invoice's, queued by the
   same claim as an `account_webhook_deliveries` row of `receiver_kind` `invoice_callback` with its URL fixed in
   `receiver_url` (migration 0032), the same body and the same `webhook-id` (the account event's `evt_` id, so a receiver getting
@@ -1097,23 +1145,25 @@ For an account's own server: it makes the invoice, sends the payer to its
   `no_webhook`. The URL is in the account view, so in the event `data` too, never on the payer's view; /settings lists only
   the webhook's own deliveries. The invoices domain sits below account_webhooks, so app/lifespan wires the check
   into `InvoiceWiring.invoice_callback_url_check`.
-- Delivery, at least once: every 2 s the API claims new account events (`account_events.webhook_claimed_at`, `FOR
-  UPDATE SKIP LOCKED`) into `account_webhook_deliveries` (unique per event and receiver kind), then claims due
-  deliveries under a 2-minute lease and posts each: 15 s timeout and 60 s for the whole attempt, no redirects (a 3xx
-  is a failure), any 2xx is delivered; Discord messages go from a loop of their own (section 8.4), so webhooks never
-  wait on them. An outcome is recorded only while the delivery is still pending under its claim's lease (its
-  `next_attempt_at` unchanged): a pass recording late, or after the webhook was removed, changes nothing. A failure
-  retries after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h and 24 h plus up to 10% jitter, the spec's schedule
-  (about 3 days, 10 attempts), then the delivery is `failed`; "Resend" on `/settings` queues one again from now. A
-  failure's `Retry-After` (seconds or an HTTP-date) puts the next attempt no earlier than it, at most an hour away,
-  and still counts as an attempt, so the span grows by at most 9 hours. A 410 Gone ("Sender should disable the webhook
+- Delivery, at least once: every 2 s the API claims new account events (`account_events.webhook_claimed_at`, `FOR UPDATE
+  SKIP LOCKED`) into `account_webhook_deliveries` (unique per event and receiver kind), then claims due deliveries under
+  a 2-minute lease and posts each: 15 s timeout and 60 s for the whole attempt, no redirects (a 3xx is a failure), any
+  2xx is delivered. Each attempt runs and is recorded on its own, at most 50 at once per process and 5 of one account,
+  every account's oldest first, so a slow receiver delays only its own account; Discord messages go from a loop of their
+  own (section 8.4), so webhooks never wait on them. An outcome is recorded only while the delivery is still pending
+  under its claim's lease (its `next_attempt_at` unchanged): a pass recording late, or after the webhook was removed,
+  changes nothing. A failure retries after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h and 24 h plus up to 10%
+  jitter, the spec's schedule (about 3 days, 10 attempts), then the delivery is `failed`; "Resend" on `/settings` queues
+  one again from now. A failure's `Retry-After` (seconds or an HTTP-date) puts the next attempt no earlier than it, at
+  most an hour away, and still counts as an attempt, so the span grows by at most 9 hours. A 410 Gone ("Sender should
+  disable the webhook
   endpoint, and stop sending it messages") fails the delivery at once and disables the webhook
   (`account_webhook_endpoints.disabled_at`): its pending deliveries fail as `receiver_gone`, nothing more is queued,
   `/settings` says so, and setting the URL again turns it back on (2026-10-13). Not done: throttling a whole endpoint
   on a 429, 502 or 504 that names no `Retry-After`; each delivery backs off on its own schedule.
   SSRF: the host is resolved at send time, every address must be global (`ipaddress.is_global`, not multicast,
   IPv4-mapped unwrapped), and the request goes to that checked address with the `Host` header and TLS SNI and
-  certificate check on the hostname (httpx `sni_hostname`); refused hosts fail the attempt as `refused_address`.
+  certificate check on the hostname (httpx `sni_hostname`); any other host fails the attempt as `address_not_public`.
   httpcore pools a connection by scheme, IP and port alone, so a kept-alive connection to one host could carry a
   request for another host on the same IP past that host's certificate check: webhooks keep no connection alive, and
   Discord messages, which only ever go to one host, have their own client that does (2026-10-13).
@@ -1128,7 +1178,7 @@ short line per invoice event.
 
 - Setting: `PUT /account/discord-webhook` behind a fresh passkey check like the webhook URL (it decides where payment
   news goes), the URL from Discord's "Copy Webhook URL". One account per Discord webhook (Discord limits per webhook,
-  so two accounts sharing one could not be kept to it): another account's is 409 `discord_webhook_in_use`. Accepted only `https://` on `discord.com`,
+  so two accounts sharing one could not be kept to it): another account's is 400 `discord_webhook_in_use`. Accepted only `https://` on `discord.com`,
   `ptb.discord.com`, `canary.discord.com` or `discordapp.com`, default port, path `/api[/v{n}]/webhooks/{id}/{token}`,
   no user info or fragment, and no query but `?thread_id=<snowflake>`: a forum or media channel's webhook posts only
   into a thread, else Discord answers 400 code 220001, which fails the message as `discord_thread_required` (Execute
@@ -1209,7 +1259,8 @@ gas. Public routes are guarded by:
 - Open-invoice cap: at most `PAY_MAXIMUM_OPEN_INVOICES_PER_IP` (default 5) unclosed invoices per client network
   hash, counted on both creation routes under a Postgres advisory lock on the hash (a burst cannot pass it), else 429
   `too_many_open_invoices` with `Retry-After` set to when the first of them closes by the clock (`expires_at` unpaid,
-  `underpaid_open_until` underpaid) plus a watcher tick, and none when no open one has a clock; the pages turn it into
+  `underpaid_open_until` underpaid) plus a watcher tick (an underpaid one closes a finality lag later, so a retry can be
+  told to wait again), and none when no open one has a clock; the pages turn it into
   "the next one in about N minutes, at HH:MM" (2026-10-11). Underpaid invoices stay open, so they count. A quantity
   link payer's slot is such a creation, so one network holds at most that many of a link's slots at once (2026-10-11).
   From IPv6 the /48 is capped too, on top of the /64: `PAY_MAXIMUM_OPEN_INVOICES_PER_IPV6_48` (default 50), counted
@@ -1314,7 +1365,11 @@ header; the cookie rides along.
   is a disabled "Waiting for confirmation..." until the invoice shows the payment; after 2 minutes with nothing seen it
   offers "Send again" under a warning that it pays twice (2026-10-11: a payer tapped twice and paid twice). A lapsed
   price for the rest: the amount, the note, that what arrived is safe, "Refresh price" (and "Get my money back" when
-  offered). Confirming: a calm ring and what arrived (`amount_received` plus the payments not final yet). Settled
+  offered). Confirming, shown for a top-up on its way too: a calm ring and what arrived (`amount_received` plus the
+  payments not final yet). An underpaid invoice that closed or whose `underpaid_open_until` passed says "Time's up" and
+  takes no more money. Every deadline goes by the server's clock, read from the `Date` header of its answers. A page the
+  network or the server failed says "This page couldn't load" and tries again by itself; only a wrong link says it
+  doesn't work (2026-12-28). Settled
   screens are one hero, one heading, one muted line and at most one sentence (2026-10-14). Paid (an overpay
   too, heading "Paid"): a check, what arrived and the note ("1.00 USDC · Logo design"), for an overpay one sentence on
   the extra ("10.50 POL extra went back to 0x1234...abcd" linked to the refund, "is going back ... by itself", or "Ask
@@ -1341,8 +1396,8 @@ header; the cookie rides along.
   accident. Otherwise one heading and one line: "All taken for now" (with "Check again"), "Sold out", "Link closed".
   The maker sees the payer view with the forward button disabled (2026-10-11).
 - `/activity`, the account's invoices and events, behind the passkey sign-in, with no page blurb (2026-10-14): one
-  line with "Paid today" (summed by the time of each invoice's `invoice.paid`/`invoice.overpaid` event, else its
-  `updated_at`: the resource has no paid time), a small green "live" dot while the stream is up ("Reconnecting..." only
+  line with "Paid today" (every invoice `GET /invoices?paid_from=<local midnight>` lists, whenever it was made;
+  2026-12-28), a small green "live" dot while the stream is up ("Reconnecting..." only
   while it reconnects; the state is read out to screen readers) and a bell, "Notify me on this device", offered only
   where the page can notify (section 8.2). Then "Needs you", only when something does: the loaded invoices that wait
   on the account, read from the Invoice resource alone and only in states that move on, so each clears itself (a sweep
@@ -1451,7 +1506,8 @@ consumed); `account_events`; `accounts` (username unique, payout address, WebAut
 `account_passkeys` (account, credential id unique, COSE public key, sign count, transports, label, last used);
 `account_sessions` (SHA-256 of the cookie token, passkey, expiry); `passkey_challenges` (SHA-256 of the challenge,
 purpose, account or the pending sign-up, expiry); `chain_cursors` (last block read per chain for logs and native
-attribution); `account_monero_wallets` (account, chain, primary address unique per chain, sealed private view key,
+attribution); `native_sender_scans` (the blocks still to read for a native payment's sender: chain, invoice, deposit,
+whether stray, next and last block; section 5); `account_monero_wallets` (account, chain, primary address unique per chain, sealed private view key,
 network, major index, next minor index, confirmed lookahead, replaced at; section 14) and `monero_payments` (chain,
 invoice, txid, output public key unique per chain, piconero, height, block hash, pool and cross-check state) and
 `monero_scan_cursors` (the sidecar's last scanned height and block hash per chain), with
@@ -1501,7 +1557,8 @@ their invoices get refunds),
   (the sweepers and the refund key drained: the sweep waits); an underpaid refund refused inside the payment window and signed after it; three inputs from one
   address past the amount, the rest refunded by itself; a payment mined inside its quote but final after it lapsed,
   credited at the quote; a USDC payment re-mined by `anvil_reorg` behind another transfer at a new log index (one
-  final row); the POL feed made to revert (`anvil_setCode`) while wrong-coin POL and a POL overpay go final (no
+  final row); a top-up mined before an underpaid invoice's deadline but final only after it (the invoice stays open and
+  becomes paid); the POL feed made to revert (`anvil_setCode`) while wrong-coin POL and a POL overpay go final (no
   refund, a WARNING deferral, the overpaid invoice swept and closed), then restored (each refunded once); wrong-coin
   POL sent while the watcher is stopped and 300 blocks mined (a no-sender row for the owner), then attributed by
   `record-stray-payment-from-transaction` and refunded once; the watcher made to fail between an operation's new
@@ -1524,7 +1581,7 @@ their invoices get refunds),
   rewrites it); and invoice schedules (2026-10-21, `e2e/invoice_schedule_scenarios.py`, section 18): a daily
   schedule moved back a day by SQL makes exactly one invoice with `schedule.invoice_created` signed to the webhook,
   a rewound schedule makes none again, the next day's invoice comes once the first is paid, pause makes none,
-  resume bills no period missed while paused, cancel ends it (resume then 409), and a one-invoice schedule
+  resume bills no period missed while paused, cancel ends it (resume then 400), and a one-invoice schedule
   completes; its docs responses go into the same JSON. Scenarios with refunds pay the operator's destination
   (section 6). It checks destination balances,
   statuses and the recorded `account_events`, and writes its log to `--scratch-folder`. First, while the
@@ -1667,8 +1724,8 @@ measurements.
   output was first seen (the pool sighting, else its block's timestamp, so a scan catching up after an outage does
   not value it later); a credited output that is no longer creditable is uncredited and the invoice drops back to
   `awaiting_payment`. A pool row records `invoice.seen` once per transaction. Expiry, and the close of an underpaid
-  invoice, wait while a row is in the pool or in a block and not yet counted at final, so a top-up in flight is
-  never dropped. A row that left the pool unmined still counts as in it (waiting, and "Seen" on the payer page) for
+  invoice, wait while a row is in the pool or in a block and not yet counted at final, or while final money waits for
+  a price to be credited at, so a top-up in flight is never dropped. A row that left the pool unmined still counts as in it (waiting, and "Seen" on the payer page) for
   `MONERO_POOL_DEPARTURE_GRACE_SECONDS` (600 s) after it left, by its `updated_at`, and the sidecar marks a row out
   of the pool only in a tick whose block scan reached the tip the pool's node reported, so a payment mined between a
   scan and a pool read, or read from a node that lacks it, neither expires its invoice nor frees a quantity link's
@@ -1753,7 +1810,9 @@ out (a sweep there costs more than a 1 to 5 USD invoice earns).
   `0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612`, USDC/USD `0x50834F3163758fcC1Df9973b6e91f0F0F0434aD3`, USDT/USD
   `0x3f3f5dF88dC9F13eac63DF89EC16ef6e7E25DdE7`. Rollup rule from section 1: the Chainlink client also reads the L2
   Sequencer Uptime Feed `0xFdB631F5EE196F0ed6FAa767959853A9F217697D` and refuses a quote while it answers 1 (down) or
-  for one hour after `startedAt` once it is back (https://docs.chain.link/data-feeds/l2-sequencer-feeds); a chain
+  for one hour after `startedAt` once it is back (https://docs.chain.link/data-feeds/l2-sequencer-feeds). One endpoint
+  reporting that is enough, whatever the others say, since a lagging one still shows the old "up"; an endpoint whose
+  uptime feed reverts or answers nonsense says nothing, so none of its prices are used and the next is asked. A chain
   names its uptime feed in chains.toml (`sequencer_uptime_feed`, empty on Polygon).
 - Finality stays the `finalized` tag (section 1): on Arbitrum that is the batch posted to Ethereum and
   Ethereum-finalized, about 13 to 15 minutes ("approximate hard-finality latency: time to post the batch, plus
@@ -1868,7 +1927,7 @@ Every final payment into it is credited at its USD value, swept to the destinati
   a later payout address change does not move an existing static address, as with invoices (section 7).
   Repeating the create with the same `customer_reference` and chain returns the address already made, unchanged
   (201, as a repeated `order_id`), under the account's advisory lock so two at once make one. At most
-  `PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT` (1,000) per account (409 `deposit_address_limit_reached`):
+  `PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT` (1,000) per account (400 `deposit_address_limit_reached`):
   every address is scanned for good, so the cap bounds what one account adds to the scan.
 - Destination guard: a gateway deposit address (any invoice's or static address's) is refused as an invoice
   destination and as a payout address (sign-up and the payout address change), checked through
@@ -1942,7 +2001,8 @@ Every final payment into it is credited at its USD value, swept to the destinati
   is 400 `validation_error`).
 - The resource: `{"id", "customer_reference", "chain": {chain object}, "asset_symbols": ["USDC", "USDT"], "address",
   "destination_address", "is_sweep_blocked", "total_received_usd": "12.00" (credited payments), "payment_count",
-  "last_payment_at", "created_at", "payments": [...]}`; `payments` only on `GET /deposit-addresses/{id}` (else `[]`). A
+  "last_payment_at", "created_at", "payments": [...]}`; `payments` only on `GET /deposit-addresses/{id}` (else `[]`).
+  While the operator has the network switched off, `chain` and every payment's `amount` are null. A
   payment: `{"id", "asset_symbol", "amount" (decimal string), "value_usd" (null when unpriced: uncredited money is not
   waited for), "asset_price_usd", "is_credited", "uncredited_reason": null | "wrong_coin", "transaction_hash",
   "from_address", "block_number", "created_at"}`.
@@ -1982,7 +2042,8 @@ authorisations, nothing that moves money the payer did not send; the gateway sta
   coins are fixed at creation like a quantity link's (section 7); a change is a new schedule. Made in the browser at a fiat
   amount, its coins become the account's starting ticks, as a fiat invoice's do. The destination is checked on every
   offered chain, a chain whose RPC is down refused rather than skipped, since the runner skips that check. EVM chains
-  only (a Monero invoice needs the wallet's next subaddress and lookahead, section 14): `chain_kind_not_supported`.
+  only (a Monero invoice needs the wallet's next subaddress and lookahead, section 14): `schedule_needs_evm_chain`. A coin amount's `currency` keeps the coin's symbol as its network spells it
+  (`USDC.e`, never `USDC.E`).
 - Periods are computed from the anchor, never by adding to the last one: period n starts at `starts_at` plus n days or
   n weeks; monthly keeps the anchor's day of the month and time, clamped to the month's last day (31 January bills on
   28 February, 31 March, 30 April; the month's length from `calendar.monthrange`,
@@ -2000,8 +2061,8 @@ authorisations, nothing that moves money the payer did not send; the gateway sta
   `<order_id_prefix>-<YYYYMMDD>` of the period's start (the schedule id when no prefix), so the merchant's
   `GET /invoices?order_id_prefix=` finds them and `replace_expired` works per period. An order id the account already
   used for another invoice is a failure (`order_id_taken`), never that invoice adopted. Two live schedules of an
-  account can't share a prefix (409 `order_id_prefix_taken`), and a new schedule whose first period's order id an
-  invoice of the account already has (a cancelled schedule's, made the same day) is refused with the same code
+  account can't share a prefix (400 `order_id_prefix_used_by_schedule`), and a new schedule whose first period's order id an
+  invoice of the account already has (a cancelled schedule's, made the same day) is refused too (`order_id_prefix_used_by_invoice`)
   rather than losing its first period. A hit on the unique index (another runner was first) is logged and backs off
   like a refusal (`period_already_billed`).
 - Each invoice is made through the normal creation (channel `schedule`: no IP, capped per account like an API token's,
@@ -2015,7 +2076,7 @@ authorisations, nothing that moves money the payer did not send; the gateway sta
   the schedule's view shows it.
 - Pause stops new invoices; resume bills from the first period starting at or after now, never one that started while
   paused, and clears `last_failure_code`. Cancel ends it for good; a schedule whose end is reached becomes `completed`. Invoices already made run their
-  course. At most `PAY_MAXIMUM_INVOICE_SCHEDULES_PER_ACCOUNT` (100) active or paused schedules per account (409
+  course. At most `PAY_MAXIMUM_INVOICE_SCHEDULES_PER_ACCOUNT` (100) active or paused schedules per account (400
   `too_many_schedules`), counted under a per-account advisory lock. A deleted account's schedules (account
   null) are never due.
 - Frontend: Options' "Repeat" on `/` and "Repeating invoices" under `/activity`'s Links tab (section 10); `/docs` has "Scheduled

@@ -1,52 +1,6 @@
-"""OperatorKeyMaintenanceService: the watcher's once-a-minute look at one chain's operator keys and treasury
-(2026-10-13; PLAN.md section 5, operator keys and treasury). ``reconcile`` runs the same reads and decisions without
-writing anything.
-
-Reads, bounded by the configured keys and top-up assets, never by deposits or operations:
-one JSON-RPC batch of every configured key's nonce at ``latest``, then the key rows, nonce rows and key operations
-from Postgres, then, with a treasury, one Multicall3 ``aggregate3`` holding its block number, every key's balance in
-each top-up asset (and the native coin), the Safe's balance in each, and every key's ``getTokenAllowance`` per asset
-of its role. The
-chain's nonces are read before Postgres's nonce rows, so a nonce the runner handed out is always in the row read
-after it.
-
-Decisions:
-
-- Leak: a key whose ``latest`` nonce is past its ``operator_nonces.next_nonce`` was used outside this system: frozen
-  (``operator_key_service.py``) and alerted ``operator_key_used_elsewhere`` (again each hour while frozen). The alert
-  tells the owner to remove the key's Allowance Module delegate at once: ``executeAllowanceTransfer`` checks only the
-  allowance, not where it pays, so a leaked delegate can still pull a day's allowance from the Safe to any address.
-  A key seen for the first time is adopted first, at the highest ``latest`` count of every endpoint. A ``retired`` key
-  is never frozen or alerted: the owner may move what it holds by hand, and the runner adopts its nonce for its returns.
-- Top-up (an active key, treasury on): for each top-up rule of the key's role whose asset the key holds below
-  ``low_amount``, with no active top-up of that key and asset, none failed in the last ``TOP_UP_RETRY_AFTER_FAILURE``
-  unless its sender was at fault, and none final in the last ``TOP_UP_SETTLE_WINDOW`` in a block the balance read does
-  not include yet (after a failover to a lagging endpoint the balance can predate a top-up that already went final): a
-  ``top_up`` operation of min(target - balance, what the allowance has left this period, the Safe's balance). What the
-  allowance has left accounts for its daily reset: the module zeroes ``spent`` once ``resetTimeMin`` minutes passed
-  since ``lastResetMin``. Nothing left (or no allowance set): ``allowance_exhausted``; an empty Safe is
-  ``treasury_low``'s. A key whose native balance cannot pay ``TOP_UP_GAS_ESTIMATE`` gas at the current fee has its
-  top-up sent by the active key with the most native coin that can (2026-10-14: a new sweeper starts empty), carrying
-  the needy key's delegate signature (``operation_transactions.py``): the money still goes only from the Safe to the
-  needy key. With no such key it asks the owner instead (``top_up_gas_short``). Each top-up decided takes its gas from
-  its sender's balance for the rest of the look, so one key is not handed more top-ups than it can pay for. A top-up's
-  ``recipient_address`` is the key it fills, its ``operator_address`` the key that sends it; "a key's top-ups" always
-  means its recipient's. A failure of the sender's own (``SENDER_FAILURE_REASONS``,
-  ``models.py``) backs off that sender, not the key it fills.
-- Treasury low: the Safe holds less of an asset than one day of every active key's allowance in it
-  (``treasury_low``).
-- Retired key (treasury on), once it has no active operation: a ``treasury_return`` of each top-up token it holds,
-  then, with no token left, one of its native coin less a gas reserve sized from the node's estimate of that transfer
-  (``compute_treasury_return_gas_reserve``: twice the gas limit it asks for, at the fee cap; a rollup's estimate includes
-  the parent chain's posting fee and moves with it). The amount is fixed when the return is made.
-  A return that failed before or at signing waits ``TOP_UP_RETRY_AFTER_FAILURE`` for that key and asset, and alerts
-  ``treasury_return_failed`` (at most hourly per key and asset, the alert recorder's rule).
-- Key operations unresolved for ``KEY_OPERATION_STUCK_AGE`` alert ``operation_stuck``; a failed top-up alerts
-  ``top_up_failed``. Both name the key a top-up fills and, when another key sends it, that sender.
-
-The runner sends what this records on the same tick, through its usual machinery (estimate first, the nonce
-allocator, stored before broadcast, bumps, finality).
-"""
+"""The watcher's look at a chain's operator keys once a minute: freeze a leaked key, top up a low one, empty a retired
+one (PLAN.md section 5.1). Nonces are read from the chain before Postgres, so a nonce the runner just handed out never
+looks like a leak. ``reconcile`` runs the same checks and writes nothing."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -54,20 +8,21 @@ import time
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.client import EVMRPCClient
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
-from app.infrastructure.safe_api.client import SafeApiClient
+from app.infrastructure.safe_api.client import SafeAPIClient
 from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
+from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyRole, OperatorKeyStatus
 from app.payments.settlements.models import (
+    TOP_UP_BEHIND_UNMINED_NONCE_FAILURE_REASON,
     KeyFreezeDecision,
-    KeyOperationRecorded,
     KeyOperationValue,
     OperatorKeyFinding,
     OperatorKeyPlan,
@@ -88,9 +43,8 @@ from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 MAINTENANCE_INTERVAL_SECONDS = 60
 # executeAllowanceTransfer of a token through a Safe module: about 90k gas; headroom for a cold Safe.
@@ -106,10 +60,10 @@ class OperatorKeyMaintenanceService:
     def __init__(
         self,
         *,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         key_addresses: OperatorKeyAddresses,
         session_factory: SessionFactory,
-        rpc_client: EvmRpcClient,
+        rpc_client: EVMRPCClient,
     ) -> None:
         self.chain = chain
         self.key_addresses = key_addresses
@@ -118,7 +72,7 @@ class OperatorKeyMaintenanceService:
         self.rpc_client = rpc_client
         self.last_run_monotonic: float | None = None
         self.multicall3_codec = Multicall3Codec()
-        self.safe_api_client = SafeApiClient()
+        self.safe_api_client = SafeAPIClient()
         self.report_builder = OperatorKeyReportBuilder(chain=chain, key_addresses=key_addresses)
         self.decisions = OperatorKeyMaintenanceDecisions()
         self.operation_facts_service = OperationFactsService()
@@ -127,7 +81,7 @@ class OperatorKeyMaintenanceService:
         self.operator_key_assets_service = OperatorKeyAssetsService()
         self.operator_key_facts_service = OperatorKeyFactsService()
 
-    async def run_when_due(self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads) -> list[OperatorKeyFinding]:
+    async def run_when_due(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> list[OperatorKeyFinding]:
         """At most once per ``MAINTENANCE_INTERVAL_SECONDS``: read, decide, record; the findings to alert."""
         now = time.monotonic()
         if self.last_run_monotonic is not None and now - self.last_run_monotonic < MAINTENANCE_INTERVAL_SECONDS:
@@ -138,7 +92,7 @@ class OperatorKeyMaintenanceService:
         await self.apply(plan)
         return plan.findings
 
-    async def build_report(self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads) -> OperatorKeyReport:
+    async def build_report(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> OperatorKeyReport:
         """``reconcile``: the same reads and decisions, nothing written."""
         readings = await self.read_readings(endpoint, block_heads=block_heads, record_new_keys=False)
         return self.report_builder.build_report(readings, plan=self.decide(readings))
@@ -150,11 +104,11 @@ class OperatorKeyMaintenanceService:
         return self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else None
 
     async def read_readings(
-        self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads, record_new_keys: bool
+        self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads, record_new_keys: bool
     ) -> OperatorKeyReadings:
         chain = self.chain
         configured_addresses = self.operator_key_facts_service.list_all_addresses(self.key_addresses)
-        # The chain's nonces first, Postgres's after (module docstring).
+        # The chain's nonces first, Postgres's after, so a nonce handed out meanwhile is no leak.
         latest_nonces = await endpoint.read_transaction_counts(configured_addresses, block_tag="latest")
         latest_nonce_by_address = dict(zip(configured_addresses, latest_nonces, strict=True))
         now = datetime.now(UTC)
@@ -171,6 +125,8 @@ class OperatorKeyMaintenanceService:
                 chain.key, operator_addresses=configured_addresses
             )
             active_operation_counts = await repository.count_active_operations_by_operator(chain.key)
+            addresses_with_signed_operations = await repository.list_addresses_with_signed_operations(chain.key)
+            unmined_native_cost_by_address = await repository.read_unmined_native_costs(chain.key)
             active_key_operations = await repository.list_key_operations(chain.key, statuses=ACTIVE_STATUSES)
             recently_failed_key_operations = await repository.list_key_operations(
                 chain.key, statuses=[OperationStatus.FAILED], updated_since=now - TOP_UP_RETRY_AFTER_FAILURE
@@ -208,6 +164,8 @@ class OperatorKeyMaintenanceService:
             latest_nonce_by_address=latest_nonce_by_address,
             next_nonce_by_address=next_nonce_by_address,
             active_operation_counts=active_operation_counts,
+            addresses_with_signed_operations=addresses_with_signed_operations,
+            unmined_native_cost_by_address=unmined_native_cost_by_address,
             active_key_operations=[
                 self.operation_value_builder.build_key_operation_value(operation) for operation in active_key_operations
             ],
@@ -220,6 +178,7 @@ class OperatorKeyMaintenanceService:
                 self.operation_value_builder.build_key_operation_value(operation)
                 for operation in recently_failed_key_operations
                 if operation.kind == OperationKind.TOP_UP
+                and operation.failure_reason != TOP_UP_BEHIND_UNMINED_NONCE_FAILURE_REASON
             ],
             recently_final_top_ups=[
                 self.operation_value_builder.build_key_operation_value(operation)
@@ -239,7 +198,7 @@ class OperatorKeyMaintenanceService:
         )
 
     async def raise_new_keys_to_highest_latest_nonce(self, latest_nonce_by_address: dict[str, int]) -> dict[str, int]:
-        """A key with no state row yet is adopted at its nonce (module docstring), once: at the highest ``latest``
+        """A key with no state row yet is adopted at its nonce, once: at the highest ``latest``
         count of every endpoint, since the tick's one may lag and its lower count would later read as a leak."""
         async with self.session_factory() as session:
             recorded_addresses = {
@@ -260,7 +219,7 @@ class OperatorKeyMaintenanceService:
         }
 
     async def read_treasury_balances(
-        self, endpoint: EvmRpcEndpoint
+        self, endpoint: EVMRPCEndpoint
     ) -> tuple[
         int | None,
         dict[str, dict[str, int | None]],
@@ -358,7 +317,7 @@ class OperatorKeyMaintenanceService:
         top_ups: list[TopUpDecision] = []
         treasury_returns: list[TreasuryReturnDecision] = []
         findings: list[OperatorKeyFinding] = []
-        # Keys that may send a top-up this look, for themselves or for a key with no gas (module docstring), and the
+        # Keys that may send a top-up this look, for themselves or for a key with no gas, and the
         # native coin each has left once the top-ups already decided this look paid their gas.
         sending_addresses = self.decisions.list_top_up_sending_addresses(self.key_addresses, readings=readings)
         remaining_native_by_address = self.decisions.read_remaining_native_by_sending_address(
@@ -415,7 +374,7 @@ class OperatorKeyMaintenanceService:
         return OperatorKeyPlan(freezes=freezes, top_ups=top_ups, treasury_returns=treasury_returns, findings=findings)
 
     def remove_delegate_instruction(self) -> str:
-        """The freeze alert's first ask (module docstring); nothing without a treasury Safe."""
+        """The freeze alert's first ask; nothing without a treasury Safe."""
         chain = self.chain
         if not ChainFactsService().has_enabled_treasury(chain):
             return ""
@@ -462,9 +421,14 @@ class OperatorKeyMaintenanceService:
             sender_address = self.decisions.choose_top_up_sender_address(
                 address,
                 gas_cost=gas_cost,
+                readings=readings,
                 sending_addresses=sending_addresses,
                 remaining_native_by_address=remaining_native_by_address,
             )
+            if sender_address is None and self.decisions.can_top_itself_up_later(
+                chain, address=address, gas_cost=gas_cost, readings=readings, sending_addresses=sending_addresses
+            ):
+                continue
             if sender_address is None:
                 findings.append(
                     self.decisions.build_top_up_gas_short_finding(
@@ -513,11 +477,13 @@ class OperatorKeyMaintenanceService:
             )
 
     def decide_treasury_returns(self, address: str, *, readings: OperatorKeyReadings) -> list[TreasuryReturnDecision]:
-        """A retired key with no active operation, nor a top-up another key still sends it: its tokens first, then its
-        native coin once (a top-up landing after that would stay on the key)."""
+        """A retired key whose signed transactions are all final, with no return under way and no top-up another key
+        still sends it: its tokens first, then its native coin once (a top-up landing after that would stay on the key).
+        Work it never signed does not hold this up, since a retired key signs nothing more."""
         chain = self.chain
-        if readings.active_operation_counts.get(address, 0) > 0 or any(
-            operation.kind == OperationKind.TOP_UP and operation.recipient_address == address
+        if address in readings.addresses_with_signed_operations or any(
+            (operation.kind == OperationKind.TREASURY_RETURN and operation.operator_address == address)
+            or (operation.kind == OperationKind.TOP_UP and operation.recipient_address == address)
             for operation in readings.active_key_operations
         ):
             return []
@@ -611,7 +577,7 @@ class OperatorKeyMaintenanceService:
         return findings
 
     def keys_text_of(self, operation: KeyOperationValue, *, readings: OperatorKeyReadings) -> str:
-        """The key an operation is for, and for a top-up another key sends, that sender (module docstring)."""
+        """The key an operation is for, and for a top-up another key sends, that sender."""
         operator_label = self.label_of(operation.operator_address, readings=readings).lower()
         if operation.kind != OperationKind.TOP_UP or operation.recipient_address in {None, operation.operator_address}:
             return operator_label
@@ -735,14 +701,13 @@ class OperatorKeyMaintenanceService:
                 await SettlementRepository(session=session).insert_operation(operation)
         except IntegrityError:
             return
-        logger.emit(
-            KeyOperationRecorded(
-                chain_key=operation.chain_key,
-                operation_id=operation.id,
-                kind=operation.kind.value,
-                operator_address=operation.operator_address,
-                recipient_address=operation.recipient_address,
-                asset_symbol=operation.asset_symbol,
-                amount_base_units=operation.amount_base_units,
-            ),
+        logger.info(
+            "A key operation was recorded (top-up from the treasury, return to it, or the Safe's creation)",
+            chain_key=operation.chain_key,
+            operation_id=operation.id,
+            kind=operation.kind.value,
+            operator_address=operation.operator_address,
+            recipient_address=operation.recipient_address,
+            asset_symbol=operation.asset_symbol,
+            amount_base_units=operation.amount_base_units,
         )

@@ -1,17 +1,8 @@
-"""Read types and inputs other domains and the watcher use with the invoices domain.
-
-Invoice request bodies and the Invoice resource.
-
-Amounts are decimal strings in both directions; ``underpayment_tolerance_percent`` also takes a JSON number (the owner
-form sends one). Times are ISO 8601 UTC.
-
-Typed log records of the invoices domain. Ids and public amounts only; never metadata or a client IP.
-"""
+"""What the invoices domain takes in and gives out. Amounts are decimal strings and times are ISO 8601 UTC."""
 
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
-import logging
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
@@ -34,14 +25,13 @@ from app.payments.invoices.metadata_bounds import MetadataBounds
 from app.payments.invoices.private_view_key_requirement import PrivateViewKeyRequirement
 from app.payments.invoices.request_time_bounds import RequestTimeBounds
 from app.payments.settlements.enums import OperationStatus
-from app.shared.control_character_refusal import ControlCharacterRefusal
-from app.shared.logging import LogEvent
 from app.shared.models import (
-    ApiRequest,
-    ApiResponse,
+    SINGLE_LINE_PATTERN,
+    APIRequest,
+    APIResponse,
     IdentifierText,
     MultilineText,
-    WebPageUrl,
+    WebPageURL,
 )
 
 
@@ -81,7 +71,7 @@ class NewInvoice(BaseModel):
     return_url: str | None = None
     # The payer's link after paying, over ``return_url`` (2026-10-21).
     success_url: str | None = None
-    # The invoice's own receiver of its events (an account's only, checked by ``InvoiceCallbackUrlCheck``).
+    # The invoice's own receiver of its events (an account's only, checked by ``InvoiceCallbackURLCheck``).
     callback_url: str | None = None
     metadata: dict[str, JsonValue] | None = None
     # Set only by payments/payment_links, which counts its slots over these.
@@ -116,7 +106,7 @@ class InvoiceOffer(BaseModel):
     assets_by_chain: dict[str, list[str]] | None
 
 
-class InvoiceCallbackUrlChecker(Protocol):
+class InvoiceCallbackURLChecker(Protocol):
     """Refuses a ``callback_url`` the account's webhooks could not send to, by the account webhook URL's rules (https, a
     public host) and with no account webhook, whose secret signs the callbacks."""
 
@@ -126,16 +116,17 @@ class InvoiceCallbackUrlChecker(Protocol):
 # Makes the checker on a session. Wired by app/lifespan from payments/account_webhooks, which sits above this domain
 # (2026-10-21). A plain Callable, not a Protocol: ``InvoiceWiring`` is a pydantic model, which can check only that it is
 # callable.
-InvoiceCallbackUrlCheck = Callable[[AsyncSession], InvoiceCallbackUrlChecker]
+InvoiceCallbackURLCheck = Callable[[AsyncSession], InvoiceCallbackURLChecker]
 
 
 class PaymentLinkInvoiceCounts(BaseModel):
-    """One quantity link's invoices: those holding a slot and those
-    paid in full or over."""
+    """One quantity link's invoices: those holding a slot, those of them that never free it again (paid, or closed
+    with money on them) and those paid in full or over."""
 
     model_config = ConfigDict(frozen=True)
 
     slots_held: int
+    slots_held_for_good: int
     paid: int
 
 
@@ -336,8 +327,7 @@ class PaymentCheckResult(BaseModel):
 
 
 class DepositRecoveryRequest(BaseModel):
-    """A deposit to find again (``recover-deposit``): typed in, or one ``invoice_create`` log line (``InvoiceCreated``)
-    with the deposit and destination it names."""
+    """A deposit to find again (``recover-deposit``): typed in, or read from one ``invoice_create`` log line."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
@@ -438,10 +428,10 @@ MAXIMUM_OFFERED_CHAINS = 8
 # The asset symbol columns are 16 characters.
 AssetSymbol = Annotated[str, Field(min_length=1, max_length=16)]
 # The chain key columns are 32 characters.
-ChainId = Annotated[str, Field(min_length=1, max_length=32)]
+ChainID = Annotated[str, Field(min_length=1, max_length=32)]
 # The networks offered, in order, each with its exact coins (at least one) or null for the network's default coins.
 AcceptedAssets = Annotated[
-    dict[ChainId, Annotated[list[AssetSymbol], Field(min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)] | None],
+    dict[ChainID, Annotated[list[AssetSymbol], Field(min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)] | None],
     Field(min_length=1, max_length=MAXIMUM_OFFERED_CHAINS),
 ]
 ACCEPTED_ASSETS_DESCRIPTION = (
@@ -456,7 +446,7 @@ ACCEPTED_ASSETS_DESCRIPTION = (
 MAXIMUM_METADATA_KEYS = 50
 MAXIMUM_METADATA_KEY_LENGTH = 40
 
-MetadataKey = Annotated[str, Field(min_length=1, max_length=MAXIMUM_METADATA_KEY_LENGTH), ControlCharacterRefusal()]
+MetadataKey = Annotated[str, Field(min_length=1, max_length=MAXIMUM_METADATA_KEY_LENGTH, pattern=SINGLE_LINE_PATTERN)]
 # The account's own keys and values, sent back on its reads and webhooks only; never shown to the payer.
 InvoiceMetadata = Annotated[
     dict[MetadataKey, JsonValue],
@@ -468,14 +458,14 @@ InvoiceMetadata = Annotated[
 RequestTime = Annotated[datetime, RequestTimeBounds()]
 
 
-class InvoicePriceRequest(ApiRequest):
+class InvoicePriceRequest(APIRequest):
     """What an invoice asks: an amount in ``USD`` or ``EUR``, or in a coin by its symbol (in any case)."""
 
     amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
     currency: str = Field(min_length=3, max_length=16)
 
 
-class CreateInvoiceRequest(ApiRequest):
+class CreateInvoiceRequest(APIRequest):
     price: InvoicePriceRequest
     accepted_assets: AcceptedAssets | None = Field(default=None, description=ACCEPTED_ASSETS_DESCRIPTION)
     destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
@@ -489,11 +479,11 @@ class CreateInvoiceRequest(ApiRequest):
     underpaid_open_until: RequestTime | None = None
     # Back to the shop (Cryptomus ``url_return``): the payer page's back button before paying, and its link after
     # paying when ``success_url`` is left out.
-    return_url: WebPageUrl | None = None
+    return_url: WebPageURL | None = None
     # The payer page's link once paid (Cryptomus ``url_success``).
-    success_url: WebPageUrl | None = None
+    success_url: WebPageURL | None = None
     # This invoice's events, signed with the account webhook's secret, beside the account webhook (Cryptomus
-    # ``url_callback``). The account webhook URL's rules; 409 ``webhook_not_set`` with no account webhook.
+    # ``url_callback``). The account webhook URL's rules; 400 ``callback_url_needs_webhook`` with no account webhook.
     callback_url: str | None = Field(default=None, min_length=1, max_length=2048)
     metadata: InvoiceMetadata | None = None
     # With ``order_id``: an expired invoice of that order with no money on it is replaced by a new one (new id, new
@@ -501,18 +491,17 @@ class CreateInvoiceRequest(ApiRequest):
     replace_expired: bool = False
 
 
-class PublicInvoicePriceRequest(ApiRequest):
+class PublicInvoicePriceRequest(APIRequest):
     """What a public invoice asks, in USD only."""
 
     amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
     currency: Literal[FiatCurrency.USD]
 
 
-class CreatePublicInvoiceRequest(ApiRequest):
-    """`/`'s one-tap invoice: a USD amount in the coins the maker ticked on each network, or with no
-    ``accepted_assets`` in every coin of every enabled EVM network with a deposit factory. Signed out the receiver
-    address is required; signed in it defaults to the account's payout address. No webhook, no metadata, no order
-    id."""
+class CreatePublicInvoiceRequest(APIRequest):
+    """A USD invoice anyone can make, in the coins ticked on each network, or without ``accepted_assets`` in every coin
+    of every enabled EVM network with a deposit factory. Signed out ``destination_address`` is required, and signed in
+    it defaults to the account's payout address."""
 
     price: PublicInvoicePriceRequest
     accepted_assets: AcceptedAssets | None = Field(
@@ -524,7 +513,7 @@ class CreatePublicInvoiceRequest(ApiRequest):
     note: MultilineText = Field(default="", max_length=500)
 
 
-class ChoosePaymentOptionRequest(ApiRequest):
+class ChoosePaymentOptionRequest(APIRequest):
     """The payer's pick: a coin on a network. ``chain_id`` may be left out only when the coin is offered on one
     network."""
 
@@ -532,19 +521,19 @@ class ChoosePaymentOptionRequest(ApiRequest):
     asset_symbol: AssetSymbol
 
 
-class RefundRequestRequest(ApiRequest):
+class RefundRequestRequest(APIRequest):
     nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
     signature: str = Field(pattern=r"^0x[0-9a-fA-F]{130}$")
 
 
-class AccountRefundRequest(ApiRequest):
+class AccountRefundRequest(APIRequest):
     # The payer to refund: an address that sent money to the invoice.
     to_address: str = Field(pattern=ADDRESS_PATTERN)
     # In the invoice's coin.
     amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
 
 
-class InvoicePrice(ApiResponse):
+class InvoicePrice(APIResponse):
     """What was asked: an amount in ``USD`` or ``EUR``, or in a coin by its symbol. ``amount`` is null only for a coin the
     gateway no longer lists."""
 
@@ -552,7 +541,7 @@ class InvoicePrice(ApiResponse):
     currency: str
 
 
-class EstimatedValue(ApiResponse):
+class EstimatedValue(APIResponse):
     """What is asked is worth this in USD and EUR; the one it is priced in is exact, any other null while no feed
     answers."""
 
@@ -560,7 +549,7 @@ class EstimatedValue(ApiResponse):
     eur: str | None
 
 
-class PaymentOption(ApiResponse):
+class PaymentOption(APIResponse):
     """One coin on one chain an invoice or link offers, with what it would ask now (not a quote); ``amount`` is null
     when that chain's feeds do not answer, which leaves the chain's other options and every other chain's alone. Never
     an address."""
@@ -570,12 +559,12 @@ class PaymentOption(ApiResponse):
     amount: str | None
 
 
-class InvoiceQuote(ApiResponse):
+class InvoiceQuote(APIResponse):
     asset_price_usd: str
     expires_at: datetime
 
 
-class InvoicePublicPayment(ApiResponse):
+class InvoicePublicPayment(APIResponse):
     transaction_hash: str | None
     # Null on Monero, which hides the sender.
     from_address: str | None
@@ -584,7 +573,7 @@ class InvoicePublicPayment(ApiResponse):
     is_final: bool
 
 
-class InvoiceSweep(ApiResponse):
+class InvoiceSweep(APIResponse):
     """A final sweep is one asset's DepositSwept event; a sweep under way or failed moves whatever the deposit holds,
     so its ``asset_symbol`` and ``amount`` are null."""
 
@@ -594,7 +583,7 @@ class InvoiceSweep(ApiResponse):
     status: InvoiceSweepStatus
 
 
-class InvoiceRefund(ApiResponse):
+class InvoiceRefund(APIResponse):
     transaction_hash: str | None
     to_address: str | None
     # The invoice's asset, or a stray payment's when one was sent back.
@@ -603,7 +592,7 @@ class InvoiceRefund(ApiResponse):
     status: OperationStatus
 
 
-class InvoicePublicStrayPayment(ApiResponse):
+class InvoicePublicStrayPayment(APIResponse):
     """Money in an asset the invoice did not ask for, seen while it was live: never counted, swept to the receiver with
     the rest. ``from_address`` and ``transaction_hash`` are null when no transaction explains it (a contract sent
     it)."""
@@ -620,19 +609,19 @@ class InvoicePublicStrayPayment(ApiResponse):
     refund_handling: StrayRefundHandling
 
 
-class RefundOfferSender(ApiResponse):
+class RefundOfferSender(APIResponse):
     from_address: str
     amount: str
 
 
-class InvoiceRefundOffer(ApiResponse):
+class InvoiceRefundOffer(APIResponse):
     is_available: bool
     # Null when a refund is available.
     unavailable_reason: RefundUnavailableReason | None
     senders: list[RefundOfferSender]
 
 
-class InvoiceSellerSupportContact(ApiResponse):
+class InvoiceSellerSupportContact(APIResponse):
     """How the payer reaches the seller: never the username."""
 
     # Members named one by one, so the API document lists the values on this field.
@@ -642,7 +631,7 @@ class InvoiceSellerSupportContact(ApiResponse):
     href: str
 
 
-class InvoicePublicResponse(ApiResponse):
+class InvoicePublicResponse(APIResponse):
     id: str
     url: str
     status: InvoiceStatus
@@ -681,8 +670,8 @@ class InvoicePublicResponse(ApiResponse):
     refunds: list[InvoiceRefund]
     refund_offer: InvoiceRefundOffer
     stray_payments: list[InvoicePublicStrayPayment]
-    # A Monero invoice with a pool transaction paying its subaddress, not in a block yet: the payer page says "Seen".
-    # Never credited; false on every EVM invoice.
+    # Money for it is on its way and not counted yet: in Monero's pool, or in a block that is not final. Nobody should
+    # pay or refund meanwhile. False once it is closed.
     is_payment_seen: bool
     # A Monero invoice's confirmations of its best payment (its newest credited one, 0 while nothing is credited) and
     # the count at which money moves; both null on every EVM invoice, and until the payer picks.
@@ -692,6 +681,8 @@ class InvoicePublicResponse(ApiResponse):
     seller_support_contact: InvoiceSellerSupportContact | None
     created_at: datetime
     updated_at: datetime
+    # From then on no money counts for it; null while it is open. A paid one closes once its money is sent on.
+    closed_at: datetime | None
 
 
 class InvoiceAccountResponse(InvoicePublicResponse):
@@ -716,13 +707,13 @@ class InvoiceAccountResponse(InvoicePublicResponse):
     replaced_by_invoice_id: str | None
 
 
-class InvoicePageResponse(ApiResponse):
+class InvoicePageResponse(APIResponse):
     items: list[InvoiceAccountResponse]
     # Fetches the page after this one; null once there is none.
     next_cursor: str | None
 
 
-class RefundOfferItemResponse(ApiResponse):
+class RefundOfferItemResponse(APIResponse):
     # The payer the refund goes back to, whose wallet signs ``message``.
     to_address: str
     amount: str
@@ -732,14 +723,14 @@ class RefundOfferItemResponse(ApiResponse):
     expires_at: datetime
 
 
-class RefundOfferListResponse(ApiResponse):
+class RefundOfferListResponse(APIResponse):
     """Every offer at once: ``next_cursor`` is always null."""
 
     items: list[RefundOfferItemResponse]
     next_cursor: str | None
 
 
-class PaymentCheckRequest(ApiRequest):
+class PaymentCheckRequest(APIRequest):
     """The payer's "I paid": without ``transaction_hash`` the deposit is reread; with it, that
     transaction is looked up. Any text up to 200 characters: one that is not an EVM hash is the outcome
     ``hash_malformed``, not a refusal, so the page can say what it looks like instead."""
@@ -747,7 +738,7 @@ class PaymentCheckRequest(ApiRequest):
     transaction_hash: str | None = Field(default=None, max_length=200)
 
 
-class PaymentCheckResponse(ApiResponse):
+class PaymentCheckResponse(APIResponse):
     """What the check found; the coin and amount the copy names (null where it names none); the invoice as it now
     stands."""
 
@@ -757,7 +748,7 @@ class PaymentCheckResponse(ApiResponse):
     invoice: InvoicePublicResponse
 
 
-class MoneroChainSummary(ApiResponse):
+class MoneroChainSummary(APIResponse):
     """An enabled Monero chain an account can set a wallet on."""
 
     id: str
@@ -765,7 +756,7 @@ class MoneroChainSummary(ApiResponse):
     network: MoneroNetwork
 
 
-class MoneroWallet(ApiResponse):
+class MoneroWallet(APIResponse):
     """The account's active wallet of one Monero chain; never the view key."""
 
     chain_id: str
@@ -779,14 +770,14 @@ class MoneroWallet(ApiResponse):
     created_at: datetime
 
 
-class MoneroWalletSettingsResponse(ApiResponse):
+class MoneroWalletSettingsResponse(APIResponse):
     """``GET`` and ``PUT /account/monero-wallet`` and ``POST /account/monero-wallet/lookahead-confirmations``."""
 
     monero_chains: list[MoneroChainSummary]
     wallet: MoneroWallet | None
 
 
-class MoneroWalletChangeOptionsRequest(ApiRequest):
+class MoneroWalletChangeOptionsRequest(APIRequest):
     """``POST /account/monero-wallet/change-options``: the wallet the passkey check approves; the ``PUT`` that carries
     the assertion must name the same one."""
 
@@ -794,7 +785,7 @@ class MoneroWalletChangeOptionsRequest(ApiRequest):
     primary_address: str = Field(min_length=1, max_length=106)
 
 
-class SetMoneroWalletRequest(ApiRequest):
+class SetMoneroWalletRequest(APIRequest):
     """``PUT /account/monero-wallet``: the wallet and ``credential.toJSON()`` of the passkey check from ``POST
     /account/monero-wallet/change-options``."""
 
@@ -806,166 +797,8 @@ class SetMoneroWalletRequest(ApiRequest):
     credential: dict[str, JsonValue]
 
 
-class ConfirmMoneroLookaheadRequest(ApiRequest):
+class ConfirmMoneroLookaheadRequest(APIRequest):
     """``POST /account/monero-wallet/lookahead-confirmations``: the receiver ran ``set subaddress-lookahead 50:1000``
     in this chain's wallet."""
 
     chain_id: str = Field(min_length=1, max_length=32)
-
-
-class InvoiceCreated(LogEvent):
-    """On EVM with the deposit and destination (both public on chain, never the salt or seed): ``app.cli
-    recover-deposit --from-log`` re-derives each salt from these lines if Postgres is lost (PLAN.md section 3,
-    2026-10-12). On Monero with the wallet id and subaddress minor instead, never an address: a subaddress links a
-    payer to a receiver's wallet, and there is no deposit to recover (recover-deposit skips lines with no deposit)."""
-
-    message = "Invoice created"
-    operation = "invoice_create"
-    invoice_id: str
-    chain_key: str
-    deposit_address: str | None = None
-    destination_address: str | None = None
-    monero_wallet_id: int | None = None
-    subaddress_minor: int | None = None
-
-
-class InvoiceDepositDerived(LogEvent):
-    """The deposit of an invoice that offered several chains, derived at the payer's pick (PLAN.md section 15): the
-    same facts ``InvoiceCreated`` names for one chain, so ``app.cli recover-deposit --from-log`` finds the deposit
-    again (deposit_recovery_service.py reads both operations). Never the salt or seed."""
-
-    message = "Invoice deposit derived at the payer's pick"
-    operation = "invoice_deposit_derive"
-    invoice_id: str
-    chain_key: str
-    deposit_address: str
-    destination_address: str
-
-
-class InvoiceRefreshed(LogEvent):
-    """An expired, unpaid invoice of an order replaced by a new one (``replace_expired``, 2026-10-21); the new one's
-    own ``InvoiceCreated`` line names its deposit. Ids only, never the order id."""
-
-    message = "Expired invoice refreshed into a new one"
-    operation = "invoice_refresh"
-    invoice_id: str
-    refreshed_from_invoice_id: str
-
-
-class InvoiceStatusChanged(LogEvent):
-    message = "Invoice status changed"
-    operation = "invoice_status"
-    invoice_id: str
-    previous_status: str
-    status: str
-
-
-class LatePaymentFound(LogEvent):
-    message = "Money found on a closed invoice or in an asset it did not ask for"
-    operation = "invoice_late_payment"
-    invoice_id: str
-    asset_symbol: str
-    # The part of the held balance the invoice had not counted (credited or recorded stray money).
-    late_base_units: str
-
-
-class OverpayRefundRecorded(LogEvent):
-    message = "Overpay excess sent back to its sender automatically once final"
-    operation = "invoice_auto_refund"
-    invoice_id: str
-    operation_id: int
-
-
-class StrayRefundRecorded(LogEvent):
-    message = "Money in an asset the invoice did not ask for sent back to its sender automatically once final"
-    operation = "invoice_stray_auto_refund"
-    invoice_id: str
-    operation_id: int
-    asset_symbol: str
-
-
-class AutomaticRefundDeferred(LogEvent):
-    level = logging.WARNING
-    message = "Automatic refund not decided for want of a price; the watcher decides it again every tick"
-    operation = "invoice_auto_refund_deferred"
-    invoice_id: str
-    asset_symbols: str
-
-
-class AutomaticRefundDecidedAfterDeferral(LogEvent):
-    message = "Deferred automatic refund decided once a price was readable"
-    operation = "invoice_auto_refund_deferred"
-    invoice_id: str
-    deferred_seconds: int
-
-
-class StrayPaymentRecordedFromTransaction(LogEvent):
-    message = "Stray payment recorded by the operator from a transaction hash"
-    operation = "invoice_stray_payment_from_transaction"
-    invoice_id: str
-    transaction_hash: str
-    asset_symbol: str
-
-
-class SenderLessStrayRowAttributed(LogEvent):
-    message = "Stray money recorded with no sender attributed to a proven transaction"
-    operation = "invoice_stray_payment_from_transaction"
-    invoice_id: str
-    asset_symbol: str
-    absorbed_base_units: str
-
-
-class StrayPaymentFinal(LogEvent):
-    message = "Final money in an asset the invoice did not ask for; shown, never counted"
-    operation = "invoice_stray_payment"
-    invoice_id: str
-
-
-class InvoicePaymentChecked(LogEvent):
-    message = "The payer's I-paid check answered"
-    operation = "invoice_payment_check"
-    invoice_id: str
-    outcome: str
-    # Whether the payer pasted a transaction hash; never the hash or anything else from the request body.
-    with_transaction_hash: bool
-
-
-class MoneroPaymentCredited(LogEvent):
-    message = "A Monero output in a block, agreed by a second node operator, was credited to its invoice"
-    operation = "monero_credit"
-    invoice_id: str
-    monero_payment_id: int
-
-
-class MoneroPaymentUncredited(LogEvent):
-    level = logging.WARNING
-    message = "A credited Monero output's block left the chain (a reorg); its credit was taken back"
-    operation = "monero_credit"
-    invoice_id: str
-    monero_payment_id: int
-
-
-class MoneroLatePaymentCredited(LogEvent):
-    level = logging.WARNING
-    message = "A Monero output reached a closed invoice; it is marked late and the account told, nothing else changes"
-    operation = "monero_credit"
-    invoice_id: str
-    monero_payment_id: int
-
-
-class MoneroPaymentHeld(LogEvent):
-    level = logging.WARNING
-    message = "A Monero output's check on a second node operator disagreed; the invoice is held at confirming"
-    operation = "monero_credit"
-    invoice_id: str
-
-
-class PublicInvoiceCapacityRefused(LogEvent):
-    """A public invoice refused because a chain it offers already has ``PAY_MAXIMUM_OPEN_PUBLIC_INVOICES_PER_CHAIN``
-    public invoices waiting for a coin or a payment: a flood, or a cap set too low. Never the client network."""
-
-    level = logging.WARNING
-    message = "Public invoice refused: the chain's public invoice capacity is reached"
-    operation = "invoice_create"
-    chain_key: str
-    waiting_public_invoice_count: int

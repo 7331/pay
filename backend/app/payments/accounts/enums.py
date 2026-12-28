@@ -1,6 +1,6 @@
 """Closed sets of the accounts domain."""
 
-from enum import StrEnum
+from enum import StrEnum, auto
 
 
 class ChallengePurpose(StrEnum):
@@ -41,3 +41,32 @@ class SupportContactKind(StrEnum):
     EMAIL = "email"
     TELEGRAM = "telegram"
     URL = "url"
+
+
+class AccountErrorCode(StrEnum):
+    """Why a request about an account fails: the answer's ``detail``."""
+
+    ACCOUNT_PASSKEY_NOT_FOUND = "account_passkey_not_found"
+    API_TOKEN_NOT_FOUND = auto()
+    # Deleting it would leave the account with no way to sign in.
+    LAST_PASSKEY = "last_passkey"
+    # A cookie-authenticated request that changes something came from another origin, or named none (CSRF).
+    ORIGIN_MISMATCH = "origin_mismatch"
+    PASSKEY_ALREADY_REGISTERED = "passkey_already_registered"
+    # No unused, unexpired challenge of this ceremony matches the one the authenticator signed.
+    PASSKEY_CHALLENGE_EXPIRED = "passkey_challenge_expired"
+    PASSKEY_ENROLLMENT_LINK_EXPIRED = "passkey_enrollment_link_expired"
+    # No enrollment link has this token (mistyped, cut short, or replaced by a newer one), or its account is gone.
+    PASSKEY_ENROLLMENT_LINK_NOT_FOUND = "passkey_enrollment_link_not_found"
+    PASSKEY_ENROLLMENT_LINK_USED = "passkey_enrollment_link_used"
+    # A fresh passkey check signed by a passkey of another account (or by none of this account's).
+    PASSKEY_NOT_FOR_THIS_ACCOUNT = "passkey_not_for_this_account"
+    # The browser's credential did not verify: wrong origin or RP id, bad signature, no user verification, ...
+    PASSKEY_RESPONSE_INVALID = "passkey_response_invalid"
+    # Not a 0x address money can be sent to.
+    PAYOUT_ADDRESS_INVALID = "payout_address_invalid"
+    PAYOUT_ADDRESS_IS_DEPOSIT_ADDRESS = "payout_address_is_deposit_address"
+    PAYOUT_ADDRESS_UNCHANGED = "payout_address_unchanged"
+    SUPPORT_CONTACT_INVALID = "support_contact_invalid"
+    TOO_MANY_API_TOKENS = auto()
+    USERNAME_TAKEN = "username_taken"

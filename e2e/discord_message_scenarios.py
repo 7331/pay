@@ -168,7 +168,7 @@ class DiscordMessageScenarios:
                         f"{self.api.url}/account/discord-webhook/test-messages", headers=account_headers
                     )
                     self.checks.require(
-                        test_reply.status_code == 409,
+                        test_reply.status_code == 400,
                         message=f"test message to a deleted webhook: {test_reply.status_code}",
                     )
                     deleted_records = self.read_discord_records(

@@ -1,56 +1,28 @@
-"""MoneroChainWatcherService: one Monero chain's watcher tick (PLAN.md section 14), every ``poll_interval_seconds``.
-
-The scanner is a Rust sidecar that follows the chain and the pool and writes found outputs to ``monero_payments``;
-this tick credits them. In order:
-
-1. The sidecar's health read (``MoneroScannerReader.read_chain_health``) gives the tip height and the confirmed tip
-   (the lower of the sidecar's tip and a second operator's, which final counting reads). Without an answer, or when
-   the sidecar's own scan loop has not completed a tick within 3 poll intervals (``monero_scanner_health.py``: it
-   would answer a stale tip), the tick reads and credits nothing (``MoneroScannerUnreadable``,
-   ``MoneroScannerStalled``) and writes no heartbeat, so the container healthcheck turns unhealthy once that lasts
-   ``MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS`` poll intervals. A scan trailing the tip is logged and the tick goes on.
-   Unusable wallets (the sidecar holds its scan for them, so a payment on its way may be unseen) are logged and the
-   tick goes on without the clock and without the heartbeat (steps 2 and 4), so no invoice expires on a payment
-   nobody can see and the API's ``watcher_not_ticking`` fires after 120 s.
-2. In one transaction: the open invoices' rows are credited, uncredited after a reorg and counted at final
-   (``MoneroReadingsService.apply_monero_payments``), outputs that reached a recently closed invoice are marked late,
-   then invoices are expired and closed by the clock (not while a wallet is unusable).
-3. After the transaction commits, operator alerts (``OperatorAlertRecorder``, once a problem, then at the reminder cadence): a
-   disagreeing check on a second operator (``monero_cross_check_mismatch``, per invoice), and the sidecar findings
-   with an alert kind (``MoneroScannerHealthService.find_scanner_loop_problems``: unusable wallets, a confirmed tip
-   that lags).
-4. The heartbeat, unless a wallet is unusable.
-
-It has no RPC client, no operator key, no sweep and no refund: the receiver's own wallet is the destination. Its reads
-grow with the open XMR invoices only, as an EVM tick's do with the watched deposits.
-"""
+"""One round of watching a Monero chain: credit what the scanner found, close what ran out of time, then alert the
+operator. When the scanner does not answer or has stopped scanning, nothing is credited and no sign of life is written.
+While a wallet cannot be scanned nothing expires either, so no invoice closes on a payment we cannot see."""
 
 from collections.abc import Callable
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import (
-    MoneroScannerBehind,
-    MoneroScannerStalled,
-    MoneroScannerUnreadable,
-    MoneroWalletsUnusable,
     ReconciliationFinding,
-    WatcherHeartbeatNotWritten,
 )
 from app.payments.chain_watcher.monero_scanner_health import MoneroScannerHealthService
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.monero_readings_service import MoneroReadingsService
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.logging import EventLogger, LogContext
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # The watcher counts as healthy on a Monero chain while the sidecar answered within this many poll intervals.
 MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS = 3
@@ -75,7 +47,7 @@ class MoneroChainWatcherService:
         self.heartbeat_service = WatcherHeartbeatService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
-            operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
+            operator_alert_account_id=OperatorAccountIDsParser().find_operator_alert_account_id(
                 wiring.invoice_settings.operator_account_ids_text
             ),
             public_base_url=wiring.public_base_url,
@@ -84,35 +56,37 @@ class MoneroChainWatcherService:
 
     async def run_tick(self) -> bool:
         """One pass; True: no more work is waiting."""
-        with logger.bound_log_context(LogContext(chain_key=self.chain.key)):
+        with structlog.contextvars.bound_contextvars(chain_key=self.chain.key):
             match await self.wiring.monero_sidecar.read_chain_health(self.chain.key):
                 case MoneroSidecarFailureKind():
-                    logger.emit(MoneroScannerUnreadable(chain_key=self.chain.key))
+                    logger.warning(
+                        "The Monero scanner sidecar did not answer its health read; this tick reads and credits nothing",
+                        chain_key=self.chain.key,
+                    )
                     return True
                 case MoneroChainHealth() as chain_health:
                     pass
             assessment = self.monero_scanner_health_service.assess_monero_scanner_health(chain_health, chain=self.chain)
             if self.monero_scanner_health_service.is_tick_stale(assessment):
-                logger.emit(
-                    MoneroScannerStalled(
-                        chain_key=self.chain.key, seconds_since_tick=int(assessment.seconds_since_tick)
-                    ),
+                logger.warning(
+                    "The Monero scanner sidecar answered, but its scan loop has not completed a tick within 3 poll intervals; this tick reads and credits nothing",
+                    chain_key=self.chain.key,
+                    seconds_since_tick=int(assessment.seconds_since_tick),
                 )
                 return True
             wallets_are_unusable = assessment.unusable_wallet_count > 0
             if wallets_are_unusable:
-                logger.emit(
-                    MoneroWalletsUnusable(
-                        chain_key=self.chain.key, unusable_wallet_count=assessment.unusable_wallet_count
-                    ),
+                logger.error(
+                    "The Monero scanner sidecar cannot open or match the view key of watched wallets and holds its scan until they are fixed (its log names them: monero_wallet_unusable); no invoice of the chain expires and no heartbeat is written meanwhile",
+                    chain_key=self.chain.key,
+                    unusable_wallet_count=assessment.unusable_wallet_count,
                 )
             if self.monero_scanner_health_service.is_scan_behind(assessment):
-                logger.emit(
-                    MoneroScannerBehind(
-                        chain_key=self.chain.key,
-                        scanned_height=chain_health.scanned_height,
-                        tip_height=chain_health.tip_height,
-                    ),
+                logger.warning(
+                    "The Monero scanner sidecar's scan trails its tip; payments in the unscanned blocks are not seen yet",
+                    chain_key=self.chain.key,
+                    scanned_height=chain_health.scanned_height,
+                    tip_height=chain_health.tip_height,
                 )
             async with self.session_factory() as session, session.begin():
                 readings_service = MoneroReadingsService(session, redis=self.redis, wiring=self.wiring)
@@ -140,7 +114,10 @@ class MoneroChainWatcherService:
             try:
                 await self.heartbeat_service.record_completed_tick(self.chain.key)
             except RedisError:
-                logger.emit(WatcherHeartbeatNotWritten(chain_key=self.chain.key))
+                logger.warning(
+                    "The watcher's heartbeat could not be written to Redis; the container healthcheck will see it stale",
+                    chain_key=self.chain.key,
+                )
         return True
 
     def build_cross_check_mismatch_finding(self, invoice_id: str) -> ReconciliationFinding:

@@ -1,12 +1,13 @@
-// `/settings`' "API tokens" row (count) and its sheet (2026-10-12, rows 2026-10-14): tokens the account's own server
-// sends as `Authorization: Bearer pay_tok_...` on the invoice routes. The sheet lists name, made and last used, and
-// revokes after an AlertDialog; "Make an API token" turns it into a name field and a fresh passkey check, then shows
-// the token once until "Done". Each acts at once.
-import { ArrowLeft, Fingerprint, KeyRound, Plus, Trash2 } from "lucide-react"
+// `/settings`' "API tokens" row (count) and its sheet: tokens the account's own server sends as `Authorization: Bearer
+// pay_tok_...` on the invoice routes. The sheet lists name, made and last used, and revokes after an AlertDialog; "Make
+// an API token" turns it into a name field and a fresh passkey check, then shows the token once until "Done". Each acts
+// at once.
+import { KeyRound, Plus, Trash2 } from "lucide-react"
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
+import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
 import {
@@ -27,31 +28,30 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { describeError, fetchApiJson, sessionHasEnded } from "@/lib/api_client"
-import type { AccountApiToken, AccountApiTokenList, CreatedAccountApiToken } from "@/lib/api_types"
+import type { AccountAPIToken, AccountAPITokenList, CreatedAccountAPIToken } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { createApiTokenWithPasskey, describePasskeyError, passkeysAreSupported } from "@/lib/passkey_access"
 import { formatShortTime } from "@/lib/time_formatting"
 import { cn } from "@/lib/class_names"
 
 // What the sheet shows: the list, the new token's name and passkey check, or the token just made.
-type ApiTokenSheetStep = "list" | "naming" | "created"
+type APITokenSheetStep = "list" | "naming" | "created"
 
 export function AccountApiTokenSettings() {
   const { refreshAccountSession } = useAccountSession()
-  const [apiTokens, setApiTokens] = useState<AccountApiToken[] | null>(null)
+  const [apiTokens, setApiTokens] = useState<AccountAPIToken[] | null>(null)
   const [apiTokenListError, setApiTokenListError] = useState("")
   const [sheetIsOpen, setSheetIsOpen] = useState(false)
-  const [sheetStep, setSheetStep] = useState<ApiTokenSheetStep>("list")
-  const [createdApiToken, setCreatedApiToken] = useState<CreatedAccountApiToken | null>(null)
+  const [sheetStep, setSheetStep] = useState<APITokenSheetStep>("list")
+  const [createdApiToken, setCreatedApiToken] = useState<CreatedAccountAPIToken | null>(null)
   const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
 
   // The state changes in the promise callbacks, once the API answers, never synchronously in the effect below.
   const reloadApiTokens = useCallback(
     () =>
-      fetchApiJson<AccountApiTokenList>("/api/v1/account/api-tokens").then(
+      fetchApiJson<AccountAPITokenList>("/api/v1/account/api-tokens").then(
         (apiTokenList) => {
           setApiTokens(apiTokenList.items)
           setApiTokenListError("")
@@ -75,7 +75,7 @@ export function AccountApiTokenSettings() {
     }
   }
 
-  async function revokeApiToken(apiToken: AccountApiToken) {
+  async function revokeApiToken(apiToken: AccountAPIToken) {
     try {
       await fetchApiJson<unknown>(`/api/v1/account/api-tokens/${apiToken.id}`, { method: "DELETE" })
       toast.success(`Token "${apiToken.name}" revoked.`)
@@ -86,7 +86,7 @@ export function AccountApiTokenSettings() {
     }
   }
 
-  const sheetTitles: Record<ApiTokenSheetStep, string> = { list: "API tokens", naming: "Make an API token", created: "Copy your token" }
+  const sheetTitles: Record<APITokenSheetStep, string> = { list: "API tokens", naming: "Make an API token", created: "Copy your token" }
   return (
     <>
       <AccountSettingsRow
@@ -221,6 +221,8 @@ export function AccountApiTokenSettings() {
   )
 }
 
+const maximumTokenNameLength = 100
+
 // A name, then the passkey check; the API answers the token, which the sheet shows next.
 function ApiTokenNamingForm({
   onPasskeyPromptChange,
@@ -228,7 +230,7 @@ function ApiTokenNamingForm({
   onBack,
 }: {
   onPasskeyPromptChange(passkeyPromptIsOpen: boolean): void
-  onCreated(createdApiToken: CreatedAccountApiToken): void
+  onCreated(createdApiToken: CreatedAccountAPIToken): void
   onBack(): void
 }) {
   const { refreshAccountSession } = useAccountSession()
@@ -248,6 +250,10 @@ function ApiTokenNamingForm({
     const trimmedName = tokenName.trim()
     if (!trimmedName) {
       setTokenNameError("Name it after the server that uses it, like “My shop”.")
+      return
+    }
+    if (trimmedName.length > maximumTokenNameLength) {
+      setTokenNameError(`At most ${maximumTokenNameLength} characters.`)
       return
     }
     changePasskeyPromptState(true)
@@ -271,7 +277,6 @@ function ApiTokenNamingForm({
         <FieldLabel htmlFor="settings_api_token_name_input">Name</FieldLabel>
         <Input
           id="settings_api_token_name_input"
-          maxLength={100}
           autoComplete="off"
           placeholder="e.g. My shop"
           value={tokenName}
@@ -290,13 +295,7 @@ function ApiTokenNamingForm({
           <AlertDescription>{creationError}</AlertDescription>
         </Alert>
       ) : null}
-      <Button id="settings_confirm_api_token_button" type="submit" className={cn(primaryActionButtonClassName, "mt-6 w-full")} disabled={passkeyPromptIsOpen}>
-        {passkeyPromptIsOpen ? <Spinner /> : <Fingerprint />}
-        {passkeyPromptIsOpen ? "Waiting for your passkey…" : "Confirm with passkey"}
-      </Button>
-      <Button type="button" variant="ghost" className={cn(touchTargetButtonClassName, "mt-2 w-full")} disabled={passkeyPromptIsOpen} onClick={onBack}>
-        <ArrowLeft /> Back
-      </Button>
+      <PasskeyConfirmButtons confirmButtonId="settings_confirm_api_token_button" passkeyPromptIsOpen={passkeyPromptIsOpen} onBack={onBack} />
     </form>
   )
 }

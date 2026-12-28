@@ -1,19 +1,17 @@
 import {
-  convertBaseUnitsToDecimal,
-  convertDecimalToBaseUnits,
   formatDecimalForDisplay,
   formatFiatAmount,
-  isPlainDecimalString,
   shortenHexString,
 } from "@/lib/amount_formatting"
 import type { AccountEvent, DepositAddressAccountEvent, OperatorAlertAccountEvent, PublicInvoice } from "@/lib/api_types"
 import { formatPrice } from "@/lib/invoice_price"
+import { sumSeenAmount } from "@/lib/seen_amount"
 import { formatShortTime } from "@/lib/time_formatting"
 import { listRefundsUnderway } from "@/pages/invoice_payment/invoice_refund_rules"
 
 export const accountEventTitles: Record<AccountEvent["type"], string> = {
   "invoice.payment_detected": "Payment seen",
-  // XMR only (PLAN.md section 14): a pool transaction, and a payment the second node operator contradicted.
+  // XMR only: a pool transaction, and a payment the second node operator contradicted.
   "invoice.seen": "Payment seen, waiting for a block",
   "invoice.payment_held": "Payment held up: the nodes disagree. The operator checks it.",
   "invoice.underpaid": "Underpaid",
@@ -26,7 +24,7 @@ export const accountEventTitles: Record<AccountEvent["type"], string> = {
   "invoice.late_payment": "Late payment",
   "invoice.stray_payment": "Wrong coin received",
   "invoice.refunded": "Refunded",
-  // A schedule made its next invoice (PLAN.md section 18): send its link to the payer.
+  // A schedule made its next invoice: send its link to the payer.
   "schedule.invoice_created": "Repeating invoice made",
   "refund.waiting_for_float": "Refund waiting for float",
   "refund.needs_owner": "Refund needs the operator",
@@ -36,7 +34,7 @@ export const accountEventTitles: Record<AccountEvent["type"], string> = {
   "account.passkey_added": "Passkey added",
   "account.passkey_deleted": "Passkey deleted",
   "operator.alert": "Needs the operator",
-  // A customer's deposit address (PLAN.md section 17).
+  // A customer's deposit address.
   "deposit_address.payment_received": "Customer paid",
   "deposit_address.stray_payment": "Customer sent a coin the address doesn't take",
   "deposit_address.swept": "Customer payment sent to your wallet",
@@ -82,18 +80,6 @@ export function describeInvoiceAmount(invoice: PublicInvoice): string {
 
 const paidInvoiceStatuses = new Set(["paid", "overpaid"])
 
-// What the chain has shown: the final amount plus every payment not final yet (while `confirming` the API's
-// `amount_received` is still "0" and the money seen is only in `payments`); null with nothing seen.
-export function sumSeenAmount(invoice: PublicInvoice): string | null {
-  const decimals = invoice.asset?.decimals
-  if (decimals === undefined) return null
-  let seenBaseUnits = isPlainDecimalString(invoice.amount_received ?? "") ? convertDecimalToBaseUnits(invoice.amount_received as string, decimals) : 0n
-  for (const payment of invoice.payments) {
-    if (!payment.is_final && isPlainDecimalString(payment.amount)) seenBaseUnits += convertDecimalToBaseUnits(payment.amount, decimals)
-  }
-  return seenBaseUnits > 0n ? convertBaseUnitsToDecimal(seenBaseUnits, decimals) : null
-}
-
 // "97.0822 of 97.0822 POL" while money is arriving or short; nothing once paid (the badge says it) or before any
 // money is seen. Then the note.
 export function describeInvoiceLine(invoice: PublicInvoice): string {
@@ -106,8 +92,8 @@ export function describeInvoiceLine(invoice: PublicInvoice): string {
   return lineParts.join(" · ")
 }
 
-// What becomes of an invoice's stray money, for the account (2026-10-11: back by itself where the rules allow).
-// One that needs the owner (a contract or unknown sender, or a refund that failed) says so first. Empty without any.
+// What becomes of an invoice's stray money, for the account. One that needs the owner (a contract or unknown sender, or
+// a refund that failed) says so first. Empty without any.
 export function describeStrayHandlingForAccount(invoice: PublicInvoice): string {
   if (invoice.stray_payments.length === 0) return ""
   const handlings = new Set(invoice.stray_payments.map((strayPayment) => strayPayment.refund_handling))
@@ -126,14 +112,9 @@ export function describeStrayHandlingForAccount(invoice: PublicInvoice): string 
   return "Too small to send back; it stays with the receiver."
 }
 
-// What an invoice needs from the account now, as one sentence for `/activity`'s "Needs you"; empty when nothing. Read
-// from the Invoice resource alone (PLAN.md section 7.1) and only for states that move on, so each item clears itself:
-// a sweep that failed until the operator moves it (`is_sweep_blocked`), a refund that ended unproven (`needs_owner`) until
-// the operator settles it, a failed refund while its sender is still offered, and an underpaid invoice past its payment
-// window (accept or refund) with no refund of its own coin under way. Money from a contract or an unknown sender, and
-// wrong-coin money that can't go back by itself, are settled with the payer outside this app; nothing here would ever
-// clear them, so they stay in the invoice's overlay (describeSettleWithPayerLine, describeStrayHandlingForAccount),
-// not here.
+// What an invoice needs from the account now, as one sentence for `/activity`'s "Needs you"; empty when nothing. Only
+// for states that move on, so each item clears itself. Money settled with the payer outside this app would never clear,
+// so it stays in the invoice's overlay (describeSettleWithPayerLine, describeStrayHandlingForAccount).
 export function describeInvoiceNeedingAccount(invoice: PublicInvoice, nowMilliseconds: number): string {
   if (invoice.is_sweep_blocked) return "Sending it to your wallet failed. The operator moves it by hand."
   const ownRefunds = invoice.refunds.filter((refund) => refund.asset_symbol === (invoice.asset?.symbol ?? null))
@@ -150,9 +131,8 @@ export function describeInvoiceNeedingAccount(invoice: PublicInvoice, nowMillise
   return ""
 }
 
-// Money in the invoice's own coin the owner settles with the payer (contract and unknown senders are settled
-// by the owner; PLAN.md section 14: Monero has no refund path at all), for the invoice's overlay; empty
-// otherwise.
+// Money in the invoice's own coin the owner settles with the payer (a contract or unknown sender; on Monero always,
+// which has no refund path), for the invoice's overlay; empty otherwise.
 export function describeSettleWithPayerLine(invoice: PublicInvoice): string {
   const refundableMoneyText = invoice.status === "overpaid" ? "The extra" : "What arrived"
   if (invoice.chain?.kind === "monero" && invoice.status === "overpaid") return "The extra is in your Monero wallet; Monero can't send it back by itself. Settle it with the payer."

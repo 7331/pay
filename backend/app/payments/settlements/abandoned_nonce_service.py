@@ -1,46 +1,27 @@
-"""AbandonedNonceService: a frozen key's nonces handed out but never used (2026-10-13; PLAN.md section 5.1).
-
-A frozen key's unmined sweeps and top-ups end without their nonce being used (``runner_service.py``), and the
-allocator's ``next_nonce`` stays past it, since a nonce is never handed out twice. Once the key signs again (unfrozen,
-or retired and returning what it holds to the Safe), every later transaction would wait behind that gap forever. An
-abandoned nonce is at or above the key's ``latest`` count (the highest any endpoint answers: a lagging one's lower
-count would look like a gap), below its ``next_nonce`` and held by no active operation (that one is still the
-runner's).
-
-- ``find_abandoned_nonces``: read-only. ``operator unfreeze-key`` and ``operator retire-key`` refuse a frozen key that
-  has one.
-- ``fill_abandoned_nonces`` (``operator fill-abandoned-nonces``): each one is used by a 0-value transfer of the key to
-  itself, 21,000 gas, its fees over every stored attempt at that nonce by the replacement margin (an old attempt may
-  still sit in the pools), under the chain's fee cap, sent to every endpoint. It moves nothing, and it is below
-  ``next_nonce``, so the leak check never takes it for a use elsewhere. It is not stored before it is sent, unlike an
-  operation's attempt: a lost one is simply filled again by the next run.
-
-The owner's CLI fills, not the runner (chosen 2026-10-13): a frozen key may have leaked, so whether it signs again is
-the owner's decision, and the runner keeps its rule that a frozen key signs nothing; no operation kind, schema change
-or alert is needed for transfers that move nothing.
-"""
+"""Finds and fills the nonces a frozen key was given but never used (PLAN.md section 5.1). Once the key signs again,
+every later transaction would wait behind such a gap. The owner fills them from the CLI and the runner never does, since
+a frozen key may have leaked."""
 
 from collections.abc import Callable
 
 from eth_account.signers.local import LocalAccount
 from eth_typing import HexStr
+import httpx
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.client import EVMRPCClient
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import EvmChainConfiguration
-from app.payments.settlements.models import AbandonedNonceFillBroadcast
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.operation_fee_service import OperationFeeService
 from app.payments.settlements.operation_gas_service import OperationGasService
+from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.repository import SettlementRepository
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 type SessionFactory = Callable[[], AsyncSession]
 
@@ -55,7 +36,7 @@ class AbandonedNonceFill(BaseModel):
 
 class AbandonedNonceService:
     def __init__(
-        self, *, chain: EvmChainConfiguration, session_factory: SessionFactory, rpc_client: EvmRpcClient
+        self, *, chain: EVMChainConfiguration, session_factory: SessionFactory, rpc_client: EVMRPCClient
     ) -> None:
         self.chain = chain
         self.session_factory = session_factory
@@ -70,46 +51,28 @@ class AbandonedNonceService:
         return latest_transaction_count
 
     async def find_abandoned_nonces(self, operator_address: str) -> list[int]:
-        """The chain first, Postgres after: a nonce handed out between the two reads is in the rows read."""
         latest_transaction_count = await self.read_latest_transaction_count(operator_address)
         async with self.session_factory() as session:
-            repository = SettlementRepository(session=session)
-            next_nonce_by_address = await repository.read_next_nonces(
-                self.chain.key, operator_addresses=[operator_address]
+            return await OperatorKeyService(session).find_abandoned_nonces(
+                self.chain.key, operator_address=operator_address, latest_transaction_count=latest_transaction_count
             )
-            held_nonces = await repository.list_active_operation_nonces(
-                self.chain.key, operator_address=operator_address
-            )
-        next_nonce = next_nonce_by_address.get(operator_address)
-        if next_nonce is None:
-            return []
-        return [nonce for nonce in range(latest_transaction_count, next_nonce) if nonce not in held_nonces]
-
-    async def refuse_when_abandoned_nonces(self, operator_address: str) -> None:
-        """Refuses with ``operator_key_has_abandoned_nonces``, naming the nonces and the command that fills them."""
-        abandoned_nonces = await self.find_abandoned_nonces(operator_address)
-        if not abandoned_nonces:
-            return
-        raise ApiRefusalBuilder().build(
-            ApiErrorCode.OPERATOR_KEY_HAS_ABANDONED_NONCES,
-            message=f"nonces {', '.join(str(nonce) for nonce in abandoned_nonces)} of {operator_address} were handed out but "
-            "never used (its sweeps or top-ups ended while it was frozen); every later transaction would wait behind "
-            f"them. Fill them first: `operator fill-abandoned-nonces --chain {self.chain.key} --address "
-            f"{operator_address}`, then run this again",
-        )
 
     async def fill_abandoned_nonces(self, account: LocalAccount) -> list[AbandonedNonceFill]:
-        """A 0-value transfer to itself at each abandoned nonce (module docstring), sent; not waited for."""
+        """Sends a 0-value transfer to itself at each abandoned nonce and does not wait for it. One that gets lost is
+        sent again by the next run."""
         abandoned_nonces = await self.find_abandoned_nonces(account.address)
         if not abandoned_nonces:
             return []
 
-        async def read_fee_inputs(endpoint: EvmRpcEndpoint) -> tuple[int, int, int]:
+        async def read_fee_inputs(endpoint: EVMRPCEndpoint) -> tuple[int, int, int]:
             block_heads = await endpoint.read_block_heads()
             # The node's estimate, since a rollup's includes the L1 data fee (``OperationGasService``).
             estimated_gas = await endpoint.estimate_gas(
                 sender_address=account.address, target_address=account.address, call_data=b"", value=0
             )
+            match estimated_gas:
+                case GasEstimateProblem():
+                    raise httpx.RemoteProtocolError(f"no gas estimate for a transfer to itself: {estimated_gas}")
             return (
                 block_heads.latest.base_fee_per_gas,
                 await endpoint.read_max_priority_fee_per_gas(),
@@ -153,25 +116,23 @@ class AbandonedNonceService:
             accepting_endpoints = 0
             for endpoint in self.rpc_client.endpoints:
                 try:
-                    await endpoint.send_raw_transaction(bytes(signed.raw_transaction))
-                except ConnectionError as error:
-                    if not EvmRpcFailureReader().is_unavailable(error):
-                        raise
+                    # A node that lags may say the key cannot pay while the others take the transfer.
+                    if await endpoint.send_raw_transaction(bytes(signed.raw_transaction)):
+                        accepting_endpoints += 1
+                except httpx.HTTPError:
                     continue
-                accepting_endpoints += 1
             fill = AbandonedNonceFill(
                 nonce=nonce,
                 transaction_hash="0x" + bytes(signed.hash).hex(),
                 accepting_endpoints=accepting_endpoints,
             )
-            logger.emit(
-                AbandonedNonceFillBroadcast(
-                    chain_key=self.chain.key,
-                    operator_address=account.address,
-                    nonce=nonce,
-                    transaction_hash=fill.transaction_hash,
-                    accepting_endpoints=accepting_endpoints,
-                ),
+            logger.warning(
+                "A 0-value transfer of an operator key to itself was offered to every node at a nonce it had abandoned",
+                chain_key=self.chain.key,
+                operator_address=account.address,
+                nonce=nonce,
+                transaction_hash=fill.transaction_hash,
+                accepting_endpoints=accepting_endpoints,
             )
             fills.append(fill)
         return fills

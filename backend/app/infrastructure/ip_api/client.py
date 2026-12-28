@@ -1,21 +1,14 @@
-"""ip-api.com's pro JSON endpoint: the proxy, hosting and country fields only.
-
-Only the pro endpoint: the free one is plain HTTP and 45 requests a minute.
-
-A rejected key answers HTTP 403 with a ``fail`` record whose ``message`` says why
-(``{"status":"fail","message":"invalid/expired key, renew at https://members.ip-api.com/order"}``, and ``no API key
-supplied, ...`` for none). The body is read before the status, so that reason reaches the caller as
-``IpApiFailureKind.KEY_REJECTED``: the pro key is prepaid and "has to be manually renewed"
-(https://members.ip-api.com/faq), so it expires unannounced.
-"""
+"""Asks ip-api.com whether an address is a proxy or a data centre, and its country. We use only the paid endpoint, since
+the free one is plain HTTP and allows 45 requests a minute. The answer's body is read before its status, because an
+expired key is a 403 whose body says why, and the prepaid key expires without notice."""
 
 import re
 
 import httpx
 from pydantic import SecretStr, TypeAdapter, ValidationError
 
-from app.infrastructure.ip_api.enums import IpApiFailureKind
-from app.infrastructure.ip_api.models import IpAddressReputation, IpApiFailure, IpApiRecord
+from app.infrastructure.ip_api.enums import IPAPIFailureKind
+from app.infrastructure.ip_api.models import IPAddressReputation, IPAPIFailure, IPAPIRecord
 
 # ``message`` is "included only when status is fail" (https://ip-api.com/docs/api:json).
 REPUTATION_FIELDS = "status,message,countryCode,proxy,hosting"
@@ -34,14 +27,14 @@ IP_API_MESSAGE_MAXIMUM_LENGTH = 160
 IP_API_MESSAGE_REDACTION = "[redacted]"
 
 
-class IpApiClient:
+class IPAPIClient:
     """ip-api.com pro: whether one IP is a proxy, VPN or hosting address, and its country."""
 
     def __init__(self, *, http_client: httpx.AsyncClient, api_key: SecretStr) -> None:
         self.http_client = http_client
         self.api_key = api_key
 
-    def read_redacted_message(self, record: IpApiRecord, *, ip_address: str) -> str | None:
+    def read_redacted_message(self, record: IPAPIRecord, *, ip_address: str) -> str | None:
         """The ``message`` of ip-api's ``fail`` record, safe to log: the key and the looked-up address replaced (neither
         is in ip-api's fixed texts, but a body is not ours to trust), control characters dropped, length capped."""
         try:
@@ -56,12 +49,10 @@ class IpApiClient:
         message = re.sub(r"[\x00-\x1f\x7f]", " ", message).strip()
         return message[:IP_API_MESSAGE_MAXIMUM_LENGTH]
 
-    async def read_ip_address_reputation(self, ip_address: str) -> IpAddressReputation | IpApiFailure:
-        """``ip_address``'s proxy and hosting flags and country.
-
-        ``ip_address`` is interpolated into the URL, so the caller passes only an address it has parsed. Answers
-        an ``IpApiFailure`` on a transport failure, a rejected key, another non-2xx status, a non-``success`` record or
-        an unreadable body; it never holds the key or the address."""
+    async def read_ip_address_reputation(self, ip_address: str) -> IPAddressReputation | IPAPIFailure:
+        """Whether the address is a proxy or a data centre, and its country. ``ip_address`` goes into the URL as it is,
+        so pass only an address you have parsed. A failed lookup answers an ``IPAPIFailure``, which never holds the key
+        or the address."""
         try:
             response = await self.http_client.get(
                 f"https://pro.ip-api.com/json/{ip_address}",
@@ -69,27 +60,27 @@ class IpApiClient:
                 timeout=LOOKUP_TIMEOUT,
             )
         except httpx.HTTPError:
-            return IpApiFailure(kind=IpApiFailureKind.UNREACHABLE)
+            return IPAPIFailure(kind=IPAPIFailureKind.UNREACHABLE)
         try:
             body: object = response.json()
         except ValueError:
             body = None
         try:
-            record = IpApiRecord.model_validate(body)
+            record = IPAPIRecord.model_validate(body)
         except ValidationError:
             record = None
         ip_api_message = self.read_redacted_message(record, ip_address=ip_address) if record is not None else None
         if response.status_code in KEY_REJECTION_HTTP_STATUSES or (
             ip_api_message is not None and ip_api_message.startswith(KEY_REJECTION_MESSAGE_PREFIXES)
         ):
-            return IpApiFailure(kind=IpApiFailureKind.KEY_REJECTED, ip_api_message=ip_api_message)
+            return IPAPIFailure(kind=IPAPIFailureKind.KEY_REJECTED, ip_api_message=ip_api_message)
         if not response.is_success:
-            return IpApiFailure(kind=IpApiFailureKind.HTTP_STATUS, ip_api_message=ip_api_message)
+            return IPAPIFailure(kind=IPAPIFailureKind.HTTP_STATUS, ip_api_message=ip_api_message)
         if record is None:
-            return IpApiFailure(kind=IpApiFailureKind.UNREADABLE)
+            return IPAPIFailure(kind=IPAPIFailureKind.UNREADABLE)
         if record.status != "success":
-            return IpApiFailure(kind=IpApiFailureKind.NO_RECORD, ip_api_message=ip_api_message)
+            return IPAPIFailure(kind=IPAPIFailureKind.NO_RECORD, ip_api_message=ip_api_message)
         try:
-            return IpAddressReputation.model_validate(body)
+            return IPAddressReputation.model_validate(body)
         except ValidationError:
-            return IpApiFailure(kind=IpApiFailureKind.UNREADABLE)
+            return IPAPIFailure(kind=IPAPIFailureKind.UNREADABLE)

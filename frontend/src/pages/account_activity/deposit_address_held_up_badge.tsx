@@ -1,5 +1,5 @@
-// "Held up" on a customer address while a sweep of its money failed and the operator moves it by hand (PLAN.md
-// section 17); nothing otherwise, since an address is always on.
+// "Held up" on a customer address while a sweep of its money failed and the operator moves it by hand; nothing
+// otherwise, since an address is always on.
 import { Badge } from "@/components/ui/badge"
 import type { DepositAddress } from "@/lib/api_types"
 

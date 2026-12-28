@@ -3,7 +3,7 @@
 from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
 from fork_chain_client import ForkChainClient
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from playwright.async_api import BrowserContext
 
 WALLET_BRIDGE_FUNCTION_NAME = "pay_e2e_wallet_request"
@@ -48,7 +48,7 @@ class InjectedBrowserWallet:
         self.sent_transaction_hashes: list[str] = []
         self.signed_messages: list[str] = []
         self.requested_methods: list[str] = []
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def install(self, browser_context: BrowserContext) -> None:
         """Make it the `window.ethereum` of every page the context opens from now on."""

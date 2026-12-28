@@ -1,36 +1,22 @@
-"""OperatorAlertRecorder: findings become ``operator.alert`` account events on the operator's account (2026-10-12).
-
-The operator's account is the first ``PAY_OPERATOR_ACCOUNT_IDS`` names. A problem
-(``problem_key``) alerts when it opens and, while it lasts, again every ``operator_alert_repeat_hours`` of the operator
-account's Discord webhook (1 by default); never again when that is 0 or no webhook is set, since only Discord nags and
-/activity keeps the first. Hourly is the default; an operator who finds it too often raises the setting or sets 0.
-Its ``operator_alert_problems`` row says when it opened (``created_at``), was last seen and last alerted; one not seen
-for the recorder's ``problem_cleared_after`` cleared, so if it comes back it alerts anew. That window is per source,
-longer than its gap between sightings of a lasting problem: 20 minutes for the watcher's and the API's minute checks,
-3 hours for the host's hourly backup (a hung run blocks the next start for up to its 1 h timeout), a day for the ip-api
-key (seen only while visitors are screened). The rows are read and written under a transaction-scoped advisory lock,
-so a restart, or the API's workers and the watcher recording at once, does not alert twice. With no operator account
-nothing is kept: every due finding is a WARNING log line, the only trace, and ``record-operator-alert`` exits 1. Used
-by the watcher's ``OperatorAlertService``, by the API's ``WatcherLivenessService`` (the watcher cannot report its own
-death) and by ``python -m app.cli record-operator-alert`` (the host's backup units, ``host_operator_alerts.py``), whose
-alerts are about no chain (``chain_key`` None).
-"""
+"""Turns problems into alerts on the operator's account: once when a problem starts, then as often as their Discord
+setting asks. A problem not seen for ``problem_cleared_after`` is over, so it alerts again when it comes back. A
+database lock keeps the API and the watcher from alerting twice."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import time
 
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.operator_alert_repeat_reader import OperatorAlertRepeatReader
 from app.payments.accounts.service import AccountService
-from app.payments.chain_watcher.models import OperatorAlertRaised, OperatorAlertRecording, ReconciliationFinding
+from app.payments.chain_watcher.models import OperatorAlertRecording, ReconciliationFinding
 from app.payments.chains.service import ChainsService
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # The watcher's and the API's checks run once a minute and write a lasting problem every 5 minutes; a deploy or a slow
 # tick may skip a few.
@@ -175,11 +161,10 @@ class OperatorAlertRecorder:
     def log_operator_alert(
         self, finding: ReconciliationFinding, *, chain_key: str | None, recorded_on_account: bool
     ) -> None:
-        logger.emit(
-            OperatorAlertRaised(
-                chain_key=chain_key,
-                alert_kind=finding.alert_kind or "",
-                problem_key=finding.problem_key,
-                recorded_on_account=recorded_on_account,
-            ),
+        logger.warning(
+            "Operator alert: something needs the operator (kept on the operator account's /activity)",
+            chain_key=chain_key,
+            alert_kind=finding.alert_kind or "",
+            problem_key=finding.problem_key,
+            recorded_on_account=recorded_on_account,
         )

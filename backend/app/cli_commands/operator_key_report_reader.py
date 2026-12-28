@@ -1,8 +1,8 @@
 import typer
 
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.lifespan.resources import CliInvoiceResources
-from app.payments.chains.models import EvmChainConfiguration
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+from app.lifespan.resources import CLIInvoiceResources
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.models import OperatorKeyReport
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 
@@ -10,7 +10,7 @@ from app.payments.settlements.operator_key_maintenance_service import OperatorKe
 class OperatorKeyReportReader:
     """The watcher's look at a chain's keys and treasury, nothing written (``operator list-keys`` and ``reconcile``)."""
 
-    async def read_report(self, resources: CliInvoiceResources, *, chain: EvmChainConfiguration) -> OperatorKeyReport:
+    async def read_report(self, resources: CLIInvoiceResources, *, chain: EVMChainConfiguration) -> OperatorKeyReport:
         key_addresses = resources.invoice_wiring.operator_key_addresses.get(chain.key)
         if key_addresses is None:
             raise typer.BadParameter(
@@ -24,7 +24,7 @@ class OperatorKeyReportReader:
             rpc_client=resources.invoice_wiring.rpc_clients[chain.key],
         )
 
-        async def read(endpoint: EvmRpcEndpoint) -> OperatorKeyReport:
+        async def read(endpoint: EVMRPCEndpoint) -> OperatorKeyReport:
             return await maintenance_service.build_report(endpoint, block_heads=await endpoint.read_block_heads())
 
         return await resources.invoice_wiring.rpc_clients[chain.key].call_with_failover(read)

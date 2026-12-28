@@ -1,10 +1,7 @@
-// The payer's pages (`/i/` and `/l/`) speak the browser's language (2026-10-21; PLAN.md
-// section 10): the first of `navigator.languages` (most preferred first,
-// https://developer.mozilla.org/en-US/docs/Web/API/Navigator/languages) that we have, else English. No switcher: the
-// payer page keeps at most a forward and a back button. The account pages and the docs stay English and never read
-// this. A small typed dictionary rather than a library: no runtime catalogue fetch, no build plugin, nothing from
-// another origin (the CSP). English ships with the page; any other language is its own chunk from this origin, loaded
-// by the route before the page renders, so nothing flashes in English first.
+// The payer's pages (`/i/` and `/l/`) speak the first of `navigator.languages` that we have, else English; the account
+// pages and the docs stay English. A small typed dictionary rather than a library: no runtime catalogue fetch, nothing
+// from another origin (the CSP). Any language but English is its own chunk, loaded by the route before the page renders,
+// so nothing flashes in English first.
 import { englishPayerStrings } from "@/lib/payer_strings/payer_strings_english"
 import type { PayerStrings, TranslatedPayerStrings } from "@/lib/payer_strings/payer_strings_type"
 

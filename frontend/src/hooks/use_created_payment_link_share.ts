@@ -1,10 +1,11 @@
-// A quantity link's history entries (2026-10-11). "Create link" on `/` with more than one payer pushes `/l/{id}`
-// carrying the same creator share state an invoice gets (use_created_invoice_share.ts), so the maker lands under the
-// share overlay. A payer whose tap on a coin made an invoice gets that invoice's id written into the `/l/` entry before
-// going on to `/i/{id}`: Back then offers that invoice again instead of the picker, which would take a second slot.
+// A quantity link's history entries. "Create link" on `/` with more than one payer pushes `/l/{id}` carrying the same
+// creator share state an invoice gets (use_created_invoice_share.ts), so the maker lands under the share overlay. A
+// payer whose tap on a coin made an invoice gets that invoice's id written into the `/l/` entry before going on to
+// `/i/{id}`: Back then offers that invoice again instead of the picker, which would take a second slot.
 import { useCallback } from "react"
 import { useLocation, useNavigate } from "react-router"
 
+import { useAccountSession } from "@/hooks/use_account_session"
 import { buildCreatedInvoiceHistoryState } from "@/hooks/use_created_invoice_share"
 import type { AccountPaymentLink } from "@/lib/api_types"
 import { listSymbolsOfPaymentOptions } from "@/lib/payment_options"
@@ -31,6 +32,7 @@ export function readPaymentLinkTakenInvoiceId(historyState: unknown): string | n
 export function useNavigateToCreatedPaymentLink() {
   const navigate = useNavigate()
   const { pathname: madeOnPath } = useLocation()
+  const madeByUsername = useAccountSession().accountSession?.username ?? null
   return useCallback(
     (createdPaymentLink: AccountPaymentLink, { amountText, noteText }: { amountText: string; noteText: string }) => {
       const paymentLinkPagePath = buildPaymentLinkPagePath(createdPaymentLink.id)
@@ -41,11 +43,12 @@ export function useNavigateToCreatedPaymentLink() {
           noteText,
           receiverAddress: createdPaymentLink.destination_address,
           acceptedSymbols: listSymbolsOfPaymentOptions(createdPaymentLink.payment_options),
+          madeByUsername,
           madeOnPath,
           shareOverlayWasClosed: false,
         }),
       })
     },
-    [navigate, madeOnPath],
+    [navigate, madeByUsername, madeOnPath],
   )
 }

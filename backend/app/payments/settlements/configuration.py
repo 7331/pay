@@ -1,11 +1,6 @@
-"""The operator keys per chain (PLAN.md section 5, operator keys; 2026-10-13). Never logged.
-
-- ``PAY_OPERATOR_PRIVATE_KEY_<CHAIN>`` (e.g. ``PAY_OPERATOR_PRIVATE_KEY_POLYGON``): the refund key. It pays refunds
-  from its own small float and their gas, and every sweep's gas when no sweeper key is set.
-- ``PAY_SWEEPER_PRIVATE_KEYS_<CHAIN>``: comma-separated sweeper keys, gas only; each sweep is signed by one of them.
-
-No deposit can be moved anywhere but its destination, so a leaked key loses only what it holds (PLAN.md section 3).
-"""
+"""The operator keys per chain, never logged: ``PAY_OPERATOR_PRIVATE_KEY_<CHAIN>`` is the refund key and
+``PAY_SWEEPER_PRIVATE_KEYS_<CHAIN>`` the sweepers, with commas between them (PLAN.md section 5.1). A leaked key loses
+what it holds and at most a day's allowance from the treasury Safe, never a deposit."""
 
 from eth_account import Account
 from pydantic import Field, SecretStr, create_model
@@ -38,7 +33,7 @@ class ResolveFailureSettings(BaseSettings):
 
 
 class SettlementConfigurationReader:
-    """Reads the operator keys and the fork e2e's test hook from the environment (module docstring)."""
+    """Reads the operator keys and the fork e2e's test hook from the environment."""
 
     def read_operator_key_variable(self, variable_name: str) -> SecretStr:
         """The settings class is made per variable, since a setting's variable name is fixed on its class."""

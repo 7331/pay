@@ -45,11 +45,9 @@ class OperatorKeyStatus(StrEnum):
     RETIRED = "retired"
 
 
-class ReplacementRefusal(StrEnum):
-    """Why a replacement attempt cannot be signed now; the newest stored attempt is rebroadcast instead. The value is
-    the log event's reason."""
+class SettlementErrorCode(StrEnum):
+    """Why a request about a refund offer fails: the answer's ``detail``."""
 
-    # Its call no longer estimates.
-    ESTIMATE_REVERTS = "estimate_reverts"
-    # The key cannot pay its gas.
-    OPERATOR_GAS_SHORT = "operator_gas_short"
+    REFUND_OFFER_NOT_FOUND = "refund_offer_not_found"
+    REFUND_OFFER_USED = "refund_offer_used"
+    REFUND_SIGNATURE_INVALID = "refund_signature_invalid"

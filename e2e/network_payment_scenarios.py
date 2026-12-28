@@ -7,7 +7,7 @@ from flow_command import Scenarios
 from fork_chains import ForkChain
 from fork_stack import ForkStack
 from gateway_pages import GatewayPages
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from network_choice import NetworkChoice
 from network_choice_pages import NetworkChoicePages
 from playwright.async_api import Browser, expect
@@ -31,7 +31,7 @@ class NetworkPaymentScenarios:
         self.pages = GatewayPages()
         self.choice = NetworkChoice(stack)
         self.choice_pages = NetworkChoicePages(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         # Made here, so the stack's warm-up gives each the native coin on both networks (ForkStack.warm_fork_state).
         self.arbitrum_payer = stack.accounts.create()
         self.polygon_payer = stack.accounts.create()

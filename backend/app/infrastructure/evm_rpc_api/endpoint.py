@@ -1,15 +1,6 @@
-"""One EVM JSON-RPC endpoint: its requests, and the pause it is given once it rate limits us.
-
-Requests go out as raw JSON-RPC (single or batched, ``JsonRpcTransport``) and are parsed here into ``models.py``
-models, with no library's own block formatters in the way (their POA quirks on Polygon). ``eth_getLogs`` alone goes over
-a client of its own, so a refusal sent with a non-2xx status keeps its message and is told apart: a range or
-result-count refusal (the watcher narrows the range) from a history refusal (the tick fails over). Reads pinned
-to a block use EIP-1898's ``{"blockHash": ..., "requireCanonical": true}`` (https://eips.ethereum.org/EIPS/eip-1898).
-
-An endpoint that rate limits us (HTTP 429, or a rate-limit JSON-RPC error, ``RATE_LIMIT_ERROR_CODES``) is set aside
-for its ``Retry-After`` or ``DEFAULT_RATE_LIMIT_PAUSE_SECONDS`` (2026-10-14): until then a call to it raises
-a ``rate_limited`` failure without sending anything, and ``fail_over`` passes over it while another endpoint is free.
-"""
+"""One blockchain node over raw JSON-RPC. We parse the answers ourselves because libraries stumble over Polygon's
+blocks. A node that rate limits us is left alone for as long as it asks, and calls to it raise without sending
+anything."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -22,21 +13,21 @@ from eth_abi import decode, encode
 from eth_utils import function_signature_to_4byte_selector
 import httpx
 from pydantic import JsonValue
+import structlog
 
-from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
-from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.json_rpc_error_classifier import (
     DEFAULT_RATE_LIMIT_PAUSE_SECONDS,
     HTTP_STATUS_PAYLOAD_TOO_LARGE,
-    JsonRpcErrorClassifier,
+    RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE,
+    JSONRPCErrorClassifier,
 )
-from app.infrastructure.evm_rpc_api.json_rpc_transport import JsonRpcTransport
+from app.infrastructure.evm_rpc_api.json_rpc_transport import JSONRPCTransport
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
     BlockHeads,
     BlockTransactions,
-    EvmRpcEndpointRateLimited,
+    JSONRPCError,
     LogEntry,
     MinedTransaction,
     Multicall3Call,
@@ -45,10 +36,9 @@ from app.infrastructure.evm_rpc_api.models import (
     TransactionReceipt,
 )
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_ADDRESS, MULTICALL3_CHUNK_SIZE
-from app.infrastructure.evm_rpc_api.reply_parser import EvmReplyParser
-from app.shared.logging import EventLogger
+from app.infrastructure.evm_rpc_api.reply_parser import EVMReplyParser
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Mints and burns name it in a Transfer's `from` or `to` (EIP-20, https://eips.ethereum.org/EIPS/eip-20); no key signs
 # for it and tokens refuse a transfer to it.
@@ -78,18 +68,18 @@ HTTP_STATUS_SERVICE_UNAVAILABLE = 503
 MAXIMUM_RATE_LIMIT_PAUSE_SECONDS = 600
 
 
-class EvmRpcEndpoint:
+class EVMRPCEndpoint:
     """One JSON-RPC endpoint. Every method is one request or one batch request."""
 
     def __init__(self, rpc_url: str) -> None:
         self.rpc_url = rpc_url
         self.json_rpc_batch_size = self.find_json_rpc_batch_size()
-        self.reply_parser = EvmReplyParser()
-        self.error_classifier = JsonRpcErrorClassifier()
+        self.reply_parser = EVMReplyParser()
+        self.error_classifier = JSONRPCErrorClassifier()
         # No retries: a failed tick fails over to the next endpoint instead.
-        self.transport = JsonRpcTransport(rpc_url)
+        self.transport = JSONRPCTransport(rpc_url)
         # eth_getLogs only: the transport raises on an HTTP error status and drops the body, and dRPC (400), publicnode
-        # (403), Tenderly and QuickNode (413) put their log refusals in exactly such a body (measured 2026-10-12).
+        # (403), Tenderly and QuickNode (413) put their log errors in exactly such a body (measured 2026-10-12).
         self.log_http_client = httpx.AsyncClient(timeout=LOG_READ_TIMEOUT_SECONDS)
         # time.monotonic() before which this endpoint gets no request (module docstring).
         self.rate_limited_until = 0.0
@@ -108,9 +98,7 @@ class EvmRpcEndpoint:
 
     def raise_if_rate_limited(self, method: str) -> None:
         if self.is_rate_limited():
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.RATE_LIMITED, message=f"{method}: endpoint set aside after a rate limit"
-            )
+            raise httpx.TransportError(f"{method}: endpoint set aside after a rate limit")
 
     def rate_limit_pause_seconds_of(self, retry_after: str | None, *, default_pause_seconds: int | None = None) -> int:
         """How long to set an endpoint aside: its ``Retry-After`` (delay seconds or an HTTP-date) within
@@ -133,47 +121,58 @@ class EvmRpcEndpoint:
     def set_aside_for_rate_limit(self, *, retry_after: str | None, default_pause_seconds: int | None = None) -> None:
         pause_seconds = self.rate_limit_pause_seconds_of(retry_after, default_pause_seconds=default_pause_seconds)
         self.rate_limited_until = max(self.rate_limited_until, time.monotonic() + pause_seconds)
-        logger.emit(
-            EvmRpcEndpointRateLimited(endpoint_host=urlsplit(self.rpc_url).hostname or "", pause_seconds=pause_seconds),
+        # The host, never the URL: a configured URL may carry a key in its path.
+        logger.warning(
+            "An RPC endpoint rate limited us; it gets no request until its pause ends",
+            endpoint_host=urlsplit(self.rpc_url).hostname or "",
+            pause_seconds=pause_seconds,
         )
 
-    def http_status_failure(self, description: str, *, error: httpx.HTTPStatusError) -> ConnectionError:
-        """An HTTP error status as the error to raise; a 429, or a 503 with Retry-After, sets the endpoint aside
-        first."""
-        status_code = error.response.status_code
+    def set_aside_if_rate_limited(self, response: httpx.Response) -> bool:
+        """True for a 429, or a 503 with Retry-After: the endpoint then gets no request until its pause ends."""
         # The first header when a proxy added a second one.
-        retry_after = next(iter(error.response.headers.get_list("retry-after")), None)
-        if status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
-            status_code == HTTP_STATUS_SERVICE_UNAVAILABLE and retry_after is not None
-        ):
-            self.set_aside_for_rate_limit(retry_after=retry_after)
-            return EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.RATE_LIMITED, message=f"{description}: HTTP {status_code}"
-            )
-        return EvmRpcFailureBuilder().build(
-            EvmRpcFailureKind.UNAVAILABLE, message=f"{description}: {type(error).__name__}"
+        retry_after = next(iter(response.headers.get_list("retry-after")), None)
+        rate_limited = response.status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
+            response.status_code == HTTP_STATUS_SERVICE_UNAVAILABLE and retry_after is not None
         )
+        if rate_limited:
+            self.set_aside_for_rate_limit(retry_after=retry_after)
+        return rate_limited
 
-    def result_or_set_aside(self, method: str, *, reply: object) -> object:
+    def find_error(self, reply: dict[str, object], *, retry_after: str | None = None) -> JSONRPCError | None:
+        """The reply's error, after setting the endpoint aside when it is a rate limit."""
+        error = self.reply_parser.find_error(reply)
+        if error is not None and error.code in RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE:
+            self.set_aside_for_rate_limit(
+                retry_after=retry_after, default_pause_seconds=RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE[error.code]
+            )
+        return error
+
+    def describe_error(self, method: str, *, error: JSONRPCError) -> str:
+        return f"{method}: JSON-RPC error {error.code}: {error.message[:200]}"
+
+    def result_of(self, method: str, *, reply: object) -> object:
+        reply_object = self.reply_parser.object_of(reply)
+        if (error := self.find_error(reply_object)) is not None:
+            raise httpx.RemoteProtocolError(self.describe_error(method, error=error))
+        return reply_object.get("result")
+
+    async def send(self, description: str, *, payload: JsonValue) -> object:
+        self.raise_if_rate_limited(description)
         try:
-            return self.error_classifier.result_of(method, reply=reply)
-        except ConnectionError as error:
-            failure = EvmRpcFailureReader().find_failure(error)
-            if failure is not None and failure.kind is EvmRpcFailureKind.RATE_LIMITED:
-                self.set_aside_for_rate_limit(retry_after=None, default_pause_seconds=failure.pause_seconds)
-            raise
+            return await self.transport.post(payload)
+        except httpx.HTTPStatusError as error:
+            self.set_aside_if_rate_limited(error.response)
+            # Never chained: httpx's own message names the URL, which may carry a key, and a logged traceback prints it.
+            raise httpx.RemoteProtocolError(f"{description}: HTTP {error.response.status_code}") from None
+
+    async def request(self, method: str, *, parameters: list[JsonValue]) -> dict[str, object]:
+        """The whole reply, for the methods whose errors a caller acts on."""
+        payload = self.transport.build_request(method, parameters=parameters)
+        return self.reply_parser.object_of(await self.send(method, payload=payload))
 
     async def call_method(self, method: str, *, parameters: list[JsonValue]) -> object:
-        self.raise_if_rate_limited(method)
-        try:
-            reply = await self.transport.send_request(method, parameters=parameters)
-        except httpx.HTTPStatusError as error:
-            raise self.http_status_failure(method, error=error) from error
-        except Exception as error:  # httpx, the timeout, TLS and the JSON decoder raise their own
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message=f"{method}: {type(error).__name__}"
-            ) from error
-        return self.result_or_set_aside(method, reply=reply)
+        return self.result_of(method, reply=await self.request(method, parameters=parameters))
 
     async def call_method_batch(self, method: str, *, parameter_lists: Sequence[list[JsonValue]]) -> list[object]:
         """One JSON-RPC batch per ``json_rpc_batch_size`` requests of the same method; results in request order.
@@ -183,36 +182,21 @@ class EvmRpcEndpoint:
         2026-10-13) is never taken as data."""
         results: list[object] = []
         for chunk in batched(parameter_lists, self.json_rpc_batch_size, strict=False):
-            self.raise_if_rate_limited(f"{method} batch")
-            try:
-                requests = self.transport.build_batch(method, parameter_lists=chunk)
-                reply = await self.transport.send_batch(requests)
-                replies = self.reply_parser.read_batch_replies(reply)
-            except httpx.HTTPStatusError as error:
-                raise self.http_status_failure(f"{method} batch", error=error) from error
-            except Exception as error:  # httpx, the timeout, TLS, the JSON decoder and odd entries raise their own
-                raise EvmRpcFailureBuilder().build(
-                    EvmRpcFailureKind.UNAVAILABLE, message=f"{method} batch: {type(error).__name__}"
-                ) from error
+            requests = self.transport.build_batch(method, parameter_lists=chunk)
+            reply = await self.send(f"{method} batch", payload=list(requests))
+            replies = self.reply_parser.read_batch_replies(reply)
             if replies is None:
-                self.result_or_set_aside(method, reply=reply)
-                raise EvmRpcFailureBuilder().build(
-                    EvmRpcFailureKind.UNAVAILABLE, message=f"{method} batch: reply is not a list"
-                )
+                self.result_of(method, reply=reply)
+                raise httpx.RemoteProtocolError(f"{method} batch: reply is not a list")
             if len(replies) != len(chunk):
-                raise EvmRpcFailureBuilder().build(
-                    EvmRpcFailureKind.UNAVAILABLE,
-                    message=f"{method} batch: {len(replies)} replies for {len(chunk)} requests",
-                )
+                raise httpx.RemoteProtocolError(f"{method} batch: {len(replies)} replies for {len(chunk)} requests")
             matched_replies = self.reply_parser.match_batch_replies(
                 replies, request_ids=[request["id"] for request in requests]
             )
             # Unmatched ones are still read in the order received: an error entry without an ``id`` says what is wrong.
-            chunk_results = [self.result_or_set_aside(method, reply=entry) for entry in matched_replies or replies]
+            chunk_results = [self.result_of(method, reply=entry) for entry in matched_replies or replies]
             if matched_replies is None:
-                raise EvmRpcFailureBuilder().build(
-                    EvmRpcFailureKind.UNAVAILABLE, message=f"{method} batch: the replies do not match the requests' ids"
-                )
+                raise httpx.RemoteProtocolError(f"{method} batch: the replies do not match the requests' ids")
             results.extend(chunk_results)
         return results
 
@@ -264,21 +248,17 @@ class EvmRpcEndpoint:
             try:
                 (decoded,) = decode(["(bool,bytes)[]"], return_data)
             except Exception as error:  # eth_abi raises several decoding errors
-                raise EvmRpcFailureBuilder().build(
-                    EvmRpcFailureKind.UNAVAILABLE, message="aggregate3: undecodable return"
-                ) from error
+                raise httpx.RemoteProtocolError("aggregate3: undecodable return") from error
             if len(decoded) != len(chunk):
-                raise EvmRpcFailureBuilder().build(
-                    EvmRpcFailureKind.UNAVAILABLE, message="aggregate3: result count differs from call count"
-                )
+                raise httpx.RemoteProtocolError("aggregate3: result count differs from call count")
             results.extend(Multicall3Result(succeeded=succeeded, return_data=data) for succeeded, data in decoded)
         return results
 
     async def read_logs(
         self, *, addresses: Sequence[str], topics: list[JsonValue], from_block: int, to_block: int
-    ) -> list[LogEntry]:
-        """``eth_getLogs``. A refusal raises as ``log_range_refused`` (a narrower range may pass) or
-        ``log_history_refused`` (this endpoint serves no logs that far back); see ``raise_log_query_refusal``."""
+    ) -> list[LogEntry] | None:
+        """None when the range is too large for this endpoint: a narrower one may pass. ``httpx.RemoteProtocolError`` only
+        when the node itself answered with an error."""
         self.raise_if_rate_limited("eth_getLogs")
         log_filter: JsonValue = {
             "address": list(addresses),
@@ -286,46 +266,27 @@ class EvmRpcEndpoint:
             "fromBlock": hex(from_block),
             "toBlock": hex(to_block),
         }
+        response = await self.log_http_client.post(
+            self.rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [log_filter]}
+        )
+        status_code = response.status_code
+        if self.set_aside_if_rate_limited(response):
+            raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}")
         try:
-            response = await self.log_http_client.post(
-                self.rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [log_filter]}
-            )
-        except httpx.HTTPError as error:
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message=f"eth_getLogs: {type(error).__name__}"
-            ) from error
-        if response.status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
-            response.status_code == HTTP_STATUS_SERVICE_UNAVAILABLE and "retry-after" in response.headers
-        ):
-            self.set_aside_for_rate_limit(retry_after=response.headers.get("retry-after"))
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.RATE_LIMITED, message=f"eth_getLogs: HTTP {response.status_code}"
-            )
-        try:
-            reply: object = response.json()
-        except ValueError:
-            reply = None
-        if reply is None and response.status_code != HTTP_STATUS_PAYLOAD_TOO_LARGE:
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message=f"eth_getLogs: HTTP {response.status_code}, no JSON-RPC reply"
-            )
-        try:
-            self.error_classifier.raise_log_query_refusal(reply, http_status_code=response.status_code)
-        except ConnectionError as error:
-            failure = EvmRpcFailureReader().find_failure(error)
-            if failure is not None and failure.kind is EvmRpcFailureKind.RATE_LIMITED:
-                self.set_aside_for_rate_limit(
-                    retry_after=response.headers.get("retry-after"), default_pause_seconds=failure.pause_seconds
-                )
-            raise
+            reply = self.reply_parser.object_of(response.json())
+        except (ValueError, httpx.RemoteProtocolError):
+            if status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:
+                return None
+            raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}, no JSON-RPC reply") from None
+        if (error := self.find_error(reply, retry_after=response.headers.get("retry-after"))) is not None:
+            if self.error_classifier.is_log_range_too_large(error, http_status_code=status_code):
+                return None
+            raise httpx.RemoteProtocolError(self.describe_error("eth_getLogs", error=error))
+        if status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:
+            return None
         if not response.is_success:
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message=f"eth_getLogs: HTTP {response.status_code}"
-            )
-        return [
-            self.reply_parser.parse_log_entry(entry)
-            for entry in self.reply_parser.list_of(self.result_or_set_aside("eth_getLogs", reply=reply))
-        ]
+            raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}")
+        return [self.reply_parser.parse_log_entry(entry) for entry in self.reply_parser.list_of(reply.get("result"))]
 
     async def read_transaction_receipts(self, transaction_hashes: Sequence[str]) -> list[TransactionReceipt | None]:
         """Receipts in request order; None for a transaction not mined (or not known) at this endpoint."""
@@ -390,26 +351,32 @@ class EvmRpcEndpoint:
     async def read_max_priority_fee_per_gas(self) -> int:
         return self.reply_parser.hex_to_int(await self.call_method("eth_maxPriorityFeePerGas", parameters=[]))
 
-    async def estimate_gas(self, *, sender_address: str, target_address: str, call_data: bytes, value: int) -> int:
-        """Raises ``execution_reverted`` when the node says the transaction would revert."""
-        return self.reply_parser.hex_to_int(
-            await self.call_method(
-                "eth_estimateGas",
-                parameters=[
-                    {"from": sender_address, "to": target_address, "data": "0x" + call_data.hex(), "value": hex(value)}
-                ],
-            )
+    async def estimate_gas(
+        self, *, sender_address: str, target_address: str, call_data: bytes, value: int
+    ) -> int | GasEstimateProblem:
+        reply = await self.request(
+            "eth_estimateGas",
+            parameters=[
+                {"from": sender_address, "to": target_address, "data": "0x" + call_data.hex(), "value": hex(value)}
+            ],
         )
+        if (error := self.find_error(reply)) is not None:
+            problem = self.error_classifier.find_gas_estimate_problem(error)
+            if problem is None:
+                raise httpx.RemoteProtocolError(self.describe_error("eth_estimateGas", error=error))
+            return problem
+        return self.reply_parser.hex_to_int(reply.get("result"))
 
-    async def send_raw_transaction(self, raw_transaction: bytes) -> None:
-        """Broadcast; an answer meaning the transaction (or its nonce) is already in is not an error."""
-        try:
-            await self.call_method("eth_sendRawTransaction", parameters=["0x" + raw_transaction.hex()])
-        except ConnectionError as error:
-            failure = EvmRpcFailureReader().find_unavailable_failure(error)
-            if failure is not None and any(marker in failure.message.lower() for marker in ALREADY_SUBMITTED_MARKERS):
-                return
-            raise
+    async def send_raw_transaction(self, raw_transaction: bytes) -> bool:
+        """Broadcast. True also when the node already has the transaction or its nonce; False when the sender cannot
+        pay for it."""
+        reply = await self.request("eth_sendRawTransaction", parameters=["0x" + raw_transaction.hex()])
+        error = self.find_error(reply)
+        if error is None or any(marker in error.message for marker in ALREADY_SUBMITTED_MARKERS):
+            return True
+        if self.error_classifier.is_insufficient_funds(error):
+            return False
+        raise httpx.RemoteProtocolError(self.describe_error("eth_sendRawTransaction", error=error))
 
     async def close(self) -> None:
         await self.transport.close()

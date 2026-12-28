@@ -1,7 +1,6 @@
-// One of the account's schedules in a drawer (2026-10-21, PLAN.md section 18): how often and what's next,
-// the invoices it made (`GET /api/v1/schedules/{id}/invoices`), pause or resume (`POST .../pause`,
-// `.../resume`: resuming never bills a period that started while paused) and "Cancel schedule" after a confirm
-// (`POST .../cancel`): no new invoice after that, those made run their course.
+// One of the account's schedules in a drawer: how often and what's next, the invoices it made, pause or resume (resuming
+// never bills a period that started while paused) and "Cancel schedule" after a confirm: no new invoice after that, those
+// made run their course.
 import { Ban, Pause, Play } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -103,7 +102,7 @@ export function ScheduleDrawer({
               invoicesPath={`/api/v1/schedules/${encodeURIComponent(schedule.id)}/invoices`}
               reloadCount={reloadCount}
               emptyText="None yet."
-              loadErrorLead="Can't load its invoices"
+              listName="its invoices"
               describeRow={(scheduledInvoice) => ({
                 title: formatShortTime(scheduledInvoice.schedule_period_start ?? scheduledInvoice.created_at),
                 line: describeInvoiceLine({ ...scheduledInvoice, note: "" }) || (scheduledInvoice.order_id ?? ""),

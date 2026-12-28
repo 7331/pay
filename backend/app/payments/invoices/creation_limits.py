@@ -1,37 +1,26 @@
-"""InvoiceCreationLimits: who may make one more invoice (PLAN.md section 9), split out of ``service.py``.
-
-A web creation (a browser, signed in or not) is counted against its client network's open-invoice cap
-(``PAY_MAXIMUM_OPEN_INVOICES_PER_IP``) under an advisory lock on the network's hash, so a burst cannot pass it; from
-IPv6, also against its /48's (``PAY_MAXIMUM_OPEN_INVOICES_PER_IPV6_48``) under a lock on the /48's hash, always taken
-after the /64's. A public one (signed out, or a quantity link's payer) is also counted against each offered chain's
-``PAY_MAXIMUM_OPEN_PUBLIC_INVOICES_PER_CHAIN``, over the public invoices still waiting for a coin or a payment (each
-closes on its own clock; an underpaid one may stay open for good, so it is left out), without a lock: a lock there would queue every public creation on the
-chain behind one another, and a burst can pass that cap by at most the creations running at once. An API
-token's creation (an account's own server, 2026-10-12) is counted against its account's cap
-(``PAY_MAXIMUM_OPEN_INVOICES_PER_ACCOUNT``); the caller holds the account's advisory lock
-(``InvoiceRepository.lock_account_invoice_creation``) for it. A schedule's invoice (2026-10-21) is counted the
-same way. Neither is screened: only sign-up is.
-"""
+"""Decides who may make one more invoice (PLAN.md section 9). Browser invoices count per network under a lock, so a
+burst cannot pass the cap, and the IPv6 /64's lock always comes before its /48's. The cap on a chain's public invoices
+has no lock, since every payer on that chain would have to wait in one line for it."""
 
 from datetime import UTC, datetime
+from http import HTTPStatus
 import math
 
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, SecretStr
-from starlette.exceptions import HTTPException
+import structlog
 
 from app.payments.invoices.configuration import InvoiceSettings
 from app.payments.invoices.creation_channel_facts_service import CreationChannelFactsService
 from app.payments.invoices.creation_limit_repository import InvoiceCreationLimitRepository
 from app.payments.invoices.enums import InvoiceCreationChannel
-from app.payments.invoices.models import NewInvoice, PublicInvoiceCapacityRefused
-from app.shared.api_refusal_builder import ApiRefusalBuilder
+from app.payments.invoices.models import NewInvoice
 from app.shared.client_network import ClientNetworkHasher
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
+from app.shared.enums import RequestErrorCode
 
 # The watcher closes a lapsed invoice on its next tick (chains.toml `poll_interval_seconds`, 1-2 s): a little room.
 WATCHER_CLOSE_MARGIN_SECONDS = 5
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # A full chain frees up as public invoices are paid or run out of time; no one invoice's clock says when.
 PUBLIC_INVOICE_CAPACITY_RETRY_AFTER_SECONDS = 300
@@ -66,16 +55,12 @@ class InvoiceCreationLimits:
         if CreationChannelFactsService().is_capped_per_account(creation_channel) and account_id is not None:
             maximum_open_invoices = self.invoice_settings.maximum_open_invoices_per_account
             if await self.repository.count_open_invoices_for_account(account_id) >= maximum_open_invoices:
-                raise ApiRefusalBuilder().build(
-                    ApiErrorCode.TOO_MANY_OPEN_INVOICES,
-                    message=f"this account already has {maximum_open_invoices} open invoices; one frees up once it is paid, "
-                    "cancelled or runs out of time",
+                raise HTTPException(
+                    status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RequestErrorCode.TOO_MANY_OPEN_INVOICES
                 )
             return None
         if client_ip_address is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR, message="a web invoice is counted against the network that made it"
-            )
+            raise ValueError("a web invoice is counted against the network that made it")
         ip_hash_salt = self.ip_hash_salt.get_secret_value()
         client_ip_hash = ClientNetworkHasher().hash_client_network(client_ip_address, salt=ip_hash_salt)
         await self.repository.lock_client_ip_hash(client_ip_hash)
@@ -83,7 +68,6 @@ class InvoiceCreationLimits:
         if await self.repository.count_open_invoices_for_ip_hash(client_ip_hash) >= maximum_open_invoices:
             raise self.build_too_many_open_invoices_error(
                 await self.repository.find_soonest_clock_close_for_ip_hash(client_ip_hash),
-                maximum_open_invoices=maximum_open_invoices,
             )
         client_ipv6_48_hash = ClientNetworkHasher().hash_client_ipv6_48_network(client_ip_address, salt=ip_hash_salt)
         if client_ipv6_48_hash is not None:
@@ -92,7 +76,6 @@ class InvoiceCreationLimits:
             if await self.repository.count_open_invoices_for_ipv6_48_hash(client_ipv6_48_hash) >= maximum_open_invoices:
                 raise self.build_too_many_open_invoices_error(
                     await self.repository.find_soonest_clock_close_for_ipv6_48_hash(client_ipv6_48_hash),
-                    maximum_open_invoices=maximum_open_invoices,
                 )
         return AdmittedClientNetwork(client_ip_hash=client_ip_hash, client_ipv6_48_hash=client_ipv6_48_hash)
 
@@ -109,34 +92,29 @@ class InvoiceCreationLimits:
         for chain_key, waiting_public_invoice_count in open_public_invoices_by_chain.items():
             if waiting_public_invoice_count < maximum_open_public_invoices:
                 continue
-            logger.emit(
-                PublicInvoiceCapacityRefused(
-                    chain_key=chain_key, waiting_public_invoice_count=waiting_public_invoice_count
-                ),
+            logger.warning(
+                "Public invoice refused: the chain's public invoice capacity is reached",
+                chain_key=chain_key,
+                waiting_public_invoice_count=waiting_public_invoice_count,
             )
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.PUBLIC_INVOICE_CAPACITY_REACHED,
-                message="this gateway has as many open public invoices as it takes right now; try again in a few minutes",
-                retry_after_seconds=PUBLIC_INVOICE_CAPACITY_RETRY_AFTER_SECONDS,
+            raise HTTPException(
+                status_code=HTTPStatus.TOO_MANY_REQUESTS,
+                detail=RequestErrorCode.PUBLIC_INVOICE_CAPACITY_REACHED,
+                headers={"Retry-After": str(PUBLIC_INVOICE_CAPACITY_RETRY_AFTER_SECONDS)},
             )
 
-    def build_too_many_open_invoices_error(
-        self, soonest_clock_close: datetime | None, *, maximum_open_invoices: int
-    ) -> HTTPException:
+    def build_too_many_open_invoices_error(self, soonest_clock_close: datetime | None) -> HTTPException:
         """The cap's refusal, with ``Retry-After`` at the moment the first open invoice closes by the clock plus one
         watcher tick, so a signed-out maker (who cannot cancel) is told when a slot frees up (UX-026, 2026-10-11).
         Without such a clock there is no honest time, so no ``Retry-After`` (RFC 6585 section 4 makes it optional)."""
         if soonest_clock_close is None:
-            return ApiRefusalBuilder().build(
-                ApiErrorCode.TOO_MANY_OPEN_INVOICES,
-                message=f"this network already has {maximum_open_invoices} open invoices; one frees up once it is paid, "
-                "cancelled or runs out of time",
+            return HTTPException(
+                status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RequestErrorCode.TOO_MANY_OPEN_INVOICES
             )
         seconds_until_close = math.ceil((soonest_clock_close - datetime.now(UTC)).total_seconds())
         retry_after_seconds = max(0, seconds_until_close) + WATCHER_CLOSE_MARGIN_SECONDS
-        return ApiRefusalBuilder().build(
-            ApiErrorCode.TOO_MANY_OPEN_INVOICES,
-            message=f"this network already has {maximum_open_invoices} open invoices; the next one runs out of time in "
-            f"about {math.ceil(retry_after_seconds / 60)} min",
-            retry_after_seconds=retry_after_seconds,
+        return HTTPException(
+            status_code=HTTPStatus.TOO_MANY_REQUESTS,
+            detail=RequestErrorCode.TOO_MANY_OPEN_INVOICES,
+            headers={"Retry-After": str(retry_after_seconds)},
         )

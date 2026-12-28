@@ -3,30 +3,12 @@
 // line sits right under it (the payer's amount and address), its trailing Copy icon turns into the check instead.
 import { Copy } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import type { ReactNode } from "react"
 
 import { DrawnCheckPath } from "@/components/drawn_check_path"
-import { vibrateBriefly } from "@/lib/haptic_feedback"
+import { useCopyFeedback } from "@/hooks/use_copy_feedback"
 import { popSpring, pressedScale } from "@/lib/motion_presets"
 import { cn } from "@/lib/class_names"
-
-export async function copyTextToClipboard(text: string): Promise<void> {
-  if (navigator.clipboard && window.isSecureContext) {
-    await navigator.clipboard.writeText(text)
-    return
-  }
-  // Plain http (local testing): a hidden textarea and execCommand.
-  const temporaryTextarea = document.createElement("textarea")
-  temporaryTextarea.value = text
-  temporaryTextarea.setAttribute("readonly", "")
-  temporaryTextarea.style.position = "fixed"
-  temporaryTextarea.style.opacity = "0"
-  document.body.appendChild(temporaryTextarea)
-  temporaryTextarea.select()
-  const textWasCopied = document.execCommand("copy")
-  temporaryTextarea.remove()
-  if (!textWasCopied) throw new Error("The browser refused the copy.")
-}
 
 export function TapToCopyButton({
   textToCopy,
@@ -54,23 +36,8 @@ export function TapToCopyButton({
   copiedFeedbackText?: string
   copyFailedFeedbackText?: string
 }) {
-  const [copyFeedback, setCopyFeedback] = useState<"" | "copied" | "copy_failed">("")
+  const { copyFeedback, copyText } = useCopyFeedback()
   const copyFeedbackText = copyFeedback === "copied" ? copiedFeedbackText : copyFeedback === "copy_failed" ? copyFailedFeedbackText : ""
-  const resetTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(resetTimer.current), [])
-
-  async function copyAndShowFeedback() {
-    window.clearTimeout(resetTimer.current)
-    onCopy?.()
-    try {
-      await copyTextToClipboard(textToCopy)
-      vibrateBriefly()
-      setCopyFeedback("copied")
-    } catch {
-      setCopyFeedback("copy_failed")
-    }
-    resetTimer.current = window.setTimeout(() => setCopyFeedback(""), 1600)
-  }
 
   return (
     <motion.button
@@ -79,7 +46,10 @@ export function TapToCopyButton({
       id={id}
       data-testid={testId}
       aria-label={accessibleLabel}
-      onClick={copyAndShowFeedback}
+      onClick={() => {
+        onCopy?.()
+        void copyText(textToCopy)
+      }}
       className={cn(
         "relative rounded-2xl outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 active:bg-muted/70",
         className,

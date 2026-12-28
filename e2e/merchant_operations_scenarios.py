@@ -34,7 +34,7 @@ from flow_command import Scenarios
 from fork_stack import ForkStack
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
 from invoice_export_check import FORMULA_NOTE, InvoiceExportCheck
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from merchant_docs_requests import MerchantDocsRequests
 from sample_webhook_events import SAMPLE_EVENT_TYPES, SampleWebhookEvents
 from static_deposit_addresses import StaticDepositAddresses
@@ -46,7 +46,7 @@ class MerchantOperationsScenarios:
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
         self.checks = stack.checks
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
 
     def scenarios(self) -> Scenarios:

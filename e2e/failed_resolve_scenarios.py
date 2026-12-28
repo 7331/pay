@@ -6,7 +6,7 @@ import time
 from eth_account import Account
 from fork_stack import ForkStack
 from invoice_refunds import InvoiceRefunds
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from settlement_records import SettlementRecords
 from watcher_container import WatcherContainer
 
@@ -28,7 +28,7 @@ class FailedResolveScenarios:
         self.watcher = WatcherContainer(stack)
         self.records = SettlementRecords(stack)
         self.refunds = InvoiceRefunds(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.refund_payer = stack.accounts.create()
         self.abandoned_refund_payer = stack.accounts.create()
         self.sweep_payer = stack.accounts.create()

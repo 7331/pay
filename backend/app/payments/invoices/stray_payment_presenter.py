@@ -29,7 +29,11 @@ class StrayPaymentPresenter:
         )
         if stray_payment.sender is None or sender_has_code:
             return StrayRefundHandling.OWNER_SETTLES
-        asset = self.chain_facts_service.find_asset(snapshot.chain, symbol=stray_payment.asset_symbol)
+        asset = (
+            self.chain_facts_service.find_asset(snapshot.chain, symbol=stray_payment.asset_symbol)
+            if snapshot.chain is not None
+            else None
+        )
         if not self.refund_eligibility_service.has_usd_price(asset, snapshot=snapshot):
             # No price, no verdict of our own: the watcher's is the one that stands.
             return (
@@ -63,7 +67,9 @@ class StrayPaymentPresenter:
 
     def present_stray_payments(self, snapshot: InvoiceSnapshot) -> list[InvoicePublicStrayPayment]:
         """Each stray row, ``is_swept`` once the finalized sweeps in its asset cover it and everything before it, and what
-        becomes of it (``refund_handling``)."""
+        becomes of it (``refund_handling``); none on a chain that is switched off, whose decimals are unknown."""
+        if snapshot.chain is None:
+            return []
         total_by_sender_and_symbol: dict[tuple[str | None, str], int] = {}
         for stray_payment in snapshot.stray_payments:
             key = (stray_payment.sender, stray_payment.asset_symbol)

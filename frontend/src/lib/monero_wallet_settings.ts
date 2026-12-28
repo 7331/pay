@@ -1,5 +1,5 @@
-// The account's Monero wallets (PLAN.md section 14, 2026-10-14): read per enabled Monero chain, and the receiver's
-// "I set it" after widening its wallet's lookahead. Shared by `/settings` and `/activity`'s Needs you.
+// The account's Monero wallets: read per enabled Monero chain, and the receiver's "I set it" after widening its wallet's
+// lookahead. Shared by `/settings` and `/activity`'s Needs you.
 import { fetchApiJson } from "@/lib/api_client"
 import type { AccountMoneroWallet, AccountMoneroWalletSettings, MoneroChainSummary } from "@/lib/api_types"
 

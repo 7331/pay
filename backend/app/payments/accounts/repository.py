@@ -6,12 +6,12 @@ from datetime import datetime
 
 from sqlalchemy import ARRAY, Text, delete, func, or_, select, type_coerce, update
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.infrastructure.postgres.client import SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY
 from app.payments.accounts.tables import (
     Account,
-    AccountApiToken,
+    AccountAPIToken,
     AccountPasskey,
     AccountPasskeyEnrollmentLink,
     AccountSession,
@@ -22,6 +22,12 @@ from app.payments.accounts.tables import (
 class AccountRepository:
     def __init__(self, *, session: AsyncSession) -> None:
         self.session = session
+
+    def get_side_transaction_engine(self) -> AsyncEngine:
+        side_transaction_engine: AsyncEngine | None = self.session.info.get(SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY)
+        if side_transaction_engine is None:
+            raise RuntimeError("this process opened no side transaction engine (Database side_transaction_pool_size)")
+        return side_transaction_engine
 
     async def insert_challenge(self, challenge: PasskeyChallenge) -> None:
         self.session.add(challenge)
@@ -59,20 +65,12 @@ class AccountRepository:
     async def consume_challenge_and_record_passkey_use_committed(
         self, passkey_challenge_id: int, *, account_passkey_id: int, sign_count: int, used_at: datetime
     ) -> bool:
-        """Deletes the challenge and records the passkey's use in a transaction of their own, on a connection of the
-        side transaction engine (``Database``), committed before this returns, so a refusal later in the request
-        (which rolls the request's transaction back) cannot bring the challenge back for a second use. False when the
-        row was already gone (a concurrent use). Not the request pool: a request holding one of its connections and
-        an account row lock while it waits for a second would exhaust it under concurrent checks.
-
-        Neither statement waits on the request's own locks: deleting a challenge row and updating a passkey's
-        non-key columns take no lock on the ``accounts`` row the request holds ``FOR NO KEY UPDATE``. The sign count
-        only rises (``greatest``), so two concurrent uses of one passkey never write it back down."""
-        side_transaction_engine = self.session.info.get(SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY)
-        if side_transaction_engine is None:
-            raise RuntimeError("this process opened no side transaction engine (Database side_transaction_pool_size)")
+        """Uses up the challenge and records the passkey's use in a transaction of its own, so an error later in the
+        request cannot make the challenge valid again. It has its own small connection pool, because requests that hold
+        a connection and an account lock while they wait for a second one could block each other for good. False when
+        another request used the challenge first."""
         async with (
-            AsyncSession(bind=side_transaction_engine, expire_on_commit=False) as own_session,
+            AsyncSession(bind=self.get_side_transaction_engine(), expire_on_commit=False) as own_session,
             own_session.begin(),
         ):
             consumed_challenge_id = await own_session.scalar(
@@ -309,58 +307,60 @@ class AccountRepository:
     async def delete_expired_sessions(self, *, now: datetime) -> None:
         await self.session.execute(delete(AccountSession).where(AccountSession.expires_at <= now))
 
-    async def insert_api_token(self, account_api_token: AccountApiToken) -> AccountApiToken:
+    async def insert_api_token(self, account_api_token: AccountAPIToken) -> AccountAPIToken:
         self.session.add(account_api_token)
         await self.session.flush()
         await self.session.refresh(account_api_token)
         return account_api_token
 
     async def count_account_api_tokens(self, account_id: int) -> int:
-        return (await self.session.scalar(select(func.count()).where(AccountApiToken.account_id == account_id))) or 0
+        return (await self.session.scalar(select(func.count()).where(AccountAPIToken.account_id == account_id))) or 0
 
-    async def list_account_api_tokens(self, account_id: int) -> list[AccountApiToken]:
+    async def list_account_api_tokens(self, account_id: int) -> list[AccountAPIToken]:
         return list(
             await self.session.scalars(
-                select(AccountApiToken).where(AccountApiToken.account_id == account_id).order_by(AccountApiToken.id)
+                select(AccountAPIToken).where(AccountAPIToken.account_id == account_id).order_by(AccountAPIToken.id)
             )
         )
 
     async def delete_account_api_token(self, account_api_token_public_id: str, *, account_id: int) -> int | None:
         """The deleted token's internal id; None for an unknown public id or another account's."""
         result = await self.session.execute(
-            delete(AccountApiToken)
-            .where(AccountApiToken.public_id == account_api_token_public_id, AccountApiToken.account_id == account_id)
-            .returning(AccountApiToken.id)
+            delete(AccountAPIToken)
+            .where(AccountAPIToken.public_id == account_api_token_public_id, AccountAPIToken.account_id == account_id)
+            .returning(AccountAPIToken.id)
         )
         return result.scalar_one_or_none()
 
-    async def find_api_token_with_account(self, token_hash: str) -> tuple[AccountApiToken, Account] | None:
+    async def find_api_token_with_account(self, token_hash: str) -> tuple[AccountAPIToken, Account] | None:
         row = (
             await self.session.execute(
-                select(AccountApiToken, Account)
-                .join(Account, Account.id == AccountApiToken.account_id)
-                .where(AccountApiToken.token_hash == token_hash)
+                select(AccountAPIToken, Account)
+                .join(Account, Account.id == AccountAPIToken.account_id)
+                .where(AccountAPIToken.token_hash == token_hash)
             )
         ).one_or_none()
         return None if row is None else (row[0], row[1])
 
     async def find_api_token_account_id(self, token_hash: str) -> int | None:
         return await self.session.scalar(
-            select(AccountApiToken.account_id).where(AccountApiToken.token_hash == token_hash)
+            select(AccountAPIToken.account_id).where(AccountAPIToken.token_hash == token_hash)
         )
 
-    async def record_api_token_use(
+    async def record_api_token_use_committed(
         self, account_api_token_id: int, *, used_at: datetime, used_before: datetime
     ) -> None:
-        """Sets ``last_used_at`` unless it is already at or after ``used_before`` (one write a minute at most)."""
-        await self.session.execute(
-            update(AccountApiToken)
-            .where(
-                AccountApiToken.id == account_api_token_id,
-                or_(AccountApiToken.last_used_at.is_(None), AccountApiToken.last_used_at < used_before),
+        """Sets ``last_used_at`` unless it is already at or after ``used_before`` (one write a minute at most), in a
+        transaction of its own: in the request's, the token's other requests would wait until that one is done."""
+        async with AsyncSession(bind=self.get_side_transaction_engine()) as own_session, own_session.begin():
+            await own_session.execute(
+                update(AccountAPIToken)
+                .where(
+                    AccountAPIToken.id == account_api_token_id,
+                    or_(AccountAPIToken.last_used_at.is_(None), AccountAPIToken.last_used_at < used_before),
+                )
+                .values(last_used_at=used_at)
             )
-            .values(last_used_at=used_at)
-        )
 
     async def find_account_by_username(self, username: str) -> Account | None:
         return await self.session.scalar(select(Account).where(Account.username == username))

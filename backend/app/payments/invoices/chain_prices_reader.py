@@ -1,11 +1,10 @@
 import asyncio
 
-from starlette.exceptions import HTTPException
+from fastapi import HTTPException
 
 from app.payments.price_quotes.models import ChainPrices
 from app.payments.price_quotes.service import PriceQuoteService
-from app.shared.api_refusal_reader import ApiRefusalReader
-from app.shared.enums import ApiErrorCode
+from app.shared.enums import RequestErrorCode
 
 
 class ChainPricesReader:
@@ -20,8 +19,8 @@ class ChainPricesReader:
         """None when the chain's feeds do not answer (stale, sequencer down, unreachable)."""
         try:
             return await self.price_quote_service.read_chain_prices(chain_key)
-        except HTTPException as refusal:
-            if ApiRefusalReader().read_api_refusal(refusal).code is not ApiErrorCode.PRICE_UNAVAILABLE:
+        except HTTPException as error:
+            if error.detail != RequestErrorCode.PRICE_UNAVAILABLE:
                 raise
             return None
 

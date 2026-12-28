@@ -1,16 +1,6 @@
-"""WatcherLivenessService: the API notices a watcher that stopped ticking and alerts the operator (2026-10-12).
-
-The watcher raises every other operator alert, so a dead or stuck watcher raises nothing; the API process, which runs
-apart from it, reads the heartbeat the watcher writes to Redis after every completed tick, once a minute
-(``WATCHER_LIVENESS_CHECK_INTERVAL_SECONDS``), for every chain the watcher watches: EVM chains with a factory address,
-and Monero chains while a sidecar is configured (a Monero tick writes its heartbeat only after it read the sidecar, so
-a dead sidecar alerts too; PLAN.md section 14).
-A heartbeat older than ``WATCHER_SILENT_ALERT_AFTER_SECONDS``, or none, is an ``operator.alert`` of kind
-``watcher_not_ticking`` through ``OperatorAlertRecorder`` (once per chain while it lasts, then at the reminder cadence), which the operator's
-/activity shows. Not in the API's first ``WATCHER_SILENT_ALERT_AFTER_SECONDS``: a stack that is starting
-gives the watcher that long for its first tick. Redis not answering is logged and checks nothing: the API cannot
-tell a dead watcher from a dead Redis, and the watcher's container healthcheck reads the same key.
-"""
+"""The API notices when the watcher stops and tells the operator, since a dead watcher cannot report itself. It reads
+the sign of life the watcher leaves in Redis once a minute, and gives a stack that is just starting time for its first
+tick. When Redis does not answer nothing is reported, because a dead Redis looks the same as a dead watcher."""
 
 from collections.abc import Callable
 import time
@@ -18,15 +8,15 @@ import time
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
-from app.payments.chain_watcher.models import ReconciliationFinding, WatcherLivenessUnreadable
+from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chains.models import ChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 WATCHER_LIVENESS_CHECK_INTERVAL_SECONDS = 60
 # Twice the container healthcheck's limit (WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS): a deploy that recreates the watcher
@@ -65,7 +55,10 @@ class WatcherLivenessService:
             try:
                 seconds_since_tick = await self.heartbeat_service.find_seconds_since_last_tick(chain.key)
             except RedisError:
-                logger.emit(WatcherLivenessUnreadable(chain_key=chain.key))
+                logger.warning(
+                    "The API could not read the watcher's heartbeat from Redis; this liveness check is skipped",
+                    chain_key=chain.key,
+                )
                 continue
             if seconds_since_tick is not None and seconds_since_tick <= WATCHER_SILENT_ALERT_AFTER_SECONDS:
                 continue

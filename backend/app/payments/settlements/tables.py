@@ -27,10 +27,9 @@ HASH_LENGTH = 66
 
 
 class OutgoingOperation(Base):
-    """A sweep (the factory's ``sweepToDestination`` for one deposit), a refund (a transfer from the refund key's
-    float to a recorded sender), or a key operation with no invoice: a top-up from the treasury Safe, a retired key's
-    return to it, the treasury Safe's creation. Its nonce is fixed once allocated; it is never retried at another
-    one. ``operator_address`` is the key that signs it."""
+    """Something we send: a sweep, a refund, or a key operation with no invoice (a top-up, a retired key's return, the
+    treasury Safe's creation). ``operator_address`` is the key that signs it, and once it has a nonce it is never tried
+    at another one."""
 
     __tablename__ = "outgoing_operations"
     __table_args__ = (

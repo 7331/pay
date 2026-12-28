@@ -8,7 +8,7 @@ from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
 from fork_stack import ForkStack
 import httpx
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from pydantic import BaseModel
 from stack_accounts import DEV_PRIVATE_KEYS
 
@@ -33,7 +33,7 @@ class InvoiceRefunds:
         self.api = stack.api
         self.http_client = stack.http_client
         self.database = stack.database
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def request_signed(self, invoice_id: str, *, payer: LocalAccount) -> httpx.Response:
         """Ask for an offer, sign the payer's with ``personal_sign`` and send the request. Another caller asking for an

@@ -6,6 +6,7 @@ import type { PayerStrings } from "@/lib/payer_strings/payer_strings_type"
 export const englishPayerStrings: PayerStrings = {
   makeYourOwnInvoice: "Make your own invoice",
   thisLinkDoesNotWork: "This link doesn't work",
+  pageCouldNotLoad: "This page couldn't load",
   checkYouCopiedTheWholeLink: "Check you copied the whole link, or ask the seller to send it again.",
   checkYouHaveTheWholeLink: "Check that you have the whole link.",
   connectionProblemStillTrying: (problemText) => `${problemText} Still trying.`,
@@ -144,6 +145,8 @@ export const englishPayerStrings: PayerStrings = {
   yourAmountWentBackTo: (amountText, recipientText) => `Your ${amountText} went back to ${recipientText}`,
   yourAmountGoingBackTo: (amountText, recipientText) => `Your ${amountText} is on its way back to ${recipientText}.`,
   refundHeldUpSellerFollowsUp: "Sending your money back is held up. The seller follows up.",
+  topUpsAreOver: (amountText) =>
+    `Your ${amountText} arrived, but the time to send the rest is over. Don't send anything more to this invoice.`,
   receiverCancelledInvoice: "The receiver cancelled this invoice. Don't send anything to it.",
   invoiceClosed: "This invoice is closed. Don't send anything to it.",
   moneyOnItsWayBack: "Your money is on its way back to the wallet that sent it. Don't send anything more to this invoice.",
@@ -209,6 +212,7 @@ export const englishPayerStrings: PayerStrings = {
   checkHashMalformedMonero: "That doesn't look like a Monero transaction id. It has 64 letters and numbers, with no 0x.",
   checkNothingFound: (chainName) => `Nothing for this invoice on ${chainName} yet.`,
   checkNothingFoundMonero: "Nothing for this invoice on Monero yet. A payment shows here within a minute of sending.",
+  checkNothingNew: (chainName) => `Nothing new for this invoice on ${chainName} yet.`,
 
   slotsLeft: (slotsLeft, quantity) => `${slotsLeft} of ${quantity} left`,
   youStartedPaying: "You started paying",
@@ -218,7 +222,7 @@ export const englishPayerStrings: PayerStrings = {
   allTakenForNow: "All taken for now",
   allTakenForNowLine: "Others are paying for the last ones. If one doesn't finish, it frees up in a few minutes.",
   soldOut: "Sold out",
-  allArePaidFor: (quantity) => `All ${quantity} are paid for.`,
+  noneLeft: "There are none left.",
   linkClosed: "Link closed",
   linkClosedLine: "The seller isn't taking payments on this link anymore.",
   checkAgain: "Check again",
@@ -226,6 +230,7 @@ export const englishPayerStrings: PayerStrings = {
   tooManyOpenInvoices: "Too many unpaid invoices from your network. One frees up once it's paid or runs out of time; try again then.",
   tooManyPeoplePayingNow: "Too many people are paying right now. Try again in a few minutes.",
   linkCantTakePaymentsNow: "This link can't take payments right now. Contact the seller.",
+  amountTooSmallForCoin: "This amount is too small to pay in that coin. Pick another one.",
   interfaceLabels: englishInterfaceLabels,
   errors: null,
 }

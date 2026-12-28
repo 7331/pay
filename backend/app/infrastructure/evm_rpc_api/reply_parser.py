@@ -3,13 +3,13 @@
 from collections.abc import Sequence
 
 from eth_utils import to_checksum_address
+import httpx
 from pydantic import ConfigDict, JsonValue, TypeAdapter, ValidationError
 
-from app.infrastructure.evm_rpc_api.enums import EvmRpcFailureKind
-from app.infrastructure.evm_rpc_api.failure_builder import EvmRpcFailureBuilder
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
     BlockTransactions,
+    JSONRPCError,
     LogEntry,
     MinedTransaction,
     NativeTransfer,
@@ -25,46 +25,49 @@ OBJECT_ADAPTER = TypeAdapter(dict[str, object], config=ConfigDict(strict=True))
 LIST_ADAPTER = TypeAdapter(list[object], config=ConfigDict(strict=True))
 
 
-class EvmReplyParser:
+class EVMReplyParser:
     """Reads blocks, transactions, receipts and logs out of decoded JSON; a value of another JSON type than the method
-    returns fails as an ``unavailable`` endpoint."""
+    returns raises ``httpx.RemoteProtocolError``."""
 
     def hex_to_int(self, value: object) -> int:
         try:
             text = TEXT_ADAPTER.validate_python(value)
         except ValidationError:
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message=f"expected a hex quantity, got {type(value).__name__}"
-            ) from None
+            raise httpx.RemoteProtocolError(f"expected a hex quantity, got {type(value).__name__}") from None
         if not text.startswith("0x"):
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message=f"expected a hex quantity, got {type(value).__name__}"
-            )
+            raise httpx.RemoteProtocolError(f"expected a hex quantity, got {type(value).__name__}")
         return int(text, 16)
 
     def text_of(self, value: object) -> str:
         try:
             return TEXT_ADAPTER.validate_python(value)
         except ValidationError:
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message=f"expected a string, got {type(value).__name__}"
-            ) from None
+            raise httpx.RemoteProtocolError(f"expected a string, got {type(value).__name__}") from None
 
     def object_of(self, value: object) -> dict[str, object]:
         try:
             return OBJECT_ADAPTER.validate_python(value)
         except ValidationError:
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message=f"expected an object, got {type(value).__name__}"
-            ) from None
+            raise httpx.RemoteProtocolError(f"expected an object, got {type(value).__name__}") from None
 
     def list_of(self, value: object) -> list[object]:
         try:
             return LIST_ADAPTER.validate_python(value)
         except ValidationError:
-            raise EvmRpcFailureBuilder().build(
-                EvmRpcFailureKind.UNAVAILABLE, message=f"expected a list, got {type(value).__name__}"
-            ) from None
+            raise httpx.RemoteProtocolError(f"expected a list, got {type(value).__name__}") from None
+
+    def find_error(self, reply: dict[str, object]) -> JSONRPCError | None:
+        """The ``error`` member of one reply; some nodes send plain text there instead of an object."""
+        error = reply.get("error")
+        if error is None:
+            return None
+        try:
+            fields = OBJECT_ADAPTER.validate_python(error)
+        except ValidationError:
+            fields = {"message": error}
+        return JSONRPCError.model_validate(
+            {"code": fields.get("code"), "message": str(fields.get("message", error)).lower()}
+        )
 
     def read_batch_replies(self, reply: object) -> list[dict[str, object]] | None:
         """A batch's replies as received. None when the reply is not a list: an endpoint refuses a whole batch with one
@@ -73,7 +76,7 @@ class EvmReplyParser:
             entries = LIST_ADAPTER.validate_python(reply)
         except ValidationError:
             return None
-        return [OBJECT_ADAPTER.validate_python(entry) for entry in entries]
+        return [self.object_of(entry) for entry in entries]
 
     def match_batch_replies(
         self, replies: list[dict[str, object]], *, request_ids: Sequence[JsonValue]

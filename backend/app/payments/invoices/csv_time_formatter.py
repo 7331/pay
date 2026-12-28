@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from app.shared.timestamps import UtcTimestampFormatter
 
 
-class CsvTimeFormatter:
+class CSVTimeFormatter:
     """Writes a time, or a block's, as a cell of the CSV export; an unknown one is an empty cell."""
 
     def __init__(self) -> None:

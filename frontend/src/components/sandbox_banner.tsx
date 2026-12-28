@@ -5,8 +5,8 @@ import { InterfaceLabelsContext } from "@/components/interface_labels_context"
 import { deploymentIsSandbox } from "@/lib/deployment_mode"
 import { cn } from "@/lib/class_names"
 
-// One quiet strip on every page of the testnet sandbox (PLAN.md section 16), so nobody mistakes it for the real
-// gateway or sends it real money; production renders nothing. The text carries the meaning, the icon is decoration.
+// One quiet strip on every page of the testnet sandbox, so nobody mistakes it for the real gateway or sends it real
+// money; production renders nothing. The text carries the meaning, the icon is decoration.
 export function SandboxBanner({ className }: { className?: string }) {
   if (!deploymentIsSandbox) return null
   return (

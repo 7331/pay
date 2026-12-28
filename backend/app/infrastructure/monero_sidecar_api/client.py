@@ -1,24 +1,10 @@
-"""The xmr-scanner sidecar's HTTP API (PLAN.md section 14; ``xmr-scanner/README.md`` is the contract):
-
-- ``POST /v1/wallet-checks`` ``{"network", "primary_address", "private_view_key"}`` -> ``{"address_valid",
-  "view_key_matches"}``
-- ``POST /v1/subaddresses`` the same plus ``"major_index"``, ``"minor_index"`` -> ``{"subaddress"}``
-- ``GET /healthz`` -> ``{"ok", "chains": [{"chain_key", "ok", "node_count", "healthy_operator_count", "tip_height",
-  "confirmed_tip_height", "scanned_height", "last_completed_tick_at", "unusable_wallet_count"}]}``
-- ``POST /v1/transaction-checks`` ``{"chain_key", "txid", "invoice_id"}`` -> ``{"outcome", "amount_piconero",
-  "confirmations"}``
-
-Each of them answers 400 ``{"error"}`` on input it cannot parse. Short timeouts (5 s) for the key routes and the health
-read: a wallet check runs inside a request that holds the account's row. A transaction check asks up to two node
-operators, so it gets ``TRANSACTION_CHECK_TIMEOUT``. Request and response bodies are never logged and never put in an
-exception (they carry a private view key); a failure logs its route and kind and is answered as its
-``MoneroSidecarFailureKind``, never raised.
-"""
+"""Talks to our Monero scanner; ``xmr-scanner/README.md`` describes its routes. Bodies carry a private view key, so they
+are never logged and never put in an error: a failure comes back as a ``MoneroSidecarFailureKind``."""
 
 import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
+import structlog
 
-from app.infrastructure.monero_sidecar_api import models
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import (
     MoneroChainHealth,
@@ -27,9 +13,8 @@ from app.infrastructure.monero_sidecar_api.models import (
     MoneroTransactionCheck,
     MoneroWalletCheckResult,
 )
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 SIDECAR_REQUEST_TIMEOUT = httpx.Timeout(5.0, connect=2.0)
 # The sidecar bounds its own check at 20 s (``xmr-scanner/src/transaction_checks.rs``); this leaves it room to answer.
@@ -41,7 +26,7 @@ TRANSACTION_CHECKS_ROUTE = "/v1/transaction-checks"
 HTTP_STATUS_BAD_REQUEST = 400
 
 
-class MoneroSidecarApiClient:
+class MoneroSidecarAPIClient:
     """The xmr-scanner sidecar's HTTP API (PLAN.md section 14): Monero address and view key checks, subaddress
     derivation, the scanner's chain health and txid checks, done in Rust on monero-oxide, never in Python. Fills every
     Monero port of ``app.payments.monero_wallets.models`` (``MoneroSidecar``)."""
@@ -54,8 +39,8 @@ class MoneroSidecarApiClient:
         self, failure_kind: MoneroSidecarFailureKind, *, route: str, http_status: int | None = None
     ) -> MoneroSidecarFailureKind:
         """Logs the failure (route and kind only) and returns its kind."""
-        logger.emit(
-            models.MoneroSidecarRequestFailed(route=route, failure_kind=failure_kind.value, http_status=http_status),
+        logger.warning(
+            "A Monero sidecar request failed", route=route, failure_kind=failure_kind.value, http_status=http_status
         )
         return failure_kind
 
@@ -68,7 +53,7 @@ class MoneroSidecarApiClient:
         json_body: dict[str, str | int] | None = None,
         request_timeout: httpx.Timeout = SIDECAR_REQUEST_TIMEOUT,
     ) -> ResultModel | MoneroSidecarFailureKind:
-        """The parsed answer, or why there is none: ``input_refused`` on a 400, which is not logged."""
+        """The parsed answer, or why there is none: ``input_invalid`` on a 400, which is not logged."""
         try:
             response = await self.http_client.request(
                 method, f"{self.base_url}{route}", json=json_body, timeout=request_timeout
@@ -76,7 +61,7 @@ class MoneroSidecarApiClient:
         except httpx.HTTPError:
             return self.report_sidecar_failure(MoneroSidecarFailureKind.UNREACHABLE, route=route)
         if response.status_code == HTTP_STATUS_BAD_REQUEST:
-            return MoneroSidecarFailureKind.INPUT_REFUSED
+            return MoneroSidecarFailureKind.INPUT_INVALID
         if not response.is_success:
             return self.report_sidecar_failure(
                 MoneroSidecarFailureKind.HTTP_STATUS, route=route, http_status=response.status_code

@@ -3,7 +3,7 @@
 from pathlib import Path
 import time
 
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 
 class FlowLog:
@@ -11,7 +11,7 @@ class FlowLog:
 
     def __init__(self, scratch_folder: Path) -> None:
         self.log_path = scratch_folder / "e2e_log.jsonl"
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     def write(self, step: str, **details: object) -> None:
         line = {"time": time.strftime("%H:%M:%S"), "step": step, **details}

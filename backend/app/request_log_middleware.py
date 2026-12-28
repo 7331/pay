@@ -1,21 +1,15 @@
-"""One log line per request, describing its shape rather than its values.
-
-Replaces ``uvicorn.access`` (pinned off in ``app.shared.logging``): the line carries the matched route TEMPLATE,
-status and duration, never the path or query. Registered inside the correlation-id middleware (``app.main``) so the
-line carries the correlation id. Pure ASGI, so the line is written in the request's own task and context. It is
-written when the response starts, so ``duration_ms`` is the time to the status line.
-"""
+"""One log line per request, in place of uvicorn's access log. It has the route's template, never the path or query. It
+is written when the response starts, so ``duration_ms`` is the time to the status line."""
 
 import time
 
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+import structlog
 
-from app.models import RequestHandled
-from app.shared.logging import EventLogger
 from app.shared.request import RequestReader
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class RequestLogMiddleware:
@@ -31,13 +25,12 @@ class RequestLogMiddleware:
 
         async def send_logged(message: Message) -> None:
             if message["type"] == "http.response.start":
-                logger.emit(
-                    RequestHandled(
-                        method=request.method,
-                        route=RequestReader().route_template(request),
-                        status=message["status"],
-                        duration_milliseconds=round((time.perf_counter() - started) * 1000, 1),
-                    ),
+                logger.info(
+                    "Request handled",
+                    method=request.method,
+                    route=RequestReader().route_template(request),
+                    status=message["status"],
+                    duration_ms=round((time.perf_counter() - started) * 1000, 1),
                 )
             await send(message)
 

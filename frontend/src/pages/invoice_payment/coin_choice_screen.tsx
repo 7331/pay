@@ -1,10 +1,7 @@
-// The coin pick and the coin-and-network confirmation, one screen: the amount in the invoice's
-// currency, the note, and the accepted coins with what each would ask. `awaiting_asset`: a tap only selects, "Pay 5.00
-// USDC on Polygon" commits (one-way on the server) and is the payer's one tap confirming coin and network
-// (2026-10-12), "Back" deselects. An invoice whose coin is already fixed (a one-coin invoice, or a coin committed in
-// another tab) shows that coin picked and the same button, which only confirms; nothing to deselect. Nobody sees the
-// deposit address before that tap. The seller's `return_url` takes the back slot whenever "Back" has nothing to
-// deselect (2026-10-21): the one back button, never beside it.
+// The coin pick and the coin-and-network confirmation, one screen. `awaiting_asset`: a tap only selects, and "Pay 5.00
+// USDC on Polygon" commits, one-way on the server. An invoice whose coin is already fixed shows it picked under the same
+// button, which only confirms. Nobody sees the deposit address before that tap. The seller's `return_url` takes the back
+// slot whenever "Back" has nothing to deselect: one back button, never two.
 import { useState } from "react"
 
 import { CoinChoiceRows } from "@/components/coin_choice_rows"
@@ -156,7 +153,7 @@ export function InvoiceCoinChoiceScreen({
         }}
         rowsAreDisabled={isCommitting}
       />
-      {/* In view before the address: a payer who sent the wrong coin must not think it vanished (INC-001). */}
+      {/* In view before the address: a payer who sent the wrong coin must not think it vanished. */}
       <StrayPaymentAlert invoice={invoice} className="mt-4" />
       <SellerSupportLine invoice={invoice} />
       <PaymentTrustLine chainKind={(selectedOption ?? paymentOptions[0])?.chain.kind} />

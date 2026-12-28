@@ -150,7 +150,7 @@ class ArbitrumLiveFlow:
             headers=self.gateway.account_headers,
             json={"chain_id": "polygon", "asset_symbol": "USDT"},
         )
-        self.checks.require(refusal.status_code == 409, message="quantity link allowed a second payer")
+        self.checks.require(refusal.status_code == 400, message="quantity link allowed a second payer")
         self.log.write("quantity_payment_sent", invoice=invoice["id"], transaction=transaction_hash, sold_out=True)
         return invoice
 

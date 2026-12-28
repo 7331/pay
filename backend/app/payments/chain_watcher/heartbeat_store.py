@@ -8,12 +8,9 @@ WATCHER_HEARTBEAT_TTL_SECONDS = 900
 
 
 class WatcherHeartbeatStore:
-    """The watcher's heartbeat in Redis, one key per chain written after every completed tick (2026-10-12).
-
-    A copy with a TTL, as everything in Redis here: ``SET`` with ``EX`` replaces the value and
-    its time to live on every write (https://redis.io/docs/latest/commands/set/), so a watcher that stops ticking leaves
-    a key that ages and then disappears. Redis rather than a file in the container: ``reconcile`` (run in another
-    container) reads it too, and the watcher container already reaches Redis on the stack's internal network."""
+    """The watcher's sign of life in Redis, written after every completed tick. It expires, so a watcher that stops
+    leaves a key that ages and then disappears. It is in Redis and not in a file because ``reconcile`` reads it from
+    another container."""
 
     def __init__(self, *, client: Redis) -> None:
         self.client = client

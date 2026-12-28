@@ -1,22 +1,17 @@
 """What the static deposit address services take and return, the watcher's scan included (PLAN.md section 17).
 
 Deposit address request bodies and resources (PLAN.md section 17). Amounts are decimal strings.
-
-Typed log records of the static_deposit_addresses domain. Ids, chains and counts; a creation also names the deposit
-and its destination (the recovery path, as ``invoice_create``), never the salt, the seed or the customer reference.
 """
 
 from datetime import datetime
 from decimal import Decimal
-import logging
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.payments.chains.models import InvoiceChain
 from app.payments.invoices.models import MAXIMUM_INVOICE_ASSETS, AssetSymbol
-from app.shared.logging import LogEvent
-from app.shared.models import ApiRequest, ApiResponse
+from app.shared.models import APIRequest, APIResponse
 
 
 class StaticDepositAddressTotals(BaseModel):
@@ -93,7 +88,7 @@ CUSTOMER_REFERENCE_PATTERN = r"^[A-Za-z0-9_.:@+\-]{1,128}$"
 CUSTOMER_REFERENCE_MAXIMUM_LENGTH = 128
 
 
-class CreateDepositAddressRequest(ApiRequest):
+class CreateDepositAddressRequest(APIRequest):
     customer_reference: str = Field(pattern=CUSTOMER_REFERENCE_PATTERN, max_length=CUSTOMER_REFERENCE_MAXIMUM_LENGTH)
     # An EVM network; left out, the first one ``GET /chains`` lists.
     chain_id: str | None = Field(default=None, max_length=32)
@@ -103,11 +98,12 @@ class CreateDepositAddressRequest(ApiRequest):
     allow_contract_destination: bool = False
 
 
-class DepositAddressPayment(ApiResponse):
+class DepositAddressPayment(APIResponse):
     # `sdp_` and 22 random characters.
     id: str
     asset_symbol: str
-    amount: str
+    # Null while the operator has the network or the coin switched off: its decimals are unknown then.
+    amount: str | None
     # What it was worth when it was credited. Null when uncredited money found no price; a credited payment always has
     # one.
     value_usd: Decimal | None
@@ -122,10 +118,11 @@ class DepositAddressPayment(ApiResponse):
     created_at: datetime
 
 
-class DepositAddressResponse(ApiResponse):
+class DepositAddressResponse(APIResponse):
     id: str
     customer_reference: str
-    chain: InvoiceChain
+    # Null while the operator has the network switched off.
+    chain: InvoiceChain | None
     # The coins it credits.
     asset_symbols: list[str]
     # Where the customer pays, as often as they like.
@@ -143,63 +140,12 @@ class DepositAddressResponse(ApiResponse):
     payments: list[DepositAddressPayment]
 
 
-class DepositAddressPageResponse(ApiResponse):
+class DepositAddressPageResponse(APIResponse):
     items: list[DepositAddressResponse]
     # Fetches the page after this one; null once there is none.
     next_cursor: str | None
 
 
-class DepositAddressSweep(ApiResponse):
+class DepositAddressSweep(APIResponse):
     transaction_hash: str | None
     status: str
-
-
-class StaticDepositAddressCreated(LogEvent):
-    message = "Static deposit address created"
-    operation = "static_deposit_address_create"
-    static_deposit_address_id: str
-    account_id: int
-    chain_key: str
-    deposit_address: str
-    destination_address: str
-
-
-class StaticDepositPaymentRecorded(LogEvent):
-    message = "Money on a static deposit address recorded"
-    operation = "static_deposit_scan"
-    static_deposit_address_id: str
-    asset_symbol: str
-    credited: bool
-    uncredited_reason: str | None
-    attributed: bool
-
-
-class StaticDepositCreditDeferred(LogEvent):
-    message = "Static deposit address left for the next pass: no price for a coin it received"
-    operation = "static_deposit_scan"
-    level = logging.WARNING
-    static_deposit_address_id: str
-    asset_symbol: str
-
-
-class StaticDepositGrossWentDown(LogEvent):
-    message = "A static deposit address holds less than its payments explain; nothing recorded"
-    operation = "static_deposit_scan"
-    level = logging.WARNING
-    static_deposit_address_id: str
-    asset_symbol: str
-
-
-class StaticDepositSweepOutcomeApplied(LogEvent):
-    message = "Static deposit sweep outcome applied"
-    operation = "static_deposit_sweep"
-    static_deposit_address_id: str
-    operation_id: int
-    status: str
-
-
-class StaticDepositSweepRequestedByHand(LogEvent):
-    message = "Static deposit address sweep requested by the operator"
-    operation = "static_deposit_sweep"
-    static_deposit_address_id: str
-    recorded: bool

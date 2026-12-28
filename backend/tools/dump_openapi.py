@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.main import app  # after the path above, so the script runs from any directory
 
 
-class OpenApiDocumentWriter:
+class OpenAPIDocumentWriter:
     """Writes the document the server does not serve. Importing the app reads only the log level, so this needs no
     settings, database or network. Keys are sorted and indented so two dumps diff line by line."""
 
@@ -34,4 +34,4 @@ class OpenApiDocumentWriter:
 
 
 if __name__ == "__main__":
-    OpenApiDocumentWriter().run_command_line()
+    OpenAPIDocumentWriter().run_command_line()

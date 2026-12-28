@@ -1,6 +1,6 @@
 from app.payments.chain_watcher.models import ReconciliationFinding
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.models import InvoiceSettlementState
 from app.payments.settlements.enums import OperationKind, OperationStatus
@@ -72,7 +72,7 @@ class SettlementConsistencyFinder:
         self,
         invoice_id: str,
         *,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         state: InvoiceSettlementState | None,
         operations: list[OperationValue],
     ) -> ReconciliationFinding | None:

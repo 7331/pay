@@ -26,8 +26,8 @@ class MixedNetworkScenarios:
                 self.races.scenario_quantity_one_link_races_two_networks_and_frees_the_slot_after_expiry
             ),
             **self.payments.scenarios(),
-            "scenario_pair_is_one_way_and_a_racing_second_pick_is_refused": (
-                self.races.scenario_pair_is_one_way_and_a_racing_second_pick_is_refused
+            "scenario_pair_is_one_way_and_a_racing_second_pick_fails": (
+                self.races.scenario_pair_is_one_way_and_a_racing_second_pick_fails
             ),
             **self.makers.scenarios(),
         }

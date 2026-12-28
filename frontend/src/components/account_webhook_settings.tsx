@@ -1,9 +1,6 @@
-// `/settings`' "Webhook" row ("Off" or the URL's host) and its sheet (2026-10-12, rows 2026-10-14): one URL the
-// account's own server gets every invoice event at, signed per Standard Webhooks. Setting or changing the URL and
-// rotating the secret ask for a fresh passkey check; the `whsec_` secret shows once, as the sheet's next step.
-// "Send test event" queues the picked type (2026-10-21): `webhook.test` (a message, the default) or a sample invoice in
-// the state that invoice event leaves one in, signed like a real one and marked `"is_test": true`. The newest
-// deliveries follow (account_webhook_delivery_list.tsx). Everything acts at once.
+// `/settings`' "Webhook" row and its sheet: one URL the account's own server gets every invoice event at, signed per
+// Standard Webhooks. Changing the URL or rotating the secret asks for a fresh passkey check; the `whsec_` secret shows
+// once. "Send test event" queues a sample of the picked type, signed like a real one and marked `"is_test": true`.
 import { RotateCw, Send } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
@@ -44,10 +41,8 @@ import { cn } from "@/lib/class_names"
 // While a delivery is queued or retrying soon, the list rereads itself this often.
 const pendingDeliveryRefreshMilliseconds = 4000
 
-// The types "Send test event" offers, as `POST /api/v1/account/webhook/test-events` takes them: the plain test first,
-// then every invoice event an account's EVM invoice can send (PLAN.md section 8), a schedule's new invoice (section
-// 18) and every customer address event (PLAN.md section 17); no refund events, which only invoices paying the
-// operator's own address get. Kept in step with the API's WebhookTestEventType (a 400 otherwise).
+// The types "Send test event" offers: the plain test first, then every event an account's own invoice, schedule or
+// customer address can send. No refund events, which only invoices paying the operator's own address get.
 const testWebhookEventTypes: WebhookTestEventType[] = [
   "webhook.test",
   "invoice.payment_detected",

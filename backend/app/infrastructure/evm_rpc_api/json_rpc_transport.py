@@ -24,10 +24,9 @@ REQUEST_HEADERS = {
 }
 
 
-class JsonRpcTransport:
-    """Sends one endpoint's requests and decodes the replies, which it does not judge. Request ids count up from 0 over
-    the transport's life, single and batched requests alike. An HTTP status of 400 or above raises
-    ``httpx.HTTPStatusError`` with the headers and without reading the body; nothing is retried."""
+class JSONRPCTransport:
+    """Sends one node's requests and returns the parsed replies without judging them. An HTTP status of 400 or above
+    raises ``httpx.HTTPStatusError`` with the headers and no body, and nothing is retried."""
 
     def __init__(self, rpc_url: str) -> None:
         self.rpc_url = rpc_url
@@ -42,30 +41,30 @@ class JsonRpcTransport:
             verify=ssl.create_default_context(),
         )
 
-    async def send_request(self, method: str, *, parameters: list[JsonValue]) -> object:
-        return await self.post(self.build_request(method, parameters=parameters))
-
     def build_batch(self, method: str, *, parameter_lists: Sequence[list[JsonValue]]) -> list[dict[str, JsonValue]]:
         """One batch of the same method, each request with an ``id`` of its own to match its reply by."""
         return [self.build_request(method, parameters=parameters) for parameters in parameter_lists]
-
-    async def send_batch(self, requests: Sequence[dict[str, JsonValue]]) -> object:
-        """The reply comes back as the endpoint ordered it."""
-        return await self.post(list(requests))
 
     def build_request(self, method: str, *, parameters: list[JsonValue]) -> dict[str, JsonValue]:
         return {"id": next(self.request_ids), "jsonrpc": "2.0", "method": method, "params": parameters}
 
     async def post(self, payload: JsonValue) -> object:
-        async with (
-            asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
-            self.http_client.stream(
-                "POST", self.rpc_url, content=to_json(payload), headers=REQUEST_HEADERS
-            ) as response,
-        ):
-            if response.status_code >= httpx.codes.BAD_REQUEST:
-                response.raise_for_status()
-            return from_json(await response.aread())
+        try:
+            async with (
+                asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
+                self.http_client.stream(
+                    "POST", self.rpc_url, content=to_json(payload), headers=REQUEST_HEADERS
+                ) as response,
+            ):
+                if response.status_code >= httpx.codes.BAD_REQUEST:
+                    response.raise_for_status()
+                body = await response.aread()
+        except TimeoutError as error:
+            raise httpx.ReadTimeout(f"no complete reply within {REQUEST_TIMEOUT_SECONDS} s") from error
+        try:
+            return from_json(body)
+        except ValueError as error:
+            raise httpx.DecodingError("the reply is not JSON") from error
 
     async def close(self) -> None:
         await self.http_client.aclose()

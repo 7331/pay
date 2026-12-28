@@ -5,3 +5,10 @@
 export function normalizeUnderpaymentTolerancePercentText(percentText: string): string {
   return percentText.trim().replace(",", ".")
 }
+
+// The sentence under the field, "" for a text the API takes; an empty one means the default.
+export function describeUnderpaymentTolerancePercentProblem(percentText: string): string {
+  const normalizedText = normalizeUnderpaymentTolerancePercentText(percentText)
+  if (!normalizedText || (/^\d+(\.\d{1,2})?$/.test(normalizedText) && Number(normalizedText) <= 5)) return ""
+  return "From 0 to 5, at most 2 decimals, or empty for the default."
+}

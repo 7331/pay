@@ -1,18 +1,14 @@
 """Price reads and quotes other domains use.
 
 ``GET /api/v1/rates`` (2026-10-21): each enabled coin's price as the invoices are quoted at.
-
-Typed log records of price reads.
 """
 
 from datetime import datetime
 from decimal import Decimal
-import logging
 
 from pydantic import BaseModel, ConfigDict
 
-from app.shared.logging import LogEvent
-from app.shared.models import ApiResponse
+from app.shared.models import APIResponse
 
 
 class ChainPrices(BaseModel):
@@ -41,7 +37,7 @@ class QuoteValue(BaseModel):
     superseded_at: datetime | None
 
 
-class AssetRateResponse(ApiResponse):
+class AssetRateResponse(APIResponse):
     # The same coin on two chains has a row (and a feed) on each.
     chain_id: str
     asset_symbol: str
@@ -52,30 +48,8 @@ class AssetRateResponse(ApiResponse):
     eur: str | None
 
 
-class RateListResponse(ApiResponse):
+class RateListResponse(APIResponse):
     """Every rate at once: ``next_cursor`` is always null."""
 
     items: list[AssetRateResponse]
     next_cursor: str | None
-
-
-class PriceFeedStale(LogEvent):
-    level = logging.WARNING
-    message = "A Chainlink feed answer is older than the chain allows"
-    operation = "price_read"
-    chain_key: str
-    feed_address: str
-    age_seconds: int
-
-
-class PriceFeedUnreadable(LogEvent):
-    level = logging.WARNING
-    message = "Chainlink feeds could not be read"
-    operation = "price_read"
-    chain_key: str
-
-
-class PriceCacheUnavailable(LogEvent):
-    level = logging.WARNING
-    message = "The price cache in Redis is unavailable; reading the feeds"
-    operation = "price_read"

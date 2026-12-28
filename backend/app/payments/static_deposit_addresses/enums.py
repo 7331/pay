@@ -19,3 +19,11 @@ class StaticDepositAddressEventType(StrEnum):
     STRAY_PAYMENT = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}stray_payment"
     SWEPT = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}swept"
     SWEEP_FAILED = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}sweep_failed"
+
+
+class StaticDepositAddressErrorCode(StrEnum):
+    """Why a request about a deposit address fails: the answer's ``detail``."""
+
+    # The account holds ``PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT`` already.
+    DEPOSIT_ADDRESS_LIMIT_REACHED = "deposit_address_limit_reached"
+    DEPOSIT_ADDRESS_NOT_FOUND = "deposit_address_not_found"

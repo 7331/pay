@@ -1,7 +1,7 @@
 // "Accept": the chain's coins as logo toggles, in the server's order. The API says which start ticked: the account's
 // saved coins signed in, else the chain's `default_accepted_assets` (POL, USDC, USDT); the rest sit one tap away
 // behind "+N more". At least one stays ticked: unticking the last one shakes it and says so under the chips.
-// Unticked chips are greyed (logo in grayscale, muted text), so ticked ones stand out at a glance (2026-10-11).
+// Unticked chips are greyed (logo in grayscale, muted text), so ticked ones stand out at a glance.
 import { Check, ChevronDown } from "lucide-react"
 import { AnimatePresence, motion, useAnimate, useReducedMotion } from "motion/react"
 import { useEffect, useRef, useState } from "react"
@@ -15,7 +15,7 @@ import { cn } from "@/lib/class_names"
 const coinsShownBeforeExpanding = 4
 const lastCoinMessageMilliseconds = 2400
 // A short sideways "no": https://motion.dev/docs/react-use-animate
-const refusalShakeKeyframes = [0, -6, 6, -4, 4, 0]
+const lastCoinShakeKeyframes = [0, -6, 6, -4, 4, 0]
 
 export function AcceptedCoinPicker({
   chainAssets,
@@ -55,15 +55,15 @@ export function AcceptedCoinPicker({
       onAcceptedSymbolsChange(nextSymbols)
       return
     }
-    refuseUntickingLastCoin(assetSymbol)
+    showLastCoinMessage(assetSymbol)
   }
 
-  function refuseUntickingLastCoin(assetSymbol: string) {
+  function showLastCoinMessage(assetSymbol: string) {
     window.clearTimeout(lastCoinMessageTimer.current)
     setShowsLastCoinMessage(true)
     lastCoinMessageTimer.current = window.setTimeout(() => setShowsLastCoinMessage(false), lastCoinMessageMilliseconds)
     if (prefersReducedMotion) return
-    void animateInCoinPicker(`[data-testid="${buildToggleTestId(assetSymbol)}"]`, { x: refusalShakeKeyframes }, { duration: 0.35 })
+    void animateInCoinPicker(`[data-testid="${buildToggleTestId(assetSymbol)}"]`, { x: lastCoinShakeKeyframes }, { duration: 0.35 })
   }
 
   return (

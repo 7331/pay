@@ -7,16 +7,16 @@ import httpx
 from app.config import ApplicationSettings
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
-from app.lifespan.resources import ApiResources
+from app.lifespan.resources import APIResources
 from app.lifespan.store_opener import StoreOpener
 from app.payments.account_events.stream_service import AccountEventStreamService
 from app.payments.account_webhooks.configuration import AccountWebhookConfigurationReader
 from app.payments.account_webhooks.delivery_service import AccountWebhookDeliveryService
-from app.payments.chain_watcher.ip_api_key_alert_service import IpApiKeyAlertService
+from app.payments.chain_watcher.ip_api_key_alert_service import IPAPIKeyAlertService
 from app.payments.chain_watcher.watcher_liveness_service import WatcherLivenessService
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 from app.payments.pages.sandbox_page_reader import SandboxPageReader
 from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.static_deposit_addresses.configuration import StaticDepositAddressSettings
@@ -26,17 +26,12 @@ DATABASE_POOL_SIZE = 5
 SIDE_TRANSACTION_POOL_SIZE = 2
 
 
-class ApiResourcesOpener:
-    """Opens the API process's clients once and wires its long-lived services.
+class APIResourcesOpener:
+    """Opens the API's clients once and wires its services. The API faces the internet, so it does not start while an
+    operator key variable is set, nor with a schema behind Alembic head or a node on another chain id. Migrations run in
+    the deploy, never here."""
 
-    Startup refuses a schema behind Alembic head, an RPC endpoint serving another chain id, and any operator key variable
-    that is set. The internet-facing API never holds an operator key, not even its address (2026-10-13): a sweep it asks
-    for names the zero address and the runner picks a sweeper when it signs, a refund is always signed by the refund key,
-    and the compose files blank the key variables for the api service. The watcher and the CLI (run in the watcher
-    container) read the keys. Migrations are a deploy step (the compose ``migrate`` service).
-    """
-
-    def refuse_operator_keys_in_api_process(self) -> None:
+    def raise_if_operator_keys_are_set(self) -> None:
         names = SettlementConfigurationReader().find_set_operator_key_variable_names()
         if names:
             raise RuntimeError(
@@ -52,8 +47,8 @@ class ApiResourcesOpener:
         )
 
     @asynccontextmanager
-    async def open_api_resources(self) -> AsyncGenerator[ApiResources]:
-        self.refuse_operator_keys_in_api_process()
+    async def open_api_resources(self) -> AsyncGenerator[APIResources]:
+        self.raise_if_operator_keys_are_set()
         async with AsyncExitStack() as exit_stack:
             application_settings = ApplicationSettings()
             database, redis_client = await StoreOpener().open_stores(
@@ -72,7 +67,7 @@ class ApiResourcesOpener:
                 webhook_allow_private_hosts=webhook_switches.allow_private_hosts,
                 application_settings=application_settings,
             )
-            operator_alert_account_id = OperatorAccountIdsParser().find_operator_alert_account_id(
+            operator_alert_account_id = OperatorAccountIDsParser().find_operator_alert_account_id(
                 invoice_wiring.invoice_settings.operator_account_ids_text
             )
             # Webhooks: no redirects (Standard Webhooks treats a 3xx as a failure) and no proxy from the environment. Each
@@ -89,7 +84,7 @@ class ApiResourcesOpener:
             discord_http_client = await exit_stack.enter_async_context(
                 httpx.AsyncClient(follow_redirects=False, trust_env=False)
             )
-            yield ApiResources(
+            yield APIResources(
                 database=database,
                 redis_client=redis_client,
                 rate_limiter=RateLimiter(redis_client.client),
@@ -119,7 +114,7 @@ class ApiResourcesOpener:
                     public_base_url=invoice_wiring.public_base_url,
                     chains_service=invoice_wiring.chains_service,
                 ),
-                ip_api_key_alert_service=IpApiKeyAlertService(
+                ip_api_key_alert_service=IPAPIKeyAlertService(
                     redis=redis_client.client,
                     session_factory=database.session_factory,
                     operator_alert_account_id=operator_alert_account_id,

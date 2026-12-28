@@ -215,7 +215,7 @@ class PolygonLivePaymentScenarios:
         )
         second_accept = await self.http_client.post(accept_url, headers=self.gateway.account_headers)
         self.checks.require(
-            second_accept.status_code == 409, message=f"a second accept-partial-payment got {second_accept.status_code}"
+            second_accept.status_code == 400, message=f"a second accept-partial-payment got {second_accept.status_code}"
         )
         return {"inside": inside["id"], "outside": outside["id"], "outside_sweeps": outside["sweeps"]}
 
@@ -233,7 +233,7 @@ class PolygonLivePaymentScenarios:
             f"{API_URL}/invoices/{invoice['id']}/cancel", headers=self.gateway.account_headers
         )
         await self.chain.wait_for_receipt(payment_hash)
-        if cancel_reply.status_code == 409:
+        if cancel_reply.status_code == 400:
             invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
             return {"invoice": invoice["id"], "cancel": "refused", "status": invoice["status"]}
         self.checks.require(

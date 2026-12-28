@@ -1,14 +1,7 @@
-"""Operator alerts the host raises, not the watcher: its systemd backup units failing (2026-10-12).
-
-``pay-7331-backup-failed.service`` (the backup's ``OnFailure=``) and the restore drill's ``ExecStopPost=`` run
-``docker exec pay-7331-api python -m app.cli record-operator-alert --kind ...``, which records the alert through
-``OperatorAlertRecorder`` like every other (once per kind while it lasts, then at the reminder cadence; shown on the
-operator's /activity), beside the marker file and journal line they already leave. The message is fixed per kind here,
-so no host text with a secret reaches /activity; ``--detail`` adds only systemd's result words.
-"""
+"""Alerts the host raises when its backup or restore drill fails. The text is fixed for each kind, so nothing secret
+from the host reaches the operator's activity page."""
 
 from app.payments.chain_watcher.enums import HostOperatorAlertKind
-from app.payments.chain_watcher.models import ReconciliationFinding
 
 # systemd's $MONITOR_SERVICE_RESULT / $SERVICE_RESULT, $..._EXIT_CODE and $..._EXIT_STATUS words, e.g.
 # "result=exit-code code=exited status=1" (https://github.com/systemd/systemd/blob/main/man/systemd.exec.xml).
@@ -23,19 +16,3 @@ HOST_OPERATOR_ALERT_MESSAGES: dict[HostOperatorAlertKind, str] = {
     "backup may not restore. On the host: `journalctl -u pay-7331-backup-verify` says why; "
     "/var/lib/pay-7331/backup-verify-failed stays until a drill passes.",
 }
-
-
-class HostOperatorAlertFindingBuilder:
-    """The finding ``OperatorAlertRecorder`` records for a failed backup unit."""
-
-    def build_host_operator_alert_finding(
-        self, kind: HostOperatorAlertKind, *, detail: str | None
-    ) -> ReconciliationFinding:
-        message = HOST_OPERATOR_ALERT_MESSAGES[kind]
-        return ReconciliationFinding(
-            problem_key=kind.value,
-            alert_kind=kind.value,
-            invoice_id=None,
-            message=f"{message} ({detail})" if detail else message,
-            columns={"kind": kind.value, "detail": detail or ""},
-        )

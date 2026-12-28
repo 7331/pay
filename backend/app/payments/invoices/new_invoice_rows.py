@@ -48,20 +48,15 @@ class NewInvoiceRowBuilder:
         admitted_client_network: AdmittedClientNetwork | None,
         payment_terms_by_chain: dict[str, InvoicePaymentTerms],
     ) -> Invoice:
-        """One chain with one asset starts ``awaiting_payment``; several assets or several chains ``awaiting_asset``. A
-        crypto amount is due as asked. ``chain_key`` and ``assets`` are the first offered chain's: a placeholder the
-        API never shows, until the payer picks. ``payment_terms_by_chain`` has every offered chain's resolved terms
-        (``invoice_payment_terms.py``)."""
+        """The row of a new invoice, ``awaiting_payment`` with one coin on one chain and ``awaiting_asset`` otherwise.
+        Until the payer picks, ``chain_key`` and ``assets`` are just the first offered chain's, and the API never shows
+        them."""
         now = datetime.now(UTC)
         payment_terms = InvoicePaymentTermsResolver().find_payment_terms_while_choosing(payment_terms_by_chain)
         chain_key, assets = next(iter(offered_assets.items()))
         single_asset = self.find_single_asset(offered_assets)
         crypto_amount_base_units = (
-            None
-            if is_fiat
-            else BaseUnitConverter().to_base_units(
-                new_invoice.amount, decimals=assets[0].decimals, field_name="price.amount"
-            )
+            None if is_fiat else BaseUnitConverter().to_base_units(new_invoice.amount, decimals=assets[0].decimals)
         )
         return Invoice(
             id=invoice_id,

@@ -1,34 +1,25 @@
-"""PriceQuoteService: Chainlink prices per chain and the quotes made from them (PLAN.md section 4).
-
-On a rollup the read also gates on the chain's L2 Sequencer Uptime Feed (``chainlink_api``, PLAN.md section 15): no
-price while the sequencer is down or for an hour after it is back.
-
-A price is the feed's answer (> 0) scaled by its decimals and refused when older than its asset's
-``maximum_price_age_seconds`` (the chain's for EUR/USD and for an asset that sets none) on every endpoint that
-answers. A quote converts a fiat amount to the asset's base
-units, rounded up, and holds until ``expires_at``; a new quote for an invoice supersedes its live one, so one quote is
-live at a time.
-"""
+"""Prices from Chainlink and the quotes made from them (PLAN.md sections 4 and 15). A price that is too old on every
+node is rejected, and so is any price on a rollup while its sequencer is down or back for less than an hour. An invoice
+has one live quote at a time, with the amount rounded up."""
 
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
+from http import HTTPStatus
 
+from fastapi import HTTPException
+import httpx
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.exceptions import HTTPException
+import structlog
 
-from app.infrastructure.chainlink_api.client import ChainlinkApiClient
-from app.infrastructure.chainlink_api.failure_reader import ChainlinkFailureReader
+from app.infrastructure.chainlink_api.client import ChainlinkAPIClient
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.price_quotes.models import (
     AssetRateResponse,
     ChainPrices,
-    PriceCacheUnavailable,
-    PriceFeedStale,
-    PriceFeedUnreadable,
     QuoteValue,
     RateListResponse,
 )
@@ -36,14 +27,11 @@ from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.price_quotes.repository import PriceQuoteRepository
 from app.payments.price_quotes.store import PriceStore
 from app.payments.price_quotes.tables import PriceQuote
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.api_refusal_reader import ApiRefusalReader
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
+from app.shared.enums import RequestErrorCode
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # EUR per coin is a quotient: 8 decimals, as Chainlink's USD feeds answer.
 EUR_RATE_QUANTUM = Decimal("0.00000001")
@@ -59,7 +47,7 @@ class PriceQuoteService:
         *,
         redis: Redis,
         chains_service: ChainsService,
-        chainlink_clients: dict[str, ChainlinkApiClient],
+        chainlink_clients: dict[str, ChainlinkAPIClient],
     ) -> None:
         self.repository = PriceQuoteRepository(session=session)
         self.store = PriceStore(client=redis)
@@ -100,30 +88,28 @@ class PriceQuoteService:
             cached = await self.store.find_chain_prices(chain_key)
             marked_unavailable = cached is None and await self.store.is_marked_unavailable(chain_key)
         except RedisError:
-            logger.emit(PriceCacheUnavailable())
+            logger.warning("The price cache in Redis is unavailable; reading the feeds")
             cached = None
             marked_unavailable = False
         # A copy written before an asset was added to chains.toml lacks it: read the feeds instead (2026-10-11).
         if cached is not None and all(asset.symbol in cached.asset_prices_usd for asset in chain.assets):
             return cached
         if marked_unavailable:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.PRICE_UNAVAILABLE, message="prices are unavailable right now; try again shortly"
-            )
+            raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.PRICE_UNAVAILABLE)
         try:
             prices = await self.read_feeds(chain)
-        except HTTPException as refusal:
-            if ApiRefusalReader().read_api_refusal(refusal).code is not ApiErrorCode.PRICE_UNAVAILABLE:
+        except HTTPException as error:
+            if error.detail != RequestErrorCode.PRICE_UNAVAILABLE:
                 raise
             try:
                 await self.store.mark_unavailable(chain_key)
             except RedisError:
-                logger.emit(PriceCacheUnavailable())
+                logger.warning("The price cache in Redis is unavailable; reading the feeds")
             raise
         try:
             await self.store.write_chain_prices(prices)
         except RedisError:
-            logger.emit(PriceCacheUnavailable())
+            logger.warning("The price cache in Redis is unavailable; reading the feeds")
         return prices
 
     async def read_feeds(self, chain: ChainConfiguration) -> ChainPrices:
@@ -140,22 +126,23 @@ class PriceQuoteService:
                 maximum_age_seconds_by_feed=maximum_age_seconds_by_feed,
                 sequencer_uptime_feed=chain.sequencer_uptime_feed,
             )
-        except ConnectionError as feed_error:
-            if ChainlinkFailureReader().find_failure(feed_error) is None:
-                raise
-            logger.emit(PriceFeedUnreadable(chain_key=chain.key))
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.PRICE_UNAVAILABLE, message="prices are unavailable right now; try again shortly"
-            ) from feed_error
+        except httpx.HTTPError as error:
+            logger.warning("Chainlink feeds could not be read", chain_key=chain.key)
+            raise HTTPException(
+                status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.PRICE_UNAVAILABLE
+            ) from error
         now_timestamp = int(datetime.now(UTC).timestamp())
         for reading, maximum_age_seconds in zip(readings, maximum_age_seconds_by_feed, strict=True):
             age_seconds = now_timestamp - reading.updated_at_timestamp
             if age_seconds > maximum_age_seconds:
-                logger.emit(
-                    PriceFeedStale(chain_key=chain.key, feed_address=reading.feed_address, age_seconds=age_seconds),
+                logger.warning(
+                    "A Chainlink feed answer is older than the chain allows",
+                    chain_key=chain.key,
+                    feed_address=reading.feed_address,
+                    age_seconds=age_seconds,
                 )
-                raise ApiRefusalBuilder().build(
-                    ApiErrorCode.PRICE_UNAVAILABLE, message="a price feed is stale; try again later"
+                raise HTTPException(
+                    status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.PRICE_UNAVAILABLE
                 )
         return ChainPrices(
             chain_key=chain.key,
@@ -175,8 +162,8 @@ class PriceQuoteService:
                 continue
             try:
                 prices: ChainPrices | None = await self.read_chain_prices(chain.key)
-            except HTTPException as refusal:
-                if ApiRefusalReader().read_api_refusal(refusal).code is not ApiErrorCode.PRICE_UNAVAILABLE:
+            except HTTPException as error:
+                if error.detail != RequestErrorCode.PRICE_UNAVAILABLE:
                     raise
                 prices = None
             for asset in chain.assets:

@@ -1,9 +1,11 @@
+from http import HTTPStatus
+
+from fastapi import HTTPException
 from fastapi.responses import FileResponse, Response
 
 from app.payments.pages.revalidated_static_files import PAGE_SECURITY_HEADERS
 from app.payments.pages.sandbox_page_reader import FRONTEND_PAGE_PATH, SandboxPageReader
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
+from app.shared.enums import RequestErrorCode
 
 PAGE_HEADERS = {"Cache-Control": "no-cache", **PAGE_SECURITY_HEADERS}
 
@@ -17,9 +19,7 @@ class AppPageResponder:
 
     def build_page_response(self, *, status_code: int = 200) -> Response:
         if not FRONTEND_PAGE_PATH.is_file():
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.NOT_FOUND, message="the frontend is not built into this deployment"
-            )
+            raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=RequestErrorCode.NOT_FOUND)
         if self.sandbox:
             return Response(
                 self.sandbox_page_reader.read_sandbox_page_html(FRONTEND_PAGE_PATH),

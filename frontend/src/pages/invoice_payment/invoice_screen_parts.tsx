@@ -201,8 +201,8 @@ export function SellerSupportLine({ invoice }: { invoice: PublicInvoice }) {
   )
 }
 
-// Money in a coin the invoice did not ask for (INC-001, 2026-10-11): calm, not an error. The payer's money is safe and
-// the seller has it, so the page says so in one Alert on every screen past the coin choice.
+// Money in a coin the invoice did not ask for: calm, not an error. The payer's money is safe and the seller has it, so
+// the page says so in one Alert on every screen past the coin choice.
 export function StrayPaymentAlert({ invoice, className }: { invoice: PublicInvoice; className?: string }) {
   const strayPaymentLine = describeStrayPaymentLine(invoice)
   if (!strayPaymentLine) return null

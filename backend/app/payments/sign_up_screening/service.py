@@ -1,39 +1,29 @@
-"""SignUpScreeningService: the ip-api checks on sign-up, the only screened step (invoices,
-payers and API tokens are not screened); verdicts cached by salted IP hash (PLAN.md section 9).
+"""Checks a sign-up's IP address with ip-api, the only step we screen (PLAN.md section 9). When ip-api cannot answer
+everyone gets in, unless ``PAY_SCREENING_FAIL_CLOSED`` is set. A rejected key leaves a marker in Redis that alerts the
+operator, so screening never stays off unnoticed."""
 
-A non-public client address (loopback, private: local development) is admitted without a lookup. Otherwise the
-proxy, hosting and country flags apply. ip-api failing (or no key) admits unless
-``PAY_SCREENING_FAIL_CLOSED`` is set. ip-api rejecting the key (expired: the pro key is prepaid and renewed by hand)
-also leaves a Redis marker, from which the API records an ``operator.alert`` ``ip_api_key_rejected``
-(``ip_api_key_rejection_service.py``), so screening does not stay off unnoticed (2026-10-13).
-"""
-
+from http import HTTPStatus
 import ipaddress
 
+from fastapi import HTTPException
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
+import structlog
 
-from app.infrastructure.ip_api.client import IpApiClient
-from app.infrastructure.ip_api.enums import IpApiFailureKind
-from app.infrastructure.ip_api.models import IpAddressReputation, IpApiFailure
+from app.infrastructure.ip_api.client import IPAPIClient
+from app.infrastructure.ip_api.enums import IPAPIFailureKind
+from app.infrastructure.ip_api.models import IPAddressReputation, IPAPIFailure
 from app.payments.sign_up_screening.configuration import ScreeningSettings
-from app.payments.sign_up_screening.models import (
-    IpApiKeyRejectionNotMarked,
-    ScreeningCacheUnavailable,
-    SignUpRefused,
-    SignUpScreeningLookupFailed,
-)
+from app.payments.sign_up_screening.enums import SignUpErrorCode
 from app.payments.sign_up_screening.store import ScreeningStore
-from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.client_network import ClientNetworkHasher
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
+from app.shared.enums import RequestErrorCode
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class SignUpScreeningService:
-    def __init__(self, redis: Redis, *, ip_api_client: IpApiClient | None, settings: ScreeningSettings) -> None:
+    def __init__(self, redis: Redis, *, ip_api_client: IPAPIClient | None, settings: ScreeningSettings) -> None:
         self.ip_api_client = ip_api_client
         self.store = ScreeningStore(client=redis)
         self.settings = settings
@@ -44,7 +34,7 @@ class SignUpScreeningService:
         )
 
     async def screen_client_ip_address(self, client_ip_address: str) -> None:
-        """Refuse, as ``sign_up_refused``, an address the flags block."""
+        """A 400 with a ``SignUpErrorCode`` for an address the flags block."""
         try:
             address = ipaddress.ip_address(client_ip_address)
         except ValueError:
@@ -54,62 +44,62 @@ class SignUpScreeningService:
         reputation = await self.read_reputation(client_ip_address) if address is not None else None
         if reputation is None:
             if self.settings.screening_fail_closed:
-                raise ApiRefusalBuilder().build(
-                    ApiErrorCode.SIGN_UP_SCREENING_UNAVAILABLE,
-                    message="your network could not be checked; try again later",
+                raise HTTPException(
+                    status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SIGN_UP_SCREENING_UNAVAILABLE
                 )
             return
         blocked_country_codes = {
             code.strip().upper() for code in self.settings.screening_blocked_country_codes.split(",") if code.strip()
         }
         if self.settings.screening_block_proxy and reputation.proxy:
-            self.refuse("proxy", message="sign-ups through VPNs, proxies and Tor are not accepted here")
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SignUpErrorCode.SIGN_UP_VPN_NOT_ALLOWED)
         if self.settings.screening_block_hosting and reputation.hosting:
-            self.refuse("hosting", message="sign-ups from data-centre addresses are not accepted here")
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST, detail=SignUpErrorCode.SIGN_UP_DATA_CENTRE_NOT_ALLOWED
+            )
         if reputation.country_code.upper() in blocked_country_codes:
-            self.refuse("country", message="sign-ups from your country are not accepted here")
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SignUpErrorCode.SIGN_UP_COUNTRY_NOT_ALLOWED)
 
-    def refuse(self, reason: str, *, message: str) -> None:
-        logger.emit(SignUpRefused(reason=reason))
-        raise ApiRefusalBuilder().build(ApiErrorCode.SIGN_UP_REFUSED, message=message)
-
-    async def read_reputation(self, client_ip_address: str) -> IpAddressReputation | None:
+    async def read_reputation(self, client_ip_address: str) -> IPAddressReputation | None:
         """ip-api's answer, cached by IP hash; None when ip-api cannot answer."""
         client_ip_hash = self.hash_client_ip(client_ip_address)
         try:
             cached = await self.store.find_reputation(client_ip_hash)
         except RedisError:
-            logger.emit(ScreeningCacheUnavailable())
+            logger.warning("The screening verdict cache in Redis is unavailable")
             cached = None
         if cached is not None:
             return cached
         if self.ip_api_client is None:
-            logger.emit(
-                SignUpScreeningLookupFailed(fail_closed=self.settings.screening_fail_closed, reason="no_ip_api_key"),
+            logger.warning(
+                "ip-api lookup failed during sign-up screening",
+                fail_closed=self.settings.screening_fail_closed,
+                reason="no_ip_api_key",
             )
             return None
         match await self.ip_api_client.read_ip_address_reputation(client_ip_address):
-            case IpApiFailure() as failure:
-                logger.emit(
-                    SignUpScreeningLookupFailed(
-                        fail_closed=self.settings.screening_fail_closed,
-                        reason=failure.kind.value,
-                        ip_api_message=failure.ip_api_message,
-                    ),
+            case IPAPIFailure() as failure:
+                logger.warning(
+                    "ip-api lookup failed during sign-up screening",
+                    fail_closed=self.settings.screening_fail_closed,
+                    reason=failure.kind.value,
+                    ip_api_message=failure.ip_api_message,
                 )
-                if failure.kind is IpApiFailureKind.KEY_REJECTED:
+                if failure.kind is IPAPIFailureKind.KEY_REJECTED:
                     await self.mark_ip_api_key_rejected(failure.ip_api_message or "")
                 return None
-            case IpAddressReputation() as reputation:
+            case IPAddressReputation() as reputation:
                 pass
         try:
             await self.store.write_reputation(client_ip_hash, reputation=reputation)
         except RedisError:
-            logger.emit(ScreeningCacheUnavailable())
+            logger.warning("The screening verdict cache in Redis is unavailable")
         return reputation
 
     async def mark_ip_api_key_rejected(self, ip_api_message: str) -> None:
         try:
             await self.store.write_ip_api_key_rejection(ip_api_message)
         except RedisError:
-            logger.emit(IpApiKeyRejectionNotMarked())
+            logger.warning(
+                "ip-api rejected the screening key, and Redis did not take the marker the operator alert reads"
+            )

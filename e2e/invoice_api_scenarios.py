@@ -4,11 +4,11 @@ import secrets
 
 from eth_account import Account
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from stack_accounts import DEV_ADDRESSES
 
 
-class InvoiceApiScenarios:
+class InvoiceAPIScenarios:
     """Replacing an expired order, and the shapes a client is most likely to get wrong."""
 
     def __init__(self, stack: ForkStack) -> None:
@@ -18,14 +18,14 @@ class InvoiceApiScenarios:
         self.api = stack.api
         self.http_client = stack.http_client
         self.database = stack.database
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
 
     async def scenario_refreshed_order_paid_and_late_money_on_the_old_deposit(self) -> dict[str, object]:
         """``replace_expired`` (2026-10-21): a live invoice comes back unchanged; once it expired, a new invoice with a new
         deposit replaces it for the order (``?order_id=`` finds the new one, the two point at each other) and is paid;
         POL sent afterwards to the old deposit is late money on the old invoice, swept to the destination, and the new
-        invoice's amounts do not move. An order whose expired invoice got late money is refused 409
+        invoice's amounts do not move. An order whose expired invoice got late money is refused 400
         ``invoice_not_replaceable``."""
         destination = Account.create().address
         payer = self.payer.address
@@ -131,7 +131,7 @@ class InvoiceApiScenarios:
             condition=lambda current: bool(current["has_late_payment"]),
         )
         # Not ``create_invoice``, which raises on a refusal.
-        refused_reply = await self.http_client.post(
+        error_reply = await self.http_client.post(
             f"{self.api.url}/invoices",
             json={
                 "price": {"amount": "1", "currency": self.network.native_symbol},
@@ -142,11 +142,11 @@ class InvoiceApiScenarios:
             headers=self.api.account_headers,
         )
         self.checks.require(
-            refused_reply.status_code == 409 and refused_reply.json()["code"] == "invoice_not_replaceable",
-            message=f"refresh after late money: {refused_reply.status_code} {refused_reply.text[:200]}",
+            error_reply.status_code == 400 and error_reply.json()["detail"] == "invoice_not_replaceable",
+            message=f"refresh after late money: {error_reply.status_code} {error_reply.text[:200]}",
         )
         return {"old_invoice_id": old_invoice_id, "new_invoice_id": new_invoice_id, "destination_wei": destination_balance,
-                "old_invoice_events": old_event_types, "refused_refresh": refused_reply.json()["code"]}  # fmt: skip
+                "old_invoice_events": old_event_types, "refresh_error": error_reply.json()["detail"]}  # fmt: skip
 
     async def create_native_invoice(self, **fields: object) -> dict[str, object]:
         """An invoice of 1 native coin; ``fields`` are the request's other fields by their own names."""
@@ -160,8 +160,8 @@ class InvoiceApiScenarios:
         field the API does not know."""
         invoice_id = await self.check_unpicked_invoice_names_no_network()
         link_summary = await self.check_payment_link_invoices_are_paged()
-        refused_fields = await self.check_unknown_request_fields_refused(invoice_id=invoice_id)
-        return {"invoice_id": invoice_id, **link_summary, "refused_fields": refused_fields}
+        unknown_fields = await self.check_unknown_request_fields_are_rejected(invoice_id=invoice_id)
+        return {"invoice_id": invoice_id, **link_summary, "unknown_fields": unknown_fields}
 
     async def check_unpicked_invoice_names_no_network(self) -> str:
         """Two coins offered: no network, coin, deposit or amount until the pick, only the options in the maker's order;
@@ -295,12 +295,12 @@ class InvoiceApiScenarios:
             )
         return {"payment_link_id": payment_link_id, "link_invoice_ids": slot_invoice_ids}
 
-    async def check_unknown_request_fields_refused(self, *, invoice_id: str) -> list[str]:
+    async def check_unknown_request_fields_are_rejected(self, *, invoice_id: str) -> list[str]:
         """Each body would be taken without its one field the API does not know: 400 naming that field, nothing made or
         changed by a request that says something the API would not have done."""
         price: dict[str, object] = {"amount": "1", "currency": "USD"}
         creation_fields: dict[str, object] = {"price": price, "accepted_assets": {self.network.chain_key: ["USDC"]}}
-        refused_requests: list[tuple[str, str, dict[str, object], str]] = [
+        invalid_requests: list[tuple[str, str, dict[str, object], str]] = [
             ("POST", "/invoices", {**creation_fields, "amount": "1"}, "amount"),
             ("POST", "/invoices", {**creation_fields, "currency": "USD"}, "currency"),
             ("POST", "/invoices", {**creation_fields, "chain": self.network.chain_key}, "chain"),
@@ -348,16 +348,16 @@ class InvoiceApiScenarios:
             ),
         ]
         refusals = []
-        for method, path, request_body, refused_field in refused_requests:
+        for method, path, request_body, unknown_field in invalid_requests:
             reply = await self.api.send_respecting_rate_limit(
                 method=method, url=f"{self.api.url}{path}", json=request_body, headers=self.api.account_headers
             )
             refusal = reply.json()
             self.checks.require(
                 reply.status_code == 400
-                and refusal["code"] == "validation_error"
-                and refusal["message"] == f"{refused_field}: invalid value",
-                message=f"{method} {path} with {refused_field}: {reply.status_code} {reply.text[:200]}",
+                and refusal["detail"] == "validation_error"
+                and refusal["field"] == unknown_field,
+                message=f"{method} {path} with {unknown_field}: {reply.status_code} {reply.text[:200]}",
             )
-            refusals.append(f"{path} {refused_field}")
+            refusals.append(f"{path} {unknown_field}")
         return refusals

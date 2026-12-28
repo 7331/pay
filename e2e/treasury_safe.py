@@ -5,7 +5,7 @@ import re
 from eth_abi import encode
 from eth_utils import keccak
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 NATIVE_TOKEN_ADDRESS = "0x0000000000000000000000000000000000000000"
 EXEC_TRANSACTION_SELECTOR = keccak(
@@ -19,7 +19,7 @@ class TreasurySafe:
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
         self.checks = stack.checks
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.address = ""
 
     async def ensure_ready(self) -> str:

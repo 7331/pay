@@ -7,7 +7,7 @@ from pathlib import Path
 from command_runner import REPOSITORY_ROOT
 from docs_response_anonymizer import TIME_PATTERN, DocsResponseAnonymizer
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 DOCS_RESPONSES_PATH = REPOSITORY_ROOT / "frontend/src/pages/developer_docs/developer_docs_responses.json"
 
@@ -18,7 +18,7 @@ class DocsResponses:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     def write(self, captured: dict[str, object], *, order_ids: dict[str, str], capture_name: str = "merchant") -> Path:
         """Anonymises the capture, keeps it in the scratch folder, and compares its shape with the same keys of the

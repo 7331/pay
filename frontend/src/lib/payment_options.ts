@@ -1,6 +1,5 @@
-// The payer's choices are (network, coin) pairs (PLAN.md section 15): "USDC · Arbitrum" and "USDC · Polygon" are two
-// options with two estimates, and one tap picks exactly one of them. Everything here keys on the pair, never on the
-// symbol alone.
+// The payer's choices are (network, coin) pairs: "USDC · Arbitrum" and "USDC · Polygon" are two options with two
+// estimates, and one tap picks exactly one of them. Everything here keys on the pair, never on the symbol alone.
 import type { InvoiceChain, PaymentOption, PublicInvoice } from "@/lib/api_types"
 
 // The pair's identity: the network's id, the token's address (native coins have none) and the symbol.

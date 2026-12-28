@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
-from app.shared.identifiers import PublicIdGenerator
+from app.shared.identifiers import PublicIDGenerator
 
 ADDRESS_LENGTH = 42
 USERNAME_MAXIMUM_LENGTH = 20
@@ -55,7 +55,7 @@ class AccountPasskey(Base):
     # The passkey's id on the wire (`pk_...`, migration 0036); the integer id stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX),
+        default=lambda: PublicIDGenerator().generate_public_id(ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX),
         server_default=text(f"generate_public_id('{ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX}')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
@@ -106,7 +106,7 @@ class PasskeyChallenge(Base):
     requested_change_digest: Mapped[str | None] = mapped_column(String(64))
 
 
-class AccountApiToken(Base):
+class AccountAPIToken(Base):
     """A bearer token for the account's own server (migration 0015). Revoking deletes the row."""
 
     __tablename__ = "account_api_tokens"
@@ -116,7 +116,7 @@ class AccountApiToken(Base):
     # The token's id on the wire (`tok_...`, migration 0036); the integer id stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: PublicIdGenerator().generate_public_id(ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX),
+        default=lambda: PublicIDGenerator().generate_public_id(ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX),
         server_default=text(f"generate_public_id('{ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX}')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
@@ -124,7 +124,7 @@ class AccountApiToken(Base):
     name: Mapped[str] = mapped_column(String(100))
     # SHA-256 hex of the whole `pay_tok_...` token; the token itself is shown once and never stored.
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    # Updated at most once a minute (AccountApiTokenService), so a busy server does not write on every request.
+    # Updated at most once a minute (AccountAPITokenService), so a busy server does not write on every request.
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

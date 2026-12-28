@@ -1,13 +1,5 @@
-"""``reconcile --chain <monero chain>``'s scanner check (PLAN.md section 14), read only.
-
-The sidecar's health read: its tip and how many node operators answer it. Under ``MINIMUM_HEALTHY_MONERO_OPERATORS``
-no payment can be cross-checked, so credits wait. The sidecar's own loop (``monero_scanner_health.py``): a last
-completed tick older than 3 poll intervals (stalled: it answers an old tip), a scan trailing the tip, and watched
-wallets it cannot scan (it holds its cursor for them) are findings too. With the watcher's heartbeat: a Monero tick
-completes only when the sidecar answered with a fresh tick, so a stale one means the watcher or the sidecar stopped.
-With no sidecar configured (``PAY_MONERO_SIDECAR_URL`` empty) the chain is idle on purpose: the check says so in its
-summary, a warning with no finding, and reads neither the sidecar nor the heartbeat.
-"""
+"""What ``reconcile`` checks on a Monero chain: enough node operators answer, the scanner keeps scanning and the watcher
+keeps ticking. With no scanner set up the chain is idle on purpose, so you get a line saying so and no problem."""
 
 from redis.exceptions import RedisError
 

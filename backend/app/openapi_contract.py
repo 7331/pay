@@ -4,33 +4,38 @@ from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 
-from app.models import OpenApiOperation, OpenApiResponse
+from app.models import OpenAPIOperation, OpenAPIResponse
 from app.payments.accounts.dependencies import find_optional_account_access
 from app.rate_limit_middleware import UNLIMITED_PATHS, UNLIMITED_PREFIX
-from app.shared.models import ErrorResponse
 from app.shared.openapi_error_responses import (
     ERROR_RESPONSE_CONTENT,
-    ERROR_RESPONSE_SCHEMA_NAME,
+    ERROR_SCHEMA,
+    ERROR_SCHEMA_NAME,
     RATE_LIMITED_HEADERS,
     RETRY_AFTER_HEADER,
     RETRY_AFTER_HEADER_NAME,
 )
 
-VALIDATION_FAILED_RESPONSE_NAME = "ValidationFailed"
+BAD_REQUEST_RESPONSE_NAME = "BadRequest"
 UNAUTHORIZED_RESPONSE_NAME = "Unauthorized"
-FORBIDDEN_RESPONSE_NAME = "Forbidden"
 RATE_LIMITED_RESPONSE_NAME = "RateLimited"
 
-# The session's Origin check runs only on methods that change something, so only those can be refused with 403.
+# The session's Origin check runs only on methods that change something, so only those can answer `origin_mismatch`.
 SAFE_METHODS = frozenset({"get", "head"})
 
-SHARED_ERROR_RESPONSES: dict[str, OpenApiResponse] = {
-    VALIDATION_FAILED_RESPONSE_NAME: {
-        "description": "The request's path, query or body is not valid; code `validation_error`.",
+SHARED_ERROR_RESPONSES: dict[str, OpenAPIResponse] = {
+    BAD_REQUEST_RESPONSE_NAME: {
+        "description": (
+            "The request is not valid: `validation_error` with the `field` that is wrong, `origin_mismatch` for a"
+            " session's change sent from another origin, or the reason the request cannot be done."
+        ),
         "content": ERROR_RESPONSE_CONTENT,
     },
     UNAUTHORIZED_RESPONSE_NAME: {
-        "description": "No credentials, or a session or API token that is unknown, expired or revoked.",
+        "description": (
+            "No credentials (`unauthorized`), a session that ended (`account_session_expired`) or whose account is gone"
+            " (`account_gone`), or an API token that is unknown or revoked (`api_token_invalid`)."
+        ),
         "headers": {
             "WWW-Authenticate": {
                 "description": (
@@ -42,10 +47,6 @@ SHARED_ERROR_RESPONSES: dict[str, OpenApiResponse] = {
         },
         "content": ERROR_RESPONSE_CONTENT,
     },
-    FORBIDDEN_RESPONSE_NAME: {
-        "description": "Signed in, but not allowed: a session's change sent from another origin, for one.",
-        "content": ERROR_RESPONSE_CONTENT,
-    },
     RATE_LIMITED_RESPONSE_NAME: {
         "description": "Over a request budget; code `rate_limited`.",
         "headers": RATE_LIMITED_HEADERS,
@@ -54,18 +55,10 @@ SHARED_ERROR_RESPONSES: dict[str, OpenApiResponse] = {
 }
 
 
-class OpenApiContract:
-    """The OpenAPI document made to match what the server really sends.
-
-    FastAPI writes a 422 with its own error list for every validated request, while the validation handler in
-    ``app.shared.exception_handlers`` answers 400 ``validation_error`` with the ``{code, message}`` body every error has.
-    It also knows nothing of the refusals the auth dependencies and the rate limiter send. ``install_openapi_contract``
-    fixes the generated document once, at the composition root: the shared error body and the shared refusals are
-    declared once under ``components`` and referenced from each operation, and the ``title`` keywords pydantic writes
-    everywhere are dropped.
-
-    The document is not served (``openapi_url=None`` in ``app.main``); ``tools/dump_openapi.py`` writes it to a file.
-    """
+class OpenAPIContract:
+    """Makes the OpenAPI document say what the server really sends. FastAPI documents a 422 we never send (we answer 400
+    ``validation_error``) and knows nothing of the sign-in and rate limit errors. The document is not served:
+    ``tools/dump_openapi.py`` writes it to a file."""
 
     def name_operation_after_handler(self, route: APIRoute) -> str:
         """The handler's own name as the operation id, so a generated client's functions read like the server's."""
@@ -104,7 +97,7 @@ class OpenApiContract:
         """The paths ``RateLimitRequestsMiddleware`` budgets: all but the ones it lets through unbudgeted."""
         return path not in UNLIMITED_PATHS and not path.startswith(UNLIMITED_PREFIX)
 
-    def reference_shared_response(self, response_name: str) -> OpenApiResponse:
+    def reference_shared_response(self, response_name: str) -> OpenAPIResponse:
         return {"$ref": f"#/components/responses/{response_name}"}
 
     def dependant_calls(self, dependant: Dependant, *, dependency_call: Callable[..., object]) -> bool:
@@ -131,16 +124,16 @@ class OpenApiContract:
 
     def document_operation_errors(
         self,
-        operation: OpenApiOperation,
+        operation: OpenAPIOperation,
         *,
         path: str,
         method: str,
         optional_session_operations: frozenset[tuple[str, str]],
     ) -> None:
-        """Replaces the generated 422 with the real 400 and adds the refusals the auth and the rate limiter send."""
+        """Replaces the generated 422 with the real 400 and adds the errors the auth and the rate limiter send."""
         responses = operation.setdefault("responses", {})
         if responses.pop("422", None) is not None:
-            responses.setdefault("400", self.reference_shared_response(VALIDATION_FAILED_RESPONSE_NAME))
+            responses.setdefault("400", self.reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
         security_requirements = list(operation.get("security", []))
         if security_requirements:
             # One route may read the cookie through two dependencies; FastAPI then lists its requirement twice.
@@ -156,7 +149,7 @@ class OpenApiContract:
             else:
                 responses.setdefault("401", self.reference_shared_response(UNAUTHORIZED_RESPONSE_NAME))
             if method not in SAFE_METHODS:
-                responses.setdefault("403", self.reference_shared_response(FORBIDDEN_RESPONSE_NAME))
+                responses.setdefault("400", self.reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
             operation["security"] = security_requirements
         if self.is_rate_limited_path(path):
             # The limiter answers any such route with ``rate_limited``; a route that lists its own 429 codes gets it added.
@@ -168,11 +161,9 @@ class OpenApiContract:
                     own_rate_limited_response["description"].removesuffix(".") + ", `rate_limited`."
                 )
 
-    def replace_event_stream_item_schemas_with_text(self, operation: OpenApiOperation) -> None:
-        """FastAPI describes a ``text/event-stream`` response's events with ``itemSchema``, a keyword OpenAPI 3.2 added;
-        this document says 3.1, where the keyword is invalid (https://spec.openapis.org/oas/v3.2.0.html#media-type-object).
-        In 3.1 the stream is a string; what its events carry is in the route's response description.
-        """
+    def replace_event_stream_item_schemas_with_text(self, operation: OpenAPIOperation) -> None:
+        """Describes an event stream as plain text. FastAPI writes ``itemSchema``, which exists only since OpenAPI 3.2
+        (https://spec.openapis.org/oas/v3.2.0.html#media-type-object), and this document says 3.1."""
         for response in operation.get("responses", {}).values():
             event_stream_content = response.get("content", {}).get("text/event-stream")
             if event_stream_content is not None and event_stream_content.pop("itemSchema", None) is not None:
@@ -192,9 +183,7 @@ class OpenApiContract:
             component_schemas = components.setdefault("schemas", {})
             component_schemas.pop("HTTPValidationError", None)
             component_schemas.pop("ValidationError", None)
-            error_response_schema = ErrorResponse.model_json_schema(ref_template="#/components/schemas/{model}")
-            component_schemas.update(error_response_schema.pop("$defs", {}))
-            component_schemas[ERROR_RESPONSE_SCHEMA_NAME] = error_response_schema
+            component_schemas[ERROR_SCHEMA_NAME] = ERROR_SCHEMA
             components.setdefault("responses", {}).update(SHARED_ERROR_RESPONSES)
             components.setdefault("headers", {})[RETRY_AFTER_HEADER_NAME] = RETRY_AFTER_HEADER
             optional_session_operations = self.find_optional_session_operations(application)

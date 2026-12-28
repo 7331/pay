@@ -1,10 +1,10 @@
 // `/enroll-passkey#<token>`: a one-time link the operator mints (`python -m app.cli mint-passkey-enrollment-link`) to add
-// a passkey to an account without signing in, the account recovery path (2026-10-15). The token stays in the fragment,
-// which the browser never sends. Opening the page reads the registration options, so a used or expired link says so
-// before any prompt; "Add passkey" runs the same ceremony as adding one in Settings, then signs in and opens Settings.
+// a passkey to an account without signing in, the account recovery path. The token stays in the fragment, which the
+// browser never sends. Opening the page reads the registration options, so a used or expired link says so before any
+// prompt.
 import { KeyRound } from "lucide-react"
 import { useEffect, useState } from "react"
-import { useNavigate } from "react-router"
+import { useLocation, useNavigate } from "react-router"
 import { toast } from "sonner"
 
 import { BrandMark } from "@/components/brand_mark"
@@ -26,11 +26,7 @@ import { cn } from "@/lib/class_names"
 type EnrollmentLinkState =
   | { kind: "loading" }
   | { kind: "ready"; optionsJson: unknown; username: string }
-  | { kind: "refused"; message: string }
-
-function readEnrollmentToken(): string {
-  return window.location.hash.replace(/^#/, "")
-}
+  | { kind: "unusable"; message: string }
 
 function readOptionsUsername(optionsJson: unknown): string {
   const userName = (optionsJson as { user?: { name?: unknown } } | null)?.user?.name
@@ -38,14 +34,19 @@ function readOptionsUsername(optionsJson: unknown): string {
 }
 
 export function PasskeyEnrollmentPage() {
+  const enrollmentToken = useLocation().hash.replace(/^#/, "")
+  // Keyed by the token: a second link opened in this tab changes only the fragment, which loads no new page.
+  return <PasskeyEnrollment key={enrollmentToken} enrollmentToken={enrollmentToken} />
+}
+
+function PasskeyEnrollment({ enrollmentToken }: { enrollmentToken: string }) {
   const navigate = useNavigate()
   const { setAccountSession } = useAccountSession()
-  const [enrollmentToken] = useState(readEnrollmentToken)
   const [linkState, setLinkState] = useState<EnrollmentLinkState>(() =>
     !enrollmentToken
-      ? { kind: "refused", message: "This passkey link is incomplete. Open the whole link you were sent." }
+      ? { kind: "unusable", message: "This passkey link is incomplete. Open the whole link you were sent." }
       : !passkeysAreSupported()
-        ? { kind: "refused", message: "This browser can't make passkeys. Open the link in Safari or Chrome." }
+        ? { kind: "unusable", message: "This browser can't make passkeys. Open the link in Safari or Chrome." }
         : { kind: "loading" },
   )
   const [isEnrolling, setIsEnrolling] = useState(false)
@@ -56,7 +57,7 @@ export function PasskeyEnrollmentPage() {
     if (linkState.kind !== "loading") return
     readPasskeyEnrollmentOptions(enrollmentToken).then(
       (optionsJson) => setLinkState({ kind: "ready", optionsJson, username: readOptionsUsername(optionsJson) }),
-      (optionsError) => setLinkState({ kind: "refused", message: describeError(optionsError) }),
+      (optionsError) => setLinkState({ kind: "unusable", message: describeError(optionsError) }),
     )
   }, [enrollmentToken, linkState.kind])
 
@@ -67,7 +68,7 @@ export function PasskeyEnrollmentPage() {
     try {
       // A failed try spent its challenge; the next one asks for fresh options.
       const optionsJson = linkState.optionsJson ?? (await readPasskeyEnrollmentOptions(enrollmentToken))
-      const accountSession = await enrollPasskeyWithLink(enrollmentToken, optionsJson, defaultPasskeyLabel())
+      const accountSession = await enrollPasskeyWithLink(enrollmentToken, { optionsJson, passkeyLabel: defaultPasskeyLabel() })
       setAccountSession(accountSession)
       toast.success("Passkey added. You're signed in.")
       navigate("/settings", { replace: true })
@@ -116,10 +117,10 @@ export function PasskeyEnrollmentPage() {
             </p>
           </>
         ) : null}
-        {linkState.kind === "refused" ? (
+        {linkState.kind === "unusable" ? (
           <>
             <h1 className="text-3xl font-semibold tracking-tight">Can't use this link</h1>
-            <p id="passkey_enrollment_refusal" className="text-[15px] text-muted-foreground">
+            <p id="passkey_enrollment_error" className="text-[15px] text-muted-foreground">
               {linkState.message}
             </p>
           </>
