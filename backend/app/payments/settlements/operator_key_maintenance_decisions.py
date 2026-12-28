@@ -1,6 +1,7 @@
 """What one look at a chain's operator keys decides and which findings it words, from that look's readings alone
 (``operator_key_maintenance_service.py``): nothing is read or written here."""
 
+from collections import Counter
 from datetime import timedelta
 
 from app.infrastructure.safe_api.client import SafeAPIClient
@@ -58,10 +59,10 @@ class OperatorKeyMaintenanceDecisions:
         top_ups: list[OutgoingOperation] = []
         treasury_returns: list[OutgoingOperation] = []
         findings: list[OperatorKeyFinding] = []
-        # What each sending key and the Safe have left once the top-ups already decided this look took their gas and
-        # their amount.
+        # What each sending key and the Safe have left once the top-ups booked before and those already decided this
+        # look took their gas and their amount.
         remaining_native_by_sender = self.compute_remaining_native_by_sender(readings)
-        remaining_treasury_balances = {symbol: held or 0 for symbol, held in readings.treasury_balances.items()}
+        remaining_treasury_balances = self.compute_remaining_treasury_balances(readings)
         for address in self.key_addresses:
             if (status := self.get_key_status(address, readings=readings)) == OperatorKeyStatus.RETIRED:
                 # Never frozen: its owner may empty it by hand; only its returns to the Safe still sign (runner).
@@ -160,14 +161,22 @@ class OperatorKeyMaintenanceDecisions:
     def compute_remaining_native_by_sender(self, readings: OperatorKeyReadings) -> dict[str, int]:
         """The keys that may send a top-up this look, for themselves or for a key with no gas: active, not used
         elsewhere, and not backing off a failure of their own. Each with the native coin it has free, what it holds less
-        what its unmined transactions may cost; 0 when its balance cannot be read."""
+        what its unmined transactions may cost and the gas of its booked top-ups; 0 when its balance cannot be read."""
         failed_sender_addresses = {
             operation.operator_address
             for operation in self.list_recently_failed_top_ups(readings)
             if operation.failure_reason in SENDER_FAILURE_REASONS
         }
+        # A ``broadcast`` one's gas is in the unmined cost already.
+        booked_top_up_counts = Counter(
+            operation.operator_address
+            for operation in self.list_top_ups_missing_from_balances(readings)
+            if operation.status != OperationStatus.BROADCAST
+        )
         return {
-            address: native_balance - readings.unmined_native_cost_by_address.get(address, 0)
+            address: native_balance
+            - readings.unmined_native_cost_by_address.get(address, 0)
+            - booked_top_up_counts[address] * TOP_UP_GAS_ESTIMATE * readings.gas_price
             if (native_balance := readings.balances.get(address, {}).get(self.native_asset.symbol)) is not None
             else 0
             for address in self.key_addresses
@@ -175,6 +184,31 @@ class OperatorKeyMaintenanceDecisions:
             and not self.is_used_elsewhere(address, readings=readings)
             and address not in failed_sender_addresses
         }
+
+    def list_top_ups_missing_from_balances(self, readings: OperatorKeyReadings) -> list[OutgoingOperation]:
+        """The booked top-ups the balance read cannot show yet: not mined, or mined in a later block. One sent back to
+        ``broadcast`` by a reorganization still has its old block, so the status decides first."""
+        return [
+            operation
+            for operation in [*readings.active_key_operations, *readings.recently_final_top_ups]
+            if operation.kind == OperationKind.TOP_UP
+            and (
+                operation.status not in {OperationStatus.MINED, OperationStatus.FINAL}
+                or operation.block_number is None
+                or readings.balances_block_number is None
+                or operation.block_number > readings.balances_block_number
+            )
+        ]
+
+    def compute_remaining_treasury_balances(self, readings: OperatorKeyReadings) -> dict[str, int]:
+        """What the Safe holds of each coin less its booked top-ups; an unreadable balance counts as 0."""
+        remaining_balances = {symbol: held or 0 for symbol, held in readings.treasury_balances.items()}
+        for operation in self.list_top_ups_missing_from_balances(readings):
+            if operation.asset_symbol is None or operation.amount_base_units is None:
+                raise ValueError(f"top-up {operation.id} lacks its asset or amount")
+            if operation.asset_symbol in remaining_balances:
+                remaining_balances[operation.asset_symbol] -= operation.amount_base_units
+        return remaining_balances
 
     def find_busy_top_up_asset_symbols(self, address: str, *, readings: OperatorKeyReadings) -> set[str | None]:
         """The assets a key already has a top-up for: active, failed not by its sender's fault, or final in a block the
@@ -188,13 +222,7 @@ class OperatorKeyMaintenanceDecisions:
                     for operation in self.list_recently_failed_top_ups(readings)
                     if operation.failure_reason not in SENDER_FAILURE_REASONS
                 ),
-                *(
-                    operation
-                    for operation in readings.recently_final_top_ups
-                    if operation.block_number is None
-                    or readings.balances_block_number is None
-                    or operation.block_number > readings.balances_block_number
-                ),
+                *self.list_top_ups_missing_from_balances(readings),
             ]
             if operation.kind == OperationKind.TOP_UP and operation.recipient_address == address
         }
@@ -312,7 +340,7 @@ class OperatorKeyMaintenanceDecisions:
                 available,
                 remaining_treasury_balances.get(asset.symbol, 0),
             )
-            # An empty Safe is ``treasury_low``'s alert.
+            # An empty Safe is ``treasury_low``'s alert; one whose coin is booked already waits for the next look.
             if amount <= 0:
                 continue
             remaining_native_by_sender[sender_address] -= gas_cost
