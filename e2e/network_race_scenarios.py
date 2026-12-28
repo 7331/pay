@@ -262,9 +262,10 @@ class NetworkRaceScenarios:
             == self.arbitrum.chain_key,
             message="tab race winner",
         )
-        await stale_page.unroute_all(behavior="ignoreErrors")
+        # Before unroute_all, which answers a held poll itself: continuing it after that raises "Route is already handled!".
         for held_poll in held_polls:
             await held_poll.continue_()
+        await stale_page.unroute_all(behavior="ignoreErrors")
         await stale_page.reload()
         await self.pages.expect_pay_with_coin_button_text(
             stale_page, asset_symbol="USDC", chain_name=self.arbitrum.display_name
