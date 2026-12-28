@@ -7,7 +7,7 @@
 import { motion } from "motion/react"
 
 import { settleSpring } from "@/lib/motion_presets"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 export function SlidingSelectionPill({
   layoutId,

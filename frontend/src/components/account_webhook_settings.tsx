@@ -2,13 +2,15 @@
 // account's own server gets every invoice event at, signed per Standard Webhooks. Setting or changing the URL and
 // rotating the secret ask for a fresh passkey check; the `whsec_` secret shows once, as the sheet's next step.
 // "Send test event" queues the picked type (2026-10-21): `webhook.test` (a message, the default) or a sample invoice in
-// the state that invoice event leaves one in, signed like a real one and marked `"test": true`. The newest deliveries
-// list with their status and attempts, each with Resend. Everything acts at once.
-import { ArrowLeft, Fingerprint, RefreshCw, RotateCw, Send, Webhook } from "lucide-react"
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+// the state that invoice event leaves one in, signed like a real one and marked `"is_test": true`. The newest
+// deliveries follow (account_webhook_delivery_list.tsx). Everything acts at once.
+import { RotateCw, Send } from "lucide-react"
+import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
+import { AccountWebhookDeliveryList } from "@/components/account_webhook_delivery_list"
+import { AccountWebhookUrlForm } from "@/components/account_webhook_url_form"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
 import {
@@ -23,44 +25,30 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Field, FieldError, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { ApiError, describeError, fetchApiJson } from "@/lib/api_client"
-import type { AccountWebhook, AccountWebhookDelivery, ChangedAccountWebhook } from "@/lib/api_types"
+import { describeError, fetchApiJson, sessionHasEnded } from "@/lib/api_client"
+import type { AccountWebhook, AccountWebhookDelivery, WebhookTestEventType } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
   describePasskeyError,
   passkeysAreSupported,
   rotateAccountWebhookSecretWithPasskey,
-  setAccountWebhookWithPasskey,
 } from "@/lib/passkey_access"
 import { formatShortTime } from "@/lib/time_formatting"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 // While a delivery is queued or retrying soon, the list rereads itself this often.
 const pendingDeliveryRefreshMilliseconds = 4000
 
-const failureReasonDescriptions: Record<string, string> = {
-  timeout: "no answer in 15 s",
-  connection_failed: "couldn't connect",
-  unresolvable_host: "the host name doesn't resolve",
-  refused_address: "the host isn't on the public internet",
-  no_webhook: "the webhook was removed",
-  receiver_gone: "your server answered 410 Gone",
-}
-
-// The types "Send test event" offers, as `POST /api/v1/account-webhook/test-events` takes them: the plain test first,
+// The types "Send test event" offers, as `POST /api/v1/account/webhook/test-events` takes them: the plain test first,
 // then every invoice event an account's EVM invoice can send (PLAN.md section 8), a schedule's new invoice (section
 // 18) and every customer address event (PLAN.md section 17); no refund events, which only invoices paying the
 // operator's own address get. Kept in step with the API's WebhookTestEventType (a 400 otherwise).
-const testWebhookEventTypes = [
+const testWebhookEventTypes: WebhookTestEventType[] = [
   "webhook.test",
   "invoice.payment_detected",
   "invoice.underpaid",
@@ -73,33 +61,14 @@ const testWebhookEventTypes = [
   "invoice.late_payment",
   "invoice.stray_payment",
   "schedule.invoice_created",
-  "static_address.payment_received",
-  "static_address.stray_payment",
-  "static_address.swept",
-  "static_address.sweep_failed",
+  "deposit_address.payment_received",
+  "deposit_address.stray_payment",
+  "deposit_address.swept",
+  "deposit_address.sweep_failed",
 ]
 
 // What the sheet shows: the webhook, the URL field, or a secret the API just answered.
 type WebhookSheetStep = "overview" | "url" | "secret"
-
-function describeDeliveryStatus(delivery: AccountWebhookDelivery): { label: string; variant: "secondary" | "destructive" | "outline" } {
-  if (delivery.status === "delivered") return { label: "Delivered", variant: "secondary" }
-  if (delivery.status === "failed") return { label: "Failed", variant: "destructive" }
-  return { label: delivery.attempt_count ? "Retrying" : "Queued", variant: "outline" }
-}
-
-function describeDeliveryAttempt(delivery: AccountWebhookDelivery): string {
-  const attemptsText = `${delivery.attempt_count} ${delivery.attempt_count === 1 ? "attempt" : "attempts"}`
-  const lastAnswerText = delivery.last_failure_reason
-    ? delivery.last_failure_reason === "http_status"
-      ? `answered ${delivery.last_response_status}`
-      : (failureReasonDescriptions[delivery.last_failure_reason] ?? delivery.last_failure_reason)
-    : delivery.last_response_status
-      ? `answered ${delivery.last_response_status}`
-      : ""
-  const nextText = delivery.status === "pending" && delivery.next_attempt_at && delivery.attempt_count ? `, next ${formatShortTime(delivery.next_attempt_at)}` : ""
-  return [attemptsText, lastAnswerText].filter(Boolean).join(", ") + nextText
-}
 
 // The row's value: the host alone fits a phone row; the sheet shows the whole URL.
 function describeWebhookHost(webhookUrl: string): string {
@@ -120,12 +89,12 @@ export function AccountWebhookSettings() {
   const [shownSecret, setShownSecret] = useState("")
   const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
   const [isSendingTest, setIsSendingTest] = useState(false)
-  const [testEventType, setTestEventType] = useState(testWebhookEventTypes[0])
+  const [testEventType, setTestEventType] = useState<WebhookTestEventType>("webhook.test")
 
   // The state changes in the promise callbacks, once the API answers, never synchronously in the effects below.
   const reloadAccountWebhook = useCallback(
     () =>
-      fetchApiJson<AccountWebhook>("/api/v1/account-webhook").then(
+      fetchApiJson<AccountWebhook>("/api/v1/account/webhook").then(
         (loadedWebhook) => {
           setAccountWebhook(loadedWebhook)
           setWebhookLoadError("")
@@ -139,7 +108,7 @@ export function AccountWebhookSettings() {
     void reloadAccountWebhook()
   }, [reloadAccountWebhook])
 
-  const hasPendingDelivery = accountWebhook?.deliveries.some((delivery) => delivery.status === "pending") ?? false
+  const hasPendingDelivery = accountWebhook?.latest_deliveries.some((delivery) => delivery.status === "pending") ?? false
   useEffect(() => {
     if (!hasPendingDelivery) return
     const refreshTimer = window.setInterval(() => {
@@ -159,7 +128,7 @@ export function AccountWebhookSettings() {
   }
 
   async function handleActionFailure(actionFailure: unknown) {
-    if (actionFailure instanceof ApiError && actionFailure.httpStatus === 401) await refreshAccountSession()
+    if (sessionHasEnded(actionFailure)) await refreshAccountSession()
     else toast.error(describePasskeyError(actionFailure))
   }
 
@@ -179,7 +148,7 @@ export function AccountWebhookSettings() {
 
   async function removeWebhook() {
     try {
-      await fetchApiJson<unknown>("/api/v1/account-webhook", { method: "DELETE" })
+      await fetchApiJson<unknown>("/api/v1/account/webhook", { method: "DELETE" })
       toast.success("Webhook removed.")
       await reloadAccountWebhook()
     } catch (removeFailure) {
@@ -190,7 +159,7 @@ export function AccountWebhookSettings() {
   async function sendTestEvent() {
     setIsSendingTest(true)
     try {
-      await fetchApiJson<AccountWebhookDelivery>("/api/v1/account-webhook/test-events", {
+      await fetchApiJson<AccountWebhookDelivery>("/api/v1/account/webhook/test-events", {
         method: "POST",
         body: { event_type: testEventType },
       })
@@ -205,7 +174,7 @@ export function AccountWebhookSettings() {
 
   async function resendDelivery(delivery: AccountWebhookDelivery) {
     try {
-      await fetchApiJson<AccountWebhookDelivery>(`/api/v1/account-webhook/deliveries/${delivery.id}/resend`, { method: "POST" })
+      await fetchApiJson<AccountWebhookDelivery>(`/api/v1/account/webhook/deliveries/${delivery.id}/resend`, { method: "POST" })
       toast.success(`${delivery.event_type} queued again.`)
       await reloadAccountWebhook()
     } catch (resendFailure) {
@@ -266,7 +235,7 @@ export function AccountWebhookSettings() {
             </Button>
           </div>
         ) : sheetStep === "url" ? (
-          <WebhookUrlForm
+          <AccountWebhookUrlForm
             currentWebhookUrl={webhookUrl}
             onPasskeyPromptChange={setPasskeyPromptIsOpen}
             onBack={() => setSheetStep("overview")}
@@ -368,7 +337,7 @@ export function AccountWebhookSettings() {
             </div>
             {webhookUrl ? (
               <div className="flex min-w-0 gap-2">
-                <Select value={testEventType} onValueChange={setTestEventType}>
+                <Select value={testEventType} onValueChange={(nextEventType) => setTestEventType(testWebhookEventTypes.find((eventType) => eventType === nextEventType) ?? "webhook.test")}>
                   <SelectTrigger
                     id="settings_test_webhook_event_type_select"
                     aria-label="Test event type"
@@ -398,143 +367,17 @@ export function AccountWebhookSettings() {
                 </Button>
               </div>
             ) : null}
-            {accountWebhook.deliveries.length ? (
-              <ItemGroup className="gap-2" id="settings_webhook_delivery_list">
-                <div className="flex items-center justify-between gap-3">
-                  <FieldLabel>Last deliveries</FieldLabel>
-                  <Button type="button" variant="ghost" className={touchTargetButtonClassName} aria-label="Reload the deliveries" onClick={() => void reloadAccountWebhook()}>
-                    <RefreshCw />
-                  </Button>
-                </div>
-                {accountWebhook.deliveries.map((delivery) => {
-                  const deliveryStatus = describeDeliveryStatus(delivery)
-                  return (
-                    <Item key={delivery.id} variant="outline" className="min-h-14 rounded-2xl" data-testid="settings_webhook_delivery_row">
-                      <ItemMedia variant="icon">
-                        <Webhook />
-                      </ItemMedia>
-                      <ItemContent className="min-w-0">
-                        <ItemTitle className="flex-wrap">
-                          <span className="font-mono text-sm break-all">{delivery.event_type}</span>
-                          <Badge variant={deliveryStatus.variant} data-testid="settings_webhook_delivery_status">
-                            {deliveryStatus.label}
-                          </Badge>
-                        </ItemTitle>
-                        <ItemDescription>
-                          {formatShortTime(delivery.created_at)}, {describeDeliveryAttempt(delivery)}
-                        </ItemDescription>
-                      </ItemContent>
-                      <ItemActions className="gap-0">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className={touchTargetButtonClassName}
-                          data-testid="settings_resend_webhook_delivery_button"
-                          disabled={!webhookUrl || Boolean(webhookDisabledAt)}
-                          onClick={() => void resendDelivery(delivery)}
-                        >
-                          Resend
-                        </Button>
-                      </ItemActions>
-                    </Item>
-                  )
-                })}
-              </ItemGroup>
+            {accountWebhook.latest_deliveries.length > 0 ? (
+              <AccountWebhookDeliveryList
+                deliveries={accountWebhook.latest_deliveries}
+                canResend={webhookUrl !== null && webhookDisabledAt === null}
+                onReload={() => void reloadAccountWebhook()}
+                onResend={(delivery) => void resendDelivery(delivery)}
+              />
             ) : null}
           </div>
         )}
       </ResponsiveSheet>
     </>
-  )
-}
-
-function WebhookUrlForm({
-  currentWebhookUrl,
-  onPasskeyPromptChange,
-  onBack,
-  onSaved,
-}: {
-  currentWebhookUrl: string | null
-  onPasskeyPromptChange(passkeyPromptIsOpen: boolean): void
-  onBack(): void
-  onSaved(updatedWebhook: ChangedAccountWebhook): void
-}) {
-  const { refreshAccountSession } = useAccountSession()
-  const [webhookUrlText, setWebhookUrlText] = useState(currentWebhookUrl ?? "")
-  const [webhookUrlError, setWebhookUrlError] = useState("")
-  const [saveError, setSaveError] = useState("")
-  const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
-
-  function changePasskeyPromptState(nextPasskeyPromptIsOpen: boolean) {
-    setPasskeyPromptIsOpen(nextPasskeyPromptIsOpen)
-    onPasskeyPromptChange(nextPasskeyPromptIsOpen)
-  }
-
-  async function confirmWithPasskey(submitEvent: FormEvent) {
-    submitEvent.preventDefault()
-    setSaveError("")
-    const trimmedUrl = webhookUrlText.trim()
-    let nextUrlError = ""
-    try {
-      if (!trimmedUrl) nextUrlError = "Paste your server's webhook URL."
-      else if (!/^https?:$/.test(new URL(trimmedUrl).protocol)) nextUrlError = "Use an https:// URL."
-    } catch {
-      nextUrlError = "That's not a URL. It starts with https://."
-    }
-    setWebhookUrlError(nextUrlError)
-    if (nextUrlError) return
-    changePasskeyPromptState(true)
-    try {
-      const updatedWebhook = await setAccountWebhookWithPasskey(trimmedUrl)
-      changePasskeyPromptState(false)
-      onSaved(updatedWebhook)
-    } catch (saveFailure) {
-      changePasskeyPromptState(false)
-      if (saveFailure instanceof ApiError && saveFailure.httpStatus === 401) {
-        await refreshAccountSession()
-        return
-      }
-      if (saveFailure instanceof ApiError && saveFailure.message.startsWith("url:")) setWebhookUrlError(describeError(saveFailure))
-      else setSaveError(describePasskeyError(saveFailure))
-    }
-  }
-
-  return (
-    <form onSubmit={(submitEvent) => void confirmWithPasskey(submitEvent)} noValidate className="flex flex-col">
-      <Field data-invalid={Boolean(webhookUrlError) || undefined}>
-        <FieldLabel htmlFor="settings_webhook_url_input">URL</FieldLabel>
-        <Input
-          id="settings_webhook_url_input"
-          type="url"
-          inputMode="url"
-          maxLength={2048}
-          autoComplete="off"
-          spellCheck={false}
-          autoCapitalize="off"
-          placeholder="e.g. https://yourshop.com/webhooks/pay"
-          value={webhookUrlText}
-          aria-invalid={Boolean(webhookUrlError)}
-          onChange={(changeEvent) => {
-            setWebhookUrlText(changeEvent.target.value)
-            setWebhookUrlError("")
-            setSaveError("")
-          }}
-          className="h-12 rounded-xl px-3.5 font-mono text-base"
-        />
-        <FieldError id="settings_webhook_url_error">{webhookUrlError}</FieldError>
-      </Field>
-      {saveError ? (
-        <Alert id="settings_webhook_change_message" variant="destructive" className="mt-4">
-          <AlertDescription>{saveError}</AlertDescription>
-        </Alert>
-      ) : null}
-      <Button id="settings_confirm_webhook_button" type="submit" className={cn(primaryActionButtonClassName, "mt-6 w-full")} disabled={passkeyPromptIsOpen}>
-        {passkeyPromptIsOpen ? <Spinner /> : <Fingerprint />}
-        {passkeyPromptIsOpen ? "Waiting for your passkey…" : "Confirm with passkey"}
-      </Button>
-      <Button type="button" variant="ghost" className={cn(touchTargetButtonClassName, "mt-2 w-full")} disabled={passkeyPromptIsOpen} onClick={onBack}>
-        <ArrowLeft /> Back
-      </Button>
-    </form>
   )
 }

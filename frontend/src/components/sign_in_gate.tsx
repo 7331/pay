@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { describePasskeyError, passkeysAreSupported, signInWithPasskey } from "@/lib/passkey_access"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 export function SignInGate({ title, description }: { title: string; description?: string }) {
   const { setAccountSession, openAccountSheetOnSignUp } = useAccountSession()

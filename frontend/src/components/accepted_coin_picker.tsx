@@ -10,7 +10,7 @@ import { CoinLogo } from "@/components/coin_logo"
 import { Toggle } from "@/components/ui/toggle"
 import type { ChainAsset } from "@/lib/api_types"
 import { popSpring } from "@/lib/motion_presets"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const coinsShownBeforeExpanding = 4
 const lastCoinMessageMilliseconds = 2400
@@ -19,15 +19,15 @@ const refusalShakeKeyframes = [0, -6, 6, -4, 4, 0]
 
 export function AcceptedCoinPicker({
   chainAssets,
-  networkKey,
+  networkId,
   networkName,
   acceptedSymbols,
   onAcceptedSymbolsChange,
   lockedToSymbol,
 }: {
   chainAssets: ChainAsset[]
-  // Set when `/` ticks coins on several networks at once: their toggles' test ids then end in the network's key.
-  networkKey?: string
+  // Set when `/` ticks coins on several networks at once: their toggles' test ids then end in the network's id.
+  networkId?: string
   networkName?: string
   acceptedSymbols: string[]
   onAcceptedSymbolsChange(nextSymbols: string[]): void
@@ -44,7 +44,7 @@ export function AcceptedCoinPicker({
   const tickedOutsideFirstCoins = chainAssets.slice(coinsShownBeforeExpanding).filter((asset) => acceptedSymbols.includes(asset.symbol))
   const visibleCoins = showsEveryCoin ? chainAssets : [...firstCoins, ...tickedOutsideFirstCoins]
   const hiddenCoinCount = chainAssets.length - visibleCoins.length
-  const buildToggleTestId = (assetSymbol: string) => `accepted_coin_toggle_${assetSymbol}${networkKey ? `_${networkKey}` : ""}`
+  const buildToggleTestId = (assetSymbol: string) => `accepted_coin_toggle_${assetSymbol}${networkId ? `_${networkId}` : ""}`
 
   function toggleCoin(assetSymbol: string, isPressed: boolean) {
     const nextSymbols = chainAssets
@@ -135,7 +135,7 @@ export function AcceptedCoinPicker({
           ) : null}
         </AnimatePresence>
       </div>
-      <p id={`accepted_coin_last_coin_message${networkKey ? `_${networkKey}` : ""}`} role="status" aria-live="polite" className={cn("text-sm text-destructive", showsLastCoinMessage && "mt-2")}>
+      <p id={`accepted_coin_last_coin_message${networkId ? `_${networkId}` : ""}`} role="status" aria-live="polite" className={cn("text-sm text-destructive", showsLastCoinMessage && "mt-2")}>
         {showsLastCoinMessage ? "Keep at least one coin." : ""}
       </p>
     </div>

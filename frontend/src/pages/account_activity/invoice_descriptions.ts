@@ -6,11 +6,12 @@ import {
   isPlainDecimalString,
   shortenHexString,
 } from "@/lib/amount_formatting"
-import type { AccountEvent, OperatorAlertAccountEvent, PublicInvoice, StaticDepositAddressAccountEvent } from "@/lib/api_types"
+import type { AccountEvent, DepositAddressAccountEvent, OperatorAlertAccountEvent, PublicInvoice } from "@/lib/api_types"
+import { formatPrice } from "@/lib/invoice_price"
 import { formatShortTime } from "@/lib/time_formatting"
 import { listRefundsUnderway } from "@/pages/invoice_payment/invoice_refund_rules"
 
-export const accountEventTitles: Record<string, string> = {
+export const accountEventTitles: Record<AccountEvent["type"], string> = {
   "invoice.payment_detected": "Payment seen",
   // XMR only (PLAN.md section 14): a pool transaction, and a payment the second node operator contradicted.
   "invoice.seen": "Payment seen, waiting for a block",
@@ -25,7 +26,7 @@ export const accountEventTitles: Record<string, string> = {
   "invoice.late_payment": "Late payment",
   "invoice.stray_payment": "Wrong coin received",
   "invoice.refunded": "Refunded",
-  // An invoice schedule made its next invoice (PLAN.md section 18): send its link to the payer.
+  // A schedule made its next invoice (PLAN.md section 18): send its link to the payer.
   "schedule.invoice_created": "Repeating invoice made",
   "refund.waiting_for_float": "Refund waiting for float",
   "refund.needs_owner": "Refund needs the operator",
@@ -35,16 +36,16 @@ export const accountEventTitles: Record<string, string> = {
   "account.passkey_added": "Passkey added",
   "account.passkey_deleted": "Passkey deleted",
   "operator.alert": "Needs the operator",
-  // A customer's static deposit address (PLAN.md section 17).
-  "static_address.payment_received": "Customer paid",
-  "static_address.stray_payment": "Customer sent a coin the address doesn't take",
-  "static_address.swept": "Customer payment sent to your wallet",
-  "static_address.sweep_failed": "Sending a customer payment failed",
+  // A customer's deposit address (PLAN.md section 17).
+  "deposit_address.payment_received": "Customer paid",
+  "deposit_address.stray_payment": "Customer sent a coin the address doesn't take",
+  "deposit_address.swept": "Customer payment sent to your wallet",
+  "deposit_address.sweep_failed": "Sending a customer payment failed",
 }
 
 export type AccountEventTone = "success" | "info" | "warning" | "danger"
 
-export const accountEventTones: Record<string, AccountEventTone> = {
+export const accountEventTones: Partial<Record<AccountEvent["type"], AccountEventTone>> = {
   "invoice.paid": "success",
   "invoice.overpaid": "success",
   "invoice.swept": "success",
@@ -66,14 +67,15 @@ export const accountEventTones: Record<string, AccountEventTone> = {
   "account.passkey_added": "warning",
   "account.passkey_deleted": "warning",
   "operator.alert": "danger",
-  "static_address.payment_received": "success",
-  "static_address.swept": "success",
-  "static_address.stray_payment": "warning",
-  "static_address.sweep_failed": "danger",
+  "deposit_address.payment_received": "success",
+  "deposit_address.swept": "success",
+  "deposit_address.stray_payment": "warning",
+  "deposit_address.sweep_failed": "danger",
 }
 
 export function describeInvoiceAmount(invoice: PublicInvoice): string {
-  if (invoice.fiat.currency && invoice.fiat.amount) return formatFiatAmount(invoice.fiat.amount, invoice.fiat.currency)
+  const priceText = formatPrice(invoice.price)
+  if (priceText !== null) return priceText
   if (invoice.amount_due && invoice.asset) return `${formatDecimalForDisplay(invoice.amount_due)} ${invoice.asset.symbol}`
   return "Invoice"
 }
@@ -87,7 +89,7 @@ export function sumSeenAmount(invoice: PublicInvoice): string | null {
   if (decimals === undefined) return null
   let seenBaseUnits = isPlainDecimalString(invoice.amount_received ?? "") ? convertDecimalToBaseUnits(invoice.amount_received as string, decimals) : 0n
   for (const payment of invoice.payments) {
-    if (!payment.final && isPlainDecimalString(payment.amount)) seenBaseUnits += convertDecimalToBaseUnits(payment.amount, decimals)
+    if (!payment.is_final && isPlainDecimalString(payment.amount)) seenBaseUnits += convertDecimalToBaseUnits(payment.amount, decimals)
   }
   return seenBaseUnits > 0n ? convertBaseUnitsToDecimal(seenBaseUnits, decimals) : null
 }
@@ -126,24 +128,24 @@ export function describeStrayHandlingForAccount(invoice: PublicInvoice): string 
 
 // What an invoice needs from the account now, as one sentence for `/activity`'s "Needs you"; empty when nothing. Read
 // from the Invoice resource alone (PLAN.md section 7.1) and only for states that move on, so each item clears itself:
-// a sweep that failed until the operator moves it (`sweep_blocked`), a refund that ended unproven (`needs_owner`) until
+// a sweep that failed until the operator moves it (`is_sweep_blocked`), a refund that ended unproven (`needs_owner`) until
 // the operator settles it, a failed refund while its sender is still offered, and an underpaid invoice past its payment
 // window (accept or refund) with no refund of its own coin under way. Money from a contract or an unknown sender, and
 // wrong-coin money that can't go back by itself, are settled with the payer outside this app; nothing here would ever
 // clear them, so they stay in the invoice's overlay (describeSettleWithPayerLine, describeStrayHandlingForAccount),
 // not here.
 export function describeInvoiceNeedingAccount(invoice: PublicInvoice, nowMilliseconds: number): string {
-  if (invoice.sweep_blocked) return "Sending it to your wallet failed. The operator moves it by hand."
+  if (invoice.is_sweep_blocked) return "Sending it to your wallet failed. The operator moves it by hand."
   const ownRefunds = invoice.refunds.filter((refund) => refund.asset_symbol === (invoice.asset?.symbol ?? null))
   if (ownRefunds.some((refund) => refund.status === "needs_owner")) return "A refund didn't prove out. The operator settles it."
-  if (ownRefunds.some((refund) => refund.status === "failed") && invoice.refund_offer.available) return "A refund didn't go through. Send it again."
+  if (ownRefunds.some((refund) => refund.status === "failed") && invoice.refund_offer.is_available) return "A refund didn't go through. Send it again."
   if (
     invoice.status === "underpaid" &&
     listRefundsUnderway(invoice).length === 0 &&
     invoice.expires_at !== null &&
     new Date(invoice.expires_at).getTime() <= nowMilliseconds
   ) {
-    return invoice.refund_offer.available ? "Underpaid. Accept what arrived or refund it." : "Underpaid. Accept what arrived as paid?"
+    return invoice.refund_offer.is_available ? "Underpaid. Accept what arrived or refund it." : "Underpaid. Accept what arrived as paid?"
   }
   return ""
 }
@@ -153,9 +155,9 @@ export function describeInvoiceNeedingAccount(invoice: PublicInvoice, nowMillise
 // otherwise.
 export function describeSettleWithPayerLine(invoice: PublicInvoice): string {
   const refundableMoneyText = invoice.status === "overpaid" ? "The extra" : "What arrived"
-  if (invoice.chain.kind === "monero" && invoice.status === "overpaid") return "The extra is in your Monero wallet; Monero can't send it back by itself. Settle it with the payer."
-  if (invoice.refund_offer.reason === "contract_sender") return `${refundableMoneyText} came from a contract, so it can't go back by itself. Settle it with the payer.`
-  if (invoice.refund_offer.reason === "unknown_sender") return `${refundableMoneyText} came from a sender we can't tell. Settle it with the payer.`
+  if (invoice.chain?.kind === "monero" && invoice.status === "overpaid") return "The extra is in your Monero wallet; Monero can't send it back by itself. Settle it with the payer."
+  if (invoice.refund_offer.unavailable_reason === "contract_sender") return `${refundableMoneyText} came from a contract, so it can't go back by itself. Settle it with the payer.`
+  if (invoice.refund_offer.unavailable_reason === "unknown_sender") return `${refundableMoneyText} came from a sender we can't tell. Settle it with the payer.`
   return ""
 }
 
@@ -166,21 +168,21 @@ function describeOperatorAlertLine(accountEvent: OperatorAlertAccountEvent): str
   return firstSeenAt ? `Still open since ${formatShortTime(firstSeenAt)}. ${message}` : `Still open. ${message}`
 }
 
-function isStaticDepositAddressAccountEvent(accountEvent: AccountEvent): accountEvent is StaticDepositAddressAccountEvent {
-  return accountEvent.type.startsWith("static_address.")
+function isDepositAddressAccountEvent(accountEvent: AccountEvent): accountEvent is DepositAddressAccountEvent {
+  return accountEvent.type.startsWith("deposit_address.")
 }
 
-// A static deposit address event's line: the customer, then what arrived (its USD value when credited) or the sweep.
-function describeStaticDepositAddressEventLine(accountEvent: StaticDepositAddressAccountEvent): string {
-  const { static_deposit_address: staticDepositAddress, payment, sweep } = accountEvent.data
-  const lineParts = [staticDepositAddress.customer_reference]
+// A deposit address event's line: the customer, then what arrived (its USD value when credited) or the sweep.
+function describeDepositAddressEventLine(accountEvent: DepositAddressAccountEvent): string {
+  const { deposit_address: depositAddress, payment, sweep } = accountEvent.data
+  const lineParts = [depositAddress.customer_reference]
   if (payment) {
     lineParts.push(`${formatDecimalForDisplay(payment.amount)} ${payment.asset_symbol}`)
-    if (payment.credited && payment.amount_usd) lineParts.push(formatFiatAmount(payment.amount_usd, "USD"))
+    if (payment.is_credited && payment.value_usd) lineParts.push(formatFiatAmount(payment.value_usd, "USD"))
     if (payment.uncredited_reason === "wrong_coin") lineParts.push("not counted, sent to your wallet anyway")
   }
-  if (sweep?.tx_hash) lineParts.push(shortenHexString(sweep.tx_hash))
-  if (accountEvent.type === "static_address.sweep_failed") lineParts.push("The operator moves it by hand.")
+  if (sweep?.transaction_hash) lineParts.push(shortenHexString(sweep.transaction_hash))
+  if (accountEvent.type === "deposit_address.sweep_failed") lineParts.push("The operator moves it by hand.")
   return lineParts.join(" · ")
 }
 
@@ -189,15 +191,15 @@ function describeStaticDepositAddressEventLine(accountEvent: StaticDepositAddres
 export function describeAccountEventLine(accountEvent: AccountEvent): string {
   if (accountEvent.invoice_id === null) {
     if (accountEvent.type === "operator.alert") return describeOperatorAlertLine(accountEvent)
-    if (isStaticDepositAddressAccountEvent(accountEvent)) return describeStaticDepositAddressEventLine(accountEvent)
+    if (isDepositAddressAccountEvent(accountEvent)) return describeDepositAddressEventLine(accountEvent)
     if (accountEvent.type === "account.monero_wallet_set") return "XMR links pay the new wallet from now on, links made before too. Invoices already made keep the old one."
     if (accountEvent.type === "account.passkey_enrolled_by_link") return "The operator's one-time link added a passkey. Not you? Delete it in Settings."
     if (accountEvent.type === "account.passkey_added") return "One of your passkeys approved it. Not you? Delete it in Settings."
     if (accountEvent.type === "account.passkey_deleted") return "It can't sign in anymore, and its sign-ins ended."
     return `${shortenHexString(accountEvent.data.previous_payout_address)} → ${shortenHexString(accountEvent.data.payout_address)}`
   }
-  const strayHandlingText = accountEvent.type === "invoice.stray_payment" ? describeStrayHandlingForAccount(accountEvent.data) : ""
-  return [strayHandlingText, describeInvoiceAmount(accountEvent.data), describeInvoiceLine(accountEvent.data)].filter(Boolean).join(" · ")
+  const strayHandlingText = accountEvent.type === "invoice.stray_payment" ? describeStrayHandlingForAccount(accountEvent.data.invoice) : ""
+  return [strayHandlingText, describeInvoiceAmount(accountEvent.data.invoice), describeInvoiceLine(accountEvent.data.invoice)].filter(Boolean).join(" · ")
 }
 
 // The invoice an event is about: its own, or the one an operator alert names (often another account's or a signed-out
@@ -212,5 +214,5 @@ export function findAccountEventInvoiceId(accountEvent: AccountEvent): string | 
 export function findAccountEventHref(accountEvent: AccountEvent): string {
   const invoiceId = findAccountEventInvoiceId(accountEvent)
   if (invoiceId !== null) return `/i/${encodeURIComponent(invoiceId)}`
-  return accountEvent.type === "operator.alert" || isStaticDepositAddressAccountEvent(accountEvent) ? "/activity" : "/settings"
+  return accountEvent.type === "operator.alert" || isDepositAddressAccountEvent(accountEvent) ? "/activity" : "/settings"
 }

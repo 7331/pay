@@ -4,7 +4,7 @@ import { useState } from "react"
 
 import { readPayerStrings } from "@/lib/payer_language"
 import { formatCountdown, millisecondsUntil } from "@/lib/time_formatting"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const faceRadius = 8
 // The wedge is a stroke as wide as its circle is big: a dash of it is a pie slice, with a gap to the face.

@@ -10,7 +10,7 @@ import { formatDecimalForDisplay, shortenHexString } from "@/lib/amount_formatti
 import type { PublicInvoice } from "@/lib/api_types"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { readPayerStrings } from "@/lib/payer_language"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 import { useInvoiceMakerView } from "@/pages/invoice_payment/invoice_maker_view_context"
 import {
   buildExplorerTransactionUrl,
@@ -221,12 +221,12 @@ export function InvoiceFlagLines({ invoice, showStrayPaymentAlert = true }: { in
   return (
     <>
       {showStrayPaymentAlert ? <StrayPaymentAlert invoice={invoice} className="mt-4" /> : null}
-      {invoice.late_payment ? (
+      {invoice.has_late_payment ? (
         <Alert className="mt-4">
           <AlertDescription>{readPayerStrings().latePaymentWentToReceiver}</AlertDescription>
         </Alert>
       ) : null}
-      {invoice.sweep_blocked ? (
+      {invoice.is_sweep_blocked ? (
         <Alert className="mt-4">
           <AlertDescription>{readPayerStrings().sweepHeldUp}</AlertDescription>
         </Alert>
@@ -240,22 +240,22 @@ export function InvoiceRefundRows({ invoice }: { invoice: PublicInvoice }) {
   return (
     <ul data-testid="invoice_refund_list" className="mt-5 w-full divide-y rounded-2xl border text-left">
       {invoice.refunds.map((refund, refundIndex) => (
-        <li key={`${refund.tx_hash ?? "pending"}_${refundIndex}`} data-testid="invoice_refund_row" className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5">
+        <li key={`${refund.transaction_hash ?? "pending"}_${refundIndex}`} data-testid="invoice_refund_row" className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5">
           <div className="min-w-0">
             <div className="font-mono text-sm font-medium break-all tabular-nums">
               {formatDecimalForDisplay(refund.amount)} {refund.asset_symbol ?? invoice.asset?.symbol ?? ""}
             </div>
             <div className="truncate text-xs text-muted-foreground">
-              {readPayerStrings().refundRowBackTo} <span className="font-mono">{shortenHexString(refund.recipient)}</span>
+              {readPayerStrings().refundRowBackTo} <span className="font-mono">{shortenHexString(refund.to_address)}</span>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2 text-sm">
             <span data-testid="invoice_refund_status" className={cn(refund.status === "final" ? "text-success" : "text-muted-foreground")}>
               {describeRefundStatus(refund.status)}
             </span>
-            {refund.tx_hash ? (
+            {refund.transaction_hash && invoice.chain ? (
               <a
-                href={buildExplorerTransactionUrl(invoice.chain.explorer_url, refund.tx_hash)}
+                href={buildExplorerTransactionUrl(invoice.chain.explorer_url, refund.transaction_hash)}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={readPayerStrings().viewRefundOnExplorer}

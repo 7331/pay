@@ -18,7 +18,7 @@ import {
   describePaymentOptionLabel,
   paymentOptionsSpanNetworks,
 } from "@/lib/payment_options"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 function buildCoinOptionInputId(optionKey: string): string {
   return `coin_option_input_${optionKey.replace(/[^A-Za-z0-9]/g, "_")}`
@@ -96,7 +96,7 @@ export function CoinChoiceRows({
                   id={coinOptionInputId}
                   value={optionKey}
                   data-testid={buildPaymentOptionTestId(option, rowsNameTheirNetwork)}
-                  data-chain-key={option.chain.key}
+                  data-chain-id={option.chain.id}
                   className="size-6 border-2 border-muted-foreground/40 data-checked:border-foreground data-checked:bg-foreground [&_[data-slot=radio-group-indicator]]:size-6 [&_[data-slot=radio-group-indicator]_span]:bg-background"
                 />
               </Field>

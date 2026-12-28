@@ -19,7 +19,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { useMediaQuery } from "@/hooks/use_media_query"
 import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
-import { ApiError } from "@/lib/api_client"
+import { sessionHasEnded } from "@/lib/api_client"
 import {
   defaultPasskeyLabel,
   describePasskeyError,
@@ -29,7 +29,7 @@ import {
   signUpWithPasskey,
   usernamePattern,
 } from "@/lib/passkey_access"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 
 // shadcn's `md` breakpoint, as in its responsive Dialog/Drawer example.
@@ -251,7 +251,7 @@ function SignedInAccountSummary() {
       await signOutAccountSession()
     } catch (signOutError) {
       // A 401 means the session had already ended; anything else leaves the cookie in place, so the sheet says so.
-      if (!(signOutError instanceof ApiError && signOutError.httpStatus === 401)) {
+      if (!sessionHasEnded(signOutError)) {
         setSignOutErrorMessage(describePasskeyError(signOutError))
         setSigningOut(false)
         return

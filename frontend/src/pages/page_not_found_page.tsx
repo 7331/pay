@@ -4,7 +4,7 @@ import { BrandMark } from "@/components/brand_mark"
 import { PageColumn } from "@/components/page_column"
 import { Button } from "@/components/ui/button"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 export function PageNotFoundPage() {
   return (

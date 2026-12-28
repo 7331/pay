@@ -31,7 +31,7 @@ import { formatDecimalForDisplay, shortenHexString } from "@/lib/amount_formatti
 import { describeError, fetchApiJson } from "@/lib/api_client"
 import type { AccountInvoice } from "@/lib/api_types"
 import { formatLocalDateTime } from "@/lib/time_formatting"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 import {
   describeInvoiceAmount,
   describeSettleWithPayerLine,
@@ -67,7 +67,7 @@ export function InvoiceActionsOverlay({
   const titleRow = (title: ReactNode) => (
     <div className="flex w-full items-center justify-between gap-3">
       {title}
-      {invoice ? <InvoiceStatusBadge invoiceStatus={invoice.status} paymentIsSeen={invoice.seen} /> : null}
+      {invoice ? <InvoiceStatusBadge invoiceStatus={invoice.status} paymentIsSeen={invoice.is_payment_seen} /> : null}
     </div>
   )
   const actions = invoice ? <InvoiceActions key={invoice.id} invoice={invoice} onInvoiceChange={onInvoiceChange} /> : null
@@ -148,12 +148,12 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
   }
 
   const settleWithPayerLine = describeSettleWithPayerLine(invoice)
-  const canCancel = unpaidInvoiceStatuses.has(invoice.status) && !invoice.seen && !Number(invoice.amount_received ?? 0)
+  const canCancel = unpaidInvoiceStatuses.has(invoice.status) && !invoice.is_payment_seen && !Number(invoice.amount_received ?? 0)
   // The API refuses to accept an invoice whose own coin is being or was given back (any refund not `failed`).
   const canAcceptPartial = invoice.status === "underpaid" && listRefundsUnderway(invoice).length === 0
   // Only what the API offers (operator-destination invoices, past the window, plain-account senders, over the minimum);
   // any other refund it would refuse.
-  const refundableSenders = invoice.refund_offer.available ? invoice.refund_offer.senders : []
+  const refundableSenders = invoice.refund_offer.is_available ? invoice.refund_offer.senders : []
   const shareIsPrimary = unpaidInvoiceStatuses.has(invoice.status)
   const linkIsShareable = shareableInvoiceStatuses.has(invoice.status)
   const seenAmount = sumSeenAmount(invoice) ?? "0"
@@ -218,12 +218,12 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
           </p>
           <ul className="mt-1.5 flex flex-col gap-1">
             {invoice.stray_payments.map((strayPayment, strayPaymentIndex) => (
-              <li key={`${strayPayment.tx_hash ?? "no_transaction"}_${strayPaymentIndex}`} data-testid="invoice_stray_payment_row" className="tabular-nums">
+              <li key={`${strayPayment.transaction_hash ?? "no_transaction"}_${strayPaymentIndex}`} data-testid="invoice_stray_payment_row" className="tabular-nums">
                 {formatDecimalForDisplay(strayPayment.amount)} {strayPayment.asset_symbol} from{" "}
-                <span className="font-mono">{strayPayment.sender ? shortenHexString(strayPayment.sender) : "a contract"}</span>
+                <span className="font-mono">{strayPayment.from_address ? shortenHexString(strayPayment.from_address) : "a contract"}</span>
                 <span className="text-muted-foreground">
                   {" · "}
-                  {strayPayment.final ? "not counted" : "confirming"}
+                  {strayPayment.is_final ? "not counted" : "confirming"}
                 </span>
               </li>
             ))}
@@ -245,12 +245,12 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
       <div className="flex flex-col gap-2">
         {refundableSenders.map((refundableSender) => {
           const refundAmountText = `${formatDecimalForDisplay(refundableSender.amount)} ${assetSymbol}`
-          const senderText = shortenHexString(refundableSender.sender)
+          const senderText = shortenHexString(refundableSender.from_address)
           return (
-            <AlertDialog key={refundableSender.sender}>
+            <AlertDialog key={refundableSender.from_address}>
               <AlertDialogTrigger asChild>
                 <Button data-testid="refund_sender_button" variant="secondary" className={cn(touchTargetButtonClassName, "w-full justify-start")} disabled={busyAction !== ""}>
-                  {busyAction === `refund_${refundableSender.sender}` ? <Spinner /> : <Undo2 />}
+                  {busyAction === `refund_${refundableSender.from_address}` ? <Spinner /> : <Undo2 />}
                   Refund {refundAmountText} to {senderText}
                 </Button>
               </AlertDialogTrigger>
@@ -272,9 +272,9 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
                     className={touchTargetButtonClassName}
                     onClick={() =>
                       void runInvoiceAction(
-                        `refund_${refundableSender.sender}`,
+                        `refund_${refundableSender.from_address}`,
                         "/refunds",
-                        { sender: refundableSender.sender, amount: refundableSender.amount },
+                        { to_address: refundableSender.from_address, amount: refundableSender.amount },
                         "Refund queued.",
                       )
                     }
@@ -287,8 +287,8 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
           )
         })}
         {canAcceptPartial ? (
-          <Button variant="secondary" className={cn(touchTargetButtonClassName, "w-full justify-start")} disabled={busyAction !== ""} onClick={() => void runInvoiceAction("accept_partial", "/accept-partial", undefined, "Accepted as paid.")}>
-            {busyAction === "accept_partial" ? <Spinner /> : <CheckCheck />} Accept what arrived as paid
+          <Button variant="secondary" className={cn(touchTargetButtonClassName, "w-full justify-start")} disabled={busyAction !== ""} onClick={() => void runInvoiceAction("accept_partial_payment", "/accept-partial-payment", undefined, "Accepted as paid.")}>
+            {busyAction === "accept_partial_payment" ? <Spinner /> : <CheckCheck />} Accept what arrived as paid
           </Button>
         ) : null}
         {canCancel ? (

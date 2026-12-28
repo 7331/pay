@@ -27,24 +27,24 @@ export function describePrivateViewKeyProblem(privateViewKeyText: string): strin
   return ""
 }
 
-export function readMoneroWalletSettings(chainKey?: string): Promise<AccountMoneroWalletSettings> {
-  const query = chainKey ? `?chain_key=${encodeURIComponent(chainKey)}` : ""
-  return fetchApiJson<AccountMoneroWalletSettings>(`/api/v1/account-monero-wallet${query}`)
+export function readMoneroWalletSettings(chainId?: string): Promise<AccountMoneroWalletSettings> {
+  const query = chainId ? `?chain_id=${encodeURIComponent(chainId)}` : ""
+  return fetchApiJson<AccountMoneroWalletSettings>(`/api/v1/account/monero-wallet${query}`)
 }
 
 // Every enabled Monero chain's wallet (most deployments enable one), with the chains.
 export async function readEveryMoneroWallet(): Promise<{ moneroChains: MoneroChainSummary[]; moneroWallets: AccountMoneroWallet[] }> {
   const firstChainSettings = await readMoneroWalletSettings()
-  const otherChainSettings = await Promise.all(firstChainSettings.monero_chains.slice(1).map((moneroChain) => readMoneroWalletSettings(moneroChain.key)))
+  const otherChainSettings = await Promise.all(firstChainSettings.monero_chains.slice(1).map((moneroChain) => readMoneroWalletSettings(moneroChain.id)))
   return {
     moneroChains: firstChainSettings.monero_chains,
     moneroWallets: [firstChainSettings, ...otherChainSettings].flatMap((chainSettings) => (chainSettings.wallet ? [chainSettings.wallet] : [])),
   }
 }
 
-export function confirmMoneroLookahead(chainKey: string): Promise<AccountMoneroWalletSettings> {
-  return fetchApiJson<AccountMoneroWalletSettings>("/api/v1/account-monero-wallet/lookahead-confirmations", {
+export function confirmMoneroLookahead(chainId: string): Promise<AccountMoneroWalletSettings> {
+  return fetchApiJson<AccountMoneroWalletSettings>("/api/v1/account/monero-wallet/lookahead-confirmations", {
     method: "POST",
-    body: { chain_key: chainKey },
+    body: { chain_id: chainId },
   })
 }

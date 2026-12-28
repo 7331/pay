@@ -7,7 +7,7 @@ import type { AccountSession, ChainListResponse, ListedChain } from "@/lib/api_t
 let chainListRequest: Promise<ListedChain[]> | null = null
 
 function loadChainListOnce(): Promise<ListedChain[]> {
-  chainListRequest ??= fetchApiJson<ChainListResponse>("/api/v1/chains").then((response) => response.chains ?? [])
+  chainListRequest ??= fetchApiJson<ChainListResponse>("/api/v1/chains").then((response) => response.items)
   chainListRequest.catch(() => {
     chainListRequest = null
   })
@@ -34,17 +34,17 @@ export function useChainList(): { chains: ListedChain[] | null; chainLoadError: 
 }
 
 // The chains this maker can make a link on: every EVM chain, and a Monero chain only for an account with a Monero
-// wallet on it, which is exactly when the session's accepted coins list that chain (PLAN.md section 14). Signed out,
+// wallet on it, which is exactly when the session has accepted coins for that chain (PLAN.md section 14). Signed out,
 // EVM only.
 export function listChainsForMaker(chains: ListedChain[] | null, accountSession: AccountSession | null): ListedChain[] | null {
   if (chains === null) return null
-  return chains.filter((chain) => chain.kind === "evm" || (accountSession !== null && chain.key in accountSession.accepted_assets_by_chain))
+  return chains.filter((chain) => chain.kind === "evm" || Boolean(accountSession?.chain_settings[chain.id]?.accepted_assets))
 }
 
 // The networks a new link starts on: every EVM network the maker can use (the payer picks one, PLAN.md section 15), else
 // the first the maker can use (a deployment with only Monero).
-export function pickStartingNetworkKeys(makerChains: ListedChain[] | null): string[] {
+export function pickStartingNetworkIds(makerChains: ListedChain[] | null): string[] {
   if (!makerChains) return []
-  const evmChainKeys = makerChains.filter((chain) => chain.kind === "evm").map((chain) => chain.key)
-  return evmChainKeys.length > 0 ? evmChainKeys : makerChains.slice(0, 1).map((chain) => chain.key)
+  const evmChainIds = makerChains.filter((chain) => chain.kind === "evm").map((chain) => chain.id)
+  return evmChainIds.length > 0 ? evmChainIds : makerChains.slice(0, 1).map((chain) => chain.id)
 }

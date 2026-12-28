@@ -18,7 +18,7 @@ import type { PaymentCheckOutcome, PaymentCheckResponse, PublicInvoice } from "@
 import { describePayerError } from "@/lib/payer_errors"
 import { readPayerStrings } from "@/lib/payer_language"
 import { readUsualFinalityMinutes } from "@/lib/payment_options"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import { describeStrayPaymentLine, invoiceIsOnMonero } from "@/pages/invoice_payment/invoice_view_rules"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
@@ -59,7 +59,7 @@ function describeMoneroPaymentCheckOutcome(paymentCheck: PaymentCheckResponse): 
     case "payment_counted":
       return payerStrings.checkFoundCounted(amountText)
     case "payment_confirming":
-      return payerStrings.checkFoundConfirmingMonero(amountText, paymentCheck.invoice.confirmations_final)
+      return payerStrings.checkFoundConfirmingMonero(amountText, paymentCheck.invoice.required_confirmations)
     case "payment_after_close":
       return payerStrings.checkAfterClose(amountText)
     case "other_address":
@@ -85,7 +85,7 @@ function describePaymentCheckOutcome(paymentCheck: PaymentCheckResponse): string
 function describeEvmPaymentCheckOutcome(paymentCheck: PaymentCheckResponse): string {
   const payerStrings = readPayerStrings()
   const invoice = paymentCheck.invoice
-  const chainName = invoice.chain.name
+  const chainName = invoice.chain?.name ?? ""
   const invoiceSymbol = invoice.asset?.symbol ?? ""
   const amountText = describeCheckedAmount(paymentCheck)
   switch (paymentCheck.outcome) {
@@ -140,7 +140,7 @@ export function PaymentCheckSheet({
     latestCallbacks.current = { onOpenChange, onInvoiceChange }
   })
   useEffect(() => () => window.clearTimeout(closeTimer.current), [])
-  const chainName = invoice.chain.name
+  const chainName = invoice.chain?.name ?? ""
   const payerStrings = readPayerStrings()
   // Monero calls it a transaction id (64 hex, no 0x); EVM wallets a transaction hash.
   const isMoneroInvoice = invoiceIsOnMonero(invoice)

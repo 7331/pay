@@ -1,6 +1,6 @@
-// The docs' example responses: real answers of the API, captured by the fork e2e's merchant operations and invoice
-// schedule scenarios and anonymised (e2e/merchant_operations_scenarios.py and e2e/invoice_schedule_scenarios.py write
-// developer_docs_responses.json, and fail when the API's shapes drift from it). The webhook events are the API's own samples, the ones "Send test" in Settings sends.
+// The docs' example responses: real answers of the API, anonymised, in developer_docs_responses.json. The end-to-end
+// merchant operations and schedule scenarios capture them and fail when the API's shapes drift from the file. The
+// webhook events are the API's own samples, the ones "Send test" in Settings sends.
 import capturedResponses from "./developer_docs_responses.json"
 
 export type DocumentationExampleResponse = {
@@ -18,10 +18,10 @@ export const readInvoiceResponse = describeJsonResponse("200 OK", capturedRespon
 export const findOrderResponse = describeJsonResponse("200 OK", capturedResponses.find_order)
 export const listCustomerInvoicesResponse = describeJsonResponse("200 OK", capturedResponses.list_customer_invoices)
 export const discoverChainsResponse = describeJsonResponse("200 OK", capturedResponses.list_chains)
-export const choosePaymentPairResponse = describeJsonResponse("200 OK", capturedResponses.choose_payment_pair)
+export const choosePaymentOptionResponse = describeJsonResponse("200 OK", capturedResponses.choose_payment_option)
 export const listRatesResponse = describeJsonResponse("200 OK", capturedResponses.list_rates)
 export const cancelInvoiceResponse = describeJsonResponse("200 OK", capturedResponses.cancel_invoice)
-export const refreshExpiredOrderResponse = describeJsonResponse("201 Created", capturedResponses.refresh_expired_order)
+export const replaceExpiredOrderResponse = describeJsonResponse("201 Created", capturedResponses.replace_expired_order)
 export const shopLinksAndCallbackResponse = describeJsonResponse("201 Created", capturedResponses.shop_links_and_callback)
 export const listInvoiceEventsResponse = describeJsonResponse(
   "200 OK (first events)",
@@ -29,21 +29,21 @@ export const listInvoiceEventsResponse = describeJsonResponse(
 )
 export const createPaymentLinkResponse = describeJsonResponse("201 Created", capturedResponses.create_payment_link)
 export const closePaymentLinkResponse = describeJsonResponse("200 OK", capturedResponses.close_payment_link)
-export const createStaticDepositAddressResponse = describeJsonResponse(
+export const createDepositAddressResponse = describeJsonResponse(
   "201 Created",
-  capturedResponses.create_static_deposit_address,
+  capturedResponses.create_deposit_address,
 )
-export const readStaticDepositAddressResponse = describeJsonResponse("200 OK", capturedResponses.read_static_deposit_address)
-export const listStaticDepositAddressesResponse = describeJsonResponse(
+export const readDepositAddressResponse = describeJsonResponse("200 OK", capturedResponses.read_deposit_address)
+export const listDepositAddressesResponse = describeJsonResponse(
   "200 OK",
-  capturedResponses.list_static_deposit_addresses,
+  capturedResponses.list_deposit_addresses,
 )
-export const createInvoiceScheduleResponse = describeJsonResponse("201 Created", capturedResponses.create_invoice_schedule)
-export const readInvoiceScheduleResponse = describeJsonResponse("200 OK", capturedResponses.read_invoice_schedule)
-export const listInvoiceScheduleInvoicesResponse = describeJsonResponse("200 OK", capturedResponses.list_invoice_schedule_invoices)
-export const pauseInvoiceScheduleResponse = describeJsonResponse("200 OK", capturedResponses.pause_invoice_schedule)
-export const resumeInvoiceScheduleResponse = describeJsonResponse("200 OK", capturedResponses.resume_invoice_schedule)
-export const cancelInvoiceScheduleResponse = describeJsonResponse("200 OK", capturedResponses.cancel_invoice_schedule)
+export const createScheduleResponse = describeJsonResponse("201 Created", capturedResponses.create_schedule)
+export const readScheduleResponse = describeJsonResponse("200 OK", capturedResponses.read_schedule)
+export const listScheduleInvoicesResponse = describeJsonResponse("200 OK", capturedResponses.list_schedule_invoices)
+export const pauseScheduleResponse = describeJsonResponse("200 OK", capturedResponses.pause_schedule)
+export const resumeScheduleResponse = describeJsonResponse("200 OK", capturedResponses.resume_schedule)
+export const cancelScheduleResponse = describeJsonResponse("200 OK", capturedResponses.cancel_schedule)
 export const exportInvoicesResponse: DocumentationExampleResponse = {
   statusText: "200 OK, text/csv (first rows)",
   body: capturedResponses.invoice_export_csv.replaceAll("\r\n", "\n"),

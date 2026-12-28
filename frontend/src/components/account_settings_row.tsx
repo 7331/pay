@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react"
 import type { ReactNode } from "react"
 
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 export function AccountSettingsRow({
   id,

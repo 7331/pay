@@ -2,7 +2,7 @@
 // no username anywhere. Polls while the invoice can change; a status change slides the next screen in. The tab that
 // just made the invoice lands here with the share overlay on top (its history entry says so); everyone else gets the
 // payer page alone.
-import { Fragment, useEffect, useState, type ReactNode } from "react"
+import { Fragment, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate, useParams } from "react-router"
 
 import { InterfaceLabelsContext } from "@/components/interface_labels_context"
@@ -11,7 +11,7 @@ import { PageContentRisesInContext } from "@/components/page_content_rises_in_co
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useAccountSession } from "@/hooks/use_account_session"
+import { useAccountOwnsResource } from "@/hooks/use_account_owns_resource"
 import {
   buildCreatedInvoiceHistoryState,
   buildMakeAnotherInvoiceHistoryState,
@@ -20,8 +20,7 @@ import {
 import { useCurrentTimeEverySecond } from "@/hooks/use_current_time_every_second"
 import { useInvoicePolling } from "@/hooks/use_invoice_polling"
 import { usePayerDocumentLanguage } from "@/hooks/use_payer_document_language"
-import { fetchApiJson } from "@/lib/api_client"
-import type { AccountInvoice, PublicInvoice } from "@/lib/api_types"
+import type { PublicInvoice } from "@/lib/api_types"
 import {
   buildCoinNetworkConfirmationKey,
   readCoinNetworkConfirmation,
@@ -44,7 +43,7 @@ import {
 } from "@/pages/invoice_payment/settled_screens"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { readPayerStrings } from "@/lib/payer_language"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 // main.tsx loads this route through Promise.all beside the payer language, which knip does not follow.
 /** @public */
@@ -66,23 +65,9 @@ function CreatorShareLayer({ children }: { children: ReactNode }) {
   const { invoiceId = "" } = useParams()
   const pageLocation = useLocation()
   const navigate = useNavigate()
-  const { accountSession } = useAccountSession()
   const createdInvoiceShare = readCreatedInvoiceShare(pageLocation.state)
   const [shareOverlayIsOpen, setShareOverlayIsOpen] = useState(() => createdInvoiceShare !== null && !createdInvoiceShare.shareOverlayWasClosed)
-  const [invoiceOwnerUsername, setInvoiceOwnerUsername] = useState<string | null>(null)
-  const signedInUsername = accountSession?.username ?? null
-
-  // A signed-in account reading its own invoice: GET /invoices/{id} answers only for the owner (404 for anyone else).
-  useEffect(() => {
-    if (!signedInUsername || createdInvoiceShare) return
-    let isCurrent = true
-    fetchApiJson<AccountInvoice>(`/api/v1/invoices/${encodeURIComponent(invoiceId)}`)
-      .then(() => isCurrent && setInvoiceOwnerUsername(signedInUsername))
-      .catch(() => undefined)
-    return () => {
-      isCurrent = false
-    }
-  }, [signedInUsername, invoiceId, createdInvoiceShare])
+  const accountOwnsInvoice = useAccountOwnsResource(createdInvoiceShare ? null : `/api/v1/invoices/${encodeURIComponent(invoiceId)}`)
 
   function changeShareOverlayOpen(nextIsOpen: boolean) {
     setShareOverlayIsOpen(nextIsOpen)
@@ -95,7 +80,7 @@ function CreatorShareLayer({ children }: { children: ReactNode }) {
   }
 
   const invoiceMakerView: InvoiceMakerView = {
-    viewerMadeThisInvoice: createdInvoiceShare !== null || (signedInUsername !== null && invoiceOwnerUsername === signedInUsername),
+    viewerMadeThisInvoice: createdInvoiceShare !== null || accountOwnsInvoice,
     reopenCreatorShare: createdInvoiceShare ? () => setShareOverlayIsOpen(true) : null,
   }
   return (
@@ -108,7 +93,7 @@ function CreatorShareLayer({ children }: { children: ReactNode }) {
           onOpenChange={changeShareOverlayOpen}
           onMakeAnother={() =>
             void navigate(createdInvoiceShare.madeOnPath, {
-              state: buildMakeAnotherInvoiceHistoryState(createdInvoiceShare.receiverAddress ?? ""),
+              state: buildMakeAnotherInvoiceHistoryState(createdInvoiceShare.receiverAddress),
             })
           }
         />
@@ -123,12 +108,12 @@ function useCoinNetworkConfirmation(invoice: PublicInvoice | null): {
   confirmCoinNetwork(confirmedInvoice: PublicInvoice): void
 } {
   const [confirmationKeysThisPage, setConfirmationKeysThisPage] = useState<string[]>([])
-  const confirmationKey = invoice?.asset ? buildCoinNetworkConfirmationKey(invoice.id, invoice.chain.key, invoice.asset.symbol) : null
+  const confirmationKey = invoice?.asset && invoice.chain ? buildCoinNetworkConfirmationKey(invoice.id, invoice.chain.id, invoice.asset.symbol) : null
   const coinNetworkIsConfirmed =
     confirmationKey !== null && (confirmationKeysThisPage.includes(confirmationKey) || readCoinNetworkConfirmation(confirmationKey))
   function confirmCoinNetwork(confirmedInvoice: PublicInvoice) {
-    if (!confirmedInvoice.asset) return
-    const confirmedKey = buildCoinNetworkConfirmationKey(confirmedInvoice.id, confirmedInvoice.chain.key, confirmedInvoice.asset.symbol)
+    if (!confirmedInvoice.asset || !confirmedInvoice.chain) return
+    const confirmedKey = buildCoinNetworkConfirmationKey(confirmedInvoice.id, confirmedInvoice.chain.id, confirmedInvoice.asset.symbol)
     rememberCoinNetworkConfirmation(confirmedKey)
     setConfirmationKeysThisPage((keys) => [...keys, confirmedKey])
   }

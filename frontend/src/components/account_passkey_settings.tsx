@@ -28,7 +28,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, 
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { ApiError, describeError } from "@/lib/api_client"
+import { describeError, sessionHasEnded } from "@/lib/api_client"
 import type { AccountPasskey } from "@/lib/api_types"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
@@ -41,7 +41,7 @@ import {
   renameAccountPasskey,
 } from "@/lib/passkey_access"
 import { formatShortTime } from "@/lib/time_formatting"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 export function AccountPasskeySettings() {
   const { refreshAccountSession } = useAccountSession()
@@ -79,7 +79,7 @@ export function AccountPasskeySettings() {
       toast.success(`Passkey "${addedPasskey.label}" added.`)
       await reloadAccountPasskeys()
     } catch (addFailure) {
-      if (addFailure instanceof ApiError && addFailure.httpStatus === 401) await refreshAccountSession()
+      if (sessionHasEnded(addFailure)) await refreshAccountSession()
       else toast.error(describePasskeyError(addFailure))
     } finally {
       setIsAddingPasskey(false)
@@ -95,7 +95,7 @@ export function AccountPasskeySettings() {
       await refreshAccountSession()
       await reloadAccountPasskeys()
     } catch (deleteFailure) {
-      if (deleteFailure instanceof ApiError && deleteFailure.httpStatus === 401) await refreshAccountSession()
+      if (sessionHasEnded(deleteFailure)) await refreshAccountSession()
       else toast.error(describePasskeyError(deleteFailure))
     } finally {
       setDeletingPasskeyId(null)
@@ -149,7 +149,7 @@ export function AccountPasskeySettings() {
                     <ItemContent className="min-w-0">
                       <ItemTitle className="flex-wrap">
                         <span className="break-words">{accountPasskey.label}</span>
-                        {accountPasskey.used_by_current_session ? (
+                        {accountPasskey.is_current_session ? (
                           <Badge variant="secondary" data-testid="settings_current_passkey_badge">
                             Signed in with this
                           </Badge>

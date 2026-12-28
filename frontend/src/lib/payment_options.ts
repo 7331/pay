@@ -3,14 +3,14 @@
 // symbol alone.
 import type { InvoiceChain, PaymentOption, PublicInvoice } from "@/lib/api_types"
 
-// The pair's identity: the network's key, the token's address (native coins have none) and the symbol.
+// The pair's identity: the network's id, the token's address (native coins have none) and the symbol.
 export function buildPaymentOptionKey(option: Pick<PaymentOption, "chain" | "asset">): string {
-  return `${option.chain.key}:${option.asset.token_address?.toLowerCase() ?? "native"}:${option.asset.symbol}`
+  return `${option.chain.id}:${option.asset.token_address?.toLowerCase() ?? "native"}:${option.asset.symbol}`
 }
 
 // More than one network on offer: rows then name theirs ("USDC · Arbitrum"). One network keeps the plain coin rows.
 export function paymentOptionsSpanNetworks(options: PaymentOption[]): boolean {
-  return new Set(options.map((option) => option.chain.key)).size > 1
+  return new Set(options.map((option) => option.chain.id)).size > 1
 }
 
 export function describePaymentOptionLabel(option: PaymentOption, showsNetwork: boolean): string {
@@ -19,7 +19,17 @@ export function describePaymentOptionLabel(option: PaymentOption, showsNetwork: 
 
 // The e2e's handle on a row: `coin_option_USDC` on one network, `coin_option_USDC_arbitrum` across several.
 export function buildPaymentOptionTestId(option: PaymentOption, showsNetwork: boolean): string {
-  return showsNetwork ? `coin_option_${option.asset.symbol}_${option.chain.key}` : `coin_option_${option.asset.symbol}`
+  return showsNetwork ? `coin_option_${option.asset.symbol}_${option.chain.id}` : `coin_option_${option.asset.symbol}`
+}
+
+// Each coin on offer once, whatever the networks it is on.
+export function listSymbolsOfPaymentOptions(options: PaymentOption[]): string[] {
+  return [...new Set(options.map((option) => option.asset.symbol))]
+}
+
+// The coins an invoice takes: the picked one, else every coin still to pick from.
+export function listOfferedSymbols(invoice: Pick<PublicInvoice, "asset" | "payment_options">): string[] {
+  return invoice.asset ? [invoice.asset.symbol] : listSymbolsOfPaymentOptions(invoice.payment_options)
 }
 
 // Rows grouped by coin (the same coin on every network side by side), coins and networks in the server's order.
@@ -41,7 +51,7 @@ export function groupPaymentOptionsByCoin(options: PaymentOption[]): PaymentOpti
 // What the payer picks from on `/i/`: an invoice whose pair is already fixed (committed in another tab, or one pair
 // only) offers that pair alone, asking what is left to send; otherwise every pair the API offers.
 export function listInvoicePaymentOptions(invoice: PublicInvoice): { options: PaymentOption[]; pairIsFixed: boolean } {
-  if (invoice.asset) {
+  if (invoice.asset && invoice.chain) {
     const amountToSend = invoice.amount_remaining ?? invoice.amount_due
     return { options: [{ chain: invoice.chain, asset: invoice.asset, amount: amountToSend || null }], pairIsFixed: true }
   }
@@ -52,9 +62,9 @@ export function listInvoicePaymentOptions(invoice: PublicInvoice): { options: Pa
 // Arbitrum, https://docs.arbitrum.io/how-arbitrum-works/reference/finality-and-reorgs): null when it is quick (under
 // two minutes, Polygon's few seconds), else whole minutes, rounded up to 5 above 5. The copy says "usually" and "about";
 // it never promises a time.
-export function readUsualFinalityMinutes(chain: Pick<InvoiceChain, "expected_finality_seconds">): number | null {
-  const waitSeconds = chain.expected_finality_seconds
-  if (!(waitSeconds >= 120)) return null
+export function readUsualFinalityMinutes(chain: Pick<InvoiceChain, "expected_finality_seconds"> | null): number | null {
+  const waitSeconds = chain?.expected_finality_seconds ?? 0
+  if (waitSeconds < 120) return null
   const waitMinutes = Math.ceil(waitSeconds / 60)
   return waitMinutes <= 5 ? waitMinutes : Math.ceil(waitMinutes / 5) * 5
 }

@@ -7,6 +7,7 @@ import { useLocation, useNavigate } from "react-router"
 
 import { buildCreatedInvoiceHistoryState } from "@/hooks/use_created_invoice_share"
 import type { AccountPaymentLink } from "@/lib/api_types"
+import { listSymbolsOfPaymentOptions } from "@/lib/payment_options"
 
 interface PaymentLinkTakenInvoiceHistoryState {
   paymentLinkTakenInvoiceId: string
@@ -22,7 +23,8 @@ export function buildPaymentLinkTakenInvoiceHistoryState(invoiceId: string): Pay
 
 export function readPaymentLinkTakenInvoiceId(historyState: unknown): string | null {
   if (historyState === null || typeof historyState !== "object" || !("paymentLinkTakenInvoiceId" in historyState)) return null
-  return (historyState as PaymentLinkTakenInvoiceHistoryState).paymentLinkTakenInvoiceId
+  const { paymentLinkTakenInvoiceId } = historyState
+  return typeof paymentLinkTakenInvoiceId === "string" && paymentLinkTakenInvoiceId ? paymentLinkTakenInvoiceId : null
 }
 
 // Pushes (not replaces) the link's entry, so Back returns to the form, fresh.
@@ -38,7 +40,7 @@ export function useNavigateToCreatedPaymentLink() {
           amountText,
           noteText,
           receiverAddress: createdPaymentLink.destination_address,
-          acceptedSymbols: createdPaymentLink.assets,
+          acceptedSymbols: listSymbolsOfPaymentOptions(createdPaymentLink.payment_options),
           madeOnPath,
           shareOverlayWasClosed: false,
         }),

@@ -4,7 +4,7 @@
 // invoice defaults and, on a Monero network, its wallet and confirmations: account_chain_settings_sheet.tsx), "Payer
 // page" (the support contact), "Security" (the passkeys, account_passkey_settings.tsx), "Connect" (the Discord channel
 // webhook, the webhook for the account's own server and its API tokens, which sit with the webhook they serve) and
-// "Records" (the CSV export). Each sheet saves its own fields (`PATCH /api/v1/accounts/current`; making a link saves
+// "Records" (the CSV export). Each sheet saves its own fields (`PATCH /api/v1/account`; making a link saves
 // its coins too) or acts at once.
 import { Fingerprint } from "lucide-react"
 import { useState, type FormEvent } from "react"
@@ -33,11 +33,11 @@ import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
 import { saveAccountSettings } from "@/lib/account_settings_requests"
-import { ApiError, describeError } from "@/lib/api_client"
+import { describeError, findRefusedFieldName, sessionHasEnded } from "@/lib/api_client"
 import type { AccountSession } from "@/lib/api_types"
 import { changePayoutAddressWithPasskey, describePasskeyError, passkeysAreSupported } from "@/lib/passkey_access"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/class_names"
 
 const supportContactMaximumLength = 200
 const telegramHandlePattern = /^@[A-Za-z0-9_]{5,32}$/
@@ -92,7 +92,7 @@ function SignedInAccountSettings({ accountSession }: { accountSession: AccountSe
   const closeSheet = () => setOpenedSheet(null)
   // Every enabled chain's coins, once each (the session holds them saved, else the chain's defaults): the first three
   // and how many more, so the row stays one short line on a phone.
-  const acceptedCoinSymbols = [...new Set(Object.values(accountSession.accepted_assets_by_chain).flat())]
+  const acceptedCoinSymbols = [...new Set(Object.values(accountSession.chain_settings).flatMap((chainSettings) => chainSettings.accepted_assets ?? []))]
   const acceptedCoinsText =
     acceptedCoinSymbols.length > shownCoinSymbolCount
       ? `${acceptedCoinSymbols.slice(0, shownCoinSymbolCount).join(", ")} +${acceptedCoinSymbols.length - shownCoinSymbolCount}`
@@ -180,7 +180,7 @@ function PayoutAddressSheet({ currentPayoutAddress, isOpen, onClose }: { current
       onClose()
     } catch (changeFailure) {
       setPasskeyPromptIsOpen(false)
-      if (changeFailure instanceof ApiError && changeFailure.httpStatus === 401) {
+      if (sessionHasEnded(changeFailure)) {
         await refreshAccountSession()
         return
       }
@@ -271,12 +271,12 @@ function SupportContactSheet({ accountSession, isOpen, onClose }: { accountSessi
     if (nextSupportContactError) return
     setIsSaving(true)
     try {
-      setAccountSession(await saveAccountSettings({ support_contact: supportContactText.trim() }, refreshAccountSession))
+      setAccountSession(await saveAccountSettings({ support_contact: supportContactText.trim() || null }, refreshAccountSession))
       toast.success(supportContactText.trim() ? "Support contact saved." : "Support contact removed.")
       setTypedSupportContact(null)
       onClose()
     } catch (saveFailure) {
-      if (saveFailure instanceof ApiError && saveFailure.message.startsWith("support_contact:")) setSupportContactError(supportContactHint)
+      if (findRefusedFieldName(saveFailure) === "support_contact") setSupportContactError(supportContactHint)
       else setSaveError(describeError(saveFailure))
     } finally {
       setIsSaving(false)
