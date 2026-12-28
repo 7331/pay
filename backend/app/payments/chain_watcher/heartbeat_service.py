@@ -10,6 +10,7 @@ import structlog
 
 from app.infrastructure.redis.keys import RedisKeyBuilder
 from app.payments.chain_watcher.models import WatcherHeartbeat
+from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 
 logger = structlog.get_logger(__name__)
 
@@ -29,6 +30,17 @@ class WatcherHeartbeatService:
 
     def build_heartbeat_key(self, chain_key: str) -> str:
         return RedisKeyBuilder().build("watcher", "v1", "heartbeat", chain_key)
+
+    def is_watched(self, chain: ChainConfiguration, *, monero_sidecar_is_configured: bool) -> bool:
+        """Whether the watcher runs a loop for this chain: an EVM chain once its factory is deployed, a Monero chain
+        while a sidecar is configured."""
+        match chain:
+            case EVMChainConfiguration():
+                return chain.factory_address is not None
+            case MoneroChainConfiguration():
+                return monero_sidecar_is_configured
+            case _:
+                raise NotImplementedError
 
     async def record_completed_tick(self, chain_key: str) -> None:
         heartbeat = WatcherHeartbeat(chain_key=chain_key, completed_at_timestamp=datetime.now(UTC).timestamp())

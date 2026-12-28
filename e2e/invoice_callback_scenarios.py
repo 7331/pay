@@ -13,8 +13,8 @@ from json_documents import JSONDocuments
 from playwright.async_api import async_playwright
 from signed_webhook_deliveries import SignedWebhookDeliveries
 
-# The webhook's event rule, as backend/app/payments/account_events/webhook_event_scope.py writes it (this script talks
-# to the API from outside and cannot import it): keep the prefixes the same as there.
+# The webhook's event rule, as backend/app/payments/account_events/enums.py writes it (this script talks to the API from
+# outside and cannot import it): keep the prefixes the same as there.
 WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE: tuple[str, ...] = ("deposit_address.",)
 
 

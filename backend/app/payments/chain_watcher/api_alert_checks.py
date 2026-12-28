@@ -17,7 +17,6 @@ from app.payments.chain_watcher.operator_alert_recorder import (
     IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
-from app.payments.chains.models import ChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.sign_up_screening.service import SignUpScreeningService
 
@@ -37,13 +36,18 @@ class APIAlertChecks:
     def __init__(
         self,
         *,
-        watched_chains: list[ChainConfiguration],
         redis: Redis,
         session_factory: SessionFactory,
         wiring: InvoiceWiring,
     ) -> None:
-        self.watched_chains = watched_chains
         self.heartbeat_service = WatcherHeartbeatService(redis)
+        self.watched_chains = [
+            chain
+            for chain in (*wiring.chains_service.evm_chains, *wiring.chains_service.monero_chains)
+            if self.heartbeat_service.is_watched(
+                chain, monero_sidecar_is_configured=wiring.monero_sidecar_is_configured
+            )
+        ]
         self.sign_up_screening_service = SignUpScreeningService(
             redis, ip_api_client=wiring.ip_api_client, settings=wiring.screening_settings
         )

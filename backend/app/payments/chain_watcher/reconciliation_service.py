@@ -33,7 +33,6 @@ from app.payments.settlements.operation_facts_service import OperationFactsServi
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.durations import DurationDescriber
 
 # Past it the watcher is not keeping up (catching up after a stall, or failing): 5 minutes of Polygon blocks (150), or
 # twice the chain's expected finality where that is longer, since `finalized` moves in jumps (Arbitrum's, of minutes of
@@ -182,7 +181,7 @@ class ReconciliationService:
         if seconds_since_tick is None:
             last_tick_text, heartbeat_text = "none", "no completed tick in the heartbeat"
         else:
-            last_tick_text = f"{DurationDescriber().describe_seconds(seconds_since_tick)} ago"
+            last_tick_text = f"{self.describe_seconds(seconds_since_tick)} ago"
             heartbeat_text = f"last completed tick {last_tick_text}"
             if seconds_since_tick <= WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS:
                 return heartbeat_text, []
@@ -257,18 +256,18 @@ class ReconciliationService:
                     problem_key=f"price_feed_stale:{chain.key}:{reading.feed_address}",
                     alert_kind="price_feed_stale",
                     message=f"The {pair_names} price feed on {chain.name} last updated "
-                    f"{DurationDescriber().describe_seconds(age_seconds)} ago (heartbeat {heartbeat_seconds} s); no "
-                    f"quote uses it past {DurationDescriber().describe_seconds(maximum_price_age_seconds_by_feed[reading.feed_address])}.",
+                    f"{self.describe_seconds(age_seconds)} ago (heartbeat {heartbeat_seconds} s); no "
+                    f"quote uses it past {self.describe_seconds(maximum_price_age_seconds_by_feed[reading.feed_address])}.",
                     columns={
                         "feed": pair_names,
                         "address": reading.feed_address,
-                        "updated": f"{DurationDescriber().describe_seconds(age_seconds)} ago",
+                        "updated": f"{self.describe_seconds(age_seconds)} ago",
                     },
                 )
             )
         return ReconciliationCheckResult(
             check_name="price_feeds",
-            summary=f"{len(readings)} feeds, oldest answer {DurationDescriber().describe_seconds(max(ages))} old "
+            summary=f"{len(readings)} feeds, oldest answer {self.describe_seconds(max(ages))} old "
             f"(each stale past its heartbeat plus {PRICE_FEED_STALE_GRACE_SECONDS} s)",
             findings=findings,
         )
@@ -335,10 +334,15 @@ class ReconciliationService:
         megabytes = status.ready_segment_count * status.wal_segment_size_bytes // BYTES_PER_MEGABYTE
         return f"{status.ready_segment_count} segments ({megabytes} MB) waiting"
 
+    def describe_seconds(self, seconds: float) -> str:
+        if seconds < 120:
+            return f"{int(seconds)} s"
+        if seconds < 7_200:
+            return f"{int(seconds // 60)} min"
+        return f"{seconds / 3_600:.1f} h"
+
     def describe_age(self, moment: datetime | None, *, now: datetime) -> str:
-        return (
-            "never" if moment is None else f"{DurationDescriber().describe_seconds((now - moment).total_seconds())} ago"
-        )
+        return "never" if moment is None else f"{self.describe_seconds((now - moment).total_seconds())} ago"
 
     # Outgoing operations
 
@@ -786,11 +790,11 @@ class ReconciliationService:
                 problem_key=f"refund_deferred:{refund.invoice_id}",
                 invoice_id=refund.invoice_id,
                 message=f"{refund.invoice_id}'s automatic refund has waited for a price for "
-                f"{DurationDescriber().describe_seconds((now - refund.deferred_since).total_seconds())}.",
+                f"{self.describe_seconds((now - refund.deferred_since).total_seconds())}.",
                 columns={
                     "invoice": refund.invoice_id,
                     "deferred since": refund.deferred_since.isoformat(),
-                    "waited": DurationDescriber().describe_seconds((now - refund.deferred_since).total_seconds()),
+                    "waited": self.describe_seconds((now - refund.deferred_since).total_seconds()),
                 },
             )
             for refund in deferred

@@ -12,7 +12,6 @@ import structlog
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.operator_alert_repeat_reader import OperatorAlertRepeatReader
-from app.payments.accounts.service import AccountService
 from app.payments.chain_watcher.models import OperatorAlertRecording, ReconciliationFinding
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
@@ -98,9 +97,9 @@ class OperatorAlertRecorder:
             # interleave between them (2026-10-13).
             await account_event_service.lock_operator_alert_recording()
             now = datetime.now(UTC)
-            account_id = await AccountService(
-                session, public_base_url=self.public_base_url, chains_service=self.chains_service
-            ).find_operator_account_id(self.operator_alert_account_id)
+            account_id = await account_event_service.account_service.find_operator_account_id(
+                self.operator_alert_account_id
+            )
             if account_id is None:
                 for finding in due_findings:
                     self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=False)

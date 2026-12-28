@@ -100,21 +100,7 @@ class APILifespan:
                 rate_limiter=RateLimiter(redis_client.client),
                 trusted_proxy_addresses=trusted_proxy_addresses,
                 invoice_wiring=invoice_wiring,
-                # The chains the watcher watches (watcher_lifespan.py): EVM chains with a factory address, and Monero
-                # chains while a sidecar is configured (with none they idle on purpose).
                 api_alert_checks=APIAlertChecks(
-                    watched_chains=[
-                        *(
-                            chain
-                            for chain in invoice_wiring.chains_service.evm_chains
-                            if chain.key in invoice_wiring.factory_clients
-                        ),
-                        *(
-                            invoice_wiring.chains_service.monero_chains
-                            if invoice_wiring.monero_sidecar_is_configured
-                            else []
-                        ),
-                    ],
                     redis=redis_client.client,
                     session_factory=database.session_factory,
                     wiring=invoice_wiring,

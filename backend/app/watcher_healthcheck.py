@@ -16,36 +16,42 @@ from app.payments.chain_watcher.heartbeat_service import (
     WatcherHeartbeatService,
 )
 from app.payments.chains.configuration import EnabledChainsReader
-from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 from app.shared.logging_configurator import LoggingConfigurator
 
 
 class WatcherHealthCheck:
     """Compares the age of each watched chain's heartbeat with the oldest it may be, and prints what it found."""
 
-    def list_maximum_heartbeat_age_seconds_by_chain_key(self) -> dict[str, float]:
+    def list_maximum_heartbeat_age_seconds_by_chain_key(
+        self, enabled_chains: list[ChainConfiguration], *, heartbeat_service: WatcherHeartbeatService
+    ) -> dict[str, float]:
         """Per chain the watcher runs a loop for, the oldest its last completed tick may be; a Monero chain with no
         sidecar configured is reported idle and left out."""
+        monero_sidecar_is_configured = bool(MoneroSidecarSettings().monero_sidecar_url)
         maximum_age_seconds_by_chain_key: dict[str, float] = {}
-        for chain in EnabledChainsReader().read_enabled_chains():
+        for chain in enabled_chains:
+            is_watched = heartbeat_service.is_watched(chain, monero_sidecar_is_configured=monero_sidecar_is_configured)
             match chain:
-                case EVMChainConfiguration() if chain.factory_address is not None:
+                case EVMChainConfiguration() if is_watched:
                     maximum_age_seconds_by_chain_key[chain.key] = WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS
-                case MoneroChainConfiguration():
-                    if not MoneroSidecarSettings().monero_sidecar_url:
-                        sys.stdout.write(f"{chain.key}: idle, no sidecar configured (PAY_MONERO_SIDECAR_URL empty)\n")
-                        continue
+                case MoneroChainConfiguration() if is_watched:
                     maximum_age_seconds_by_chain_key[chain.key] = (
                         MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS * chain.poll_interval_seconds
                     )
+                case MoneroChainConfiguration():
+                    sys.stdout.write(f"{chain.key}: idle, no sidecar configured (PAY_MONERO_SIDECAR_URL empty)\n")
         return maximum_age_seconds_by_chain_key
 
     async def check_heartbeats(self) -> bool:
         """False when a watched chain's last completed tick is too old or missing, or Redis did not answer."""
-        maximum_age_seconds_by_chain_key = self.list_maximum_heartbeat_age_seconds_by_chain_key()
+        enabled_chains = EnabledChainsReader().read_enabled_chains()
         redis_client = RedisClient(ApplicationSettings().redis_url, client_name="pay-watcher-healthcheck")
         try:
             heartbeat_service = WatcherHeartbeatService(redis_client.client)
+            maximum_age_seconds_by_chain_key = self.list_maximum_heartbeat_age_seconds_by_chain_key(
+                enabled_chains, heartbeat_service=heartbeat_service
+            )
             every_chain_ticking = True
             for chain_key, maximum_age_seconds in maximum_age_seconds_by_chain_key.items():
                 seconds_since_tick = await heartbeat_service.find_seconds_since_last_tick(chain_key)

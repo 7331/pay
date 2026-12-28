@@ -27,7 +27,7 @@ from app.payments.accounts.router import FRESH_PASSKEY_CHECK_ERRORS
 from app.payments.chains.enums import ChainErrorCode
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, NO_STORE_HEADERS
+from app.shared.path_params import API_PREFIX, NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART
 
 account_webhooks_router = APIRouter(prefix=API_PREFIX)
 
@@ -44,7 +44,7 @@ def get_account_webhook_service(session: DatabaseSession, *, resources: Resource
 
 AccountWebhookServiceDependency = Annotated[AccountWebhookService, Depends(get_account_webhook_service)]
 # Public ids: a prefix and 22 base58 characters (app/shared/identifiers.py).
-AccountWebhookDeliveryIDPath = Annotated[str, Path(pattern=r"^whd_[1-9A-HJ-NP-Za-km-z]{22}$")]
+AccountWebhookDeliveryIDPath = Annotated[str, Path(pattern=rf"^whd_{PUBLIC_ID_RANDOM_PART}$")]
 
 
 @account_webhooks_router.get("/account/webhook", tags=["webhooks"])

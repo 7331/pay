@@ -14,6 +14,7 @@ from app.lifespan.resources import WatcherResources
 from app.lifespan.store_opener import StoreOpener
 from app.payments.account_webhooks.configuration import AccountWebhookConfigurationReader
 from app.payments.accounts.service import AccountService
+from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.monero_service import MoneroChainWatcherService
 from app.payments.chain_watcher.operator_alert_checks import OperatorAlertChecks
 from app.payments.chain_watcher.rescan_service import DepositRescanService
@@ -58,18 +59,20 @@ class WatcherLifespan:
                 case _:
                     continue
 
-    def log_idle_chains(self, wiring: InvoiceWiring) -> None:
+    def log_idle_chains(self, wiring: InvoiceWiring, *, watched_chain_keys: set[str]) -> None:
         for chain in wiring.chains_service.evm_chains:
-            if chain.key not in wiring.factory_clients:
+            if chain.key not in watched_chain_keys:
                 logger.warning(
                     "Chain enabled but not deployed yet; the watcher skips it",
                     chain_key=chain.key,
                     missing_setting=f"PAY_FACTORY_ADDRESS_{chain.key.upper()}",
                 )
-        if wiring.chains_service.monero_chains and not wiring.monero_sidecar_is_configured:
+        if idle_monero_chain_keys := [
+            chain.key for chain in wiring.chains_service.monero_chains if chain.key not in watched_chain_keys
+        ]:
             logger.warning(
                 "Monero chains enabled with no scanner sidecar configured; the watcher leaves them idle",
-                chain_keys=[chain.key for chain in wiring.chains_service.monero_chains],
+                chain_keys=idle_monero_chain_keys,
                 missing_setting="PAY_MONERO_SIDECAR_URL",
             )
 
@@ -121,7 +124,15 @@ class WatcherLifespan:
                 operator_key_addresses=OperatorKeyRingReader().collect_key_addresses(operator_key_rings),
                 webhook_allow_private_hosts=webhook_settings.webhook_allow_private_hosts,
             )
-            self.log_idle_chains(invoice_wiring)
+            heartbeat_service = WatcherHeartbeatService(redis_client.client)
+            watched_chain_keys = {
+                chain.key
+                for chain in enabled_chains
+                if heartbeat_service.is_watched(
+                    chain, monero_sidecar_is_configured=invoice_wiring.monero_sidecar_is_configured
+                )
+            }
+            self.log_idle_chains(invoice_wiring, watched_chain_keys=watched_chain_keys)
             await self.log_operator_account_problems(database, wiring=invoice_wiring)
 
             async def apply_settlement_outcome_to_invoice(session: AsyncSession, *, operation: OperationValue) -> None:
@@ -185,7 +196,7 @@ class WatcherLifespan:
                         ),
                     )
                     for chain in invoice_wiring.chains_service.evm_chains
-                    if chain.key in invoice_wiring.factory_clients
+                    if chain.key in watched_chain_keys
                 ],
                 monero_chain_watchers=[
                     MoneroChainWatcherService(
@@ -195,7 +206,7 @@ class WatcherLifespan:
                         wiring=invoice_wiring,
                     )
                     for chain in invoice_wiring.chains_service.monero_chains
-                    if invoice_wiring.monero_sidecar_is_configured
+                    if chain.key in watched_chain_keys
                 ],
                 scheduled_invoice_runner=ScheduledInvoiceRunner(
                     session_factory=database.session_factory, redis=redis_client.client, wiring=invoice_wiring

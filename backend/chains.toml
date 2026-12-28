@@ -119,7 +119,7 @@ old_deposit_rescan_interval_seconds = 86400
 # of 2026-10-10/11 at the Friday close (at most 47 s apart), so it did not trip this; holidays not seen yet.
 maximum_price_age_seconds = 300
 # Every feed above has a 27 s heartbeat (Chainlink's directory, checked 2026-10-12); reconcile and the operator alerts
-# flag one past it plus a minute, long before quotes refuse it.
+# flag one past it plus a minute, long before quotes stop using it.
 price_feed_heartbeat_seconds = 27
 # Polygon's documented minimum tip (https://docs.polygon.technology/tools/gas/polygon-gas-station.md).
 minimum_priority_fee_gwei = 25
