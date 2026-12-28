@@ -139,7 +139,7 @@ class SampleWebhookEventBuilder:
             "schedule.invoice_created": InvoiceStatus.AWAITING_PAYMENT,
         }.get(event_type, InvoiceStatus.PAID)
         is_paid = status.is_settled_by_payment
-        # As remaining_base_units: 0 once paid, else the rest of the 5 USD (an expired or cancelled one's too).
+        # As compute_remaining_base_units: 0 once paid, else the rest of the 5 USD (an expired or cancelled one's too).
         remaining = Decimal(0) if is_paid else max(amount_due - received, Decimal(0))
         created_at = now - timedelta(minutes=12)
         # The payment row the invoice lists: a seen, not yet final one while confirming; none when nothing was credited.
