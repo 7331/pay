@@ -76,8 +76,8 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
   const [sentPaymentIsSeenOnChain, setSentPaymentIsSeenOnChain] = useState(false)
   // The invoice whose stored send was already checked on the chain: once per page load, not on every poll.
   const sentPaymentCheckedForInvoiceId = useRef<string | null>(null)
-  // Once this page made a send of its own, a late answer about the stored one must not touch it.
-  const madeNewSend = useRef(false)
+  // A late answer about a stored send must never roll back a newer payment or an invoice that moved on.
+  const storedSendIsObsolete = useRef(false)
   const storedSendCheckRetryTimer = useRef<number | undefined>(undefined)
   const refundRequest = useRefundRequest(invoice, applyInvoice)
   const payerStrings = readPayerStrings()
@@ -95,7 +95,7 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
     try {
       const transactionHash = await sendInvoicePaymentFromWallet(walletInvoice)
       const nextSentWalletPayment = { transactionHash, sentAtMilliseconds: readServerTimeMilliseconds(), invoiceProgressKeyWhenSent }
-      madeNewSend.current = true
+      storedSendIsObsolete.current = true
       rememberSentWalletPayment(walletInvoice.id, nextSentWalletPayment)
       setSentWalletPayment(nextSentWalletPayment)
       setSentPaymentIsSeenOnChain(false)
@@ -124,15 +124,13 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
     const { transactionHash, sentAtMilliseconds } = storedSend
     sentPaymentCheckedForInvoiceId.current = checkedInvoiceId
     function checkStoredSend(attemptNumber: number) {
+      if (storedSendIsObsolete.current) return
       fetchApiJson<PaymentCheckResponse>(publicInvoiceApiPath(checkedInvoiceId, "/payment-checks"), {
         method: "POST",
         body: { transaction_hash: transactionHash },
       })
         .then((paymentCheck) => {
-          if (madeNewSend.current) {
-            applyInvoice(paymentCheck.invoice)
-            return
-          }
+          if (storedSendIsObsolete.current) return
           // A send the RPCs don't know yet, within the lock's 2 minutes, is most likely still on its way to them: a
           // reload seconds after sending must not unlock a second payment. It reads as not mined.
           const sendIsTooRecentToCallUnknown =
@@ -153,7 +151,7 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
           applyInvoice(paymentCheck.invoice)
         })
         .catch((checkError) => {
-          if (madeNewSend.current) return
+          if (storedSendIsObsolete.current) return
           // No answer (offline, rate limited): the lock and "Checking…" stand while it asks again after the answer's
           // Retry-After; after the last try, the lock and its 2-minute way out stand, as right after a send.
           if (attemptNumber < storedSendCheckAttempts && readSentWalletPayment(checkedInvoiceId)) {
@@ -173,7 +171,9 @@ export function useInvoicePageActions(invoice: PublicInvoice | null, applyInvoic
   // The invoice moved since the send: the stored send has done its job.
   const sentPaymentShowedProgress = sentWalletPayment !== null && walletInvoice !== null && sentPaymentAwaitingChainSinceMilliseconds === null
   useEffect(() => {
-    if (sentPaymentShowedProgress && walletInvoice) forgetSentWalletPayment(walletInvoice.id)
+    if (!sentPaymentShowedProgress || !walletInvoice) return
+    storedSendIsObsolete.current = true
+    forgetSentWalletPayment(walletInvoice.id)
   }, [sentPaymentShowedProgress, walletInvoice])
 
   // While the stored send stands undecided: being checked, or, sent without a hash, only waiting for the invoice.

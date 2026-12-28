@@ -160,6 +160,7 @@ class PaymentLinkService:
         """Makes a link after the checks an invoice gets, so every payer's invoice can be made. On Monero the account
         needs an active wallet and the scanner must answer, and each payer's invoice takes the wallet active at their
         tap. Made in the browser, each offered chain's coins become the account's starting coins there."""
+        self.invoice_service.invoice_rules.check_invoice_terms(link_request)
         amount = BaseUnitConverter().parse_decimal_amount(link_request.price.amount)
         account_id = account_access.account_id
         currency = link_request.price.currency.upper()

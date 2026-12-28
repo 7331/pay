@@ -7,7 +7,7 @@ injected wallet that signs with a fresh local key; each scenario's docstring say
 and the results go to the scratch folder, and nothing is sent to a real network.
 """
 
-import asyncio
+from functools import partial
 import sys
 import time
 
@@ -20,7 +20,7 @@ from refund_page_scenarios import RefundPageScenarios
 from settings_page_scenarios import SettingsPageScenarios
 import uvloop
 
-# The API alerts after 120 s without a tick and checks once a minute: about three minutes, with slack.
+# Leave room for a slow stack after the API's 120 seconds without a tick.
 WATCHER_SILENT_ALERT_TIMEOUT_SECONDS = 330
 
 
@@ -56,7 +56,8 @@ class BrowserScenarios:
         """With the watcher stopped, the API records one ``watcher_not_ticking`` operator alert on the operator's
         account (what its /activity streams); the watcher then starts again."""
         # An earlier scenario's watcher pause may already have raised it, and then this stop counts as the same problem.
-        earlier_alert_count = await self.count_silence_alerts()
+        count_silence_alerts = partial(self.stack.database.count_operator_alerts, kind="watcher_not_ticking")
+        earlier_alert_count = await count_silence_alerts()
         self.checks.require(
             earlier_alert_count == 0,
             message=f"{earlier_alert_count} watcher_not_ticking alerts before the watcher stopped",
@@ -64,23 +65,18 @@ class BrowserScenarios:
         started = time.monotonic()
         await self.stack.watcher.stop()
         try:
-            while await self.count_silence_alerts() == 0:
-                self.checks.require(
-                    time.monotonic() - started < WATCHER_SILENT_ALERT_TIMEOUT_SECONDS,
-                    message="no watcher_not_ticking alert",
-                )
-                await asyncio.sleep(2)
+            await self.checks.wait_until(
+                count_silence_alerts,
+                description="watcher_not_ticking alert",
+                timeout_seconds=WATCHER_SILENT_ALERT_TIMEOUT_SECONDS,
+            )
         finally:
             await self.stack.compose.run("up", "-d", "--wait", "watcher")
-        alert_count = await self.count_silence_alerts()
+        alert_count = await count_silence_alerts()
         self.checks.require(alert_count == 1, message=f"{alert_count} watcher_not_ticking alerts recorded, not 1")
         alert_seconds = f"{time.monotonic() - started:.0f}"
         self.stack.log.write("watcher_not_ticking_alert_recorded", seconds=alert_seconds)
         return {"alert_seconds": alert_seconds}
-
-    async def count_silence_alerts(self) -> int:
-        """The API's own alert, the only one a stopped watcher cannot raise."""
-        return await self.stack.database.count_operator_alerts(kind="watcher_not_ticking")
 
 
 if __name__ == "__main__":

@@ -163,6 +163,8 @@ class DiscordMessageScenarios:
             async with self.passkey_session.open_new_account_page(
                 username=self.stack.create_username(), payout_address=payout_address
             ) as page:
+                if (browser := page.context.browser) is None:
+                    raise AssertionError("the operator needs a separate context in the account's browser")
                 account_headers = self.passkey_session.build_request_headers(
                     await self.passkey_session.read_session_token(page.context)
                 )
@@ -277,7 +279,7 @@ class DiscordMessageScenarios:
                     len(deleted_records) == 1,
                     message=f"{len(deleted_records)} requests to the deleted webhook, expected 1",
                 )
-                operator_alert_content = await self.check_operator_alert_reaches_discord(browser=page.context.browser)
+                operator_alert_content = await self.check_operator_alert_reaches_discord(browser=browser)
                 return {
                     "invoice_id": invoice_id,
                     "paid_content": paid_content,

@@ -354,18 +354,20 @@ function AccountWebhookURLForm({
   onSaved(updatedWebhook: ChangedAccountWebhook): void
 }) {
   const { refreshSessionIfEnded } = useAccountSession()
-  const [webhookUrlText, setWebhookUrlText] = useState(currentWebhookUrl ?? "")
   const [webhookUrlError, setWebhookUrlError] = useState("")
   const [saveError, setSaveError] = useState("")
 
-  async function confirmWithPasskey(submitEvent: FormEvent) {
+  async function confirmWithPasskey(submitEvent: FormEvent<HTMLFormElement>) {
     submitEvent.preventDefault()
     setSaveError("")
-    const trimmedUrl = webhookUrlText.trim()
+    const trimmedUrl = new FormData(submitEvent.currentTarget).get("url")?.toString().trim()
+    if (!trimmedUrl) {
+      setWebhookUrlError("Paste your server's webhook URL.")
+      return
+    }
     let nextUrlError = ""
     try {
-      if (!trimmedUrl) nextUrlError = "Paste your server's webhook URL."
-      else if (trimmedUrl.length > maximumWebhookUrlLength) nextUrlError = `That URL is too long: at most ${maximumWebhookUrlLength} characters.`
+      if (trimmedUrl.length > maximumWebhookUrlLength) nextUrlError = `That URL is too long: at most ${maximumWebhookUrlLength} characters.`
       else if (!webhookUrlProtocols.has(new URL(trimmedUrl).protocol)) nextUrlError = "Use an https:// URL."
     } catch {
       nextUrlError = "That's not a URL. It starts with https://."
@@ -392,16 +394,16 @@ function AccountWebhookURLForm({
         <FieldLabel htmlFor="settings_webhook_url_input">URL</FieldLabel>
         <Input
           id="settings_webhook_url_input"
+          name="url"
           type="url"
           inputMode="url"
           autoComplete="off"
           spellCheck={false}
           autoCapitalize="off"
           placeholder="e.g. https://yourshop.com/webhooks/pay"
-          value={webhookUrlText}
+          defaultValue={currentWebhookUrl ?? undefined}
           aria-invalid={Boolean(webhookUrlError)}
-          onChange={(changeEvent) => {
-            setWebhookUrlText(changeEvent.target.value)
+          onChange={() => {
             setWebhookUrlError("")
             setSaveError("")
           }}

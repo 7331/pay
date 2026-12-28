@@ -452,11 +452,9 @@ class LateSettlementScenarios:
         finally:
             await self.watcher.restart_without_resolve_failures()
 
-        async def has_sweep_failed() -> bool:
-            return await self.database.read_operation_status(operation_id) == "failed"
-
         await self.checks.wait_until(
-            has_sweep_failed,
+            lambda: self.database.read_operation_status(operation_id),
+            condition=lambda status: status == "failed",
             description=f"failed sweep {operation_id} after the restart",
             timeout_seconds=120,
             poll_interval_seconds=1,

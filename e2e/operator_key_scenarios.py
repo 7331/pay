@@ -176,11 +176,7 @@ class OperatorKeyScenarios:
         safe_balance_before = await self.chain.read_native_balance(safe_address)
         await self.chain.call("anvil_setBalance", REFUND_KEY_ADDRESS, hex(self.drained_balance_wei))
         try:
-            await self.checks.wait_until(
-                description="allowance_exhausted alert",
-                read=lambda: self.database.count_operator_alerts(problem_key=problem_key),
-                timeout_seconds=MAINTENANCE_WAIT_SECONDS,
-            )
+            await self.database.wait_for_operator_alert(problem_key, timeout_seconds=MAINTENANCE_WAIT_SECONDS)
             # Another look at the keys: no second alert before the reminder, still no top-up.
             await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
             alert_count = await self.database.count_operator_alerts(problem_key=problem_key)
@@ -215,20 +211,14 @@ class OperatorKeyScenarios:
         )
         await self.chain.pay_native(Account.create().address, sender=sweeper.address, value_wei=1)
 
-        async def is_sweeper_frozen() -> bool:
-            _, status = await self.read_key_state(sweeper.address)
-            return status == "frozen"
-
-        await self.checks.wait_until(
-            is_sweeper_frozen, description="frozen sweeper", timeout_seconds=MAINTENANCE_WAIT_SECONDS
+        key_id, _ = await self.checks.wait_until(
+            lambda: self.read_key_state(sweeper.address),
+            condition=lambda state: state[1] == "frozen",
+            description="frozen sweeper",
+            timeout_seconds=MAINTENANCE_WAIT_SECONDS,
         )
-        key_id, _ = await self.read_key_state(sweeper.address)
         problem_key = f"operator_key_used_elsewhere:{self.network.chain_key}:{key_id}"
-        await self.checks.wait_until(
-            description="operator_key_used_elsewhere alert",
-            read=lambda: self.database.count_operator_alerts(problem_key=problem_key),
-            timeout_seconds=60,
-        )
+        await self.database.wait_for_operator_alert(problem_key, timeout_seconds=60)
         list_code, list_output = await self.run_operator_command("list-keys")
         self.checks.require(list_code == 1 and "frozen" in list_output, message=f"list-keys: {list_output[-800:]}")
         invoice_ids = await self.pay_pol_invoices_in_one_block(count=3, note="e2e frozen sweeper")
@@ -419,7 +409,7 @@ class OperatorKeyScenarios:
         chain = self.chain
         safe_address = await self.create_treasury_safe()
         self.stack.environment.write_setting(
-            f"PAY_TREASURY_SAFE_ADDRESS_{chain.network.environment_suffix}", value=safe_address
+            f"PAY_TREASURY_SAFE_ADDRESS_{chain.network.chain_key.upper()}", value=safe_address
         )
         await self.stack.watcher.recreate()
         setup_call_count = await self.check_setup_batch()

@@ -10,12 +10,11 @@ from app.payments.accounts.dependencies import AccountOrAPITokenAccessDependency
 from app.payments.accounts.enums import AccountErrorCode
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.invoices.enums import InvoiceErrorCode
-from app.payments.invoices.models import InvoicePageResponse, InvoicePublicResponse
+from app.payments.invoices.models import ChoosePaymentOptionRequest, InvoicePageResponse, InvoicePublicResponse
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.payment_links.dependencies import PaymentLinkServiceDependency
 from app.payments.payment_links.enums import PaymentLinkErrorCode
 from app.payments.payment_links.models import (
-    CreatePaymentLinkInvoiceRequest,
     CreatePaymentLinkRequest,
     PaymentLinkAccountResponse,
     PaymentLinkPageResponse,
@@ -179,7 +178,7 @@ async def read_public_payment_link(
 async def create_payment_link_invoice(
     payment_link_id: PaymentLinkIDPath,
     *,
-    invoice_request: CreatePaymentLinkInvoiceRequest,
+    invoice_request: ChoosePaymentOptionRequest,
     client_ip_address: ClientIPAddressDependency,
     payment_link_service: PaymentLinkServiceDependency,
 ) -> InvoicePublicResponse:

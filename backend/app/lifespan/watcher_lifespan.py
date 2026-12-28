@@ -4,7 +4,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 import structlog
 
-from app.config import ApplicationSettings
+from app.config import ApplicationConfigurationReader
 from app.infrastructure.postgres.client import Database
 from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
 from app.lifespan.operator_key_ring_reader import OperatorKeyRingReader
@@ -21,12 +21,9 @@ from app.payments.chain_watcher.service import ChainWatcherService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
-from app.payments.invoice_schedules.runner_service import (
-    SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS,
-    ScheduledInvoiceRunner,
-)
+from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
+from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.chain_readings_service import ChainReadingsService
-from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.operator_keys import OperatorKeyRing
@@ -77,9 +74,7 @@ class WatcherLifespan:
     async def log_operator_account_problems(self, database: Database, *, wiring: InvoiceWiring) -> None:
         """Once at watcher start: a WARNING when ``PAY_OPERATOR_ACCOUNT_IDS`` is empty, and one for each id it lists that
         no account has."""
-        if not (
-            operator_account_ids := InvoiceConfigurationReader().list_operator_account_ids(wiring.invoice_settings)
-        ):
+        if not (operator_account_ids := wiring.invoice_settings.operator_account_ids):
             logger.warning(
                 "No operator account configured; operator alerts are only logged and no invoice gets float refunds",
                 missing_setting="PAY_OPERATOR_ACCOUNT_IDS",
@@ -102,7 +97,8 @@ class WatcherLifespan:
         """Reads every setting first, so a wrong one stops the start before anything is open. The watcher does not start
         with a schema behind Alembic head, a node on another chain id, or a chain that has a factory but no operator key
         either. A chain with no factory yet is logged and not watched, since no invoice can exist on it."""
-        application_settings = ApplicationSettings()
+        application_settings = ApplicationConfigurationReader().read_application_settings()
+        schedule_settings = InvoiceScheduleSettings()
         enabled_chains = EnabledChainsReader().read_enabled_chains()
         operator_key_rings = OperatorKeyRingReader().read_operator_key_rings(enabled_chains)
         self.raise_if_operator_key_is_missing(enabled_chains, operator_key_rings=operator_key_rings)
@@ -200,6 +196,7 @@ class WatcherLifespan:
                 scheduled_invoice_runner=ScheduledInvoiceRunner(
                     session_factory=database.session_factory, redis=redis_client.client, wiring=invoice_wiring
                 ),
+                scheduled_invoice_pass_interval_seconds=schedule_settings.scheduled_invoice_pass_interval_seconds,
             )
 
     async def run_watcher_loops(self, resources: WatcherResources) -> None:
@@ -210,7 +207,7 @@ class WatcherLifespan:
                 (
                     resources.scheduled_invoice_runner.create_due_scheduled_invoices,
                     "scheduled_invoices",
-                    SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS,
+                    resources.scheduled_invoice_pass_interval_seconds,
                 ),
                 *(
                     (

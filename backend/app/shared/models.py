@@ -15,11 +15,6 @@ class APIResponse(BaseModel):
     model_config = ConfigDict(frozen=True, json_schema_serialization_defaults_required=True)
 
 
-# An http(s) URL with a host, so a page's link to it can never run script (``javascript:``, ``data:``; 2026-10-09).
-WEB_URL_PATTERN = r"^[Hh][Tt][Tt][Pp][Ss]?://(?:[^\s/?#@]*@)?(?:\[[0-9A-Fa-f:.]+\]|[^\s/?#@:\[\]]+)(?:[:/?#]|$)"
-# A URL the pages link to, such as an invoice's return_url.
-WebPageURL = Annotated[str, Field(max_length=2048, pattern=WEB_URL_PATTERN)]
-
 # No control characters (Unicode's Cc: C0, DEL and C1). PostgreSQL text cannot hold NUL
 # (https://www.postgresql.org/docs/current/datatype-character.html), and the others have no business in a label.
 SINGLE_LINE_PATTERN = r"^[^\x00-\x1f\x7f-\x9f]*$"

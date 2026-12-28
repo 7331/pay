@@ -4,11 +4,16 @@ import type { PublicInvoice } from "@/lib/api_types"
 
 const plainDecimalPattern = /^\d+(\.\d+)?$/
 
+function splitDecimal(decimalText: string): [string, string] {
+  const point = decimalText.indexOf(".")
+  return point === -1 ? [decimalText, ""] : [decimalText.slice(0, point), decimalText.slice(point + 1)]
+}
+
 // "1.5" with 18 decimals gives 1500000000000000000n.
 export function convertDecimalToBaseUnits(decimalText: string, decimals: number): bigint {
   const trimmedDecimal = decimalText.trim()
   if (!plainDecimalPattern.test(trimmedDecimal)) throw new Error(`Not a plain decimal amount: ${decimalText}`)
-  const [wholePart, fractionPart = ""] = trimmedDecimal.split(".")
+  const [wholePart, fractionPart] = splitDecimal(trimmedDecimal)
   const fractionWithoutTrailingZeros = fractionPart.replace(/0+$/, "")
   if (fractionWithoutTrailingZeros.length > decimals) throw new Error(`More than ${decimals} decimal places: ${decimalText}`)
   return BigInt(wholePart + fractionWithoutTrailingZeros.padEnd(decimals, "0"))
@@ -51,10 +56,10 @@ export function formatAmountToSendForDisplay(decimalText: string): string {
 }
 
 function formatDecimalWithRounding(decimalText: string, rounding: "half_up" | "up"): string {
-  let [wholePart, fractionPart = ""] = decimalText.split(".")
+  let [wholePart, fractionPart] = splitDecimal(decimalText)
   if (fractionPart.length > maximumDisplayedDecimalPlaces) {
     const droppedDigits = fractionPart.slice(maximumDisplayedDecimalPlaces)
-    const roundsUp = rounding === "up" ? /[1-9]/.test(droppedDigits) : droppedDigits[0] >= "5"
+    const roundsUp = rounding === "up" ? /[1-9]/.test(droppedDigits) : droppedDigits.charAt(0) >= "5"
     const scaledAmount = BigInt(wholePart + fractionPart.slice(0, maximumDisplayedDecimalPlaces)) + (roundsUp ? 1n : 0n)
     const scaledDigits = scaledAmount.toString().padStart(maximumDisplayedDecimalPlaces + 1, "0")
     wholePart = scaledDigits.slice(0, -maximumDisplayedDecimalPlaces)

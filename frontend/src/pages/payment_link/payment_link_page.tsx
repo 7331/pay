@@ -2,12 +2,12 @@
 // coin; "Pay 2.00 USDC on Polygon" takes a slot and goes on to that invoice's send screen, the tap being the payer's
 // confirmation of coin and network there too. Viewing the page takes nothing, so a bot reading links holds no slot.
 import { ArrowLeft, ArrowRight, RefreshCw } from "lucide-react"
-import { type ReactNode, useCallback, useEffect, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate, useParams } from "react-router"
 
 import { CoinChoiceRows } from "@/components/coin_choice_rows"
 import { CoinNetworkPayFooter } from "@/components/coin_network_pay_footer"
-import { InterfaceLabelsContext } from "@/components/interface_labels_context"
+import { InterfaceLabelsContext } from "@/lib/interface_labels_context"
 import { PageColumn } from "@/components/page_column"
 import { PaymentTrustLine } from "@/components/payment_trust_line"
 import { Button } from "@/components/ui/button"
@@ -63,24 +63,26 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
   const [isCommitting, setIsCommitting] = useState(false)
   const [isReloading, setIsReloading] = useState(false)
   const [commitErrorMessage, setCommitErrorMessage] = useState("")
+  const latestRead = useRef(0)
   const payerStrings = readPayerStrings()
 
-  // The state changes in the promise callbacks, once the API answers, never synchronously in the effect below.
-  const loadPaymentLink = useCallback(
-    () =>
-      fetchApiJson<PublicPaymentLink>(publicPaymentLinkApiPath(paymentLinkId)).then(
-        (loadedPaymentLink) => {
-          setPaymentLink(loadedPaymentLink)
-          setLoadError(null)
-        },
-        (readError: unknown) => {
-          const httpStatus = findApiError(readError)?.httpStatus
-          const linkIsDead = httpStatus === 400 || httpStatus === 404
-          setLoadError({ linkIsDead, message: linkIsDead ? readPayerStrings().checkYouHaveTheWholeLink : describePayerError(readError) })
-        },
-      ),
-    [paymentLinkId],
-  )
+  // An older read can still say a slot is open after a newer one reported the link sold out.
+  const loadPaymentLink = useCallback(() => {
+    const readNumber = ++latestRead.current
+    return fetchApiJson<PublicPaymentLink>(publicPaymentLinkApiPath(paymentLinkId)).then(
+      (loadedPaymentLink) => {
+        if (readNumber !== latestRead.current) return
+        setPaymentLink(loadedPaymentLink)
+        setLoadError(null)
+      },
+      (readError: unknown) => {
+        if (readNumber !== latestRead.current) return
+        const httpStatus = findApiError(readError)?.httpStatus
+        const linkIsDead = httpStatus === 400 || httpStatus === 404
+        setLoadError({ linkIsDead, message: linkIsDead ? readPayerStrings().checkYouHaveTheWholeLink : describePayerError(readError) })
+      },
+    )
+  }, [paymentLinkId])
   useEffect(() => {
     void loadPaymentLink()
   }, [loadPaymentLink])
@@ -113,28 +115,24 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
       await navigate(pageLocation.pathname, { replace: true, state: { paymentLinkTakenInvoiceId: payerInvoice.id } })
       await navigate(buildInvoicePagePath(payerInvoice.id))
     } catch (takeSlotError) {
-      setIsCommitting(false)
       const errorCode = findApiError(takeSlotError)?.code
       if (errorCode && slotGoneCodes.has(errorCode)) {
         setSelectedOptionKey(null)
         await loadPaymentLink()
-        return
-      }
-      setCommitErrorMessage(describePayerError(takeSlotError))
+      } else setCommitErrorMessage(describePayerError(takeSlotError))
+      setIsCommitting(false)
     }
   }
 
   if (!paymentLink) {
     return (
-      <FirstLoadScreen loadError={loadError} headingTestId="payment_link_status">
+      <FirstLoadScreen loadError={loadError} testId="payment_link_status">
         <Skeleton className="mt-6 h-16 w-full rounded-2xl" />
         <Skeleton className="h-16 w-full rounded-2xl" />
       </FirstLoadScreen>
     )
   }
 
-  const paymentOptions = groupPaymentOptionsByCoin(paymentLink.payment_options)
-  const selectedPaymentOption = paymentOptions.find((option) => buildPaymentOptionKey(option) === selectedOptionKey) ?? null
   const topBar = <InvoiceTopBar />
 
   if (takenInvoiceId && !viewerMadeThisLink) {
@@ -201,6 +199,9 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
     )
   }
 
+  const paymentOptions = groupPaymentOptionsByCoin(paymentLink.payment_options)
+  const selectedPaymentOption = paymentOptions.find((option) => buildPaymentOptionKey(option) === selectedOptionKey) ?? null
+  const trustOption = selectedPaymentOption ?? paymentOptions[0]
   return (
     <PageColumn
       topBar={topBar}
@@ -233,7 +234,7 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
         onSelectedOptionKeyChange={setSelectedOptionKey}
         rowsAreDisabled={isCommitting}
       />
-      <PaymentTrustLine chainKind={(selectedPaymentOption ?? paymentOptions[0])?.chain.kind} />
+      {trustOption ? <PaymentTrustLine chainKind={trustOption.chain.kind} /> : null}
     </PageColumn>
   )
 }

@@ -404,11 +404,9 @@ class OperatorSafetyNetScenarios:
                 exit_code == 0, message=f"sweep-invoice --skip-token usdc exited {exit_code}: {skip_output[-500:]}"
             )
 
-            async def has_native_coin_arrived() -> bool:
-                return await self.chain.read_native_balance(destination) == self.network.native_unit_wei
-
             await self.checks.wait_until(
-                has_native_coin_arrived,
+                lambda: self.chain.read_native_balance(destination),
+                condition=lambda balance: balance == self.network.native_unit_wei,
                 description=f"{self.network.native_symbol} of {invoice_id} at the destination",
                 timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
             )

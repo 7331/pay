@@ -1,13 +1,24 @@
-"""What an invoice row and a ``monero_payments`` row mean."""
+"""Rules shared by invoice requests, payments, schedules and exports."""
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
+import math
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
+from pydantic import JsonValue
+from pydantic_core import to_json
 
 from app.payments.chains.models import MoneroChainConfiguration
+from app.payments.invoices.configuration import (
+    MAXIMUM_METADATA_JSON_BYTES,
+    MAXIMUM_METADATA_STRING_LENGTH,
+    MAXIMUM_REQUEST_TIME_DISTANCE,
+)
 from app.payments.invoices.enums import UNPAID_STATUSES, InvoiceErrorCode, InvoiceStatus, MoneroCrossCheckState
+from app.payments.invoices.models import InvoiceTemplateRequest, InvoiceTermsRequest
 from app.payments.invoices.tables import (
     DepositSweepEvent,
     Invoice,
@@ -25,6 +36,64 @@ MONERO_POOL_DEPARTURE_GRACE_SECONDS = 600
 class InvoiceRules:
     """Answers what an invoice offers, where it is paid, which of its deadlines passed and what a Monero payment counts
     for."""
+
+    def invalid_request_field(self, message: str, *, field: str) -> RequestValidationError:
+        return RequestValidationError([{"type": "value_error", "loc": ("body", field), "msg": message}])
+
+    def check_invoice_terms(self, request: InvoiceTermsRequest) -> None:
+        self.check_web_page_url(request.return_url, field="return_url")
+        match request:
+            case InvoiceTemplateRequest():
+                self.check_web_page_url(request.success_url, field="success_url")
+                if request.metadata is not None:
+                    self.check_metadata(request.metadata)
+
+    def check_web_page_url(self, url: str | None, *, field: str) -> None:
+        """Only HTTP(S) links back to a shop. Preserve the URL exactly, including its query."""
+        if url is None:
+            return
+        message = "must be an https:// or http:// URL with a host"
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            raise self.invalid_request_field(message, field=field) from None
+        if parts.scheme not in {"https", "http"} or not parts.hostname:
+            raise self.invalid_request_field(message, field=field)
+
+    def read_time(self, value: datetime) -> datetime:
+        """A time without a zone is UTC, as everywhere in the API."""
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+    def read_time_near_now(self, value: datetime, *, field: str) -> datetime:
+        if abs((moment := self.read_time(value)) - datetime.now(UTC)) > MAXIMUM_REQUEST_TIME_DISTANCE:
+            raise self.invalid_request_field("must be within 5 years of now", field=field)
+        return moment
+
+    def check_metadata(self, metadata: dict[str, JsonValue]) -> None:
+        """Bounded as a whole, since every key and value travels in each webhook of the invoice."""
+        self.check_metadata_value(metadata)
+        if len(to_json(metadata)) > MAXIMUM_METADATA_JSON_BYTES:
+            raise self.invalid_request_field(f"at most {MAXIMUM_METADATA_JSON_BYTES} bytes as JSON", field="metadata")
+
+    def check_metadata_value(self, value: JsonValue) -> None:
+        """Bounds every string, nested ones and keys too. PostgreSQL's jsonb holds neither NUL nor an infinite number
+        (https://www.postgresql.org/docs/current/datatype-json.html)."""
+        match value:
+            case str() if len(value) > MAXIMUM_METADATA_STRING_LENGTH or "\x00" in value:
+                raise self.invalid_request_field(
+                    f"a string has at most {MAXIMUM_METADATA_STRING_LENGTH} characters and no NUL", field="metadata"
+                )
+            case dict():
+                for nested_key, nested_value in value.items():
+                    self.check_metadata_value(nested_key)
+                    self.check_metadata_value(nested_value)
+            case list():
+                for item in value:
+                    self.check_metadata_value(item)
+            case float() if not math.isfinite(value):
+                raise self.invalid_request_field("a number must be finite", field="metadata")
+            case _:
+                pass
 
     def is_unpaid_past_expiry(self, invoice: Invoice, *, moment: datetime) -> bool:
         return invoice.status in UNPAID_STATUSES and invoice.expires_at is not None and invoice.expires_at <= moment

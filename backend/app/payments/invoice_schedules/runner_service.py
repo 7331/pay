@@ -19,7 +19,6 @@ from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS = 15
 SCHEDULES_PER_PASS = 20
 PERIOD_ALREADY_BILLED_FAILURE_CODE = "period_already_billed"
 SCHEDULED_INVOICE_UNIQUE_INDEX = "ux_invoices_invoice_schedule_id_period_start"

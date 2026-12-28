@@ -21,7 +21,7 @@ dependencies = [
     "httpx>=0.28.1",
     "psycopg[binary]>=3.3.6",
     "pydantic>=2.14.0",
-    # JSON writing and the core schemas behind the annotated text types; pydantic pins its exact version.
+    # Read and write JSON with the version pinned by Pydantic.
     "pydantic-core>=2.50.0",
     "pydantic-settings>=2.15.0",
     "redis>=8.1.0",
@@ -105,6 +105,8 @@ known-first-party = ["app"]
 force-sort-within-sections = true
 
 [tool.ruff.lint.per-file-ignores]
+# The test suite uses unittest assertions and exception checks.
+"tests/**" = ["PT009", "PT027"]
 "__init__.py" = ["F401"]
 # Alembic env and revisions are loaded by path, not an importable package.
 "migrations/*" = ["INP001"]

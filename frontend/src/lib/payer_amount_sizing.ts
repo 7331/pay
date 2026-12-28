@@ -9,7 +9,6 @@ const heroFontSizes = [
   { className: "text-4xl", pixels: 36 },
   { className: "text-3xl", pixels: 30 },
   { className: "text-2xl", pixels: 24 },
-  { className: "text-xl", pixels: 20 },
 ] as const
 
 // The width a 320 px phone column leaves the amount, with some air.
@@ -28,5 +27,5 @@ export function pickPayerAmountFontSizeClassName(shownText: string, largestClass
   const allowedSizes = heroFontSizes.slice(Math.max(0, heroFontSizes.findIndex((size) => size.className === largestClassName)))
   const widthInEm = estimateTextWidthInEm(shownText)
   const fittingSize = allowedSizes.find((size) => widthInEm * size.pixels + fixedExtraPixels <= heroWidthBudgetPixels)
-  return (fittingSize ?? allowedSizes[allowedSizes.length - 1]).className
+  return fittingSize?.className ?? "text-xl"
 }

@@ -16,7 +16,6 @@ from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.invoice_presenter import InvoicePresenter
 from app.payments.invoices.invoice_rules import InvoiceRules
 from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.request_value_checker import RequestValueChecker
 from app.payments.invoices.tables import (
     DepositSweepEvent,
     Invoice,
@@ -134,9 +133,9 @@ class InvoiceExportService:
     ) -> tuple[str, AsyncIterator[str]]:
         """The file's name and its text, streamed; 400 ``time_range_invalid`` before the first byte."""
         if created_from is not None:
-            created_from = RequestValueChecker().read_time(created_from)
+            created_from = self.invoice_rules.read_time(created_from)
         if created_before is not None:
-            created_before = RequestValueChecker().read_time(created_before)
+            created_before = self.invoice_rules.read_time(created_before)
         if created_from is not None and created_before is not None and created_from >= created_before:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
         return f"pay-7331-invoices-{datetime.now(UTC):%Y%m%d}.csv", self.stream_account_invoices_csv(
@@ -248,7 +247,7 @@ class InvoiceExportService:
         if chain is None:
             # A chain no longer enabled here: its amounts cannot be read without its decimals.
             return rows
-        quotes = batch.quotes_by_invoice.get(invoice.id, [])
+        quotes = batch.quotes_by_invoice[invoice.id]
         if asset is not None:
             rows.extend(
                 self.build_payment_row(invoice_columns, payment=payment, asset=asset, quotes=quotes)

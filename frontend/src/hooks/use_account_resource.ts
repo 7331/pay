@@ -1,21 +1,12 @@
 // One of the signed-in account's own things (its webhook, its passkeys), read when the page opens and again on `reload`.
-// `path` is one thing for the caller's whole life. A reload that fails keeps what was read before and says so in
+// A reload that fails keeps what was read before and says so in
 // `loadError`; a reply that left before the newest known state is older than it and is dropped.
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { describeError, fetchApiJson } from "@/lib/api_client"
 
-export interface AccountResource<Resource> {
-  // Null until the first read answers.
-  resource: Resource | null
-  loadError: string
-  reload(): Promise<void>
-  // For a state an action's answer already told us.
-  setResource(resource: Resource): void
-}
-
-// A changed `reloadCount` reads it again (an account event arrived).
-export function useAccountResource<Resource>(path: string, reloadCount = 0): AccountResource<Resource> {
+// A path for one request, a stable callback for several, or null until the read is needed.
+export function useAccountResource<Resource>(source: string | (() => Promise<Resource>) | null, reloadCount = 0) {
   const [resource, setKnownResource] = useState<Resource | null>(null)
   const [loadError, setLoadError] = useState("")
   const newestReadNumber = useRef(0)
@@ -23,9 +14,11 @@ export function useAccountResource<Resource>(path: string, reloadCount = 0): Acc
 
   // The state changes in the promise callbacks, once the API answers, never synchronously in the effect below.
   const reload = useCallback(() => {
+    if (source === null) return Promise.resolve()
     newestReadNumber.current += 1
     const readNumber = newestReadNumber.current
-    return fetchApiJson<Resource>(path).then(
+    const request = typeof source === "string" ? fetchApiJson<Resource>(source) : source()
+    return request.then(
       (loadedResource) => {
         if (readNumber <= newestKnownReadNumber.current) return
         newestKnownReadNumber.current = readNumber
@@ -33,16 +26,18 @@ export function useAccountResource<Resource>(path: string, reloadCount = 0): Acc
         setLoadError("")
       },
       (loadFailure: unknown) => {
-        if (readNumber > newestKnownReadNumber.current) setLoadError(describeError(loadFailure))
+        if (readNumber <= newestKnownReadNumber.current) return
+        newestKnownReadNumber.current = readNumber
+        setLoadError(describeError(loadFailure))
       },
     )
-  }, [path])
+  }, [source])
 
   useEffect(() => {
     void reload()
   }, [reload, reloadCount])
 
-  const setResource = useCallback((nextResource: Resource) => {
+  const setResource = useCallback((nextResource: Resource | ((current: Resource | null) => Resource | null)) => {
     newestKnownReadNumber.current = newestReadNumber.current
     setKnownResource(nextResource)
     setLoadError("")

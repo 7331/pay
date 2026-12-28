@@ -1512,14 +1512,6 @@ export interface components {
             underpaid_open_until?: string | null;
             underpayment_tolerance_percent?: number | string | null;
         };
-        /**
-         * @description The payer's pick: a coin on a network. ``chain_id`` may be left out only when the coin is offered on one
-         *     network.
-         */
-        CreatePaymentLinkInvoiceRequest: {
-            asset_symbol: string;
-            chain_id?: string | null;
-        };
         CreatePaymentLinkRequest: {
             /** @description The networks the payer picks from, in order, each with its coins, or null for the account's saved coins there. Left out or null, every enabled EVM network with the account's saved coins. */
             accepted_assets?: {
@@ -2104,6 +2096,7 @@ export interface components {
                 [key: string]: components["schemas"]["JsonValue"];
             };
             primary_address: string;
+            /** Format: password */
             private_view_key: string;
         };
         /**
@@ -4502,7 +4495,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreatePaymentLinkInvoiceRequest"];
+                "application/json": components["schemas"]["ChoosePaymentOptionRequest"];
             };
         };
         responses: {

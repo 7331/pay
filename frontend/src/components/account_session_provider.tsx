@@ -2,10 +2,10 @@
 // GET /api/v1/sessions/current once at start and after every sign-in, sign-up or sign-out.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
-import { AccountSessionContext, type AccountSessionReadState, type AccountSheetState } from "@/hooks/use_account_session"
+import { AccountSessionContext, type AccountSessionContextValue, type AccountSessionReadState, type AccountSheetState } from "@/hooks/use_account_session"
 import { fetchApiJson, sessionHasEnded } from "@/lib/api_client"
-import type { AccountSession, UpdateAccountRequest } from "@/lib/api_types"
-import { readCurrentAccountSession } from "@/lib/passkey_access"
+import type { AccountSession } from "@/lib/api_types"
+import { changePayoutAddressWithPasskey, readCurrentAccountSession } from "@/lib/passkey_access"
 
 export function AccountSessionProvider({ children }: { children: ReactNode }) {
   const [accountSession, setAccountSession] = useState<AccountSession | null>(null)
@@ -16,22 +16,16 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
   // Reads are numbered as they leave: one that left before the newest known session (a later read's, or a sign-in's,
   // sign-out's or save's) is older than it and is dropped.
   const newestReadNumber = useRef(0)
-  const newestKnownReadNumber = useRef(0)
+  const username = accountSession?.username
+  const newestKnownSession = useRef({ readNumber: 0, username })
 
-  const applyAccountSession = useCallback((nextAccountSession: AccountSession | null) => {
+  const applyAccountSession = useCallback((nextAccountSession: AccountSession | null, readNumber = newestReadNumber.current) => {
+    newestKnownSession.current = { readNumber, username: nextAccountSession?.username }
     setAccountSession(nextAccountSession)
     setSessionReadState("known")
     // The address typed before signing in is this account's now, never the next sign-up's.
     if (nextAccountSession) setSignUpPayoutAddressSuggestion("")
   }, [])
-
-  const changeAccountSession = useCallback(
-    (nextAccountSession: AccountSession | null) => {
-      newestKnownReadNumber.current = newestReadNumber.current
-      applyAccountSession(nextAccountSession)
-    },
-    [applyAccountSession],
-  )
 
   // The state changes in the promise callbacks, once the server answers, never synchronously in the effect below.
   const refreshAccountSession = useCallback(() => {
@@ -39,12 +33,12 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
     const readNumber = newestReadNumber.current
     return readCurrentAccountSession().then(
       (currentAccountSession) => {
-        if (readNumber <= newestKnownReadNumber.current) return
-        newestKnownReadNumber.current = readNumber
-        applyAccountSession(currentAccountSession)
+        if (readNumber <= newestKnownSession.current.readNumber) return
+        applyAccountSession(currentAccountSession, readNumber)
       },
       (readFailure: unknown) => {
         // Only the API's own "signed out" signs the page out; without an answer it keeps the session it has.
+        if (readNumber <= newestKnownSession.current.readNumber) return
         console.warn("Couldn't read the current session.", readFailure)
         setSessionReadState((readState) => (readState === "known" ? "known" : "unanswered"))
       },
@@ -76,23 +70,29 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
     [refreshAccountSession],
   )
 
-  const saveAccountSettings = useCallback(
-    async (changedSettings: UpdateAccountRequest) => {
+  const saveAccountSettings = useCallback<AccountSessionContextValue["saveAccountSettings"]>(
+    async (changedSettings) => {
       try {
-        changeAccountSession(await fetchApiJson<AccountSession>("/api/v1/account", { method: "PATCH", body: changedSettings }))
+        const savedSession = "payout_address" in changedSettings
+          ? await changePayoutAddressWithPasskey(changedSettings.payout_address)
+          : await fetchApiJson<AccountSession>("/api/v1/account", { method: "PATCH", body: changedSettings })
+        // The cookie can change in another tab while a save or a passkey prompt is in progress.
+        if (username !== newestKnownSession.current.username) return null
+        applyAccountSession(savedSession)
+        return savedSession
       } catch (saveFailure) {
         await refreshSessionIfEnded(saveFailure)
         throw saveFailure
       }
     },
-    [changeAccountSession, refreshSessionIfEnded],
+    [applyAccountSession, refreshSessionIfEnded, username],
   )
 
   const contextValue = useMemo(
     () => ({
       accountSession,
       sessionReadState,
-      setAccountSession: changeAccountSession,
+      setAccountSession: applyAccountSession,
       refreshAccountSession,
       refreshSessionIfEnded,
       saveAccountSettings,
@@ -104,7 +104,7 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
     [
       accountSession,
       sessionReadState,
-      changeAccountSession,
+      applyAccountSession,
       refreshAccountSession,
       refreshSessionIfEnded,
       saveAccountSettings,

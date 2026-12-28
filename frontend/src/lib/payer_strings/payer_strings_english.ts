@@ -1,6 +1,6 @@
 // English, the fallback and the one the e2e reads: every sentence here is the one the pages showed before they spoke
 // other languages, so the e2e's expected texts hold unchanged.
-import { englishInterfaceLabels } from "@/components/interface_labels_context"
+import { englishInterfaceLabels } from "@/lib/interface_labels_context"
 import type { PayerStrings } from "@/lib/payer_strings/payer_strings_type"
 
 export const englishPayerStrings: PayerStrings = {

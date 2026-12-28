@@ -47,7 +47,7 @@ export function DocumentationRequest({ example, response }: { example: APIReques
     return code === undefined ? [] : [{ language, code }]
   })
   // The SDK has no call for a payer's own requests: `requests` shows then.
-  const shownSample = codeSamples.find(({ language }) => language === codeLanguage) ?? codeSamples[0]
+  const shownSample = codeSamples.find(({ language }) => language === codeLanguage) ?? { language: "requests", code: codeByLanguage.requests }
   return (
     <DocumentationCard title={route} textToCopy={shownSample.code} copyLabel={`Copy ${route} (${shownSample.language})`}>
       <Tabs

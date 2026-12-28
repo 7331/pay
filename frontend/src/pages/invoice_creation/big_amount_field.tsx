@@ -17,7 +17,9 @@ const maximumWholeDigits = 9
 // The page's own commas group digits ("1,234.50"), so commas in the field are dropped, except a "," or "." just typed,
 // which is the decimal point, and a pasted or filled "12,50" (one comma, one or two digits after, no dot), a decimal
 // comma. The event's `data` is null for a paste in Chrome, and autofill sends an event without either field.
-function readTypedAmountText(typedText: string, { inputType, data: insertedText }: Partial<InputEvent>, caretPosition: number | null): string {
+function readTypedAmountText({ target, nativeEvent }: ChangeEvent<HTMLInputElement>): string {
+  const { value: typedText, selectionStart: caretPosition } = target
+  const { inputType, data: insertedText }: Partial<InputEvent> = nativeEvent
   if (inputType === "insertText" && (insertedText === "," || insertedText === ".") && caretPosition !== null) {
     return typedText.slice(0, caretPosition - 1).replace(/,/g, "") + "." + typedText.slice(caretPosition).replace(/,/g, "")
   }
@@ -30,7 +32,7 @@ function readTypedAmountText(typedText: string, { inputType, data: insertedText 
 // was dropped, so the field can say why.
 function sanitizeTypedAmount(typedText: string, fractionDigits: number): { amountText: string; wasCut: boolean } {
   const digitsAndDots = typedText.replace(/[^0-9.]/g, "")
-  const [wholePart, ...fractionParts] = digitsAndDots.split(".")
+  const [wholePart = "", ...fractionParts] = digitsAndDots.split(".")
   const hasDot = fractionParts.length > 0
   const fractionPart = fractionParts.join("")
   const amountText = wholePart.slice(0, maximumWholeDigits) + (hasDot ? "." + fractionPart.slice(0, fractionDigits) : "")
@@ -39,9 +41,7 @@ function sanitizeTypedAmount(typedText: string, fractionDigits: number): { amoun
 
 // "1234567.5" reads "1,234,567.5": a comma every three whole digits, display only.
 function groupWholeDigits(amountText: string): string {
-  const [wholePart, ...fractionParts] = amountText.split(".")
-  const groupedWholePart = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
-  return fractionParts.length > 0 ? `${groupedWholePart}.${fractionParts.join("")}` : groupedWholePart
+  return amountText.replace(/^\d+/, (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ","))
 }
 
 // Where the caret goes to sit after `characterCount` characters that aren't grouping commas.
@@ -94,15 +94,14 @@ export function BigAmountField({
     amountInputElement.current.setSelectionRange(caretPosition, caretPosition)
     pendingCaretCharacterCount.current = null
   })
-  const pickedQuickAmount =
-    amountUnit.quickAmounts.find((quickAmount) => amountText !== "" && Number(quickAmount) === Number(amountText)) ?? ""
+  // The chips use whole amounts, so "5.00" and "05" both select "5".
+  const pickedQuickAmount = amountText && String(Number(amountText))
   const amountFontSizeClassName = pickAmountFontSizeClassName(rawShownAmountText.length)
 
   function changeTypedAmount(changeEvent: ChangeEvent<HTMLInputElement>) {
     stopCounting()
     const caretPosition = changeEvent.target.selectionStart
-    const typedAmountText = readTypedAmountText(changeEvent.target.value, changeEvent.nativeEvent as Partial<InputEvent>, caretPosition)
-    const { amountText: sanitizedAmountText, wasCut } = sanitizeTypedAmount(typedAmountText, amountUnit.fractionDigits)
+    const { amountText: sanitizedAmountText, wasCut } = sanitizeTypedAmount(readTypedAmountText(changeEvent), amountUnit.fractionDigits)
     if (caretPosition !== null) {
       const typedCharactersBeforeCaret = changeEvent.target.value.slice(0, caretPosition).replace(/,/g, "").length
       pendingCaretCharacterCount.current = Math.min(typedCharactersBeforeCaret, sanitizedAmountText.length)
@@ -175,7 +174,7 @@ export function BigAmountField({
           value={pickedQuickAmount}
           onValueChange={(quickAmount) => {
             if (!quickAmount) return
-            countBetweenNumbers(Number(rawShownAmountText) || 0, Number(quickAmount))
+            countBetweenNumbers(Number(rawShownAmountText), Number(quickAmount))
             onAmountTextChange(quickAmount)
             onAmountErrorChange("")
           }}

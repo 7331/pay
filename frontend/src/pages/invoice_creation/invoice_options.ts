@@ -2,7 +2,17 @@
 // under its field) and the short summary `/` shows of the changed ones. Time to pay and the shortfall start empty,
 // "Network default": nothing is sent, and each network takes the account's setting for it, else the server's. Only an
 // empty field means the default, so minutes the browser could not read are a field error.
+import * as z from "zod/mini"
+
 import type { ChainAsset, ScheduleInterval } from "@/lib/api_types"
+import {
+  describeUnderpaymentTolerancePercentProblem,
+  isValidLifetimeMinutes,
+  maximumLifetimeMinutes,
+  minimumLifetimeMinutes,
+  normalizeUnderpaymentTolerancePercentText,
+  secondsPerMinute,
+} from "@/lib/invoice_payment_terms"
 import { isMoneyCurrency } from "@/lib/invoice_price"
 
 // "Never" makes one invoice; the others make a schedule (`POST /api/v1/schedules`) that makes a new one each day, week
@@ -14,8 +24,6 @@ export const repeatIntervalChoices: { value: "" | ScheduleInterval; label: strin
   { value: "monthly", label: "Monthly" },
 ]
 export const maximumPayerQuantity = 1000
-export const minimumLifetimeMinutes = 5
-export const maximumLifetimeMinutes = 720
 
 // Time-to-pay presets read faster than minutes; the minutes field under them takes any whole number from 5 to 720.
 export const lifetimePresets = [
@@ -71,6 +79,8 @@ export const invoiceOptionInputIds = {
 export type InvoiceOptionFieldName = keyof typeof invoiceOptionInputIds
 export type InvoiceOptionFieldErrors = Partial<Record<InvoiceOptionFieldName, string>>
 
+const metadataSchema = z.record(z.string(), z.json())
+
 export interface CheckedInvoiceOptions {
   payerQuantity: number
   repeatInterval: ScheduleInterval | undefined
@@ -81,7 +91,7 @@ export interface CheckedInvoiceOptions {
   underpaidOpenUntil: string | undefined
   returnUrl: string | undefined
   orderId: string | undefined
-  metadata: unknown
+  metadata: z.infer<typeof metadataSchema> | undefined
   allowContractDestination: true | undefined
 }
 
@@ -130,7 +140,7 @@ export function checkInvoiceOptions(options: InvoiceOptions): {
   if (repeatProblem) fieldErrors.repeatInterval = repeatProblem
   const lifetimeMinutesIsNetworkDefault = options.lifetimeMinutesText.trim() === "" && !options.lifetimeMinutesTextIsUnreadable
   const lifetimeMinutes = Number(options.lifetimeMinutesText)
-  if (!lifetimeMinutesIsNetworkDefault && (!Number.isInteger(lifetimeMinutes) || lifetimeMinutes < minimumLifetimeMinutes || lifetimeMinutes > maximumLifetimeMinutes)) {
+  if (!lifetimeMinutesIsNetworkDefault && !isValidLifetimeMinutes(lifetimeMinutes)) {
     fieldErrors.lifetimeMinutes = `Pick a time, type whole minutes from ${minimumLifetimeMinutes} to ${maximumLifetimeMinutes} (12 hours), or leave it empty for the network default.`
   }
   const trimmedReturnUrl = options.returnUrl.trim()
@@ -142,15 +152,15 @@ export function checkInvoiceOptions(options: InvoiceOptions): {
   }
   const underpaymentTolerancePercentProblem = describeUnderpaymentTolerancePercentProblem(options.underpaymentTolerancePercentText)
   if (underpaymentTolerancePercentProblem) fieldErrors.underpaymentTolerancePercent = underpaymentTolerancePercentProblem
-  let metadata: unknown = undefined
+  let metadata: CheckedInvoiceOptions["metadata"]
   if (options.metadataText.trim()) {
     try {
-      metadata = JSON.parse(options.metadataText)
-      if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) {
-        fieldErrors.metadata = 'This must be a JSON object, like {"customer": "acme"}.'
-      }
+      const parsed = metadataSchema.safeParse(JSON.parse(options.metadataText))
+      if (parsed.success) metadata = parsed.data
+      else fieldErrors.metadata = 'This must be a JSON object, like {"customer": "acme"}.'
     } catch (parseError) {
-      fieldErrors.metadata = `That isn't valid JSON: ${(parseError as Error).message}`
+      if (!(parseError instanceof SyntaxError)) throw parseError
+      fieldErrors.metadata = `That isn't valid JSON: ${parseError.message}`
     }
   }
   if (Object.keys(fieldErrors).length > 0 || payerQuantity === null) return { fieldErrors, checkedOptions: null }
@@ -159,7 +169,7 @@ export function checkInvoiceOptions(options: InvoiceOptions): {
     checkedOptions: {
       payerQuantity,
       repeatInterval: options.repeatInterval || undefined,
-      lifetimeSeconds: lifetimeMinutesIsNetworkDefault ? undefined : lifetimeMinutes * 60,
+      lifetimeSeconds: lifetimeMinutesIsNetworkDefault ? undefined : lifetimeMinutes * secondsPerMinute,
       underpaymentTolerancePercent: normalizeUnderpaymentTolerancePercentText(options.underpaymentTolerancePercentText) || undefined,
       underpaidOpenUntil: underpaidOpenUntil?.toISOString(),
       returnUrl: trimmedReturnUrl || undefined,
@@ -193,30 +203,13 @@ export function summarizeChangedInvoiceOptions(options: InvoiceOptions): string[
   return changedOptionWords
 }
 
-// An accepted-shortfall field's text as the API reads it. The field is a text field (`inputMode="decimal"`), not
-// `type="number"`: a number field the browser cannot parse ("0,5" where the browser's locale writes a dot) reads as
-// "", which would quietly mean "the network's default". A shortfall is at most 5 with two decimals, so it has no digit
-// grouping, and one "," is its decimal comma.
-export function normalizeUnderpaymentTolerancePercentText(percentText: string): string {
-  return percentText.trim().replace(",", ".")
-}
-
-// The sentence under the field, "" for a text the API takes; an empty one means the default.
-export function describeUnderpaymentTolerancePercentProblem(percentText: string): string {
-  const normalizedText = normalizeUnderpaymentTolerancePercentText(percentText)
-  if (!normalizedText || (/^\d+(\.\d{1,2})?$/.test(normalizedText) && Number(normalizedText) <= 5)) return ""
-  return "From 0 to 5, at most 2 decimals, or empty for the default."
-}
-
 // How the amount on `/` reads in its currency (invoice_options.ts has the currency): "$" or "€" before it with two
 // decimals and the $1/$2/$5/$10 chips, or the coin's symbol after it with that coin's decimals (18 at most) and no
 // chips; and the sentence for anything typed beyond them.
 const quickFiatAmounts = ["1", "2", "5", "10"]
-const fiatSignByCurrencyCode: Record<string, string> = { USD: "$", EUR: "€" }
-const fiatSpokenNameByCurrencyCode: Record<string, string> = { USD: "US dollars", EUR: "euros" }
-const fiatCutMessageByCurrencyCode: Record<string, string> = {
-  USD: "Dollars and cents only, up to 999,999,999.99.",
-  EUR: "Euros and cents only, up to 999,999,999.99.",
+const fiatUnits = {
+  USD: { sign: "$", spokenName: "US dollars", cutMessage: "Dollars and cents only, up to 999,999,999.99." },
+  EUR: { sign: "€", spokenName: "euros", cutMessage: "Euros and cents only, up to 999,999,999.99." },
 }
 
 export interface AmountUnit {
@@ -228,18 +221,11 @@ export interface AmountUnit {
   quickAmounts: string[]
 }
 
-export function describeAmountUnit(currencyCode: string, chainAssets: ChainAsset[]): AmountUnit {
-  const fiatSign = fiatSignByCurrencyCode[currencyCode]
-  if (fiatSign) {
-    return {
-      sign: fiatSign,
-      symbol: null,
-      fractionDigits: 2,
-      spokenName: fiatSpokenNameByCurrencyCode[currencyCode],
-      cutMessage: fiatCutMessageByCurrencyCode[currencyCode],
-      quickAmounts: quickFiatAmounts,
-    }
+export function describeAmountUnit(currencyCode: string, chainAssets: ChainAsset[] | null): AmountUnit {
+  if (isMoneyCurrency(currencyCode)) {
+    return { ...fiatUnits[currencyCode], symbol: null, fractionDigits: 2, quickAmounts: quickFiatAmounts }
   }
+  if (!chainAssets) throw new Error("A coin price needs the list of available coins.")
   // The same symbol on two networks may count in different decimals: the fewest keeps the amount valid on both.
   const coinDecimalCounts = chainAssets.filter((asset) => asset.symbol === currencyCode).map((asset) => asset.decimals)
   const coinDecimals = Math.min(...coinDecimalCounts, 18)

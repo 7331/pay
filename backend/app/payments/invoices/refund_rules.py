@@ -8,7 +8,7 @@ from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.accounting_service import InvoiceAccountingService, RefundableSplit, SenderRefundable
-from app.payments.invoices.configuration import InvoiceConfigurationReader, InvoiceSettings
+from app.payments.invoices.configuration import InvoiceSettings
 from app.payments.invoices.enums import (
     REFUNDABLE_STATUSES,
     InvoiceStatus,
@@ -34,7 +34,7 @@ class RefundRules:
         Every refund path checks this."""
         return (
             invoice.account_id is not None
-            and invoice.account_id in InvoiceConfigurationReader().list_operator_account_ids(invoice_settings)
+            and invoice.account_id in invoice_settings.operator_account_ids
             and bool(invoice_settings.default_destination_address)
             and invoice.destination_address == invoice_settings.default_destination_address
         )

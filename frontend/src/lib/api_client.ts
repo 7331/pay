@@ -46,8 +46,8 @@ export async function readApiError(response: Response): Promise<APIError> {
   let responseJson: unknown
   try {
     responseJson = await response.json()
-  } catch (bodyError) {
-    console.error(`The server answered ${response.status} without a JSON body.`, bodyError)
+  } catch {
+    console.error(`The server answered ${response.status} without a JSON body.`)
   }
   const errorBody = apiErrorBodySchema.safeParse(responseJson).data
   const retryAfterHeader = response.headers.get("Retry-After")
@@ -64,16 +64,15 @@ export async function fetchApiJson<ResponseJson>(
   { method = "GET", body }: { method?: string; body?: unknown } = {},
 ): Promise<ResponseJson> {
   const headers: Record<string, string> = { Accept: "application/json" }
-  if (body !== undefined) headers["Content-Type"] = "application/json"
+  const request: RequestInit = { method, headers, cache: "no-store" }
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json"
+    request.body = JSON.stringify(body)
+  }
   const sentAtMilliseconds = Date.now()
   let response: Response
   try {
-    response = await fetch(path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      cache: "no-store",
-    })
+    response = await fetch(path, request)
   } catch {
     throw new APIError("Can't reach the server. Check your connection.", { code: "network_error", httpStatus: 0 })
   }
@@ -82,8 +81,8 @@ export async function fetchApiJson<ResponseJson>(
   try {
     // A 204 has no body; any other answer without readable JSON is an error, never an empty result.
     return JSON.parse(response.status === 204 ? "null" : await response.text())
-  } catch (bodyError) {
-    console.error(`The server's answer to ${method} ${path} isn't JSON.`, bodyError)
+  } catch {
+    console.error(`The server's answer to ${method} wasn't JSON.`)
     throw new APIError("The server's answer couldn't be read. Try again in a minute.", { code: "answer_unreadable", httpStatus: response.status })
   }
 }
@@ -126,20 +125,21 @@ const validationFieldLabels: Record<string, string> = {
 
 // `chain_settings.polygon.accepted_assets` reads as its setting; any other path by its longest labelled start.
 function describeValidationField(fieldPath: string): string {
-  const pathParts = fieldPath.split(".")
-  const settingName = pathParts[0] === "chain_settings" ? pathParts[2] : undefined
-  if (settingName) return validationFieldLabels[settingName] ?? settingName.replaceAll("_", " ")
-  for (let partCount = pathParts.length; partCount > 0; partCount -= 1) {
-    const fieldLabel = validationFieldLabels[pathParts.slice(0, partCount).join(".")]
-    if (fieldLabel) return fieldLabel
+  const [field, , settingName] = fieldPath.split(".")
+  let path = field === "chain_settings" && settingName ? settingName : fieldPath
+  while (true) {
+    const label = validationFieldLabels[path]
+    if (typeof label === "string") return label
+    const lastDot = path.lastIndexOf(".")
+    if (lastDot < 0) return path.replaceAll("_", " ")
+    path = path.slice(0, lastDot)
   }
-  return pathParts[0].replaceAll("_", " ")
 }
 
 function describeValidationError(fieldPath: string | null): string {
-  if (fieldPath === null) return "Something in the form isn't valid. Check it and try again."
+  if (!fieldPath) return "Something in the form isn't valid. Check it and try again."
   const fieldLabel = describeValidationField(fieldPath)
-  return `${fieldLabel[0].toUpperCase()}${fieldLabel.slice(1)} isn't valid.`
+  return `${fieldLabel.charAt(0).toUpperCase()}${fieldLabel.slice(1)} isn't valid.`
 }
 
 // A Retry-After as whole seconds under a minute, else whole minutes rounded up; none at all reads as a minute. The
@@ -270,9 +270,11 @@ function describeApiError({ code, message, field, retryAfterSeconds }: APIError)
       return `This site has too many open payment links right now. Wait ${describeWaitTime(retryAfterSeconds)} and try again.`
     case "validation_error":
       return describeValidationError(field)
-    default:
+    default: {
       // Without a sentence of its own: `fetchApiJson`'s own message, or "The server answered 418."
-      return (code !== null && apiErrorSentences[code]) || message
+      const sentence = code === null ? null : apiErrorSentences[code]
+      return typeof sentence === "string" ? sentence : message
+    }
   }
 }
 

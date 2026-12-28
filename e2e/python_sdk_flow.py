@@ -232,13 +232,11 @@ class AsyncSDKClientChecks:
         self.checks = FlowChecks()
 
     async def wait_until_paid_and_swept(self, invoice_id: str) -> Invoice:
-        async def read_paid_and_swept() -> Invoice | None:
-            invoice = await self.async_client.invoices.get(invoice_id)
-            is_swept = bool(invoice.sweeps) and invoice.sweeps[-1].status == "final"
-            return invoice if InvoiceChecker().is_paid(invoice) and is_swept else None
-
         return await self.checks.wait_until(
-            read_paid_and_swept,
+            lambda: self.async_client.invoices.get(invoice_id),
+            condition=lambda invoice: (
+                InvoiceChecker().is_paid(invoice) and bool(invoice.sweeps) and invoice.sweeps[-1].status == "final"
+            ),
             description=f"paid and swept {invoice_id}",
             timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
             poll_interval_seconds=1,
@@ -297,16 +295,15 @@ class SDKWebhookChecks:
         )
         paid_records = self.webhook_receiver.select_records_about(records, **paid_event)
         for record in paid_records:
-            event = self.verify_record(record, accept_tests=False)
-            paid_invoice = event and event.invoice
+            if (event := self.verify_record(record, accept_tests=False)) is None:
+                raise AssertionError("the SDK did not verify the real invoice.paid delivery")
             self.checks.require(
-                event is not None
-                and not event.is_test
+                not event.is_test
                 and not event.id.startswith("test_")
-                and paid_invoice is not None
-                and paid_invoice.id == invoice_id
-                and InvoiceChecker().is_paid(paid_invoice),
-                message=f"real delivery parsed as {event}",
+                and event.invoice is not None
+                and event.invoice.id == invoice_id
+                and InvoiceChecker().is_paid(event.invoice),
+                message=f"delivery {event.id} did not confirm payment for {invoice_id}",
             )
         self.check_forgeries_are_rejected(paid_records[0])
         return {"paid_deliveries_verified": sorted(str(record["path"]) for record in paid_records)}
@@ -328,7 +325,8 @@ class SDKWebhookChecks:
         if event is None or not event.is_test or not event.id.startswith("test_") or event.invoice is None:
             raise AssertionError(f"test delivery parsed as {event}")
         self.checks.require(
-            self.is_rejected(test_record, accept_tests=False), message="a test delivery passed with accept_tests=False"
+            self.verify_record(test_record, accept_tests=False) is None,
+            message="a test delivery passed with accept_tests=False",
         )
         return str(event.invoice.id)
 
@@ -340,13 +338,10 @@ class SDKWebhookChecks:
         tampered_record = {**record, "body": f"{record['body']} "}
         other_secret = "whsec_" + base64.b64encode(secrets.token_bytes(32)).decode()
         self.checks.require(
-            self.is_rejected(tampered_record, accept_tests=True)
-            and self.is_rejected(record, accept_tests=True, webhook_secret=other_secret),
+            self.verify_record(tampered_record, accept_tests=True) is None
+            and self.verify_record(record, accept_tests=True, webhook_secret=other_secret) is None,
             message="WebhookVerifier accepted a tampered body or a wrong secret",
         )
-
-    def is_rejected(self, record: dict[str, object], *, accept_tests: bool, webhook_secret: str | None = None) -> bool:
-        return self.verify_record(record, accept_tests=accept_tests, webhook_secret=webhook_secret) is None
 
     def verify_record(
         self, record: dict[str, object], *, accept_tests: bool, webhook_secret: str | None = None

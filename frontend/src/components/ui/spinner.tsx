@@ -2,7 +2,7 @@ import { cn } from "cn"
 import { Loader2Icon } from "lucide-react"
 import { use } from "react"
 
-import { InterfaceLabelsContext } from "@/components/interface_labels_context"
+import { InterfaceLabelsContext } from "@/lib/interface_labels_context"
 
 function Spinner({ className, ...props }: React.ComponentProps<"svg">) {
   const loadingLabel = use(InterfaceLabelsContext).loading

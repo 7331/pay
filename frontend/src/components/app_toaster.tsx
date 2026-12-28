@@ -26,7 +26,7 @@ export function AppToaster() {
       // padding), so toasts start just above it rather than over it. Sonner reads `mobileOffset` up to 600 px
       // and `offset` above that (https://sonner.emilkowal.ski/toaster).
       mobileOffset={{ bottom: toastBottomOffset }}
-      offset={viewportIsPhone ? { bottom: toastBottomOffset } : undefined}
+      {...(viewportIsPhone && { offset: { bottom: toastBottomOffset } })}
       toastOptions={{
         classNames: {
           // The stock Toaster's own class; these props replace its toastOptions, so it is passed again.

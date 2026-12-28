@@ -61,6 +61,7 @@ class WatcherResources(BaseModel):
     monero_chain_watchers: list[MoneroChainWatcherService]
     # Makes each invoice schedule's due invoice (2026-10-21).
     scheduled_invoice_runner: ScheduledInvoiceRunner
+    scheduled_invoice_pass_interval_seconds: int
 
 
 class CLIDatabaseResources(BaseModel):

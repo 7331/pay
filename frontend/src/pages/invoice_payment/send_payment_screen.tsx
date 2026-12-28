@@ -20,6 +20,7 @@ import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import { useMediaQuery } from "@/hooks/use_media_query"
 import {
   buildExplorerTransactionUrl,
+  countDecimalPlaces,
   formatAmountToSendForDisplay,
   formatDecimalForDisplay,
   moneroAddressEnds,
@@ -53,7 +54,6 @@ import {
   describeInvoiceStatusTitle,
   describeUsdEstimate,
   invoiceIsOnMonero,
-  padDecimalsToSamePlaces,
   readBackToShopUrlBeforePayment,
 } from "@/pages/invoice_payment/invoice_view_rules"
 
@@ -162,8 +162,13 @@ export function InvoiceSendPaymentScreen({
   const qrImagePath = `${publicInvoiceApiPath(invoice.id, "/qr.svg")}?kind=${qrKind}&remaining=${encodeURIComponent(amountRemaining)}`
 
   // Underpaid shows the rest beside what arrived, both to the same places so they line up.
-  const sendAmounts = [amountRemaining, amountReceived]
-  const [shownAmountRemaining, shownAmountReceived] = isUnderpaid ? padDecimalsToSamePlaces(sendAmounts) : sendAmounts
+  const placeCount = isUnderpaid ? Math.max(2, countDecimalPlaces(amountRemaining), countDecimalPlaces(amountReceived)) : null
+  function padForComparison(amount: string): string {
+    if (placeCount === null) return amount
+    const [whole, fraction = ""] = amount.split(".")
+    return `${whole}.${fraction.padEnd(placeCount, "0")}`
+  }
+  const shownAmountRemaining = padForComparison(amountRemaining)
   const fiatLine = isUnderpaid ? describeUsdEstimate(invoice, amountRemaining) : describeFiatEquivalents(invoice)
   const { sentPaymentAwaitingChainSinceMilliseconds: sentPaymentAwaitingChainSince } = pageActions
   // A send the chain shows on its way to this deposit never offers "Send again": that would pay twice for sure.
@@ -327,7 +332,7 @@ export function InvoiceSendPaymentScreen({
             <TriangleAlert className="text-warning" />
             <AlertDescription className="text-[15px] text-foreground">
               {/* No refund path on Monero: what is short is the seller's to settle. */}
-              {payerStrings.underpaidArrivedSendMore(formatDecimalForDisplay(shownAmountReceived), shownAmountText, asset.symbol, isMoneroInvoice)}
+              {payerStrings.underpaidArrivedSendMore(formatDecimalForDisplay(padForComparison(amountReceived)), shownAmountText, asset.symbol, isMoneroInvoice)}
             </AlertDescription>
           </Alert>
         ) : null}

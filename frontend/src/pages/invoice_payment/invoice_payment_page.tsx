@@ -5,7 +5,7 @@ import { Fragment, useState } from "react"
 import { useParams } from "react-router"
 
 import { ErrorAlert } from "@/components/error_alert"
-import { InterfaceLabelsContext } from "@/components/interface_labels_context"
+import { InterfaceLabelsContext } from "@/lib/interface_labels_context"
 import { PageContentRisesInContext } from "@/components/page_content_rises_in_context"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useCurrentTimeEverySecond } from "@/hooks/use_current_time_every_second"

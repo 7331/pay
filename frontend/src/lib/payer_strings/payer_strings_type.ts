@@ -1,7 +1,7 @@
 // The words on the payer's pages (`/i/` and `/l/`), one object per language. Amounts, addresses, coin symbols and
 // network names come in as arguments and are never translated or reformatted here: the crypto amount stays the exact
 // formatted API string.
-import type { InterfaceLabels } from "@/components/interface_labels_context"
+import type { InterfaceLabels } from "@/lib/interface_labels_context"
 
 // What became of money in a coin the invoice did not ask for.
 export type StrayPaymentOutcome = "being_sent_back" | "was_sent_back" | "goes_to_seller"

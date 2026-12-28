@@ -70,7 +70,7 @@ SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 class AccountService:
     def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
         self.repository = AccountRepository(session=session)
-        # The site a passkey belongs to: the host of ``PAY_PUBLIC_BASE_URL``, which ``ApplicationSettings`` checked. It
+        # A passkey belongs to the host of ``PAY_PUBLIC_BASE_URL``, checked at startup. The host
         # can't be an IP address, so it is ``localhost`` locally (https://www.w3.org/TR/webauthn-3/#rp-id).
         public_origin = urlsplit(public_base_url)
         self.relying_party_id = str(public_origin.hostname)

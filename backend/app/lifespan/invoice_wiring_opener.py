@@ -27,7 +27,7 @@ class InvoiceWiringOpener:
     one reads the settings, so make it before you open anything."""
 
     def __init__(self, *, application_settings: ApplicationSettings) -> None:
-        self.public_base_url = application_settings.public_base_url.rstrip("/")
+        self.public_base_url = application_settings.public_base_url
         self.invoice_settings = InvoiceConfigurationReader().read_invoice_settings()
         self.screening_settings = ScreeningSettings()
         self.ip_api_key = IPAPISettings().ip_api_key

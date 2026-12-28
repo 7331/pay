@@ -18,8 +18,8 @@ export interface AccountSessionContextValue {
   // Whether an account call failed because the session is over. The session is read again then, so the page shows the
   // sign-in gate and the caller has nothing to say.
   refreshSessionIfEnded(failure: unknown): Promise<boolean>
-  // `PATCH /api/v1/account`: only the fields that changed, `null` for one back at its default. Throws the API's error.
-  saveAccountSettings(changedSettings: UpdateAccountRequest): Promise<void>
+  // A payout change needs its own passkey check. A reply for a previous account is dropped.
+  saveAccountSettings(changedSettings: UpdateAccountRequest | Pick<AccountSession, "payout_address">): Promise<AccountSession | null>
   accountSheetState: AccountSheetState
   setAccountSheetState(accountSheetState: AccountSheetState): void
   // A valid receiver address typed on `/`: the sign-up form starts its payout address from it ("" for none).

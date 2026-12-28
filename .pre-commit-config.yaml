@@ -94,8 +94,14 @@ repos:
         pass_filenames: false
         files: ^backend/
       - id: backend-types
-        name: ty check (backend)
-        entry: uv run --directory backend ty check app
+        name: ty check (backend and e2e)
+        entry: uv run --directory backend ty check app tests ../e2e --extra-search-path ../e2e --extra-search-path ../sdk/python
+        language: system
+        pass_filenames: false
+        files: ^(backend|e2e|sdk/python)/
+      - id: backend-tests
+        name: unittest (backend)
+        entry: uv run --directory backend python -m unittest discover -s tests
         language: system
         pass_filenames: false
         files: ^backend/
@@ -209,7 +215,7 @@ repos:
         files: *frontend-area
         exclude: \.md$
       - id: frontend-lint
-        name: oxlint
+        name: oxlint, ESLint and dependency-cruiser
         entry: bash -c 'cd frontend && pnpm lint'
         language: system
         pass_filenames: false

@@ -102,7 +102,7 @@ export function ReceiverAddressField({
   pasteButtonId,
   label,
   labelIsHidden = false,
-  focusesOnMount,
+  focusesOnMount = false,
   placeholder,
   addressText,
   errorText,
@@ -140,7 +140,7 @@ export function ReceiverAddressField({
         clearButtonLabel="Clear the address"
         focusesOnMount={focusesOnMount}
         isInvalid={Boolean(errorText) || addressLooksWrong}
-        errorId={errorText ? errorId : undefined}
+        {...(errorText && { errorId })}
         onCodeTextChange={(nextAddressText) => {
           onAddressTextChange(nextAddressText)
           onErrorTextChange("")

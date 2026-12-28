@@ -64,8 +64,6 @@ class ForkChain(BaseModel):
 
     name: str
     chain_key: str
-    # The environment variable suffix of the key (``PAY_RPC_URLS_<SUFFIX>``).
-    environment_suffix: str
     # chains.toml `name`: what the payer's page shows for the network.
     display_name: str
     chain_id: int
@@ -75,7 +73,6 @@ class ForkChain(BaseModel):
     usdc_address: str
     # A holder of a lot of USDC: anvil_dealERC20 finds no balance slot in USDC, so it is impersonated and pays.
     usdc_holder_address: str
-    anvil_url: str
     # The compose service and the host port of its anvil.
     anvil_service: str
     anvil_port: int
@@ -93,7 +90,7 @@ class ForkChain(BaseModel):
     # mines past it mines this many and a bit more.
     native_attribution_window_blocks: int
     # chains.toml, both forks: how often the watcher looks for alerts and after the operator keys.
-    operator_check_interval_seconds: int = 10
+    operator_check_interval_seconds: int
     native_unit_wei: int = 10**18
     usdc_base_units: int = 10**6
 
@@ -138,14 +135,15 @@ class ForkChains:
         native_asset = next(asset for asset in table["assets"] if not asset["token_address"])
         usdc_asset = next(asset for asset in table["assets"] if asset["symbol"] == "USDC")
         return ForkChain(
-            name=name, chain_key=chain_key, environment_suffix=chain_key.upper(), display_name=table["name"],
+            name=name, chain_key=chain_key, display_name=table["name"],
             chain_id=table["chain_id"], native_symbol=native_asset["symbol"],
             native_usd_feed_address=native_asset["usd_feed"], usdc_address=usdc_asset["token_address"],
-            usdc_holder_address=usdc_holder_address, anvil_url=f"http://127.0.0.1:{anvil_port}",
+            usdc_holder_address=usdc_holder_address,
             anvil_service=anvil_service, anvil_port=anvil_port,
             fork_url=fork_url, fork_block_number=fork_block_number, fork_block_distance=fork_block_distance,
             live_price_rpc_urls=live_price_rpc_urls,
             native_attribution_window_blocks=math.ceil(400 / float(table["seconds_per_block"])),
+            operator_check_interval_seconds=table["operator_check_interval_seconds"],
         )  # fmt: skip
 
 
@@ -184,6 +182,7 @@ class ForkChainClient:
 
     def __init__(self, network: ForkChain, *, http_client: httpx.AsyncClient, accounts: StackAccounts) -> None:
         self.network = network
+        self.anvil_url = f"http://127.0.0.1:{network.anvil_port}"
         self.http_client = http_client
         self.accounts = accounts
         self.documents = JSONDocuments()
@@ -197,7 +196,7 @@ class ForkChainClient:
     async def call_raw(self, method: str, *, params: list[object]) -> dict[str, object]:
         """The whole JSON-RPC reply, error included (the injected browser wallet passes errors on to the page)."""
         reply = await self.http_client.post(
-            self.network.anvil_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+            self.anvil_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         )
         return reply.json()
 

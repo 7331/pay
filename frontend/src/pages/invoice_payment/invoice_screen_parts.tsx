@@ -81,7 +81,7 @@ export function InvoiceStatusHeading({
 }
 
 // The first load of `/i/` and `/l/`: a skeleton of the page (`children` its lower part), or why it could not load.
-export function FirstLoadScreen({ loadError, headingTestId, children }: { loadError: PageLoadError | null; headingTestId?: string; children: ReactNode }) {
+export function FirstLoadScreen({ loadError, children, ...heading }: { loadError: PageLoadError | null; testId?: string; children: ReactNode }) {
   if (!loadError) {
     return (
       <PageColumn topBar={<InvoiceTopBar />}>
@@ -104,7 +104,7 @@ export function FirstLoadScreen({ loadError, headingTestId, children }: { loadEr
       }
     >
       <section className="flex flex-1 flex-col items-center justify-center gap-2 pb-16 text-center">
-        <InvoiceStatusHeading title={loadError.linkIsDead ? payerStrings.thisLinkDoesNotWork : payerStrings.pageCouldNotLoad} testId={headingTestId} />
+        <InvoiceStatusHeading title={loadError.linkIsDead ? payerStrings.thisLinkDoesNotWork : payerStrings.pageCouldNotLoad} {...heading} />
         <p className="text-[15px] text-muted-foreground">{loadError.message}</p>
       </section>
     </PageColumn>

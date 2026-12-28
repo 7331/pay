@@ -7,30 +7,39 @@ import type { AccountSession, ChainAsset, ChainListResponse, ListedChain } from 
 let chainListRequest: Promise<ListedChain[]> | null = null
 
 function loadChainListOnce(): Promise<ListedChain[]> {
-  chainListRequest ??= fetchApiJson<ChainListResponse>("/api/v1/chains").then((response) => response.items)
-  chainListRequest.catch(() => {
-    chainListRequest = null
-  })
+  chainListRequest ??= fetchApiJson<ChainListResponse>("/api/v1/chains")
+    .then(({ items }) => {
+      if (items.length === 0) throw new Error("No chain can take invoices yet.")
+      return items
+    })
+    .catch((failure: unknown) => {
+      chainListRequest = null
+      throw failure
+    })
   return chainListRequest
 }
 
-export function useChainList(): { chains: ListedChain[] | null; chainLoadError: string } {
+export function useChainList() {
   const [chains, setChains] = useState<ListedChain[] | null>(null)
   const [chainLoadError, setChainLoadError] = useState("")
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let isCurrent = true
     loadChainListOnce()
       .then((loadedChains) => {
         if (!isCurrent) return
-        if (loadedChains.length === 0) setChainLoadError("No chain can take invoices yet.")
         setChains(loadedChains)
       })
       .catch((loadError) => isCurrent && setChainLoadError(describeError(loadError)))
     return () => {
       isCurrent = false
     }
-  }, [])
-  return { chains, chainLoadError }
+  }, [attempt])
+  function retryChainList() {
+    setChainLoadError("")
+    setAttempt((current) => current + 1)
+  }
+  return { chains, chainLoadError, retryChainList }
 }
 
 // The chains this maker can make a link on: every EVM chain, and a Monero chain only for an account with a Monero
@@ -66,8 +75,7 @@ function listNetworkStartingSymbols(network: ListedChain, accountSession: Accoun
 // never none (the first coin it lists stands in). Each network keeps its own list; nothing is merged across networks.
 export function readNetworkAcceptedSymbols(
   network: ListedChain,
-  pickedSymbolsByNetworkId: Record<string, string[]>,
-  accountSession: AccountSession | null,
+  { pickedSymbolsByNetworkId, accountSession }: { pickedSymbolsByNetworkId: Record<string, string[]>; accountSession: AccountSession | null },
 ): string[] {
   const wantedSymbols = pickedSymbolsByNetworkId[network.id] ?? listNetworkStartingSymbols(network, accountSession)
   const listedWantedSymbols = network.assets.map((asset) => asset.symbol).filter((assetSymbol) => wantedSymbols.includes(assetSymbol))

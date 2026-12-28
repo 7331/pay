@@ -27,7 +27,6 @@ from app.payments.invoice_schedules.tables import InvoiceSchedule
 from app.payments.invoices.enums import FiatCurrency, InvoiceCreationChannel, InvoiceEventType
 from app.payments.invoices.invoice_presenter import InvoicePresenter
 from app.payments.invoices.models import InvoiceOffer, InvoicePageResponse, InvoicePrice, NewInvoice
-from app.payments.invoices.request_value_checker import RequestValueChecker
 from app.payments.invoices.service import InvoiceService
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -218,8 +217,7 @@ class InvoiceScheduleService:
         """Makes the schedule after the checks its first invoice would get, except the price, which each invoice quotes
         when it is due. Every offered chain must answer now, since the runner does not check the destination again.
         Made in the browser at a fiat amount, each offered chain's coins become the account's starting coins there."""
-        if schedule_request.metadata is not None:
-            RequestValueChecker().check_metadata(schedule_request.metadata)
+        self.invoice_service.invoice_rules.check_invoice_terms(schedule_request)
         starts_at, ends_at = self.resolve_schedule_window(schedule_request)
         amount = BaseUnitConverter().parse_decimal_amount(schedule_request.price.amount)
         currency = schedule_request.price.currency.upper()
@@ -278,7 +276,20 @@ class InvoiceScheduleService:
             created_invoice_count=0,
             consecutive_failure_count=0,
         )
-        await self.raise_if_order_id_prefix_is_taken(new_schedule, account_id=account_id)
+        if new_schedule.order_id_prefix is not None:
+            if await self.repository.live_account_invoice_schedule_uses_prefix(
+                account_id, order_id_prefix=new_schedule.order_id_prefix
+            ):
+                raise HTTPException(
+                    status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.ORDER_ID_PREFIX_USED_BY_SCHEDULE
+                )
+            first_order_id = self.build_order_id(
+                new_schedule, period_start=self.find_next_billed_period_start(new_schedule, now=datetime.now(UTC))
+            )
+            if await self.invoice_service.account_order_id_is_used(first_order_id, account_id=account_id):
+                raise HTTPException(
+                    status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.ORDER_ID_PREFIX_USED_BY_INVOICE
+                )
         invoice_schedule = await self.repository.insert_invoice_schedule(new_schedule)
         logger.info(
             "Invoice schedule created",
@@ -303,12 +314,14 @@ class InvoiceScheduleService:
         ``ends_after_invoice_count``, or at or before the start, is a 400."""
         starts_at = datetime.now(UTC)
         if schedule_request.starts_at is not None:
-            starts_at = (
-                RequestValueChecker().read_time_near_now(schedule_request.starts_at, field="starts_at").astimezone(UTC)
-            )
+            starts_at = self.invoice_service.invoice_rules.read_time_near_now(
+                schedule_request.starts_at, field="starts_at"
+            ).astimezone(UTC)
         if schedule_request.ends_at is None:
             return starts_at, None
-        ends_at = RequestValueChecker().read_time_near_now(schedule_request.ends_at, field="ends_at").astimezone(UTC)
+        ends_at = self.invoice_service.invoice_rules.read_time_near_now(
+            schedule_request.ends_at, field="ends_at"
+        ).astimezone(UTC)
         if schedule_request.ends_after_invoice_count is not None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CONFLICTING_FIELDS)
         if ends_at <= starts_at:
@@ -327,26 +340,6 @@ class InvoiceScheduleService:
                         status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.SCHEDULE_NEEDS_EVM_CHAIN
                     )
         return offered_chains
-
-    async def raise_if_order_id_prefix_is_taken(self, new_schedule: InvoiceSchedule, *, account_id: int) -> None:
-        """400 for an order id prefix a live schedule of the account uses, or whose first invoice's order id an invoice
-        of the account already has (a cancelled schedule's, or one the account made itself): the runner could not bill
-        that period and the first invoice would be lost."""
-        if new_schedule.order_id_prefix is None:
-            return
-        if await self.repository.live_account_invoice_schedule_uses_prefix(
-            account_id, order_id_prefix=new_schedule.order_id_prefix
-        ):
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.ORDER_ID_PREFIX_USED_BY_SCHEDULE
-            )
-        first_order_id = self.build_order_id(
-            new_schedule, period_start=self.find_next_billed_period_start(new_schedule, now=datetime.now(UTC))
-        )
-        if await self.invoice_service.account_order_id_is_used(first_order_id, account_id=account_id):
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.ORDER_ID_PREFIX_USED_BY_INVOICE
-            )
 
     async def list_account_invoice_schedules(
         self, account_id: int, *, page_limit: int, cursor: str | None

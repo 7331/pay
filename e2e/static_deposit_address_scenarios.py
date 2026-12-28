@@ -284,11 +284,9 @@ class StaticDepositAddressScenarios:
         return static_deposit_address_id
 
     async def wait_for_usdc_balance(self, address: str, *, base_units: int, description: str) -> None:
-        async def holds_the_balance() -> bool:
-            return await self.stack.chain.read_usdc_balance(address) == base_units
-
         await self.checks.wait_until(
-            holds_the_balance,
+            lambda: self.stack.chain.read_usdc_balance(address),
+            condition=lambda balance: balance == base_units,
             description=f"{description} ({base_units} USDC base units)",
             timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
         )
@@ -304,11 +302,9 @@ class StaticDepositAddressScenarios:
         )
 
     async def wait_for_events(self, static_deposit_address_id: str, *, event_type: str, count: int) -> None:
-        async def has_the_events() -> bool:
-            return await self.count_events(static_deposit_address_id, event_type=event_type) >= count
-
         await self.checks.wait_until(
-            has_the_events,
+            lambda: self.count_events(static_deposit_address_id, event_type=event_type),
+            condition=lambda recorded: recorded >= count,
             description=f"{count} {event_type} of {static_deposit_address_id}",
             timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
         )

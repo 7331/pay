@@ -7,7 +7,7 @@ from fastapi import FastAPI
 import httpx
 import structlog
 
-from app.config import ApplicationSettings
+from app.config import ApplicationConfigurationReader
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
 from app.lifespan.process_loop_runner import ProcessLoopRunner
@@ -57,7 +57,7 @@ class APILifespan:
         """Reads every setting first, so a wrong one stops the start before anything is open. The API does not start with
         a schema behind Alembic head or a node on another chain id either. Migrations run in the deploy, never here."""
         self.raise_if_operator_keys_are_set()
-        application_settings = ApplicationSettings()
+        application_settings = ApplicationConfigurationReader().read_application_settings()
         trusted_proxy_addresses = self.parse_trusted_proxy_addresses(application_settings.trusted_proxy_addresses_text)
         maximum_invoice_schedules_per_account = InvoiceScheduleSettings().maximum_invoice_schedules_per_account
         maximum_static_deposit_addresses_per_account = (

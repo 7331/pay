@@ -36,7 +36,6 @@ from app.shared.models import (
     APIResponse,
     IdentifierText,
     MultilineText,
-    WebPageURL,
 )
 
 
@@ -366,7 +365,7 @@ ACCEPTED_ASSETS_DESCRIPTION = (
 
 
 # The account's own keys and values, sent back on its reads and webhooks only; never shown to the payer. At most 50 keys of
-# 40 characters, near Stripe's limits (https://docs.stripe.com/api/metadata); ``RequestValueChecker`` checks the values.
+# 40 characters, near Stripe's limits (https://docs.stripe.com/api/metadata); ``InvoiceRules`` checks the values.
 InvoiceMetadata = Annotated[
     dict[Annotated[str, Field(min_length=1, max_length=40, pattern=SINGLE_LINE_PATTERN)], JsonValue],
     Field(max_length=50),
@@ -380,27 +379,32 @@ class InvoicePriceRequest(APIRequest):
     currency: str = Field(min_length=3, max_length=16)
 
 
-class CreateInvoiceRequest(APIRequest):
-    price: InvoicePriceRequest
-    accepted_assets: AcceptedAssets | None = Field(default=None, description=ACCEPTED_ASSETS_DESCRIPTION)
+class InvoiceTermsRequest(APIRequest):
+    """Terms an account can set on a single invoice, a schedule or a quantity link."""
+
     destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
     allow_contract_destination: bool = False
     note: MultilineText = Field(default="", max_length=500)
-    order_id: IdentifierText | None = Field(default=None, min_length=1, max_length=128)
-    # The payment window and the accepted shortfall, for every chain the invoice offers. Left out (or null), each chain
-    # takes the account's saved default for it, else the server's (30 minutes, 1%), fixed on the invoice when it is made.
     lifetime_seconds: InvoiceLifetimeSeconds | None = None
     underpayment_tolerance_percent: AccuracyPercent | None = None
-    underpaid_open_until: datetime | None = None
-    # Back to the shop (Cryptomus ``url_return``): the payer page's back button before paying, and its link after
-    # paying when ``success_url`` is left out.
-    return_url: WebPageURL | None = None
-    # The payer page's link once paid (Cryptomus ``url_success``).
-    success_url: WebPageURL | None = None
-    # This invoice's events, signed with the account webhook's secret, beside the account webhook (Cryptomus
-    # ``url_callback``). The account webhook URL's rules; 400 ``callback_url_needs_webhook`` with no account webhook.
+    # The payer can return to the shop before paying and after paying when success_url is absent.
+    return_url: str | None = Field(default=None, max_length=2048)
+
+
+class InvoiceTemplateRequest(InvoiceTermsRequest):
+    """What an account asks for once or on every period of a schedule."""
+
+    price: InvoicePriceRequest
+    accepted_assets: AcceptedAssets | None = Field(default=None, description=ACCEPTED_ASSETS_DESCRIPTION)
+    success_url: str | None = Field(default=None, max_length=2048)
+    # The account webhook's secret signs the events sent here too.
     callback_url: str | None = Field(default=None, min_length=1, max_length=2048)
     metadata: InvoiceMetadata | None = None
+
+
+class CreateInvoiceRequest(InvoiceTemplateRequest):
+    order_id: IdentifierText | None = Field(default=None, min_length=1, max_length=128)
+    underpaid_open_until: datetime | None = None
     # With ``order_id``: an expired invoice of that order with no money on it is replaced by a new one (new id, new
     # deposit address, this request's terms) instead of being returned (Cryptomus ``is_refresh``).
     replace_expired: bool = False
@@ -699,7 +703,9 @@ class SetMoneroWalletRequest(APIRequest):
     # network, so every wrong address is one error, `monero_address_invalid`.
     primary_address: str = Field(min_length=1, max_length=106)
     # 32 bytes as hex (https://docs.getmonero.org/cryptography/asymmetric/private-key/).
-    private_view_key: Secret[Annotated[str, Field(pattern=r"^[0-9a-fA-F]{64}$")]]
+    private_view_key: Secret[Annotated[str, Field(pattern=r"^[0-9a-fA-F]{64}$")]] = Field(
+        json_schema_extra={"format": "password", "writeOnly": True}
+    )
     credential: dict[str, JsonValue]
 
 

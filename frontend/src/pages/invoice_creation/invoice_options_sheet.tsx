@@ -14,13 +14,12 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import type { ChainAsset } from "@/lib/api_types"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
+import { maximumLifetimeMinutes, minimumLifetimeMinutes } from "@/lib/invoice_payment_terms"
 import { moneyCurrencyCodes } from "@/lib/invoice_price"
 import { cn } from "@/lib/class_names"
 import {
   lifetimePresets,
-  maximumLifetimeMinutes,
   maximumPayerQuantity,
-  minimumLifetimeMinutes,
   repeatIntervalChoices,
   type InvoiceOptionFieldErrors,
   type InvoiceOptionFieldName,

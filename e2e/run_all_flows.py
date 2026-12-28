@@ -35,7 +35,6 @@ CACHE_NAME = "pay-7331-e2e-fork-state-cache"
 LANE_START_INTERVAL_SECONDS = 1
 # How long the longer scenarios take; any other is short. Only the dealing depends on it.
 LONG_SCENARIO_SECONDS = {
-    "scenario_invoice_schedules": 150,
     "scenario_watcher_silence_alerts_the_operator": 130,
     "scenario_merchant_operations": 120,
     "scenario_static_deposit_address": 90,
@@ -49,6 +48,7 @@ LONG_SCENARIO_SECONDS = {
     "scenario_payment_reorged_out_before_finality": 60,
     "scenario_stray_payment_past_the_block_scan_then_attributed": 60,
     "scenario_request_and_list_shapes": 55,
+    "scenario_invoice_schedules": 50,
 }
 SHORT_SCENARIO_SECONDS = 20
 # A scenario that builds on what another one left on its stack, by name, and that other one.
@@ -156,7 +156,7 @@ class ParallelFlowLane:
                 raise
         results_path = flow_folder / "e2e_results.json"
         scenarios = (
-            JSONDocuments().object_reader.validate_json(results_path.read_text()) if results_path.exists() else {}
+            JSONDocuments().object_reader.validate_json(results_path.read_text()) if results_path.exists() else None
         )
         return {"exit_code": exit_code, "scenarios": scenarios}
 
@@ -189,18 +189,19 @@ class ForkStateCacheContainer:
         await self.runner.run_for_outcome(["docker", "rm", "-f", self.container_name])
         await self.runner.run_for_outcome(["docker", "network", "rm", self.network_name])
 
-    async def read_counts(self) -> str:
-        """How often the cache was asked and how often it asked the endpoint, as JSON; empty while it does not
-        answer."""
+    async def read_counts(self) -> str | None:
+        """How often the cache was asked and how often it asked the endpoint, as JSON. None until it answers."""
         read_script = "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8545').read().decode())"
         outcome = await self.runner.run_for_outcome(
             ["docker", "exec", self.container_name, "python", "-c", read_script]
         )
-        return outcome.output.strip() if outcome.exit_code == 0 else ""
+        return outcome.output.strip() if outcome.exit_code == 0 else None
 
 
 class AllFlowsRun:
     def __init__(self, scratch_folder: Path, *, group_count: int) -> None:
+        if group_count < 1:
+            raise ValueError("--groups must be at least 1")
         self.scratch_folder = scratch_folder
         self.group_count = group_count
         self.runner = CommandRunner(scratch_folder / "commands.log")
@@ -288,39 +289,46 @@ class AllFlowsRun:
         async with asyncio.TaskGroup() as task_group:
             tasks = {}
             for number, flow in enumerate(flows, start=1):
+                if number > 1:
+                    await asyncio.sleep(LANE_START_INTERVAL_SECONDS)
                 lane = ParallelFlowLane(
                     number, flow=flow, scratch_folder=self.scratch_folder, shared_environment=shared_environment,
                     in_quiet_network=in_quiet_network,
                 )  # fmt: skip
                 tasks[flow.name] = task_group.create_task(lane.run())
-                await asyncio.sleep(LANE_START_INTERVAL_SECONDS)
         return {name: task.result() for name, task in tasks.items()}
 
-    def report(self, results: dict[str, dict[str, object]], *, scenario_names: list[str], cache_counts: str) -> int:
+    def report(
+        self, results: dict[str, dict[str, object]], *, scenario_names: list[str], cache_counts: str | None
+    ) -> int:
         """Print each flow's outcome and every failure; the exit code."""
         documents = JSONDocuments()
-        passed_names: set[str] = set()
+        missing = set(scenario_names)
+        passed_count = 0
         failures = []
         for flow_name, flow_results in results.items():
+            if not flow_results["scenarios"]:
+                failures.append(
+                    f"{flow_name} produced no scenario results (exit {flow_results['exit_code']}). See its stdout.log"
+                )
+                continue
             scenarios = {
-                name: documents.read_object(flow_results, "scenarios", name)
-                for name in documents.read_object(flow_results, "scenarios")
+                name: documents.read_object(result)
+                for name, result in documents.read_object(flow_results, "scenarios").items()
             }
+            missing.difference_update(scenarios)
             passed_here = {name for name, scenario in scenarios.items() if scenario["passed"] is True}
-            passed_names |= passed_here
+            passed_count += len(passed_here)
             print(f"{flow_name}: exit {flow_results['exit_code']}, passed {len(passed_here)} of {len(scenarios)}")  # noqa: T201
             failures += [
                 f"{flow_name} {name}: {scenarios[name].get('error')}" for name in scenarios.keys() - passed_here
             ]
             if flow_results["exit_code"] != 0 and passed_here == set(scenarios):
                 failures.append(f"{flow_name} ended with exit code {flow_results['exit_code']}; see its stdout.log")
-        failures += [
-            f"{name} did not run"
-            for name in scenario_names
-            if name not in passed_names and not any(name in failure for failure in failures)
-        ]
-        print(f"fork state cache: {cache_counts}")  # noqa: T201
-        print("\n".join(failures) or f"all passed, {len(passed_names)} scenarios")  # noqa: T201
+        failures.extend(f"{name} did not run" for name in sorted(missing))
+        if cache_counts is not None:
+            print(f"fork state cache: {cache_counts}")  # noqa: T201
+        print("\n".join(failures) or f"all passed, {passed_count} scenarios")  # noqa: T201
         return 1 if failures else 0
 
 
