@@ -11,10 +11,11 @@ from fastapi import HTTPException
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
+from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import InvoicePaymentTarget, RecoveredDeposit, RecoveredDepositBalance
@@ -22,7 +23,6 @@ from app.payments.invoices.wiring import InvoiceWiring
 from app.shared.enums import RequestErrorCode
 
 INVOICE_ID_PATTERN = r"inv_[0-9A-Za-z]+"
-ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 
 class EVMDepositService:
@@ -30,6 +30,7 @@ class EVMDepositService:
 
     def __init__(self, wiring: InvoiceWiring) -> None:
         self.wiring = wiring
+        self.holder_balance_reader = HolderBalanceReader()
         self.multicall3_codec = Multicall3Codec()
 
     def derive_invoice_salt(self, invoice_id: str) -> bytes:
@@ -112,29 +113,19 @@ class EVMDepositService:
 
     # What a deposit holds
 
-    def encode_balance_calls(self, deposit_address: str, *, chain: EVMChainConfiguration) -> list[Multicall3Call]:
-        """One balance call per coin of the chain, in ``chain.assets`` order."""
-        return [
-            self.multicall3_codec.encode_native_balance_call(deposit_address)
-            if asset.token_address is None
-            else self.multicall3_codec.encode_token_balance_call(asset.token_address, holder_address=deposit_address)
-            for asset in chain.assets
-        ]
-
-    def read_balance(self, result: Multicall3Result) -> int:
-        """A balance call's answer; a failed call (a token without code on this fork, say) reads as nothing held."""
-        return self.multicall3_codec.decode_uint256(result.return_data) if result.succeeded else 0
-
     async def holds_sweepable_balance(self, deposit_address: str, *, chain: EVMChainConfiguration) -> bool:
         """Whether the deposit holds, at ``latest``, at least the minimum sweep of any coin of its chain, so money mined
         since the watcher's last pass counts too."""
-        balance_calls = self.encode_balance_calls(deposit_address, chain=chain)
-        results = await self.read_from_chain(
-            lambda endpoint: endpoint.aggregate3(balance_calls, block_hash=None), chain=chain
+        (balance_by_symbol,) = await self.read_from_chain(
+            lambda endpoint: self.holder_balance_reader.read_holder_balances(
+                endpoint, holder_addresses=[deposit_address], assets=chain.assets, block_hash=None
+            ),
+            chain=chain,
         )
         return any(
-            result.succeeded and self.read_balance(result) >= AssetFactsService().get_minimum_sweep_base_units(asset)
-            for asset, result in zip(chain.assets, results, strict=True)
+            (balance := balance_by_symbol[asset.symbol]) is not None
+            and balance >= AssetFactsService().get_minimum_sweep_base_units(asset)
+            for asset in chain.assets
         )
 
     async def recover_deposit(
@@ -156,7 +147,10 @@ class EVMDepositService:
             deposit_address = await factory_client.predict_deposit_address(
                 endpoint, invoice_salt=invoice_salt, destination_address=destination_address
             )
-            balance_calls = self.encode_balance_calls(deposit_address, chain=chain)
+            balance_calls = [
+                self.multicall3_codec.encode_balance_call(deposit_address, token_address=asset.token_address)
+                for asset in chain.assets
+            ]
             return deposit_address, await endpoint.aggregate3(balance_calls, block_hash=None)
 
         deposit_address, balance_results = await self.wiring.rpc_clients[chain.key].call_with_failover(
@@ -196,6 +190,8 @@ class EVMDepositService:
         )
 
     def decode_balance(self, result: Multicall3Result) -> int | None:
+        """None for a failed call and for an empty answer (a token without code on this fork), so one bad token never
+        stops a recovery."""
         return (
             self.multicall3_codec.decode_uint256(result.return_data)
             if result.succeeded and len(result.return_data) == 32

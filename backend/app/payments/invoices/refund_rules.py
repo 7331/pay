@@ -3,12 +3,12 @@ invoice's snapshot: ``service.py`` locks, records and logs."""
 
 from datetime import UTC, datetime
 
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.accounting_service import InvoiceAccountingService, RefundableSplit, SenderRefundable
 from app.payments.invoices.configuration import InvoiceSettings
 from app.payments.invoices.enums import InvoiceStatus, RefundUnavailableReason, StrayRefundHandling
-from app.payments.invoices.evm_deposit_service import ZERO_ADDRESS
 from app.payments.invoices.models import InvoiceRefundOffer, InvoiceSnapshot, RefundOfferSender
 from app.payments.invoices.tables import Invoice, InvoiceStrayPayment
 from app.payments.settlements.enums import OperationKind, OperationStatus
@@ -78,9 +78,8 @@ class RefundRules:
             # Only a proven failure (a reverted receipt) frees the amount; needs_owner keeps it reserved.
             if operation.status == OperationStatus.FAILED:
                 continue
-            # A refund's row always names its sender and its amount.
             if operation.recipient_address is None or operation.amount_base_units is None:
-                continue
+                raise ValueError(f"refund {operation.operation_id} lacks its recipient or amount")
             totals[operation.recipient_address] = (
                 totals.get(operation.recipient_address, 0) + operation.amount_base_units
             )

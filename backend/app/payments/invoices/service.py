@@ -15,6 +15,7 @@ import segno
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
 from app.payments.account_events.service import AccountEventService
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
@@ -22,7 +23,7 @@ from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.invoices.enums import InvoiceCreationChannel, InvoiceErrorCode, InvoiceEventType, InvoiceStatus
-from app.payments.invoices.evm_deposit_service import ZERO_ADDRESS, EVMDepositService
+from app.payments.invoices.evm_deposit_service import EVMDepositService
 from app.payments.invoices.invoice_creation import InvoiceCreation
 from app.payments.invoices.invoice_presenter import InvoicePresenter
 from app.payments.invoices.invoice_rules import InvoiceRules

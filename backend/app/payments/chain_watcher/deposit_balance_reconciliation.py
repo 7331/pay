@@ -10,9 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
-from app.payments.chain_watcher.holder_balance_reader import HolderBalanceReader
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chains.asset_facts_service import AssetFactsService
+from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
 from app.payments.invoices.wiring import InvoiceWiring

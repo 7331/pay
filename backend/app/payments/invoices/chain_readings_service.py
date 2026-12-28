@@ -124,9 +124,9 @@ class ChainReadingsService:
             sorted(invoices), block_number=up_to_block_number
         ):
             invoice = invoices[payment.invoice_id]
-            # Always set: money only reaches an invoice whose coin is picked.
+            # Money only reaches an invoice whose coin is picked.
             if invoice.asset_symbol is None:
-                continue
+                raise ValueError(f"invoice {invoice.id} has payment {payment.id} but no coin")
             unfinal.append(
                 self.build_unfinal_payment(
                     payment,

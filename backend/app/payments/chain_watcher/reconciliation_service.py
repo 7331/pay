@@ -17,12 +17,12 @@ from app.payments.chain_watcher.heartbeat_service import (
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
-from app.payments.chain_watcher.holder_balance_reader import HolderBalanceReader
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import OperatorKeyRole
+from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
 from app.payments.invoices.models import InvoiceSettlementState
@@ -728,13 +728,20 @@ class ReconciliationService:
             or state.asset_symbol is None
         ):
             return None
-        refunded_base_units = sum(
-            operation.moved_base_units if operation.moved_base_units is not None else operation.amount_base_units or 0
-            for operation in operations
-            if operation.kind == OperationKind.REFUND
-            and operation.status == OperationStatus.FINAL
-            and operation.asset_symbol == state.asset_symbol
-        )
+        refunded_base_units = 0
+        for operation in operations:
+            if (
+                operation.kind != OperationKind.REFUND
+                or operation.status != OperationStatus.FINAL
+                or operation.asset_symbol != state.asset_symbol
+            ):
+                continue
+            moved_base_units = (
+                operation.moved_base_units if operation.moved_base_units is not None else operation.amount_base_units
+            )
+            if moved_base_units is None:
+                raise ValueError(f"refund {operation.operation_id} lacks its amount")
+            refunded_base_units += moved_base_units
         if refunded_base_units < state.received_base_units:
             return None
         received_text = self.describe_amount(state.received_base_units, chain=chain, symbol=state.asset_symbol)

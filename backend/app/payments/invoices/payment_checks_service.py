@@ -13,10 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroTransactionCheck, MoneroTransactionCheckOutcome
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import ChainTransactionState, InvoiceErrorCode, PaymentCheckOutcome
@@ -53,7 +53,7 @@ class PaymentChecksService:
         self.repository = InvoiceRepository(session=session)
         self.chain_readings_service = ChainReadingsService(session, redis=redis, wiring=wiring)
         self.invoice_service = self.chain_readings_service.invoice_service
-        self.evm_deposit_service = self.invoice_service.evm_deposit_service
+        self.holder_balance_reader = HolderBalanceReader()
         self.invoice_rules = InvoiceRules()
         self.chain_transaction_reader = ChainTransactionReader()
         self.monero_sidecar = wiring.monero_sidecar
@@ -117,26 +117,30 @@ class PaymentChecksService:
         another coin already recorded. Each asset's gross is its balance plus what finalized sweeps moved out, and
         another coin's is net of what its stray rows explain."""
         deposit_address = self.invoice_rules.require_deposit_address(invoice)
-        balance_calls = self.evm_deposit_service.encode_balance_calls(deposit_address, chain=chain)
 
-        async def read_balances(endpoint: EVMRPCEndpoint) -> tuple[list[Multicall3Result], list[Multicall3Result]]:
+        async def read_balances(endpoint: EVMRPCEndpoint) -> list[dict[str, int | None]]:
             block_heads = await endpoint.read_block_heads()
-            latest = await endpoint.aggregate3(balance_calls, block_hash=block_heads.latest.hash)
-            finalized = await endpoint.aggregate3(balance_calls, block_hash=block_heads.finalized.hash)
-            return latest, finalized
+            return [
+                balance_by_symbol
+                for block_head in (block_heads.latest, block_heads.finalized)
+                for balance_by_symbol in await self.holder_balance_reader.read_holder_balances(
+                    endpoint, holder_addresses=[deposit_address], assets=chain.assets, block_hash=block_head.hash
+                )
+            ]
 
-        latest_results, finalized_results = await self.invoice_service.wiring.rpc_clients[chain.key].call_with_failover(
-            read_balances
-        )
+        latest_by_symbol, finalized_by_symbol = await self.invoice_service.wiring.rpc_clients[
+            chain.key
+        ].call_with_failover(read_balances)
         swept_by_deposit_and_token = self.invoice_rules.sum_swept(
             await self.repository.list_sweep_events(chain.key, deposit_addresses=[deposit_address])
         )
         stray_payments = await self.repository.list_stray_payments([invoice.id])
         stray_by_symbol = self.invoice_rules.sum_stray_by_symbol(stray_payments)
         wrong_coin_confirming: PaymentCheckResult | None = None
-        for asset, latest_result, finalized_result in zip(chain.assets, latest_results, finalized_results, strict=True):
+        for asset in chain.assets:
             swept = swept_by_deposit_and_token.get((deposit_address, asset.token_address), 0)
-            gross_latest = self.evm_deposit_service.read_balance(latest_result) + swept
+            # A coin whose balance call failed counts as nothing held.
+            gross_latest = (latest_by_symbol[asset.symbol] or 0) + swept
             if asset.symbol == invoice.asset_symbol:
                 if gross_latest > invoice.received_base_units:
                     return PaymentCheckResult(
@@ -147,7 +151,7 @@ class PaymentChecksService:
                 continue
             unexplained_latest = gross_latest - stray_by_symbol.get(asset.symbol, 0)
             unexplained_finalized = (
-                self.evm_deposit_service.read_balance(finalized_result) + swept - stray_by_symbol.get(asset.symbol, 0)
+                (finalized_by_symbol[asset.symbol] or 0) + swept - stray_by_symbol.get(asset.symbol, 0)
             )
             if wrong_coin_confirming is None and unexplained_latest > 0 and unexplained_finalized <= 0:
                 wrong_coin_confirming = PaymentCheckResult(

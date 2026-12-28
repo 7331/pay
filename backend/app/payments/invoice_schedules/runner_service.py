@@ -7,9 +7,10 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.invoice_schedules.service import InvoiceScheduleService
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
@@ -26,9 +27,7 @@ SCHEDULED_INVOICE_UNIQUE_INDEX = "ux_invoices_invoice_schedule_id_period_start"
 class ScheduledInvoiceRunner:
     """Makes every due schedule's invoice, each in a transaction of its own, and records why one could not be made."""
 
-    def __init__(
-        self, *, session_factory: async_sessionmaker[AsyncSession], redis: Redis, wiring: InvoiceWiring
-    ) -> None:
+    def __init__(self, *, session_factory: SessionFactory, redis: Redis, wiring: InvoiceWiring) -> None:
         self.session_factory = session_factory
         self.redis = redis
         self.wiring = wiring

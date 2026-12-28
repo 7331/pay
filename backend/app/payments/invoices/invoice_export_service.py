@@ -7,8 +7,9 @@ import re
 
 from fastapi import HTTPException
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.enums import InvoiceStatus
@@ -68,7 +69,8 @@ INVOICE_EXPORT_COLUMNS = [
 # including the full-width forms some spreadsheets read as the ASCII ones.
 FULL_WIDTH_FORMULA_SIGNS = "\uff1d\uff0b\uff0d\uff20"
 FORMULA_LEADING_CHARACTERS = ("=", "+", "-", "@", "\t", "\r", "\n", *FULL_WIDTH_FORMULA_SIGNS)
-FORMULA_AFTER_SEMICOLON_PATTERN = re.compile(rf";(\s*)(?=[=+\-@{FULL_WIDTH_FORMULA_SIGNS}])")
+# Joined with +: semgrep cannot parse this f-string in a file that also has a generic method.
+FORMULA_AFTER_SEMICOLON_PATTERN = re.compile(r";(\s*)(?=[=+\-@" + FULL_WIDTH_FORMULA_SIGNS + "])")
 
 
 class InvoiceExportBatch:
@@ -112,9 +114,7 @@ class InvoiceExportService:
     and refund is a row that repeats its invoice's columns, so a sheet filtered to one kind still makes sense. Invoices
     are read in batches, each from one snapshot, so a large account never holds one long transaction."""
 
-    def __init__(
-        self, *, session_factory: async_sessionmaker[AsyncSession], redis: Redis, wiring: InvoiceWiring
-    ) -> None:
+    def __init__(self, *, session_factory: SessionFactory, redis: Redis, wiring: InvoiceWiring) -> None:
         self.session_factory = session_factory
         self.redis = redis
         self.wiring = wiring

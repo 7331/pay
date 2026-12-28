@@ -17,7 +17,6 @@ from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.enums import StaticDepositScanTier
-from app.payments.chain_watcher.holder_balance_reader import HolderBalanceReader
 from app.payments.chain_watcher.models import ReconciliationFinding, StaticDepositScanPass
 from app.payments.chain_watcher.transfer_logs import (
     ADDRESSES_PER_LOG_FILTER,
@@ -26,6 +25,7 @@ from app.payments.chain_watcher.transfer_logs import (
 )
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.static_deposit_addresses.models import (

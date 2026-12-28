@@ -17,8 +17,8 @@ from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZ
 from app.infrastructure.postgres.client import SessionFactory
 from app.infrastructure.redis.keys import RedisKeyBuilder
 from app.payments.chain_watcher.enums import RescanTier
-from app.payments.chain_watcher.holder_balance_reader import HolderBalanceReader
 from app.payments.chain_watcher.models import OldRescanTierState, RescanPass, RescanPassPosition
+from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
