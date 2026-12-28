@@ -2,7 +2,6 @@
 one. Nonces are read from the chain before Postgres, so a nonce the runner just handed out never
 looks like a leak. ``reconcile`` runs the same checks and writes nothing."""
 
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 import time
 
@@ -14,6 +13,7 @@ from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
+from app.infrastructure.postgres.client import SessionFactory
 from app.infrastructure.safe_api.client import SafeAPIClient
 from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.asset_facts_service import AssetFactsService
@@ -34,7 +34,6 @@ from app.payments.settlements.models import (
 from app.payments.settlements.operation_facts_service import OperationFactsService
 from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.operation_value_builder import OperationValueBuilder
-from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
 from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
 from app.payments.settlements.operator_key_maintenance_decisions import OperatorKeyMaintenanceDecisions
 from app.payments.settlements.operator_key_report_builder import OperatorKeyReportBuilder
@@ -52,8 +51,6 @@ TOP_UP_GAS_ESTIMATE = 150_000
 KEY_OPERATION_STUCK_AGE = timedelta(minutes=30)
 TOP_UP_RETRY_AFTER_FAILURE = timedelta(minutes=30)
 TOP_UP_SETTLE_WINDOW = timedelta(minutes=5)
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class OperatorKeyMaintenanceService:
@@ -78,7 +75,6 @@ class OperatorKeyMaintenanceService:
         self.operation_facts_service = OperationFactsService()
         self.operation_gas_service = OperationGasService()
         self.operation_value_builder = OperationValueBuilder()
-        self.operator_key_assets_service = OperatorKeyAssetsService()
         self.operator_key_facts_service = OperatorKeyFactsService()
 
     async def run_when_due(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> list[OperatorKeyFinding]:
@@ -232,14 +228,14 @@ class OperatorKeyMaintenanceService:
         treasury = chain.treasury
         addresses = self.operator_key_facts_service.list_all_addresses(self.key_addresses)
         assets = (
-            self.operator_key_assets_service.list_top_up_assets(chain)
+            ChainFactsService().list_top_up_assets(chain)
             if ChainFactsService().has_enabled_treasury(chain)
             else [ChainFactsService().get_native_asset(chain)]
         )
         calls = [
             self.multicall3_codec.encode_block_number_call(),
             *(
-                self.operator_key_assets_service.build_balance_call(asset, holder_address=address)
+                self.multicall3_codec.encode_balance_call(address, token_address=asset.token_address)
                 for address in addresses
                 for asset in assets
             ),
@@ -249,7 +245,7 @@ class OperatorKeyMaintenanceService:
         module_address = treasury.allowance_module_address
         if safe_address is not None and module_address is not None:
             calls += [
-                self.operator_key_assets_service.build_balance_call(asset, holder_address=safe_address)
+                self.multicall3_codec.encode_balance_call(safe_address, token_address=asset.token_address)
                 for asset in assets
             ]
             allowance_keys = self.list_top_up_allowance_keys()
@@ -498,11 +494,11 @@ class OperatorKeyMaintenanceService:
         balances = readings.balances.get(address, {})
         returns = [
             TreasuryReturnDecision(operator_address=address, asset=asset, amount_base_units=balance)
-            for asset in self.operator_key_assets_service.list_top_up_assets(chain)
+            for asset in ChainFactsService().list_top_up_assets(chain)
             if asset.token_address is not None and (balance := balances.get(asset.symbol))
         ]
         if returns or any(
-            balances.get(asset.symbol) is None for asset in self.operator_key_assets_service.list_top_up_assets(chain)
+            balances.get(asset.symbol) is None for asset in ChainFactsService().list_top_up_assets(chain)
         ):
             return returns
         if address in readings.final_native_return_addresses:
@@ -535,7 +531,7 @@ class OperatorKeyMaintenanceService:
             )
         ]
         findings: list[OperatorKeyFinding] = []
-        for asset in self.operator_key_assets_service.list_top_up_assets(chain):
+        for asset in ChainFactsService().list_top_up_assets(chain):
             needed = sum(
                 AssetFactsService().convert_to_base_units(asset, amount=rule.daily_allowance_amount)
                 for address in active_addresses

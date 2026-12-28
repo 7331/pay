@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
-from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, MinedTransaction, NativeTransfer, TransactionReceipt
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperationStatus, SettlementErrorCode
@@ -49,7 +49,6 @@ OWNER_SETTLEABLE_REFUND_STATUSES = (OperationStatus.NEEDS_OWNER, OperationStatus
 # A live offer with this much left is handed back instead of a new one, so a caller cannot void the nonce a payer is
 # signing; a newer one never deletes it either (2026-10-09).
 REFUND_OFFER_REUSE_MINIMUM_REMAINING = timedelta(minutes=5)
-ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 
 class SettlementService:

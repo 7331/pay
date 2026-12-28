@@ -3,19 +3,18 @@ operator key, since a key on the server must not own the money it is topped up f
 key in this process, so it is only for test Safes."""
 
 import asyncio
-from collections.abc import Callable
 
 from eth_account import Account
 from eth_typing import HexStr
 from eth_utils import keccak, to_checksum_address
 from pydantic import BaseModel, ConfigDict, SecretStr
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import Multicall3Result, TransactionReceipt
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
+from app.infrastructure.postgres.client import SessionFactory
 from app.infrastructure.safe_api.client import DAILY_RESET_MINUTES, OPERATION_DELEGATE_CALL, SafeAPIClient
 from app.infrastructure.safe_api.models import SafeCall
 from app.payments.chains.asset_facts_service import AssetFactsService
@@ -30,8 +29,6 @@ from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
-
-type SessionFactory = Callable[[], AsyncSession]
 
 SALT_NONCE_DOMAIN = b"pay-7331 treasury"
 SETUP_RECEIPT_WAIT_SECONDS = 120

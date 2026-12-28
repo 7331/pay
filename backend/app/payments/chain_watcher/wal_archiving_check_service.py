@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.postgres.models import WalArchiverStatus
-from app.infrastructure.postgres.wal_archiver import WalArchiverStatusReader
+from app.infrastructure.postgres.models import WALArchiverStatus
+from app.infrastructure.postgres.wal_archiver import WALArchiverStatusReader
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.shared.durations import DurationDescriber
 
@@ -22,7 +22,7 @@ class WalArchivingCheckService:
         self.session = session
 
     async def check_wal_archiving(self) -> ReconciliationCheckResult:
-        status = await WalArchiverStatusReader(self.session).read_status()
+        status = await WALArchiverStatusReader(self.session).read_status()
         if status.archive_mode == "off":
             return ReconciliationCheckResult(
                 check_name="wal_archiving", summary="archive_mode off: WAL is not archived here", findings=[]
@@ -77,7 +77,7 @@ class WalArchivingCheckService:
             )
         return ReconciliationCheckResult(check_name="wal_archiving", summary=summary, findings=findings)
 
-    def describe_waiting_segments(self, status: WalArchiverStatus) -> str:
+    def describe_waiting_segments(self, status: WALArchiverStatus) -> str:
         if status.ready_segment_count is None:
             return "waiting segments not listable by this role"
         megabytes = status.ready_segment_count * status.wal_segment_size_bytes // BYTES_PER_MEGABYTE

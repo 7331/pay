@@ -1,9 +1,6 @@
-from collections.abc import Callable
-
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
@@ -12,7 +9,7 @@ class OperatorFundsService:
     """Tells whether an operator key can pay for a transaction before it signs one. What its unmined transactions may still
     cost counts as spent, because a node counts it too and the balance does not show it yet."""
 
-    def __init__(self, *, session_factory: Callable[[], AsyncSession]) -> None:
+    def __init__(self, *, session_factory: SessionFactory) -> None:
         self.session_factory = session_factory
         self.multicall3_codec = Multicall3Codec()
 

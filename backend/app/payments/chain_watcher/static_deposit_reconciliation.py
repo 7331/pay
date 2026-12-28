@@ -13,7 +13,6 @@ from app.payments.chain_watcher.holdings_describer import HoldingsDescriber
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 
@@ -30,7 +29,7 @@ class StaticDepositReconciliationService:
     ) -> None:
         self.settlement_service = settlement_service
         self.static_deposit_readings_service = static_deposit_readings_service
-        self.operator_key_assets_service = OperatorKeyAssetsService()
+        self.multicall3_codec = Multicall3Codec()
 
     async def find_static_deposit_sweep_findings(
         self,
@@ -110,7 +109,7 @@ class StaticDepositReconciliationService:
                 break
             after_static_deposit_address_id = page[-1].static_deposit_address_id
         calls = [
-            self.operator_key_assets_service.build_balance_call(asset, holder_address=static_deposit.deposit_address)
+            self.multicall3_codec.encode_balance_call(static_deposit.deposit_address, token_address=asset.token_address)
             for static_deposit in static_deposits
             for asset in chain.assets
         ]

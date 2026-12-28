@@ -13,7 +13,7 @@ from fastapi import HTTPException
 import httpx
 from pydantic import BaseModel, ConfigDict
 
-from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.repository import InvoiceRepository
@@ -22,7 +22,6 @@ from app.shared.enums import RequestErrorCode
 
 # The codes that say a chain could not be reached, not that the destination is wrong.
 UNREACHABLE_CHAIN_CODES = frozenset({RequestErrorCode.SERVICE_UNAVAILABLE, RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE})
-ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 
 class PredictedDeposit(BaseModel):

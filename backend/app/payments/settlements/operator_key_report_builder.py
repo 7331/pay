@@ -3,7 +3,6 @@ from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.settlements.models import OperatorKeyPlan, OperatorKeyReadings, OperatorKeyReport, OperatorKeyRow
-from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
 from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyStateValue
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -17,13 +16,12 @@ class OperatorKeyReportBuilder:
         self.chain = chain
         self.key_addresses = key_addresses
         self.safe_api_client = SafeAPIClient()
-        self.operator_key_assets_service = OperatorKeyAssetsService()
         self.operator_key_facts_service = OperatorKeyFactsService()
 
     def build_report(self, readings: OperatorKeyReadings, *, plan: OperatorKeyPlan) -> OperatorKeyReport:
         chain = self.chain
         assets = (
-            self.operator_key_assets_service.list_top_up_assets(chain)
+            ChainFactsService().list_top_up_assets(chain)
             if ChainFactsService().has_enabled_treasury(chain)
             else [ChainFactsService().get_native_asset(chain)]
         )

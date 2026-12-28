@@ -19,6 +19,12 @@ BALANCE_OF_SELECTOR = function_signature_to_4byte_selector("balanceOf(address)")
 class Multicall3Codec:
     """Encodes the balance and block number calls of an ``aggregate3`` and decodes a uint256 answer."""
 
+    def encode_balance_call(self, holder_address: str, *, token_address: str | None) -> Multicall3Call:
+        """The holder's balance in one asset; no token address means the native coin."""
+        if token_address is None:
+            return self.encode_native_balance_call(holder_address)
+        return self.encode_token_balance_call(token_address, holder_address=holder_address)
+
     def encode_native_balance_call(self, holder_address: str) -> Multicall3Call:
         """Multicall3's own ``getEthBalance(holder)``, so native balances ride in the same aggregate3."""
         return Multicall3Call(

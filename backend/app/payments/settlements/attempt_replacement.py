@@ -8,12 +8,9 @@ carrying it would ever mine. The call is the one the caller resolved (a relayed 
 new signature), and nothing about the operation's recipient or amount changes: only the fee caps and the gas limit.
 """
 
-from collections.abc import Callable
-
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.enums import OperationKind
 from app.payments.settlements.operation_gas_service import OperationGasService
@@ -24,7 +21,7 @@ from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 class AttemptReplacementService:
     """Sizes the gas limit of a replacement attempt."""
 
-    def __init__(self, *, session_factory: Callable[[], AsyncSession]) -> None:
+    def __init__(self, *, session_factory: SessionFactory) -> None:
         self.operation_gas_service = OperationGasService()
         self.operator_funds_service = OperatorFundsService(session_factory=session_factory)
 

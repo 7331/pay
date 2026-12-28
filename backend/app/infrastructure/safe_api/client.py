@@ -7,11 +7,10 @@ from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector, keccak, to_checksum_address
 import httpx
 
-from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
 from app.infrastructure.safe_api.models import SafeCall, TokenAllowance
 
-ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 # The Allowance Module's resetTimeMin is a uint16 of minutes; one day.
 DAILY_RESET_MINUTES = 1440
 UINT96_MAXIMUM = 2**96 - 1

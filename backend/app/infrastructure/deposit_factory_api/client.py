@@ -9,10 +9,9 @@ from eth_utils import keccak, to_checksum_address
 
 from app.infrastructure.deposit_factory_api.factory_abi import FactoryABI
 from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
-from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import LogEntry
 
-ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 FACTORY_ABI = FactoryABI()
 PREDICT_SIGNATURE, PREDICT_INPUT_TYPES = FACTORY_ABI.signature_of("predictDepositAddress", entry_type="function")
 SWEEP_SIGNATURE, SWEEP_INPUT_TYPES = FACTORY_ABI.signature_of("sweepToDestination", entry_type="function")

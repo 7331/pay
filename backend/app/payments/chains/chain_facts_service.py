@@ -92,5 +92,10 @@ class ChainFactsService:
     def has_enabled_treasury(self, chain: EVMChainConfiguration) -> bool:
         return chain.treasury.treasury_safe_address is not None and chain.treasury.allowance_module_address is not None
 
+    def list_top_up_assets(self, chain: EVMChainConfiguration) -> list[AssetConfiguration]:
+        """The native coin (gas) and every asset a top-up rule names, in the chain's order."""
+        symbols = {self.get_native_asset(chain).symbol, *(rule.asset_symbol for rule in chain.treasury.top_up_rules)}
+        return [asset for asset in chain.assets if asset.symbol in symbols]
+
     def list_top_up_rules(self, chain: EVMChainConfiguration, *, role: str) -> list[TopUpRule]:
         return [rule for rule in chain.treasury.top_up_rules if rule.role == role]

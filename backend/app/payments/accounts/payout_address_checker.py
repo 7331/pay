@@ -4,10 +4,9 @@ from eth_utils import is_address, to_checksum_address
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
 from app.payments.accounts.enums import AccountErrorCode
 from app.payments.accounts.models import GatewayDepositAddressCheck
-
-ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 
 
 class PayoutAddressChecker:

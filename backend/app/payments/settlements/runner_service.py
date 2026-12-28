@@ -3,7 +3,6 @@ saved before it is sent and an unresolved operation never gets a new nonce, so a
 end is saved together with its effect on the invoice, always locking the operation before the invoice so the two cannot
 deadlock."""
 
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from eth_account.signers.local import LocalAccount
@@ -16,6 +15,7 @@ from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import ChainsService
@@ -54,8 +54,6 @@ logger = structlog.get_logger(__name__)
 
 # No receipt for any attempt while the key's nonce at `latest` moved past ours: something else used the nonce.
 NONCE_TAKEN_ELSEWHERE_AFTER = timedelta(minutes=5)
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class SettlementRunner:

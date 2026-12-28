@@ -33,7 +33,6 @@ from app.payments.invoices.reconciliation_service import InvoiceReconciliationSe
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
-from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -75,7 +74,6 @@ class ReconciliationService:
         )
         self.price_feed_reconciliation_service = PriceFeedReconciliationService()
         self.settlement_consistency_finder = SettlementConsistencyFinder()
-        self.operator_key_assets_service = OperatorKeyAssetsService()
         self.multicall3_codec = Multicall3Codec()
 
     async def run_every_check(self, chain: ChainConfiguration) -> list[ReconciliationCheckResult]:
@@ -337,7 +335,7 @@ class ReconciliationService:
         ]
         read_assets = list({asset.symbol: asset for asset in assets if asset is not None}.values())
         balance_calls = [
-            self.operator_key_assets_service.build_balance_call(asset, holder_address=operator_address)
+            self.multicall3_codec.encode_balance_call(operator_address, token_address=asset.token_address)
             for asset in read_assets
         ]
 
@@ -583,7 +581,7 @@ class ReconciliationService:
                 break
             after_invoice_id = page[-1].invoice_id
         calls = [
-            self.operator_key_assets_service.build_balance_call(asset, holder_address=deposit.deposit_address)
+            self.multicall3_codec.encode_balance_call(deposit.deposit_address, token_address=asset.token_address)
             for deposit in deposits
             for asset in chain.assets
         ]

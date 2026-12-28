@@ -2,18 +2,16 @@
 every later transaction would wait behind such a gap. The owner fills them from the CLI and the runner never does, since
 a frozen key may have leaked."""
 
-from collections.abc import Callable
-
 from eth_account.signers.local import LocalAccount
 from eth_typing import HexStr
 import httpx
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
+from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.operation_fee_service import OperationFeeService
@@ -22,8 +20,6 @@ from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.repository import SettlementRepository
 
 logger = structlog.get_logger(__name__)
-
-type SessionFactory = Callable[[], AsyncSession]
 
 
 class AbandonedNonceFill(BaseModel):
