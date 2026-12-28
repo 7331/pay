@@ -1,6 +1,7 @@
 """Flows that run one after another on their own stack, beside other lanes."""
 
 import asyncio
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -58,8 +59,10 @@ class ParallelFlowLane:
             return {flow.name: await self.run_flow(flow, command_prefix=[]) for flow in self.flows}
         # Its own short path: a unix socket's has at most 107 characters.
         with tempfile.TemporaryDirectory(prefix="pay-e2e-") as socket_folder:
+            # Root needs no user namespace, and in one it could not signal a container's process, as a scenario does.
+            user_namespace = [] if os.geteuid() == 0 else ["--map-root-user"]
             command_prefix = [
-                "unshare", "--map-root-user", "--net", sys.executable, "e2e/quiet_network.py", socket_folder,
+                "unshare", *user_namespace, "--net", sys.executable, "e2e/quiet_network.py", socket_folder,
                 ",".join(map(str, self.ports)),
             ]  # fmt: skip
             forwarder = PortForwarder(Path(socket_folder), ports=self.ports)

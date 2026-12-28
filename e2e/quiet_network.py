@@ -1,6 +1,6 @@
 """Runs a command in this process's own network namespace, where nothing changes while it runs:
 
-    unshare --map-root-user --net python e2e/quiet_network.py SOCKET_FOLDER PORT[,PORT...] COMMAND [ARGUMENT...]
+    unshare [--map-root-user] --net python e2e/quiet_network.py SOCKET_FOLDER PORT[,PORT...] COMMAND [ARGUMENT...]
 
 Chromium drops every request under way when a network interface of the machine comes or goes (ERR_NETWORK_CHANGED), and
 each container another e2e stack starts or stops is one. Here it sees a loopback and one idle interface (without a second

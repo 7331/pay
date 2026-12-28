@@ -57,6 +57,10 @@ LONG_SCENARIO_SECONDS = {
     "scenario_frozen_token_skipped_by_hand": 50,
 }
 SHORT_SCENARIO_SECONDS = 20
+# A scenario that builds on what another one left on its stack, by name, and that other one.
+EARLIER_SCENARIOS = {
+    "scenario_treasury_allowance_exhausted_alerts_once": "scenario_treasury_tops_up_a_drained_refund_key",
+}
 
 
 class AllFlowsRun:
@@ -104,9 +108,14 @@ class AllFlowsRun:
 
     def plan_lanes(self, scenario_names: list[str]) -> list[list[LaneFlow]]:
         """The groups' scenarios keep the flow's own order: ``ForkStack`` runs them so whatever order they are named in."""
+        bundles = [
+            [name, *(later for later, earlier in EARLIER_SCENARIOS.items() if earlier == name)]
+            for name in scenario_names
+            if name not in EARLIER_SCENARIOS
+        ]
         groups: list[list[str]] = [[] for _ in range(self.group_count)]
-        for name in sorted(scenario_names, key=self.estimate_seconds, reverse=True):
-            min(groups, key=lambda group: sum(map(self.estimate_seconds, group))).append(name)
+        for bundle in sorted(bundles, key=self.estimate_seconds, reverse=True):
+            min(groups, key=self.estimate_seconds).extend(bundle)
         fork_lanes = [
             [LaneFlow(name=f"fork_{number}", script="polygon_fork_flow.py", scenario_names=group)]
             for number, group in enumerate(groups, start=1)
@@ -118,8 +127,8 @@ class AllFlowsRun:
             [LaneFlow(name="python_sdk", script="python_sdk_flow.py")],
         ]
 
-    def estimate_seconds(self, scenario_name: str) -> int:
-        return LONG_SCENARIO_SECONDS.get(scenario_name, SHORT_SCENARIO_SECONDS)
+    def estimate_seconds(self, scenario_names: list[str]) -> int:
+        return sum(LONG_SCENARIO_SECONDS.get(name, SHORT_SCENARIO_SECONDS) for name in scenario_names)
 
     async def run_lanes(
         self, lanes: list[list[LaneFlow]], *, shared_environment: dict[str, str]

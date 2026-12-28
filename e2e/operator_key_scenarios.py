@@ -161,7 +161,9 @@ class OperatorKeyScenarios:
 
     async def scenario_treasury_allowance_exhausted_alerts_once(self) -> dict[str, object]:
         """The owner cuts the refund key's POL allowance below what it spent: drained, the key pulls nothing and one
-        ``allowance_exhausted`` alert lands; ``execute-setup`` puts the allowance back."""
+        ``allowance_exhausted`` alert lands; ``execute-setup`` puts the allowance back. Runs on the same stack after
+        ``scenario_treasury_tops_up_a_drained_refund_key``, which makes the key spend: without it the cut allowance is
+        still unspent and pays out."""
         safe_address = await self.treasury.ensure_ready()
         key_id, _ = await self.records.read_key_state(REFUND_KEY_ADDRESS)
         problem_key = f"allowance_exhausted:{self.network.chain_key}:{key_id}:{self.network.native_symbol}"
