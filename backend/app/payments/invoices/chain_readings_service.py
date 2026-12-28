@@ -114,7 +114,7 @@ class ChainReadingsService:
             )
         ]
 
-    # Finding which invoice a payment is for
+    # Payments
 
     async def record_payments(
         self, payments: list[AttributedPayment], *, senders_with_code: set[str], finalized_block_number: int
