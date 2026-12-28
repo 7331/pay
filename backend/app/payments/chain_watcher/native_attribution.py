@@ -5,7 +5,8 @@ import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHead, BlockHeads, BlockTransactions, NativeTransfer
-from app.payments.chain_watcher.models import NativeAttribution, NativeScanRange
+from app.payments.chain_watcher.models import NativeAttribution
+from app.payments.chain_watcher.tables import NativeSenderScan
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.models import (
@@ -43,7 +44,7 @@ class NativeAttributionService:
         block_heads: BlockHeads,
         last_finalized: int | None,
         unfinal_payments: list[UnfinalPayment],
-        unfinished_ranges: list[NativeScanRange],
+        unfinished_ranges: list[NativeSenderScan],
     ) -> NativeAttribution:
         """Finds who sent the native coins that raised a balance, reading only the blocks since the last look. A sweep
         can hide a payment in the newest balance (0.3 out, 0.3 in), so a deposit whose finalized total rose past what we
@@ -63,6 +64,7 @@ class NativeAttributionService:
         }
         selected_ranges = self.select_ranges_of_native_rises(
             watched,
+            chain_key=chain.key,
             balance_by_invoice=balance_by_invoice,
             stray_rise_by_invoice=stray_rise_by_invoice,
             explained_by_invoice=self.sum_unfinal_native_payments_by_invoice(
@@ -108,7 +110,7 @@ class NativeAttributionService:
             blocks_were_read=new_blocks_were_read and late_blocks_were_read,
         )
 
-    def choose_block_numbers(self, ranges: list[NativeScanRange]) -> set[int]:
+    def choose_block_numbers(self, ranges: list[NativeSenderScan]) -> set[int]:
         """The first ``NATIVE_ATTRIBUTION_BLOCKS_PER_TICK`` blocks of the ranges, one range after another."""
         block_numbers: set[int] = set()
         for scan_range in ranges:
@@ -119,26 +121,29 @@ class NativeAttributionService:
         return block_numbers
 
     async def read_next_blocks(
-        self, endpoint: EVMRPCEndpoint, *, ranges: list[NativeScanRange], native_symbol: str
+        self, endpoint: EVMRPCEndpoint, *, ranges: list[NativeSenderScan], native_symbol: str
     ) -> tuple[list[AttributedPayment], bool]:
         """The payments into the deposits in the next blocks of the ranges, which then start past those blocks. False
         when the node does not serve the blocks, the receipts and the senders' code in time: the money is credited all
         the same and a later tick reads them."""
-        block_numbers = self.choose_block_numbers(ranges)
+        if not (block_numbers := self.choose_block_numbers(ranges)):
+            return [], True
         try:
             async with asyncio.timeout(NATIVE_ATTRIBUTION_TIMEOUT_SECONDS):
                 blocks = await endpoint.read_blocks_with_transactions(sorted(block_numbers))
                 transfers = await self.keep_succeeded_native_transfers(
                     endpoint, transfers=self.list_native_transfers_into_ranges(blocks, ranges=ranges)
                 )
-                senders_with_code = await endpoint.read_addresses_with_code(
-                    sorted({transfer.sender for transfer in transfers})
+                senders_with_code = (
+                    await endpoint.read_addresses_with_code(sorted({transfer.sender for transfer in transfers}))
+                    if transfers
+                    else set()
                 )
         except (httpx.HTTPError, TimeoutError) as error:
             logger.warning(
                 "The blocks that may name a native payment's sender could not be read; a later tick reads them",
                 block_count=len(block_numbers),
-                error=str(error) or type(error).__name__,
+                error_type=type(error).__name__,
             )
             return [], False
         for scan_range in ranges:
@@ -181,17 +186,18 @@ class NativeAttributionService:
         self,
         watched: list[WatchedDeposit],
         *,
+        chain_key: str,
         balance_by_invoice: dict[str, DepositBalances],
         stray_rise_by_invoice: dict[str, int],
         explained_by_invoice: dict[str, int],
         last_finalized: int | None,
         block_heads: BlockHeads,
         maximum_blocks: int,
-    ) -> list[NativeScanRange]:
+    ) -> list[NativeSenderScan]:
         """The blocks since the last reading, at most ``maximum_blocks`` back, of each deposit whose native balance rose
         at ``latest`` (a token invoice's as stray money), or whose finalized gross rose past what was credited and what
         unfinal payments explain."""
-        ranges: list[NativeScanRange] = []
+        ranges: list[NativeSenderScan] = []
 
         def add_range(deposit: WatchedDeposit, *, read_up_to: int | None, last_block_number: int) -> None:
             oldest_block = last_block_number - maximum_blocks + 1
@@ -205,7 +211,8 @@ class NativeAttributionService:
                 ranges[-1].next_block_number = min(ranges[-1].next_block_number, next_block_number)
                 return
             ranges.append(
-                NativeScanRange(
+                NativeSenderScan(
+                    chain_key=chain_key,
                     invoice_id=deposit.invoice_id,
                     deposit_address=deposit.deposit_address,
                     is_stray=deposit.token_address is not None,
@@ -242,7 +249,7 @@ class NativeAttributionService:
         return ranges
 
     def list_native_transfers_into_ranges(
-        self, blocks: list[BlockTransactions], *, ranges: list[NativeScanRange]
+        self, blocks: list[BlockTransactions], *, ranges: list[NativeSenderScan]
     ) -> list[NativeTransfer]:
         """Every native transfer whose ``tx.to`` is a range's deposit and whose block is in that range, in block order.
         A block read for one deposit can hold an older transfer into another, which an earlier tick already counted."""
@@ -261,6 +268,8 @@ class NativeAttributionService:
         self, endpoint: EVMRPCEndpoint, *, transfers: list[NativeTransfer]
     ) -> list[NativeTransfer]:
         """The transfers whose transaction succeeded."""
+        if not transfers:
+            return []
         # A reverted transaction moved nothing but still names a sender and a value: it must not become a payment
         # (it would claim another sender's refundable share, 2026-10-09).
         receipts = await endpoint.read_transaction_receipts([transfer.transaction_hash for transfer in transfers])

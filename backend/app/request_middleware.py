@@ -14,9 +14,35 @@ import structlog
 
 from app.shared.enums import RequestErrorCode
 from app.shared.path_params import NO_STORE_HEADERS
-from app.shared.request import RequestReader
+from app.shared.request import route_template
 
 logger = structlog.get_logger(__name__)
+
+
+class LoggedResponseSend:
+    """Wraps one HTTP request's ASGI ``send`` callback, recording when headers have gone out and logging the response."""
+
+    def __init__(self, send: Send, *, request: Request, request_id: str) -> None:
+        self.send = send
+        self.request = request
+        self.request_id = request_id
+        self.started = time.perf_counter()
+        self.response_started = False
+
+    async def __call__(self, message: Message) -> None:
+        if message["type"] == "http.response.start":
+            self.response_started = True
+            # Written when the response starts, so ``duration_ms`` is the time to the status line.
+            logger.info(
+                "Request handled",
+                method=self.request.method,
+                route=route_template(self.request),
+                status=message["status"],
+                duration_ms=round((time.perf_counter() - self.started) * 1000, 1),
+            )
+            message.setdefault("headers", [])
+            MutableHeaders(scope=message).append("X-Request-ID", self.request_id)
+        await self.send(message)
 
 
 class RequestMiddleware:
@@ -33,32 +59,14 @@ class RequestMiddleware:
         request_id = uuid4().hex
         correlation_id.set(request_id)
         request = Request(scope)
-        started = time.perf_counter()
-        response_started = False
-
-        async def send_logged(message: Message) -> None:
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-                # Written when the response starts, so ``duration_ms`` is the time to the status line.
-                logger.info(
-                    "Request handled",
-                    method=request.method,
-                    route=RequestReader().route_template(request),
-                    status=message["status"],
-                    duration_ms=round((time.perf_counter() - started) * 1000, 1),
-                )
-                message.setdefault("headers", [])
-                MutableHeaders(scope=message).append("X-Request-ID", request_id)
-            await send(message)
-
+        send_logged = LoggedResponseSend(send, request=request, request_id=request_id)
         try:
             await self.app(scope, receive, send_logged)
         except Exception:
             # Nothing can be answered any more, so the error goes up.
-            if response_started:
+            if send_logged.response_started:
                 raise
-            logger.exception("Unhandled error", route=RequestReader().route_template(request))
+            logger.exception("Unhandled error", route=route_template(request))
             # Answered here and not raised again: Starlette would raise after answering, and uvicorn then closes the
             # connection, which reset the next visitor's request behind the proxy.
             response = JSONResponse(

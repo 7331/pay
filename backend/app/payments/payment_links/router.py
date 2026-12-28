@@ -3,16 +3,16 @@ public, rate-limited routes."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Response
+from fastapi import APIRouter, Depends, Path, Response
 
 from app.lifespan.dependencies import ClientIPAddressDependency
 from app.payments.accounts.dependencies import AccountOrAPITokenAccessDependency
 from app.payments.accounts.enums import AccountErrorCode
 from app.payments.chains.enums import ChainErrorCode
+from app.payments.invoices.dependencies import InvoiceServiceDependency
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import ChoosePaymentOptionRequest, InvoicePageResponse, InvoicePublicResponse
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
-from app.payments.payment_links.dependencies import PaymentLinkServiceDependency
 from app.payments.payment_links.enums import PaymentLinkErrorCode
 from app.payments.payment_links.models import (
     CreatePaymentLinkRequest,
@@ -20,6 +20,7 @@ from app.payments.payment_links.models import (
     PaymentLinkPageResponse,
     PaymentLinkPublicResponse,
 )
+from app.payments.payment_links.service import PaymentLinkService
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import (
@@ -32,6 +33,13 @@ from app.shared.path_params import (
 )
 
 payment_links_router = APIRouter(prefix=API_PREFIX, tags=["payment links"])
+
+
+def get_payment_link_service(*, invoice_service: InvoiceServiceDependency) -> PaymentLinkService:
+    return PaymentLinkService(invoice_service)
+
+
+PaymentLinkServiceDependency = Annotated[PaymentLinkService, Depends(get_payment_link_service)]
 
 PaymentLinkIDPath = Annotated[str, Path(pattern=rf"^lnk_{PUBLIC_ID_RANDOM_PART}$")]
 PAYMENT_LINK_READ_ERRORS = (RequestErrorCode.VALIDATION_ERROR, PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND)

@@ -11,6 +11,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.infrastructure.evm_rpc_api import multicall3_codec
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
@@ -18,25 +19,27 @@ from app.infrastructure.evm_rpc_api.models import (
     LogEntry,
     TransactionReceipt,
 )
-from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chain_watcher.models import ResolvedFinality
+from app.payments.chain_watcher.enums import CursorStream
 from app.payments.chain_watcher.native_attribution import NativeAttributionService
 from app.payments.chain_watcher.operator_alert_checks import OperatorAlertChecks
 from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chain_watcher.rescan_service import DepositRescanService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
-from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chain_watcher.transfer_logs import (
     ADDRESSES_PER_LOG_FILTER,
     MINIMUM_LOG_RANGE_BLOCKS,
-    TransferLogReader,
+    build_transfer_topics,
+    find_canonical_payments,
+    list_canonical_senders,
+    read_topic_address,
+    select_watched_transfers,
+    split_into_payments_and_stray_payments,
 )
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
-    AttributedPayment,
     CanonicalTransactionPayments,
     DepositBalances,
     UnfinalPayment,
@@ -88,6 +91,16 @@ FINALIZED_REREAD_SECONDS = 64
 UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS = 120
 
 
+class TransferLogReadBatch:
+    """One range's concurrent Transfer log reads: stops starting new chunks once any chunk says the range is too
+    large, while keeping chunk order."""
+
+    def __init__(self, chunks: list[tuple[str, ...]]) -> None:
+        self.pending_chunks = iter(enumerate(chunks))
+        self.results: list[list[LogEntry]] = [[] for _ in chunks]
+        self.range_is_too_large = False
+
+
 class ChainWatcherService:
     def __init__(
         self,
@@ -118,8 +131,6 @@ class ChainWatcherService:
         self.log_range_rpc_url: str | None = None
         self.clean_log_reads_since_narrowed = 0
         self.reread_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=FINALIZED_REREAD_SECONDS)
-        self.multicall3_codec = Multicall3Codec()
-        self.transfer_log_reader = TransferLogReader()
         self.native_attribution_service = NativeAttributionService()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
@@ -223,15 +234,14 @@ class ChainWatcherService:
                 native_attribution.stray_payments,
                 finalized_block_number=block_heads.finalized.number,
             )
-            await self.record_late_stray_payments(
-                readings,
-                stray_payments=native_attribution.late_stray_payments,
+            await readings.record_late_stray_payments(
+                native_attribution.late_stray_payments,
                 finalized_block_number=block_heads.finalized.number,
             )
             await readings.apply_balances(
                 self.chain.key, balances=balances, finalized=block_heads.finalized, latest=block_heads.latest
             )
-            await self.refund_excess_of_closed_invoices(readings, payments=native_attribution.payments)
+            await readings.refund_excess_of_closed_invoices(native_attribution.payments)
             await readings.expire_unpaid_invoices(self.chain.key, latest=block_heads.latest)
             repository = ChainWatcherRepository(session=session)
             await repository.replace_native_scan_ranges(self.chain.key, ranges=native_attribution.unfinished_ranges)
@@ -260,41 +270,6 @@ class ChainWatcherService:
             self.chain.key not in LOCAL_FORK_CHAIN_KEYS
             and datetime.now(UTC).timestamp() - head.timestamp > MAXIMUM_HEAD_AGE_SECONDS
         )
-
-    async def record_late_stray_payments(
-        self,
-        readings: ChainReadingsService,
-        *,
-        stray_payments: list[AttributedPayment],
-        finalized_block_number: int,
-    ) -> None:
-        """Stray native coin whose sender turned up after its money was recorded with none: the sender's row takes its
-        amount over from that one, so the money is counted once."""
-        invoice_ids = sorted({stray_payment.invoice_id for stray_payment in stray_payments})
-        await readings.repository.lock_invoices(invoice_ids)
-        recorded_rows = await readings.repository.list_stray_payments(invoice_ids)
-        recorded_transactions = {(row.invoice_id, row.asset_symbol, row.transaction_hash) for row in recorded_rows}
-        new_stray_payments = [
-            stray_payment
-            for stray_payment in stray_payments
-            if (stray_payment.invoice_id, stray_payment.asset_symbol, stray_payment.transaction_hash)
-            not in recorded_transactions
-        ]
-        await readings.absorb_sender_less_stray_rows(new_stray_payments, existing_stray_rows=recorded_rows)
-        await readings.record_stray_payments(new_stray_payments, finalized_block_number=finalized_block_number)
-
-    async def refund_excess_of_closed_invoices(
-        self, readings: ChainReadingsService, *, payments: list[AttributedPayment]
-    ) -> None:
-        """An overpaid invoice can be swept and closed before its sender is found; applying balances skips it from then
-        on, so its excess is decided here."""
-        invoice_ids = sorted({payment.invoice_id for payment in payments})
-        for invoice in await readings.repository.lock_invoices(invoice_ids):
-            if invoice.closed_at is not None:
-                readings.defer_automatic_refunds(
-                    invoice,
-                    asset_symbols=await readings.invoice_service.refund_overpaid_excess_automatically(invoice),
-                )
 
     async def read_or_start_cursors(self, block_heads: BlockHeads) -> dict[CursorStream, int]:
         """The log cursors; on a chain's first tick they start at the current heads (no invoice exists before)."""
@@ -421,29 +396,33 @@ class ChainWatcherService:
                 )
                 continue
             self.widen_log_range_after_clean_read()
-            watched_transfers = self.transfer_log_reader.select_watched_transfers(
+            watched_transfers = select_watched_transfers(
                 log_entries, deposit_by_address=deposit_by_address, asset_symbol_by_token=asset_symbol_by_token
             )
-            # A log entry has no block time (`blockTimestamp` is optional in the execution-apis Log schema), so the
-            # heads of the blocks holding a transfer are read; finality rewrites it if a reorg moves the transfer.
-            transfer_block_numbers = sorted({entry.block_number for _, entry in watched_transfers})
-            timestamp_by_block_number = {
-                head.number: head.timestamp
-                for head in await endpoint.read_block_heads_by_number(transfer_block_numbers)
-            }
-            senders_with_code = await endpoint.read_addresses_with_code(
-                sorted({self.transfer_log_reader.read_topic_address(entry.topics[1]) for _, entry in watched_transfers})
-            )
-            payments, stray_payments = self.transfer_log_reader.split_into_payments_and_stray_payments(
-                watched_transfers,
-                timestamp_by_block_number=timestamp_by_block_number,
-                senders_with_code=senders_with_code,
-                asset_symbol_by_token=asset_symbol_by_token,
-            )
+            if watched_transfers:
+                # A log entry has no block time (`blockTimestamp` is optional in the execution-apis Log schema), so the
+                # heads of the blocks holding a transfer are read; finality rewrites it if a reorg moves the transfer.
+                transfer_block_numbers = sorted({entry.block_number for _, entry in watched_transfers})
+                timestamp_by_block_number = {
+                    head.number: head.timestamp
+                    for head in await endpoint.read_block_heads_by_number(transfer_block_numbers)
+                }
+                senders_with_code = await endpoint.read_addresses_with_code(
+                    sorted({read_topic_address(entry.topics[1]) for _, entry in watched_transfers})
+                )
+                payments, stray_payments = split_into_payments_and_stray_payments(
+                    watched_transfers,
+                    timestamp_by_block_number=timestamp_by_block_number,
+                    senders_with_code=senders_with_code,
+                    asset_symbol_by_token=asset_symbol_by_token,
+                )
+            else:
+                payments, stray_payments = [], []
             async with self.session_factory() as session, session.begin():
-                readings = self.readings_on(session)
-                await readings.record_payments(payments, finalized_block_number=finalized_block_number)
-                await readings.record_stray_payments(stray_payments, finalized_block_number=finalized_block_number)
+                if payments or stray_payments:
+                    readings = self.readings_on(session)
+                    await readings.record_payments(payments, finalized_block_number=finalized_block_number)
+                    await readings.record_stray_payments(stray_payments, finalized_block_number=finalized_block_number)
                 await ChainWatcherRepository(session=session).write_cursor(
                     self.chain.key,
                     stream_name=CursorStream.TOKEN_TRANSFER_LOGS,
@@ -465,37 +444,38 @@ class ChainWatcherService:
         """One range's Transfer logs, one filter per ``ADDRESSES_PER_LOG_FILTER`` deposits in chunk order, at most
         ``CONCURRENT_TRANSFER_LOG_READS`` in flight. None when the range is too large for any chunk, also when another
         chunk's read failed: a 429 must not fail the tick over instead of narrowing (2026-10-13)."""
-        concurrent_reads = asyncio.Semaphore(CONCURRENT_TRANSFER_LOG_READS)
-        range_is_too_large = asyncio.Event()
+        if not deposit_addresses:
+            return []
+        chunks = list(batched(deposit_addresses, ADDRESSES_PER_LOG_FILTER, strict=False))
+        batch = TransferLogReadBatch(chunks)
 
-        async def read_deposit_chunk(deposit_chunk: tuple[str, ...]) -> list[LogEntry]:
-            async with concurrent_reads:
-                if range_is_too_large.is_set():
-                    return []
+        async def run_worker() -> None:
+            while not batch.range_is_too_large:
+                if (next_item := next(batch.pending_chunks, None)) is None:
+                    return
+                chunk_index, deposit_chunk = next_item
                 log_entries = await endpoint.read_logs(
                     addresses=token_addresses,
-                    topics=self.transfer_log_reader.build_transfer_topics(deposit_chunk),
+                    topics=build_transfer_topics(deposit_chunk),
                     from_block=from_block,
                     to_block=to_block,
                 )
-            if log_entries is None:
-                range_is_too_large.set()
-                return []
-            return log_entries
+                if log_entries is None:
+                    batch.range_is_too_large = True
+                    return
+                batch.results[chunk_index] = log_entries
 
-        chunk_reads: list[asyncio.Task[list[LogEntry]]] = []
+        worker_count = min(CONCURRENT_TRANSFER_LOG_READS, len(chunks))
         try:
             async with asyncio.TaskGroup() as task_group:
-                chunk_reads.extend(
-                    task_group.create_task(read_deposit_chunk(deposit_chunk))
-                    for deposit_chunk in batched(deposit_addresses, ADDRESSES_PER_LOG_FILTER, strict=False)
-                )
+                for _ in range(worker_count):
+                    task_group.create_task(run_worker())
         except ExceptionGroup as failed_reads:
-            if not range_is_too_large.is_set():
+            if not batch.range_is_too_large:
                 raise failed_reads.exceptions[0] from None
-        if range_is_too_large.is_set():
+        if batch.range_is_too_large:
             return None
-        return [entry for chunk_read in chunk_reads for entry in chunk_read.result()]
+        return [entry for chunk_entries in batch.results for entry in chunk_entries]
 
     def narrow_log_range(self, *, stream_name: CursorStream, from_block: int, to_block: int) -> None:
         """Halve the range, not below ``MINIMUM_LOG_RANGE_BLOCKS``, while ticks stay on this endpoint and
@@ -530,14 +510,14 @@ class ChainWatcherService:
         balance at ``latest`` (stray native money, INC-001). At most two calls a deposit at ``latest`` whatever the
         asset count: stray tokens are seen in the Transfer logs, which already name every token."""
         own_asset_calls = [
-            self.multicall3_codec.encode_balance_call(deposit.deposit_address, token_address=deposit.token_address)
+            multicall3_codec.encode_balance_call(deposit.deposit_address, token_address=deposit.token_address)
             for deposit in watched
         ]
         if not own_asset_calls:
             return []
         token_deposits = [deposit for deposit in watched if deposit.token_address is not None]
         native_calls = [
-            self.multicall3_codec.encode_native_balance_call(deposit.deposit_address) for deposit in token_deposits
+            multicall3_codec.encode_native_balance_call(deposit.deposit_address) for deposit in token_deposits
         ]
         finalized_results = await endpoint.aggregate3(own_asset_calls, block_hash=block_heads.finalized.hash)
         latest_all_results = await endpoint.aggregate3(
@@ -545,7 +525,7 @@ class ChainWatcherService:
         )
         latest_results = latest_all_results[: len(own_asset_calls)]
         latest_native_balance_by_invoice = {
-            deposit.invoice_id: self.multicall3_codec.decode_uint256(result.return_data)
+            deposit.invoice_id: multicall3_codec.decode_uint256(result.return_data)
             for deposit, result in zip(token_deposits, latest_all_results[len(own_asset_calls) :], strict=True)
             if result.succeeded
         }
@@ -560,8 +540,8 @@ class ChainWatcherService:
             balances.append(
                 DepositBalances(
                     invoice_id=deposit.invoice_id,
-                    finalized_balance_base_units=self.multicall3_codec.decode_uint256(finalized_result.return_data),
-                    latest_balance_base_units=self.multicall3_codec.decode_uint256(latest_result.return_data),
+                    finalized_balance_base_units=multicall3_codec.decode_uint256(finalized_result.return_data),
+                    latest_balance_base_units=multicall3_codec.decode_uint256(latest_result.return_data),
                     latest_native_balance_base_units=latest_native_balance_by_invoice.get(deposit.invoice_id),
                 )
             )
@@ -582,23 +562,23 @@ class ChainWatcherService:
             return
         block_numbers = sorted({row.block_number for row in unfinal + unfinal_stray})
         canonical_heads = {head.number: head for head in await endpoint.read_block_heads_by_number(block_numbers)}
-        payment_finality = await self.resolve_finality(
+        confirmed_payments, canonical_payment_transactions, _ = await self.resolve_finality(
             unfinal, endpoint=endpoint, canonical_heads=canonical_heads, finalized_number=finalized_number
         )
-        stray_finality = await self.resolve_finality(
+        confirmed_stray, canonical_stray_transactions, dropped_stray_payment_ids = await self.resolve_finality(
             unfinal_stray, endpoint=endpoint, canonical_heads=canonical_heads, finalized_number=finalized_number
         )
         async with self.session_factory() as session, session.begin():
             readings = self.readings_on(session)
             # A payment row with no transaction whose block left the chain stays as it is (none is written today).
             await readings.settle_payment_finality(
-                confirmed=payment_finality.confirmed,
-                canonical_transactions=payment_finality.canonical_transactions,
+                confirmed=confirmed_payments,
+                canonical_transactions=canonical_payment_transactions,
             )
             await readings.settle_stray_payment_finality(
-                confirmed=stray_finality.confirmed,
-                canonical_transactions=stray_finality.canonical_transactions,
-                dropped_stray_payment_ids=stray_finality.rows_off_chain,
+                confirmed=confirmed_stray,
+                canonical_transactions=canonical_stray_transactions,
+                dropped_stray_payment_ids=dropped_stray_payment_ids,
             )
 
     async def resolve_finality(
@@ -608,7 +588,7 @@ class ChainWatcherService:
         endpoint: EVMRPCEndpoint,
         canonical_heads: dict[int, BlockHead],
         finalized_number: int,
-    ) -> ResolvedFinality:
+    ) -> tuple[dict[int, BlockHead], list[CanonicalTransactionPayments], list[int]]:
         rows_by_transaction: dict[tuple[str, str, str], list[UnfinalPayment]] = {}
         confirmed: dict[int, BlockHead] = {}
         rows_off_chain: list[int] = []
@@ -646,15 +626,12 @@ class ChainWatcherService:
                 )
             else:
                 moved_transactions.append(key)
-        return ResolvedFinality(
-            confirmed=confirmed,
-            canonical_transactions=await self.read_moved_transactions(
-                {key: rows_by_transaction[key] for key in moved_transactions},
-                endpoint=endpoint,
-                finalized_number=finalized_number,
-            ),
-            rows_off_chain=rows_off_chain,
+        canonical_transactions = await self.read_moved_transactions(
+            {key: rows_by_transaction[key] for key in moved_transactions},
+            endpoint=endpoint,
+            finalized_number=finalized_number,
         )
+        return confirmed, canonical_transactions, rows_off_chain
 
     async def read_moved_transactions(
         self,
@@ -665,6 +642,8 @@ class ChainWatcherService:
     ) -> list[CanonicalTransactionPayments]:
         """What each transaction that left its block pays on the canonical chain; one mined again but not final yet is
         left for a later tick."""
+        if not rows_by_transaction:
+            return []
         receipts = await endpoint.read_transaction_receipts(
             [transaction_hash for _, _, transaction_hash in rows_by_transaction]
         )
@@ -686,9 +665,7 @@ class ChainWatcherService:
                 {
                     sender
                     for key, receipt in settled_receipts
-                    for sender in self.transfer_log_reader.list_canonical_senders(
-                        rows_by_transaction[key], receipt=receipt
-                    )
+                    for sender in list_canonical_senders(rows_by_transaction[key], receipt=receipt)
                 }
             )
         )
@@ -697,7 +674,7 @@ class ChainWatcherService:
                 invoice_id=invoice_id,
                 asset_symbol=asset_symbol,
                 transaction_hash=transaction_hash,
-                payments=self.transfer_log_reader.find_canonical_payments(
+                payments=find_canonical_payments(
                     rows_by_transaction[invoice_id, asset_symbol, transaction_hash],
                     receipt=receipt,
                     block_timestamp_by_number=moved_timestamps,

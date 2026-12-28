@@ -23,16 +23,14 @@ class ApplicationSettings(BaseSettings):
     sandbox: bool = Field(default=False, validation_alias="PAY_SANDBOX")
 
 
-class ApplicationConfigurationReader:
+def read_application_settings() -> ApplicationSettings:
     """Checks the site's origin before opening any database or network connections."""
-
-    def read_application_settings(self) -> ApplicationSettings:
-        settings = ApplicationSettings()
-        settings.public_base_url = settings.public_base_url.strip().rstrip("/")
-        origin = urlsplit(settings.public_base_url)
-        if origin.scheme not in {"https", "http"} or not origin.hostname:
-            raise ValueError("PAY_PUBLIC_BASE_URL must be an https:// or http:// URL with a host")
-        return settings
+    settings = ApplicationSettings()
+    settings.public_base_url = settings.public_base_url.strip().rstrip("/")
+    origin = urlsplit(settings.public_base_url)
+    if origin.scheme not in {"https", "http"} or not origin.hostname:
+        raise ValueError("PAY_PUBLIC_BASE_URL must be an https:// or http:// URL with a host")
+    return settings
 
 
 class LogLevel(StrEnum):

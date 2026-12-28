@@ -37,8 +37,14 @@ class MoneroScannerHealthService:
     def get_maximum_tick_age_seconds(self, chain: MoneroChainConfiguration) -> float:
         return MONERO_SCANNER_TICK_MAXIMUM_POLL_INTERVALS * chain.poll_interval_seconds
 
-    def is_tick_stale(self, chain: MoneroChainConfiguration, *, chain_health: MoneroChainHealth) -> bool:
-        return self.count_seconds_since(chain_health.last_completed_tick_at) > self.get_maximum_tick_age_seconds(chain)
+    def find_stale_tick_age_seconds(
+        self, chain: MoneroChainConfiguration, *, chain_health: MoneroChainHealth
+    ) -> float | None:
+        if (
+            seconds_since_tick := self.count_seconds_since(chain_health.last_completed_tick_at)
+        ) > self.get_maximum_tick_age_seconds(chain):
+            return seconds_since_tick
+        return None
 
     def is_scan_behind(self, chain_health: MoneroChainHealth) -> bool:
         return (
@@ -50,12 +56,12 @@ class MoneroScannerHealthService:
         self, chain: MoneroChainConfiguration, *, chain_health: MoneroChainHealth
     ) -> list[ReconciliationFinding]:
         findings: list[ReconciliationFinding] = []
-        if self.is_tick_stale(chain, chain_health=chain_health):
+        if (stale_tick_age_seconds := self.find_stale_tick_age_seconds(chain, chain_health=chain_health)) is not None:
             findings.append(
                 ReconciliationFinding(
                     problem_key=f"monero_scanner_stalled:{chain.key}",
                     message=f"The {chain.name} scanner sidecar answers, but its scan loop last completed a tick "
-                    f"{self.count_seconds_since(chain_health.last_completed_tick_at):.0f} s ago: nothing is credited until it "
+                    f"{stale_tick_age_seconds:.0f} s ago: nothing is credited until it "
                     "ticks again. Check its log for monero_scan_tick_failed.",
                     columns={"chain": chain.key, "problem": "scanner_stalled"},
                 )

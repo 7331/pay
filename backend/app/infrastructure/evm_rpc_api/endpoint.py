@@ -12,12 +12,14 @@ import time
 from typing import Literal
 
 from eth_abi import decode, encode
+from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector
 import httpx
 from pydantic import JsonValue
 from pydantic_core import from_json, to_json
 import structlog
 
+from app.infrastructure.evm_rpc_api import reply_parser
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
@@ -31,7 +33,6 @@ from app.infrastructure.evm_rpc_api.models import (
     TransactionReceipt,
 )
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_ADDRESS, MULTICALL3_CHUNK_SIZE
-from app.infrastructure.evm_rpc_api.reply_parser import EVMReplyParser
 
 logger = structlog.get_logger(__name__)
 
@@ -129,25 +130,25 @@ RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE: dict[JsonValue, int] = {
 class EVMRPCEndpoint:
     """One JSON-RPC endpoint. Every method is one request or one batch request."""
 
-    def __init__(self, rpc_url: str) -> None:
+    def __init__(self, rpc_url: str, *, http_client: httpx.AsyncClient | None = None) -> None:
         self.rpc_url = rpc_url
         self.host = httpx.URL(rpc_url).host
         self.json_rpc_batch_size = self.find_json_rpc_batch_size()
-        self.reply_parser = EVMReplyParser()
         self.request_ids = count()
         # The operating system's certificate authorities, and no proxy or .netrc taken from the environment. No
         # retries: a failed tick fails over to the next endpoint instead.
-        self.http_client = httpx.AsyncClient(
-            timeout=REQUEST_TIMEOUT_SECONDS,
-            limits=CONNECTION_LIMITS,
-            follow_redirects=True,
-            max_redirects=MAXIMUM_REDIRECTS,
-            trust_env=False,
-            verify=ssl.create_default_context(),
+        self.http_client = (
+            http_client
+            if http_client is not None
+            else httpx.AsyncClient(
+                timeout=REQUEST_TIMEOUT_SECONDS,
+                limits=CONNECTION_LIMITS,
+                follow_redirects=True,
+                max_redirects=MAXIMUM_REDIRECTS,
+                trust_env=False,
+                verify=ssl.create_default_context(),
+            )
         )
-        # eth_getLogs only: ``post`` raises on an HTTP error status and drops the body, and dRPC (400), publicnode
-        # (403), Tenderly and QuickNode (413) put their log errors in exactly such a body (measured 2026-10-12).
-        self.log_http_client = httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS)
         # time.monotonic() before which this endpoint gets no request (module docstring).
         self.rate_limited_until = 0.0
 
@@ -194,12 +195,10 @@ class EVMRPCEndpoint:
             pause_seconds=pause_seconds,
         )
 
-    def set_aside_if_rate_limited(self, response: httpx.Response) -> bool:
+    def set_aside_if_rate_limited(self, status_code: int, *, retry_after: str | None) -> bool:
         """True for a 429, or a 503 with Retry-After: the endpoint then gets no request until its pause ends."""
-        # The first header when a proxy added a second one.
-        retry_after = next(iter(response.headers.get_list("retry-after")), None)
-        rate_limited = response.status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
-            response.status_code == HTTP_STATUS_SERVICE_UNAVAILABLE and retry_after is not None
+        rate_limited = status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
+            status_code == HTTP_STATUS_SERVICE_UNAVAILABLE and retry_after is not None
         )
         if rate_limited:
             self.set_aside_for_rate_limit(retry_after=retry_after)
@@ -207,7 +206,7 @@ class EVMRPCEndpoint:
 
     def find_error(self, reply: dict[str, object], *, retry_after: str | None = None) -> JSONRPCError | None:
         """The reply's error, after setting the endpoint aside when it is a rate limit."""
-        error = self.reply_parser.find_error(reply)
+        error = reply_parser.find_error(reply)
         if error is not None and (pause_seconds := RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE.get(error.code)) is not None:
             self.set_aside_for_rate_limit(retry_after=retry_after, default_pause_seconds=pause_seconds)
         return error
@@ -237,7 +236,7 @@ class EVMRPCEndpoint:
         return f"{method}: JSON-RPC error {error.code}: {error.message[:200]}"
 
     def read_result(self, method: str, *, reply: object) -> object:
-        reply_object = self.reply_parser.read_object(reply)
+        reply_object = reply_parser.read_object(reply)
         if (error := self.find_error(reply_object)) is not None:
             raise httpx.RemoteProtocolError(self.describe_error(method, error=error))
         return reply_object.get("result")
@@ -245,9 +244,13 @@ class EVMRPCEndpoint:
     def build_request(self, method: str, *, parameters: list[JsonValue]) -> dict[str, JsonValue]:
         return {"id": next(self.request_ids), "jsonrpc": "2.0", "method": method, "params": parameters}
 
-    async def post(self, payload: JsonValue) -> object:
-        """The parsed reply, not judged. An HTTP status of 400 or above raises ``httpx.HTTPStatusError`` with the
-        headers and no body."""
+    async def post_http(
+        self, description: str, *, payload: JsonValue, read_error_body: bool
+    ) -> tuple[int, str | None, bytes]:
+        """POST ``payload`` over ``self.http_client``, scrubbing ``httpx`` errors so ``self.rpc_url`` (which may carry
+        an API key) never escapes on an exception's message, request, response, cause, or context."""
+        self.raise_if_rate_limited(description)
+        scrubbed_error: httpx.HTTPError | None = None
         try:
             async with (
                 asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
@@ -255,29 +258,43 @@ class EVMRPCEndpoint:
                     "POST", self.rpc_url, content=to_json(payload), headers=REQUEST_HEADERS
                 ) as response,
             ):
-                if response.status_code >= httpx.codes.BAD_REQUEST:
-                    response.raise_for_status()
-                body = await response.aread()
-        except TimeoutError as error:
-            raise httpx.ReadTimeout(f"no complete reply within {REQUEST_TIMEOUT_SECONDS} s") from error
-        try:
-            return from_json(body)
-        except ValueError as error:
-            raise httpx.DecodingError("the reply is not JSON") from error
+                status_code = response.status_code
+                # The first header when a proxy added a second one.
+                retry_after = next(iter(response.headers.get_list("retry-after")), None)
+                body = b"" if not read_error_body and status_code >= httpx.codes.BAD_REQUEST else await response.aread()
+        except TimeoutError:
+            scrubbed_error = httpx.ReadTimeout(
+                f"{description}: {self.host}: no complete reply within {REQUEST_TIMEOUT_SECONDS} s"
+            )
+        except httpx.TimeoutException as error:
+            scrubbed_error = httpx.ReadTimeout(f"{description}: {self.host}: {type(error).__name__}")
+        except httpx.HTTPError as error:
+            scrubbed_error = httpx.TransportError(f"{description}: {self.host}: {type(error).__name__}")
+        else:
+            return status_code, retry_after, body
+        # Raised outside the except block so Python never attaches the original URL-bearing error as __context__.
+        raise scrubbed_error
 
     async def send(self, description: str, *, payload: JsonValue) -> object:
-        self.raise_if_rate_limited(description)
+        status_code, retry_after, body = await self.post_http(description, payload=payload, read_error_body=False)
+        if status_code >= httpx.codes.BAD_REQUEST:
+            self.set_aside_if_rate_limited(status_code, retry_after=retry_after)
+            raise httpx.RemoteProtocolError(f"{description}: HTTP {status_code}")
+        decoded: object = None
+        decoded_json = False
         try:
-            return await self.post(payload)
-        except httpx.HTTPStatusError as error:
-            self.set_aside_if_rate_limited(error.response)
-            # Never chained: httpx's own message names the URL, which may carry a key, and a logged traceback prints it.
-            raise httpx.RemoteProtocolError(f"{description}: HTTP {error.response.status_code}") from None
+            decoded = from_json(body)
+            decoded_json = True
+        except ValueError:
+            decoded_json = False
+        if not decoded_json:
+            raise httpx.DecodingError(f"{description}: {self.host}: the reply is not JSON")
+        return decoded
 
     async def request(self, method: str, *, parameters: list[JsonValue]) -> dict[str, object]:
         """The whole reply, for the methods whose errors a caller acts on."""
         payload = self.build_request(method, parameters=parameters)
-        return self.reply_parser.read_object(await self.send(method, payload=payload))
+        return reply_parser.read_object(await self.send(method, payload=payload))
 
     async def call_method(self, method: str, *, parameters: list[JsonValue]) -> object:
         return self.read_result(method, reply=await self.request(method, parameters=parameters))
@@ -292,43 +309,44 @@ class EVMRPCEndpoint:
         for chunk in batched(parameter_lists, self.json_rpc_batch_size, strict=False):
             requests = [self.build_request(method, parameters=parameters) for parameters in chunk]
             reply = await self.send(f"{method} batch", payload=list(requests))
-            if (replies := self.reply_parser.read_batch_replies(reply)) is None:
+            if (replies := reply_parser.read_batch_replies(reply)) is None:
                 self.read_result(method, reply=reply)
                 raise httpx.RemoteProtocolError(f"{method} batch: reply is not a list")
             if len(replies) != len(chunk):
                 raise httpx.RemoteProtocolError(f"{method} batch: {len(replies)} replies for {len(chunk)} requests")
-            matched_replies = self.reply_parser.match_batch_replies(
+            matched_replies = reply_parser.match_batch_replies(
                 replies, request_ids=[request["id"] for request in requests]
             )
             # Unmatched ones are still read in the order received: an error entry without an ``id`` says what is wrong.
-            chunk_results = [self.read_result(method, reply=entry) for entry in matched_replies or replies]
+            ordered_replies = matched_replies if matched_replies is not None else replies
+            chunk_results = [self.read_result(method, reply=entry) for entry in ordered_replies]
             if matched_replies is None:
                 raise httpx.RemoteProtocolError(f"{method} batch: the replies do not match the requests' ids")
             results.extend(chunk_results)
         return results
 
     async def read_chain_id(self) -> int:
-        return self.reply_parser.hex_to_int(await self.call_method("eth_chainId", parameters=[]))
+        return reply_parser.hex_to_int(await self.call_method("eth_chainId", parameters=[]))
 
     async def read_block_heads(self) -> BlockHeads:
         latest, finalized = await self.call_method_batch(
             "eth_getBlockByNumber", parameter_lists=[["latest", False], ["finalized", False]]
         )
         return BlockHeads(
-            latest=self.reply_parser.parse_block_head(latest), finalized=self.reply_parser.parse_block_head(finalized)
+            latest=reply_parser.parse_block_head(latest), finalized=reply_parser.parse_block_head(finalized)
         )
 
     async def read_block_heads_by_number(self, block_numbers: Sequence[int]) -> list[BlockHead]:
         replies = await self.call_method_batch(
             "eth_getBlockByNumber", parameter_lists=[[hex(number), False] for number in block_numbers]
         )
-        return [self.reply_parser.parse_block_head(reply) for reply in replies]
+        return [reply_parser.parse_block_head(reply) for reply in replies]
 
     async def read_blocks_with_transactions(self, block_numbers: Sequence[int]) -> list[BlockTransactions]:
         replies = await self.call_method_batch(
             "eth_getBlockByNumber", parameter_lists=[[hex(number), True] for number in block_numbers]
         )
-        return [self.reply_parser.parse_block_transactions(reply) for reply in replies]
+        return [reply_parser.parse_block_transactions(reply) for reply in replies]
 
     def block_reference(self, block_hash: str | None) -> JsonValue:
         """EIP-1898 block parameter: pinned to ``block_hash`` (canonical only), or ``latest``."""
@@ -341,7 +359,7 @@ class EVMRPCEndpoint:
             "eth_call",
             parameters=[{"to": target_address, "data": "0x" + call_data.hex()}, self.block_reference(block_hash)],
         )
-        return self.reply_parser.hex_to_bytes(result)
+        return reply_parser.hex_to_bytes(result)
 
     async def aggregate3(self, calls: Sequence[Multicall3Call], *, block_hash: str | None) -> list[Multicall3Result]:
         """Multicall3 ``aggregate3`` in chunks of ``MULTICALL3_CHUNK_SIZE``, each pinned to ``block_hash`` (or
@@ -354,7 +372,7 @@ class EVMRPCEndpoint:
             return_data = await self.call_contract(MULTICALL3_ADDRESS, call_data=call_data, block_hash=block_hash)
             try:
                 (decoded,) = decode(["(bool,bytes)[]"], return_data)
-            except Exception as error:  # eth_abi raises several decoding errors
+            except (DecodingError, ValueError, OverflowError) as error:
                 raise httpx.RemoteProtocolError("aggregate3: undecodable return") from error
             if len(decoded) != len(chunk):
                 raise httpx.RemoteProtocolError("aggregate3: result count differs from call count")
@@ -366,50 +384,51 @@ class EVMRPCEndpoint:
     ) -> list[LogEntry] | None:
         """None when the range is too large for this endpoint: a narrower one may pass. ``httpx.RemoteProtocolError`` only
         when the node itself answered with an error."""
-        self.raise_if_rate_limited("eth_getLogs")
         log_filter: JsonValue = {
             "address": list(addresses),
             "topics": topics,
             "fromBlock": hex(from_block),
             "toBlock": hex(to_block),
         }
-        response = await self.log_http_client.post(
-            self.rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [log_filter]}
-        )
-        status_code = response.status_code
-        if self.set_aside_if_rate_limited(response):
+        payload = self.build_request("eth_getLogs", parameters=[log_filter])
+        # dRPC (400), publicnode (403), Tenderly and QuickNode (413) put their log errors in an error status's body.
+        status_code, retry_after, body = await self.post_http("eth_getLogs", payload=payload, read_error_body=True)
+        if self.set_aside_if_rate_limited(status_code, retry_after=retry_after):
             raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}")
+        reply: dict[str, object] | None = None
         try:
-            reply = self.reply_parser.read_object(response.json())
+            reply = reply_parser.read_object(from_json(body))
         except (ValueError, httpx.RemoteProtocolError):
+            reply = None
+        if reply is None:
             if status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:
                 return None
-            raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}, no JSON-RPC reply") from None
-        if (error := self.find_error(reply, retry_after=response.headers.get("retry-after"))) is not None:
+            raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}, no JSON-RPC reply")
+        if (error := self.find_error(reply, retry_after=retry_after)) is not None:
             if self.is_log_range_too_large(error, http_status_code=status_code):
                 return None
             raise httpx.RemoteProtocolError(self.describe_error("eth_getLogs", error=error))
         if status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:
             return None
-        if not response.is_success:
+        if not httpx.codes.is_success(status_code):
             raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}")
-        return [self.reply_parser.parse_log_entry(entry) for entry in self.reply_parser.read_list(reply.get("result"))]
+        return [reply_parser.parse_log_entry(entry) for entry in reply_parser.read_list(reply.get("result"))]
 
     async def read_transaction_receipts(self, transaction_hashes: Sequence[str]) -> list[TransactionReceipt | None]:
         """Receipts in request order; None for a transaction not mined (or not known) at this endpoint."""
         replies = await self.call_method_batch(
             "eth_getTransactionReceipt", parameter_lists=[[transaction_hash] for transaction_hash in transaction_hashes]
         )
-        return [self.reply_parser.parse_receipt(reply) if reply is not None else None for reply in replies]
+        return [reply_parser.parse_receipt(reply) if reply is not None else None for reply in replies]
 
     async def read_transaction_by_hash(self, transaction_hash: str) -> MinedTransaction | Literal["pending"] | None:
         """``eth_getTransactionByHash``: null when the endpoint knows no such transaction, ``blockNumber`` null while
         it is pending (https://ethereum.org/en/developers/docs/apis/json-rpc/#eth_gettransactionbyhash)."""
         if (reply := await self.call_method("eth_getTransactionByHash", parameters=[transaction_hash])) is None:
             return None
-        if self.reply_parser.read_object(reply).get("blockNumber") is None:
+        if reply_parser.read_object(reply).get("blockNumber") is None:
             return "pending"
-        return self.reply_parser.parse_mined_transaction(reply)
+        return reply_parser.parse_mined_transaction(reply)
 
     async def read_mined_transaction(self, transaction_hash: str) -> MinedTransaction | None:
         """The top-level transaction; None when this endpoint does not know it or it is not mined yet."""
@@ -433,11 +452,11 @@ class EVMRPCEndpoint:
         return zero_addresses | {
             address
             for address, code in zip(addresses_to_read, replies, strict=True)
-            if self.reply_parser.is_contract_code(self.reply_parser.read_text(code))
+            if reply_parser.is_contract_code(reply_parser.read_text(code))
         }
 
     async def read_transaction_count(self, address: str, *, block_tag: str) -> int:
-        return self.reply_parser.hex_to_int(
+        return reply_parser.hex_to_int(
             await self.call_method("eth_getTransactionCount", parameters=[address, block_tag])
         )
 
@@ -446,13 +465,13 @@ class EVMRPCEndpoint:
         replies = await self.call_method_batch(
             "eth_getTransactionCount", parameter_lists=[[address, block_tag] for address in addresses]
         )
-        return [self.reply_parser.hex_to_int(reply) for reply in replies]
+        return [reply_parser.hex_to_int(reply) for reply in replies]
 
     async def read_native_balance(self, address: str) -> int:
-        return self.reply_parser.hex_to_int(await self.call_method("eth_getBalance", parameters=[address, "latest"]))
+        return reply_parser.hex_to_int(await self.call_method("eth_getBalance", parameters=[address, "latest"]))
 
     async def read_max_priority_fee_per_gas(self) -> int:
-        return self.reply_parser.hex_to_int(await self.call_method("eth_maxPriorityFeePerGas", parameters=[]))
+        return reply_parser.hex_to_int(await self.call_method("eth_maxPriorityFeePerGas", parameters=[]))
 
     async def estimate_gas(
         self, *, sender_address: str, target_address: str, call_data: bytes, value: int
@@ -467,14 +486,15 @@ class EVMRPCEndpoint:
             if (problem := self.find_gas_estimate_problem(error)) is not None:
                 return problem
             raise httpx.RemoteProtocolError(self.describe_error("eth_estimateGas", error=error))
-        return self.reply_parser.hex_to_int(reply.get("result"))
+        return reply_parser.hex_to_int(reply.get("result"))
 
     async def send_raw_transaction(self, raw_transaction: bytes) -> bool:
         """Broadcast. True also when the node already has the transaction or its nonce; False when the sender cannot
         pay for it."""
         reply = await self.request("eth_sendRawTransaction", parameters=["0x" + raw_transaction.hex()])
-        error = self.find_error(reply)
-        if error is None or any(marker in error.message for marker in ALREADY_SUBMITTED_MARKERS):
+        if (error := self.find_error(reply)) is None or any(
+            marker in error.message for marker in ALREADY_SUBMITTED_MARKERS
+        ):
             return True
         if self.is_insufficient_funds(error):
             return False
@@ -482,4 +502,3 @@ class EVMRPCEndpoint:
 
     async def close(self) -> None:
         await self.http_client.aclose()
-        await self.log_http_client.aclose()

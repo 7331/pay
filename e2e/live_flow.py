@@ -5,11 +5,22 @@ import sys
 import time
 from typing import LiteralString
 
+import httpx
 from json_documents import JSONDocuments
 import psycopg
 from pydantic import Field, SecretStr
 from pydantic_core import PydanticSerializationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def has_secret_value(secret: SecretStr | None) -> bool:
+    return secret is not None and bool(secret.get_secret_value())
+
+
+def scrub_request_headers(http_request: httpx.Request) -> None:
+    """Removes bearer tokens and session cookies from a sent request so an httpx error cannot carry them."""
+    http_request.headers.pop("Authorization", None)
+    http_request.headers.pop("Cookie", None)
 
 
 class LiveFlowSettings(BaseSettings):
@@ -24,13 +35,13 @@ class LiveFlowSettings(BaseSettings):
     account_username: str | None = Field(default=None, validation_alias="PAY_LIVE_ACCOUNT_USERNAME")
     # An API token of one of the operator's accounts (PAY_OPERATOR_ACCOUNT_IDS): float refunds are only for those
     # accounts' own invoices, so the refund scenarios make theirs with it and the throwaway account's would get none.
-    # Empty: those scenarios are skipped. Never printed.
-    operator_api_token: SecretStr = Field(default=SecretStr(""), validation_alias="PAY_LIVE_OPERATOR_API_TOKEN")
+    # None or empty: those scenarios are skipped. Never printed.
+    operator_api_token: SecretStr | None = Field(default=None, validation_alias="PAY_LIVE_OPERATOR_API_TOKEN")
 
 
 class PolygonLiveSettings(LiveFlowSettings):
     operator_private_key: SecretStr = Field(validation_alias="PAY_OPERATOR_PRIVATE_KEY_POLYGON")
-    account_session_token: SecretStr = Field(default=SecretStr(""), validation_alias="PAY_LIVE_ACCOUNT_SESSION_TOKEN")
+    account_session_token: SecretStr | None = Field(default=None, validation_alias="PAY_LIVE_ACCOUNT_SESSION_TOKEN")
     # The operator's own payout address: the only destination the float refunds for.
     refundable_destination: str = Field(validation_alias="PAY_DEFAULT_DESTINATION_ADDRESS")
     minimum_refund_usd: Decimal = Field(default=Decimal("1.00"), validation_alias="PAY_MINIMUM_REFUND_USD")

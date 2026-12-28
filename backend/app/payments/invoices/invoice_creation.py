@@ -37,7 +37,7 @@ from app.payments.price_quotes.service import PriceQuoteService
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.client_network import ClientNetworkHasher
 from app.shared.enums import RequestErrorCode
-from app.shared.identifiers import PublicIDGenerator
+from app.shared.identifiers import generate_public_id
 
 logger = structlog.get_logger(__name__)
 
@@ -107,7 +107,7 @@ class InvoiceCreation:
         await self.admit_public_invoice_on_chains(
             new_invoice, chain_keys=list(offered), creation_channel=creation_channel
         )
-        invoice_id = PublicIDGenerator().generate_public_id("inv_")
+        invoice_id = generate_public_id("inv_")
         invoice_salt = self.evm_deposit_service.derive_invoice_salt(invoice_id)
         payment_target, offered = await self.find_payment_target(
             new_invoice, offered=offered, invoice_salt=invoice_salt
@@ -157,14 +157,17 @@ class InvoiceCreation:
         if not new_invoice.replace_expired or existing.status is not InvoiceStatus.EXPIRED:
             return existing, None
         refreshed_invoice = await self.lock_refreshable_invoice(existing)
-        if refreshed_invoice.refreshed_into_invoice_id is not None or (
-            refreshed_invoice.status is not InvoiceStatus.EXPIRED
-        ):
+        if refreshed_invoice.refreshed_into_invoice_id is not None:
             # Another request refreshed it first: its new invoice is the order's now.
-            current = await self.repository.find_account_invoice_by_order_id(
-                new_invoice.order_id, account_id=new_invoice.account_id
-            )
-            return current or refreshed_invoice, None
+            if (
+                current := await self.repository.find_account_invoice_by_order_id(
+                    new_invoice.order_id, account_id=new_invoice.account_id
+                )
+            ) is not None:
+                return current, None
+            return refreshed_invoice, None
+        if refreshed_invoice.status is not InvoiceStatus.EXPIRED:
+            return refreshed_invoice, None
         return None, refreshed_invoice
 
     async def lock_refreshable_invoice(self, expired_invoice: Invoice) -> Invoice:
@@ -351,14 +354,14 @@ class InvoiceCreation:
         self, account_id: int, *, chain: MoneroChainConfiguration
     ) -> InvoicePaymentTarget:
         """The next subaddress of the account's active wallet; it raises when there is no wallet, when too many
-        subaddresses in a row were never paid, or when the scanner does not answer. The account's invoice lock comes
-        before the wallet's row, and an error rolls the subaddress number back too, so none is wasted."""
+        subaddresses in a row were never paid, or when the scanner does not answer. ``create_invoice`` already holds
+        the account's invoice lock before this runs, and an error rolls the subaddress number back too, so none is
+        wasted."""
+        if (wallet := await self.monero_wallet_service.find_active_wallet(account_id, chain_key=chain.key)) is None:
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=MoneroWalletErrorCode.MONERO_WALLET_MISSING)
         # The invoice keeps the receiver's number of confirmations as it is now, however the setting changes later.
         saved_by_chain = await self.account_preferences_service.find_saved_confirmations_final_by_chain(account_id)
         confirmations_final = saved_by_chain.get(chain.key, chain.confirmations_final)
-        await self.repository.lock_account_invoice_creation(account_id)
-        if (wallet := await self.monero_wallet_service.find_active_wallet(account_id, chain_key=chain.key)) is None:
-            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=MoneroWalletErrorCode.MONERO_WALLET_MISSING)
         last_received_minor = await self.repository.find_last_received_subaddress_minor(wallet.id)
         allocation = await self.monero_wallet_service.allocate_invoice_subaddress_minor(
             account_id, chain_key=chain.key, last_received_minor=last_received_minor

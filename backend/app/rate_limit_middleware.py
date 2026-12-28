@@ -18,7 +18,7 @@ from app.payments.accounts.service import AccountService
 from app.shared.client_network import ClientNetworkHasher
 from app.shared.enums import RequestErrorCode
 from app.shared.path_params import NO_STORE_HEADERS
-from app.shared.request import RequestReader
+from app.shared.request import read_bearer_api_token, read_client_ip_address, route_depends_on
 
 REQUESTS_PER_WINDOW_PER_IP = 120
 PUBLIC_WRITES_PER_WINDOW_PER_IP = 10
@@ -135,9 +135,7 @@ class RateLimitRequestsMiddleware:
     def list_network_budgets(self, request: Request, *, resources: APIResources) -> list[tuple[str, int]]:
         """The same for the client's network, and for a public write from IPv6 its /48 too."""
         path = request.url.path
-        client_ip_address = RequestReader().read_client_ip_address(
-            request, trusted_proxy_addresses=resources.trusted_proxy_addresses
-        )
+        client_ip_address = read_client_ip_address(request, trusted_proxy_addresses=resources.trusted_proxy_addresses)
         salt = resources.invoice_wiring.screening_settings.ip_hash_salt.get_secret_value()
         client_hash = ClientNetworkHasher().hash_client_network(client_ip_address, salt=salt)
         budgets = [(f"ip:{client_hash}", REQUESTS_PER_WINDOW_PER_IP)]
@@ -165,9 +163,9 @@ class RateLimitRequestsMiddleware:
     async def find_api_token_account_id(self, request: Request, *, resources: APIResources) -> int | None:
         """The account of a valid bearer token on a route that takes one, else None (no token, another route, a bad
         token, or Postgres unreachable)."""
-        if (api_token := RequestReader().read_bearer_api_token(request)) is None:
+        if (api_token := read_bearer_api_token(request)) is None:
             return None
-        if not RequestReader().route_depends_on(request, dependency_call=require_account_or_api_token_access):
+        if not route_depends_on(request, dependency_call=require_account_or_api_token_access):
             return None
         try:
             async with resources.database.session_factory() as session, session.begin():

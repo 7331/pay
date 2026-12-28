@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.infrastructure.safe_api.models import TokenAllowance
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.settlements.enums import (
     OperationKind,
     OperationStatus,
@@ -43,6 +44,28 @@ class OperationValue(OperationOutcome):
 
 class StaticDepositSweep(OperationOutcome):
     static_deposit_address_id: str
+
+
+class RefundOfferValue(BaseModel):
+    """A refund offer handed across the settlements boundary."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sender_address: str
+    asset_symbol: str
+    amount_base_units: int
+    nonce: str
+    message: str
+    expires_at: datetime
+
+
+class OperatorKeyIdentity(BaseModel):
+    """An operator key's id and role, handed across the settlements boundary."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    role: OperatorKeyRole
 
 
 class RefundNeedingOwner(BaseModel):
@@ -90,7 +113,7 @@ class OperatorKeyRow(BaseModel):
     operator_address: str
     role: str
     status: str
-    reason: str
+    reason: str | None
     configured: bool
     latest_nonce: int | None
     allocator_next_nonce: int | None

@@ -44,11 +44,10 @@ class WebhookVerifier:
         not accept: answer 400 and do nothing else with it. A signed event this release cannot read raises pydantic's
         ``ValidationError``: let your server answer 500, and we send it again.
 
-        ``body`` is the request body exactly as received: JSON parsed and written again does not match its signature.
-        ``headers`` are the request's, in any case.
-
-        ``accept_tests`` has no default, because a test looks real: "Send test event" in Settings signs a paid invoice
-        that does not exist. False answers None for it; with True, check ``event.is_test`` before you fulfil anything."""
+        ``body``: the request body exactly as received; JSON parsed and written again does not match its signature.
+        ``headers``: the request's headers, in any case.
+        ``accept_tests``: has no default, because a test looks real ("Send test event" in Settings signs a paid invoice
+        that does not exist). False answers None for it; with True, check ``event.is_test`` before you fulfil anything."""
         match body:
             case str():
                 body_bytes = body.encode()

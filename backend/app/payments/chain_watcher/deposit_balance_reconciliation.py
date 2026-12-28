@@ -11,9 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
+from app.payments.chains.service import select_sweepable_balances
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
@@ -89,7 +89,7 @@ class DepositBalanceReconciliationService:
         held_by_invoice = {
             invoice_id: held
             for invoice_id, balances in sorted(balances_by_invoice.items())
-            if (held := AssetFactsService().select_sweepable_balances(balances, assets=chain.assets))
+            if (held := select_sweepable_balances(balances, assets=chain.assets))
         }
         states = await self.invoice_reconciliation_service.list_settlement_states(list(held_by_invoice))
         swept_invoice_ids = await self.settlement_service.list_invoice_ids_with_active_sweep(list(held_by_invoice))
@@ -158,7 +158,7 @@ class DepositBalanceReconciliationService:
         for static_deposit, balances in zip(static_deposits, balances_per_address, strict=True):
             if None in balances.values():
                 unreadable_address_ids.append(static_deposit.static_deposit_address_id)
-            if held := AssetFactsService().select_sweepable_balances(
+            if held := select_sweepable_balances(
                 balances,
                 assets=[
                     asset for asset in chain.assets if asset.symbol not in static_deposit.skipped_sweep_token_symbols

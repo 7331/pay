@@ -3,10 +3,12 @@
 webhook. Changing either needs a fresh passkey check, so a stolen session cannot read payment news. A Discord webhook's
 URL is never shown or logged, and one belongs to one account, because Discord's rate limits count per webhook."""
 
+import base64
 from datetime import UTC, datetime
 from http import HTTPStatus
 import math
 import re
+import secrets
 from urllib.parse import parse_qsl, urlsplit
 
 from fastapi import HTTPException
@@ -36,11 +38,6 @@ from app.payments.account_webhooks.models import (
 )
 from app.payments.account_webhooks.repository import AccountWebhookRepository
 from app.payments.account_webhooks.sample_webhook_events import SampleWebhookEventBuilder
-from app.payments.account_webhooks.secret_encryption import (
-    DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO,
-    WEBHOOK_SECRET_ENCRYPTION_KEY_INFO,
-    AccountWebhookSecretCipher,
-)
 from app.payments.account_webhooks.tables import AccountWebhookDelivery
 from app.payments.account_webhooks.webhook_url_checker import WebhookURLChecker
 from app.payments.accounts.enums import ChallengePurpose
@@ -49,7 +46,8 @@ from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceConfigurationReader, InvoiceSettings
 from app.shared.enums import RequestErrorCode
-from app.shared.identifiers import PublicIDGenerator
+from app.shared.identifiers import generate_public_id
+from app.shared.sealed_bytes_cipher import SealedBytesCipher
 
 logger = structlog.get_logger(__name__)
 
@@ -70,6 +68,36 @@ DISCORD_WEBHOOK_PATH_PATTERN = re.compile(
     r"/api(?:/v[0-9]{1,2})?/webhooks/(?P<webhook_id>[0-9]{15,20})/(?P<webhook_token>[A-Za-z0-9_-]{20,200})/?"
 )
 DISCORD_SNOWFLAKE_PATTERN = re.compile(r"[0-9]{15,20}")
+WEBHOOK_SECRET_PREFIX = "whsec_"  # noqa: S105  # the format prefix, not a secret
+# Standard Webhooks: symmetric secrets of 24 to 64 bytes, base64 after `whsec_`
+# (https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).
+WEBHOOK_SECRET_BYTES = 32
+WEBHOOK_SECRET_ENCRYPTION_KEY_INFO = b"pay-7331 account webhook secret encryption v1"
+DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO = b"pay-7331 account discord webhook token encryption v1"
+
+
+def generate_webhook_secret() -> SecretStr:
+    return SecretStr(WEBHOOK_SECRET_PREFIX + base64.b64encode(secrets.token_bytes(WEBHOOK_SECRET_BYTES)).decode())
+
+
+def derive_webhook_sealing_key(invoice_salt_seed: SecretStr, *, encryption_key_info: bytes) -> bytes:
+    return SealedBytesCipher().derive_sealing_key(invoice_salt_seed, info=encryption_key_info)
+
+
+def seal_webhook_secret(webhook_secret: SecretStr, *, account_id: int, encryption_key: bytes) -> bytes:
+    return SealedBytesCipher().seal_bytes(
+        webhook_secret.get_secret_value().encode(),
+        associated_data=str(account_id).encode(),
+        encryption_key=encryption_key,
+    )
+
+
+def open_webhook_secret(sealed_secret: bytes, *, account_id: int, encryption_key: bytes) -> SecretStr | None:
+    """None when the secret does not open under this seed."""
+    opened_secret = SealedBytesCipher().open_sealed_bytes(
+        sealed_secret, associated_data=str(account_id).encode(), encryption_key=encryption_key
+    )
+    return SecretStr(opened_secret.decode()) if opened_secret is not None else None
 
 
 class AccountWebhookService:
@@ -88,14 +116,13 @@ class AccountWebhookService:
         self.operator_alert_account_id = InvoiceConfigurationReader().find_operator_alert_account_id(invoice_settings)
         self.repository = AccountWebhookRepository(session=session)
         self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
-        self.webhook_secret_cipher = AccountWebhookSecretCipher(
-            invoice_settings.invoice_salt_seed, encryption_key_info=WEBHOOK_SECRET_ENCRYPTION_KEY_INFO
-        )
-        self.discord_webhook_token_cipher = AccountWebhookSecretCipher(
-            invoice_settings.invoice_salt_seed, encryption_key_info=DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO
-        )
+        self.invoice_salt_seed = invoice_settings.invoice_salt_seed
         self.webhook_url_checker = WebhookURLChecker(allow_private_hosts=allow_private_hosts)
         self.discord_message_builder = DiscordMessageBuilder()
+
+    async def find_operator_alert_repeat_hours(self, account_id: int) -> int | None:
+        """None: no Discord webhook, or one Discord deleted, so alerts are not repeated."""
+        return await self.repository.find_operator_alert_repeat_hours(account_id)
 
     async def read_account_webhook(self, account_id: int) -> AccountWebhookResponse:
         endpoint = await self.repository.find_endpoint(account_id)
@@ -115,7 +142,13 @@ class AccountWebhookService:
     ) -> ChangedAccountWebhookResponse:
         """The webhook after a change, with ``new_secret`` only in the answer that made it (the first set, a
         rotation)."""
-        return ChangedAccountWebhookResponse(**dict(await self.read_account_webhook(account_id)), secret=new_secret)
+        webhook = await self.read_account_webhook(account_id)
+        return ChangedAccountWebhookResponse(
+            url=webhook.url,
+            disabled_at=webhook.disabled_at,
+            latest_deliveries=webhook.latest_deliveries,
+            secret=new_secret,
+        )
 
     async def create_change_options(self, account_access: AccountAccess) -> dict[str, JsonValue]:
         return await self.account_service.create_fresh_passkey_check_options(
@@ -137,11 +170,14 @@ class AccountWebhookService:
         account_id = account_access.account_id
         new_secret = None
         if await self.repository.find_endpoint(account_id) is None:
-            new_secret = self.webhook_secret_cipher.generate_webhook_secret()
+            new_secret = generate_webhook_secret()
+            encryption_key = derive_webhook_sealing_key(
+                self.invoice_salt_seed, encryption_key_info=WEBHOOK_SECRET_ENCRYPTION_KEY_INFO
+            )
             await self.repository.insert_endpoint(
                 account_id,
                 url=url,
-                encrypted_secret=self.webhook_secret_cipher.seal_webhook_secret(new_secret, account_id=account_id),
+                encrypted_secret=seal_webhook_secret(new_secret, account_id=account_id, encryption_key=encryption_key),
             )
         else:
             await self.repository.update_endpoint(account_id, url=url)
@@ -163,10 +199,15 @@ class AccountWebhookService:
         if await self.repository.find_endpoint(account_id) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.WEBHOOK_NOT_SET)
         await self.verify_change(account_access, credential_json=credential_json)
-        new_secret = self.webhook_secret_cipher.generate_webhook_secret()
+        if await self.repository.find_endpoint(account_id) is None:
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.WEBHOOK_NOT_SET)
+        new_secret = generate_webhook_secret()
+        encryption_key = derive_webhook_sealing_key(
+            self.invoice_salt_seed, encryption_key_info=WEBHOOK_SECRET_ENCRYPTION_KEY_INFO
+        )
         await self.repository.update_endpoint(
             account_id,
-            encrypted_secret=self.webhook_secret_cipher.seal_webhook_secret(new_secret, account_id=account_id),
+            encrypted_secret=seal_webhook_secret(new_secret, account_id=account_id, encryption_key=encryption_key),
         )
         logger.info("Account webhook secret rotated after a fresh passkey check", account_id=account_id)
         return await self.read_changed_account_webhook(account_id, new_secret=new_secret.get_secret_value())
@@ -239,7 +280,7 @@ class AccountWebhookService:
             account_id,
             receiver_kind=receiver_kind,
             account_event_id=None,
-            webhook_message_id=PublicIDGenerator().generate_public_id(webhook_message_id_prefix),
+            webhook_message_id=generate_public_id(webhook_message_id_prefix),
             event_type=event_type,
             body=body,
             due_at=due_at,
@@ -479,12 +520,17 @@ class AccountWebhookService:
         account_id = account_access.account_id
         # Same-account changes are serialized by the account row the passkey check locked.
         replaced_discord_webhook_id = await self.repository.find_discord_webhook_id(account_id)
+        discord_encryption_key = derive_webhook_sealing_key(
+            self.invoice_salt_seed, encryption_key_info=DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO
+        )
         try:
             await self.repository.upsert_discord_webhook(
                 account_id,
                 discord_webhook_id=discord_webhook_address.discord_webhook_id,
-                encrypted_discord_webhook_token=self.discord_webhook_token_cipher.seal_webhook_secret(
-                    discord_webhook_address.discord_webhook_token, account_id=account_id
+                encrypted_discord_webhook_token=seal_webhook_secret(
+                    discord_webhook_address.discord_webhook_token,
+                    account_id=account_id,
+                    encryption_key=discord_encryption_key,
                 ),
                 discord_thread_id=discord_webhook_address.discord_thread_id,
             )

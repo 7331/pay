@@ -8,6 +8,7 @@ from itertools import batched
 import math
 
 import httpx
+from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
@@ -17,16 +18,16 @@ from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chain_watcher.enums import StaticDepositScanTier
-from app.payments.chain_watcher.models import StaticDepositScanPass
 from app.payments.chain_watcher.transfer_logs import (
     ADDRESSES_PER_LOG_FILTER,
     MINIMUM_LOG_RANGE_BLOCKS,
-    TransferLogReader,
+    build_transfer_topics,
+    list_static_deposit_transfers,
 )
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
+from app.payments.chains.service import select_sweepable_balances
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 from app.payments.static_deposit_addresses.models import (
@@ -55,6 +56,23 @@ STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS = 2_000
 STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE = 50
 
 
+class StaticDepositScanPass(BaseModel):
+    """One pass of a static deposit scan tier over its addresses in (created_at, id) order, held
+    in memory: a restarted watcher starts a fresh one."""
+
+    scan_tier: StaticDepositScanTier
+    # What splits the tiers, fixed when the pass starts.
+    hot_since: datetime
+    # Unix seconds.
+    started_at_timestamp: float
+    addresses_per_tick: int
+    # The last address read; None before the first slice.
+    last_scanned: ScannedStaticDeposit | None = None
+    addresses_read: int = 0
+    addresses_with_new_money: int = 0
+    ticks_taken: int = 0
+
+
 class StaticDepositScanService:
     def __init__(
         self, *, chain: EVMChainConfiguration, session_factory: SessionFactory, redis: Redis, wiring: InvoiceWiring
@@ -72,7 +90,6 @@ class StaticDepositScanService:
         # How long a tier's last pass took when that was over its interval; cleared by one in time.
         self.slow_pass_seconds_by_tier: dict[StaticDepositScanTier, float] = {}
         self.holder_balance_reader = HolderBalanceReader()
-        self.transfer_log_reader = TransferLogReader()
 
     def readings_on(self, session: AsyncSession) -> StaticDepositReadingsService:
         return StaticDepositReadingsService(session, redis=self.redis, wiring=self.wiring)
@@ -227,8 +244,7 @@ class StaticDepositScanService:
         if not rises:
             # Nothing to record; money still held is asked to be swept again (a frozen key's sweep ended, say).
             if any(
-                AssetFactsService().select_sweepable_balances(reading.balances_by_symbol, assets=self.chain.assets)
-                for reading in readings
+                select_sweepable_balances(reading.balances_by_symbol, assets=self.chain.assets) for reading in readings
             ):
                 await self.apply_slice_readings(readings=readings, transfers=[], block_heads=block_heads)
             return 0
@@ -315,9 +331,8 @@ class StaticDepositScanService:
         )
         token_addresses = sorted({rise.token_address for rise in token_rises if rise.token_address is not None})
         deposit_addresses = sorted({rise.deposit_address.lower() for rise in token_rises})
-        skip_reason = "log_calls_spent"
         try:
-            log_entries = await self.read_transfer_logs(
+            read_result = await self.read_transfer_logs(
                 endpoint,
                 token_addresses=token_addresses,
                 deposit_addresses=deposit_addresses,
@@ -325,17 +340,18 @@ class StaticDepositScanService:
                 to_block=finalized_block_number,
             )
         except httpx.HTTPError as error:
-            log_entries = None
-            skip_reason = type(error).__name__
-        if log_entries is None:
-            logger.warning(
-                "Transfer logs into static deposit addresses unreadable; their money is recorded with no sender",
-                from_block_number=from_block,
-                to_block_number=finalized_block_number,
-                error_type=skip_reason,
-            )
-            return []
-        return self.transfer_log_reader.list_static_deposit_transfers(log_entries)
+            read_result = type(error).__name__
+        match read_result:
+            case str() as skip_reason:
+                logger.warning(
+                    "Transfer logs into static deposit addresses unreadable; their money is recorded with no sender",
+                    from_block_number=from_block,
+                    to_block_number=finalized_block_number,
+                    error_type=skip_reason,
+                )
+                return []
+            case list() as log_entries:
+                return list_static_deposit_transfers(log_entries)
 
     async def read_transfer_logs(
         self,
@@ -345,10 +361,11 @@ class StaticDepositScanService:
         deposit_addresses: list[str],
         from_block: int,
         to_block: int,
-    ) -> list[LogEntry] | None:
+    ) -> list[LogEntry] | str:
         """Each filter of addresses over the window in ranges of ``STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS``, or of
-        ``MINIMUM_LOG_RANGE_BLOCKS`` for the rest of the read once one is too large for the endpoint; a narrow one that
-        is too large raises. None when the window takes more than ``STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE`` calls."""
+        ``MINIMUM_LOG_RANGE_BLOCKS`` for the rest of the read once one is too large for the endpoint; returns a skip
+        reason when a narrow range is still too large or the window takes more than
+        ``STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE`` calls."""
         log_entries: list[LogEntry] = []
         range_blocks = STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS
         calls_made = 0
@@ -356,18 +373,18 @@ class StaticDepositScanService:
             range_from_block = from_block
             while range_from_block <= to_block:
                 if calls_made >= STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE:
-                    return None
+                    return "log_calls_spent"
                 calls_made += 1
                 range_to_block = min(range_from_block + range_blocks - 1, to_block)
                 range_entries = await endpoint.read_logs(
                     addresses=token_addresses,
-                    topics=self.transfer_log_reader.build_transfer_topics(deposit_chunk),
+                    topics=build_transfer_topics(deposit_chunk),
                     from_block=range_from_block,
                     to_block=range_to_block,
                 )
                 if range_entries is None:
                     if range_blocks <= MINIMUM_LOG_RANGE_BLOCKS:
-                        raise httpx.RemoteProtocolError(f"eth_getLogs: a range of {range_blocks} blocks is too large")
+                        return "range_too_large"
                     range_blocks = MINIMUM_LOG_RANGE_BLOCKS
                     continue
                 log_entries.extend(range_entries)

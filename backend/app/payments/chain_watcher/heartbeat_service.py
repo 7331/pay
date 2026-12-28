@@ -8,7 +8,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 import structlog
 
-from app.infrastructure.redis.keys import RedisKeyBuilder
+from app.infrastructure.redis.client import build_redis_key
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 
 logger = structlog.get_logger(__name__)
@@ -28,7 +28,7 @@ class WatcherHeartbeatService:
         self.redis = redis
 
     def build_heartbeat_key(self, chain_key: str) -> str:
-        return RedisKeyBuilder().build("watcher", "v2", "heartbeat", chain_key)
+        return build_redis_key("watcher", "v2", "heartbeat", chain_key)
 
     def is_watched(self, chain: ChainConfiguration, *, monero_sidecar_is_configured: bool) -> bool:
         """Whether the watcher runs a loop for this chain: an EVM chain once its factory is deployed, a Monero chain
@@ -39,7 +39,7 @@ class WatcherHeartbeatService:
             case MoneroChainConfiguration():
                 return monero_sidecar_is_configured
             case _:
-                raise NotImplementedError
+                raise ValueError(f"unsupported chain configuration: {chain.key}")
 
     async def record_completed_tick(self, chain_key: str) -> None:
         try:

@@ -74,7 +74,7 @@ class ChainlinkAPIClient:
                 logger.warning(
                     "A price endpoint gave no usable answer; trying the next endpoint",
                     endpoint_index=endpoint_index,
-                    error=str(error),
+                    error_type=type(error).__name__,
                 )
                 continue
             if sequencer_problem is not None:
@@ -100,7 +100,7 @@ class ChainlinkAPIClient:
                 least_overdue_seconds = overdue_seconds
         if least_overdue_readings is not None:
             return least_overdue_readings
-        raise httpx.TransportError(f"no price endpoint gave a usable answer, the last one: {last_error}")
+        raise httpx.TransportError("no price endpoint gave a usable answer") from last_error
 
     def find_sequencer_problem(self, sequencer_result: Multicall3Result, *, now_timestamp: int) -> str | None:
         """Why the sequencer feed's ``latestRoundData`` lets no price be used; None when the sequencer has been up for
@@ -143,7 +143,7 @@ class ChainlinkAPIClient:
                 ["uint80", "int256", "uint256", "uint256", "uint80"], round_result.return_data
             )
             (decimals,) = decode(["uint8"], decimals_result.return_data)
-        except Exception as error:  # eth_abi raises several decoding errors
+        except (DecodingError, ValueError, OverflowError) as error:
             raise httpx.RemoteProtocolError(f"feed {feed_address} returned undecodable data") from error
         if answer <= 0:
             raise httpx.RemoteProtocolError(f"feed {feed_address} answered {answer}")

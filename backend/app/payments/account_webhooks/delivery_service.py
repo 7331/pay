@@ -11,7 +11,7 @@ import functools
 import random
 
 import httpx
-from pydantic import SecretStr
+from pydantic import BaseModel, ConfigDict, SecretStr
 from redis.asyncio import Redis
 from standardwebhooks.webhooks import Webhook
 import structlog
@@ -30,15 +30,16 @@ from app.payments.account_webhooks.models import (
     CheckedReceiverAddress,
     DiscordMessageAnswer,
     DiscordWebhookAddress,
-    StandardWebhookDeliveryTarget,
 )
 from app.payments.account_webhooks.repository import AccountWebhookRepository
-from app.payments.account_webhooks.secret_encryption import (
+from app.payments.account_webhooks.service import (
     DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO,
+    INVOICE_CALLBACK_MESSAGE_ID_PREFIX,
     WEBHOOK_SECRET_ENCRYPTION_KEY_INFO,
-    AccountWebhookSecretCipher,
+    AccountWebhookService,
+    derive_webhook_sealing_key,
+    open_webhook_secret,
 )
-from app.payments.account_webhooks.service import INVOICE_CALLBACK_MESSAGE_ID_PREFIX, AccountWebhookService
 from app.payments.account_webhooks.store import DiscordSendPauseStore
 from app.payments.account_webhooks.tables import AccountDiscordWebhook, AccountWebhookDelivery
 from app.payments.account_webhooks.webhook_url_checker import WebhookURLChecker
@@ -95,6 +96,15 @@ FINAL_FAILURE_REASONS = frozenset(
 NO_TARGET_OUTCOME = AttemptOutcome(failure_reason=AccountWebhookFailureReason.NO_WEBHOOK)
 
 
+class StandardWebhookDeliveryTarget(BaseModel):
+    """A claimed webhook delivery's URL and secret, read in the claim's transaction."""
+
+    model_config = ConfigDict(frozen=True)
+
+    url: str
+    secret: SecretStr
+
+
 class AccountWebhookDeliveryService:
     def __init__(
         self,
@@ -120,10 +130,10 @@ class AccountWebhookDeliveryService:
         # alone.
         self.webhook_http_client = webhook_http_client
         self.webhook_url_checker = WebhookURLChecker(allow_private_hosts=webhook_settings.webhook_allow_private_hosts)
-        self.webhook_secret_cipher = AccountWebhookSecretCipher(
+        self.webhook_sealing_key = derive_webhook_sealing_key(
             wiring.invoice_settings.invoice_salt_seed, encryption_key_info=WEBHOOK_SECRET_ENCRYPTION_KEY_INFO
         )
-        self.discord_webhook_token_cipher = AccountWebhookSecretCipher(
+        self.discord_webhook_sealing_key = derive_webhook_sealing_key(
             wiring.invoice_settings.invoice_salt_seed, encryption_key_info=DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO
         )
         self.account_discord_message_sender = AccountDiscordMessageSender(
@@ -290,8 +300,8 @@ class AccountWebhookDeliveryService:
         for endpoint in await repository.list_endpoints_of_accounts(
             sorted({delivery.account_id for delivery in deliveries})
         ):
-            secret = self.webhook_secret_cipher.open_webhook_secret(
-                endpoint.encrypted_secret, account_id=endpoint.account_id
+            secret = open_webhook_secret(
+                endpoint.encrypted_secret, account_id=endpoint.account_id, encryption_key=self.webhook_sealing_key
             )
             if secret is None:
                 self.log_secret_does_not_open(endpoint.account_id)
@@ -326,8 +336,10 @@ class AccountWebhookDeliveryService:
         for discord_webhook in await repository.list_discord_webhooks_of_accounts(account_ids):
             if discord_webhook.deleted_in_discord_at is not None:
                 continue
-            discord_webhook_token = self.discord_webhook_token_cipher.open_webhook_secret(
-                discord_webhook.encrypted_discord_webhook_token, account_id=discord_webhook.account_id
+            discord_webhook_token = open_webhook_secret(
+                discord_webhook.encrypted_discord_webhook_token,
+                account_id=discord_webhook.account_id,
+                encryption_key=self.discord_webhook_sealing_key,
             )
             if discord_webhook_token is None:
                 self.log_secret_does_not_open(discord_webhook.account_id)

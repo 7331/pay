@@ -8,11 +8,11 @@ from eth_utils import to_checksum_address
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import LogEntry, MinedTransaction
+from app.infrastructure.evm_rpc_api.multicall3_codec import TRANSFER_TOPIC
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.enums import ChainTransactionState
 from app.payments.invoices.models import ChainTransactionReading, TransactionTransfer
-from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
 
 # An EVM transaction hash: 0x and 32 bytes in hex. A Tron txid is the same 64 hex digits without 0x; Solana's are
 # base58 and Bitcoin's 64 hex without 0x, so none of them pass.
@@ -41,20 +41,17 @@ class ChainTransactionReader:
             case "pending":
                 return ChainTransactionState.NOT_MINED
             case MinedTransaction():
-                return await self.read_mined_transaction_on_endpoint(
-                    endpoint, transaction_hash=transaction_hash, transaction=transaction, chain=chain
-                )
+                return await self.read_mined_transaction_on_endpoint(endpoint, transaction=transaction, chain=chain)
 
     async def read_mined_transaction_on_endpoint(
         self,
         endpoint: EVMRPCEndpoint,
         *,
-        transaction_hash: str,
         transaction: MinedTransaction,
         chain: EVMChainConfiguration,
     ) -> ChainTransactionState | ChainTransactionReading:
         """A transaction in a block: its receipt's outcome, whether its block is final, and its transfers."""
-        (receipt,) = await endpoint.read_transaction_receipts([transaction_hash])
+        (receipt,) = await endpoint.read_transaction_receipts([transaction.transaction_hash])
         if receipt is None:
             # Mined a moment ago and the receipt not indexed yet: as good as not mined for the payer.
             return ChainTransactionState.NOT_MINED

@@ -4,14 +4,13 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 import structlog
 
-from app.config import ApplicationConfigurationReader
+from app.config import read_application_settings
 from app.infrastructure.postgres.client import Database
-from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
-from app.lifespan.operator_key_ring_reader import OperatorKeyRingReader
+from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener, collect_key_addresses, read_operator_key_rings
 from app.lifespan.process_loop_runner import ProcessLoopRunner
 from app.lifespan.resources import WatcherResources
 from app.lifespan.store_opener import StoreOpener
-from app.payments.account_webhooks.configuration import AccountWebhookConfigurationReader
+from app.payments.account_webhooks.configuration import read_local_fork_webhook_switches
 from app.payments.accounts.service import AccountService
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.monero_service import MoneroChainWatcherService
@@ -25,8 +24,8 @@ from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.configuration import OperatorKeyRing
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
-from app.payments.settlements.operator_keys import OperatorKeyRing
 from app.payments.settlements.runner_service import SettlementRunner
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 
@@ -97,12 +96,12 @@ class WatcherLifespan:
         """Reads every setting first, so a wrong one stops the start before anything is open. The watcher does not start
         with a schema behind Alembic head, a node on another chain id, or a chain that has a factory but no operator key
         either. A chain with no factory yet is logged and not watched, since no invoice can exist on it."""
-        application_settings = ApplicationConfigurationReader().read_application_settings()
+        application_settings = read_application_settings()
         schedule_settings = InvoiceScheduleSettings()
         enabled_chains = EnabledChainsReader().read_enabled_chains()
-        operator_key_rings = OperatorKeyRingReader().read_operator_key_rings(enabled_chains)
+        operator_key_rings = read_operator_key_rings(enabled_chains)
         self.raise_if_operator_key_is_missing(enabled_chains, operator_key_rings=operator_key_rings)
-        webhook_settings = AccountWebhookConfigurationReader().read_local_fork_webhook_switches(enabled_chains)
+        webhook_settings = read_local_fork_webhook_switches(enabled_chains)
         invoice_wiring_opener = InvoiceWiringOpener(application_settings=application_settings)
         async with AsyncExitStack() as exit_stack:
             database, redis_client = await StoreOpener().open_stores(
@@ -114,7 +113,7 @@ class WatcherLifespan:
             invoice_wiring = await invoice_wiring_opener.open_invoice_wiring(
                 exit_stack,
                 enabled_chains=enabled_chains,
-                operator_key_addresses=OperatorKeyRingReader().collect_key_addresses(operator_key_rings),
+                operator_key_addresses=collect_key_addresses(operator_key_rings),
                 webhook_allow_private_hosts=webhook_settings.webhook_allow_private_hosts,
             )
             heartbeat_service = WatcherHeartbeatService(redis_client.client)

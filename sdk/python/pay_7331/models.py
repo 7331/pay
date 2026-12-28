@@ -44,7 +44,7 @@ class PriceInput(TypedDict):
 
 
 class PayModel(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="ignore", validate_by_name=True)
 
 
 ItemType = TypeVar("ItemType", bound=PayModel)
@@ -193,7 +193,7 @@ class InvoiceTerms(PayModel):
 
 
 class Invoice(InvoiceTerms):
-    """Fulfil an order when ``is_paid``. ``url`` is the page to send the customer to."""
+    """Fulfil an order when ``InvoiceChecker().is_paid(invoice)``. ``url`` is the page to send the customer to."""
 
     url: str
     status: Annotated[InvoiceStatus | str, Field(union_mode="left_to_right")]

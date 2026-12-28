@@ -14,7 +14,7 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.abandoned_nonce_service import AbandonedNonceService
-from app.payments.settlements.configuration import SettlementConfigurationReader
+from app.payments.settlements.configuration import read_operator_key_ring
 from app.payments.settlements.operator_key_service import OperatorKeyService
 
 # How long ``fill-abandoned-nonces`` waits for its transfers to mine: a few Polygon blocks with room for a slow pool.
@@ -85,7 +85,7 @@ class OperatorKeyCommands:
 
     async def fill_abandoned_nonces(self, chain_key: str, *, operator_address: str) -> bool:
         """True once every abandoned nonce is used (the key's ``latest`` count passed the last one)."""
-        key_ring = SettlementConfigurationReader().read_operator_key_ring(chain_key)
+        key_ring = read_operator_key_ring(chain_key)
         if key_ring is None or (account := key_ring.accounts_by_address.get(operator_address)) is None:
             raise typer.BadParameter(
                 "not a key configured here: run the CLI in the watcher container, or send the key's 0-value transfers "

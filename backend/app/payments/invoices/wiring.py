@@ -5,7 +5,6 @@ from pydantic import BaseModel, ConfigDict
 from app.infrastructure.chainlink_api.client import ChainlinkAPIClient
 from app.infrastructure.deposit_factory_api.client import DepositFactoryAPIClient
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
-from app.infrastructure.ip_api.client import IPAPIClient
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.payments.accounts.models import GatewayDepositAddressCheck
 from app.payments.chains.enums import OperatorKeyRole
@@ -23,7 +22,6 @@ class InvoiceWiring(BaseModel):
     # Only chains whose factory is deployed.
     factory_clients: dict[str, DepositFactoryAPIClient]
     chainlink_clients: dict[str, ChainlinkAPIClient]
-    ip_api_client: IPAPIClient | None
     # The Monero scanner sidecar; every call answers ``not_configured`` with no Monero chain enabled or
     # ``PAY_MONERO_SIDECAR_URL`` empty (its ``base_url`` is then empty, and Monero chains are left idle on purpose).
     monero_sidecar: MoneroSidecarAPIClient

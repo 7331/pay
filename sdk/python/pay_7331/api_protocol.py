@@ -77,8 +77,9 @@ class APIProtocol:
             raise ValueError(f"the answer is {content_type or 'untyped'}, not CSV")
 
     def raise_for_status(self, response: httpx.Response) -> None:
-        """Raises HTTPX's own error without your token on it. The response keeps the token in two places: the
-        connection's stream, which the body already read replaces, and the request a redirect would make."""
+        """Raises HTTPX's own error without your token on it. The response keeps the token in its request headers, the
+        connection's stream (which the body already read replaces) and the request a redirect would make."""
+        response.request.headers.pop("Authorization", None)
         response.stream = httpx.ByteStream(response.content)
         response.next_request = None
         response.raise_for_status()

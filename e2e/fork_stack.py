@@ -498,8 +498,7 @@ class MerchantAccount(BaseModel):
 
     api_token: str
     webhook_secret: str
-    # What its server and its browser send on account routes.
-    bearer_headers: dict[str, str]
+    # What its browser sends on account routes.
     session_headers: dict[str, str]
 
 
@@ -530,7 +529,7 @@ class ForkStack:
             self.addresses.compose_project,
             environment_path=self.environment.path,
             has_second_chain=self.chains.second is not None,
-            uses_fork_state_cache=self.settings.fork_state_network != "",
+            uses_fork_state_cache=bool(self.settings.fork_state_network),
             runner=self.runner,
             log=self.log,
         )
@@ -725,7 +724,6 @@ class ForkStack:
         return MerchantAccount(
             api_token=api_token,
             webhook_secret=webhook_secret,
-            bearer_headers={"Authorization": f"Bearer {api_token}"},
             session_headers=self.passkey_session.build_request_headers(session_token),
         )
 

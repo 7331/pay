@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import Field, JsonValue
 
-from app.payments.chains.invoice_payment_terms import MAXIMUM_INVOICE_LIFETIME_SECONDS
+from app.payments.chains.models import MAXIMUM_INVOICE_LIFETIME_SECONDS
 from app.payments.invoice_schedules.enums import ScheduleInterval, ScheduleStatus
 from app.payments.invoices.models import InvoicePrice, InvoiceTemplateRequest
 from app.shared.models import APIResponse, IdentifierText

@@ -1,6 +1,6 @@
-"""The factory's DepositSwept event, decoded, and the parts of its ABI file that are read."""
+"""The factory's DepositSwept event, decoded."""
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict
 
 
 class DepositSweptEvent(BaseModel):
@@ -15,13 +15,3 @@ class DepositSweptEvent(BaseModel):
     block_hash: str
     transaction_hash: str
     log_index: int
-
-
-class ABIEntry(BaseModel):
-    """The parts of a forge ABI entry the signatures are built from."""
-
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
-    type: str
-    name: str = ""
-    inputs: list[dict[str, JsonValue]] = []

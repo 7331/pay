@@ -1,12 +1,22 @@
 """``GET /api/v1/chains``: chains, assets, decimals and explorer URLs, so pages derive nothing by hand."""
 
-from fastapi import APIRouter
+from typing import Annotated
 
-from app.payments.chains.dependencies import ChainsServiceDependency
+from fastapi import APIRouter, Depends
+
+from app.lifespan.dependencies import ResourcesDependency
 from app.payments.chains.models import ChainListResponse
+from app.payments.chains.service import ChainsService
 from app.shared.path_params import API_PREFIX
 
 chains_router = APIRouter(prefix=API_PREFIX, tags=["chains"])
+
+
+def get_chains_service(*, resources: ResourcesDependency) -> ChainsService:
+    return resources.invoice_wiring.chains_service
+
+
+ChainsServiceDependency = Annotated[ChainsService, Depends(get_chains_service)]
 
 
 @chains_router.get("/chains")

@@ -20,7 +20,7 @@ import sys
 import time
 from unittest import SkipTest
 
-from live_flow import PolygonLiveSettings
+from live_flow import PolygonLiveSettings, has_secret_value
 from polygon_live_run import (
     API_URL,
     CHAIN_KEY,
@@ -340,7 +340,7 @@ class PolygonLiveFlow:
         return 0
 
     def has_operator_account(self) -> bool:
-        return bool(self.live.settings.operator_api_token.get_secret_value())
+        return has_secret_value(self.live.settings.operator_api_token)
 
     async def run_named_scenarios(self, scenario_names: list[str]) -> int:
         """A scenario named twice runs, and is funded, twice."""

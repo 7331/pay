@@ -10,9 +10,10 @@ from app.payments.invoices.invoice_rules import InvoiceRules
 from app.payments.invoices.models import (
     DepositOnChain,
     InvoiceSettlementState,
+    SenderlessStrayPayment,
 )
 from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.tables import Invoice, InvoiceStrayPayment
+from app.payments.invoices.tables import Invoice
 
 
 class InvoiceReconciliationService:
@@ -56,10 +57,20 @@ class InvoiceReconciliationService:
             for invoice in await self.repository.list_sweep_blocked_invoices(chain_key)
         ]
 
-    async def list_sender_less_stray_payments(self, chain_key: str) -> list[InvoiceStrayPayment]:
+    async def list_sender_less_stray_payments(self, chain_key: str) -> list[SenderlessStrayPayment]:
         """Stray money with no sender (a contract sent it, or the watcher's block scan could not reach it): the owner
         settles it (`owner_settles`) until `record-stray-payment-from-transaction` attributes it."""
-        return await self.repository.list_sender_less_stray_payments(chain_key)
+        return [
+            SenderlessStrayPayment(
+                id=row.id,
+                invoice_id=row.invoice_id,
+                asset_symbol=row.asset_symbol,
+                amount_base_units=row.amount_base_units,
+                block_number=row.block_number,
+                final=row.final,
+            )
+            for row in await self.repository.list_sender_less_stray_payments(chain_key)
+        ]
 
     async def list_automatic_refunds_deferred_before(
         self, chain_key: str, *, deferred_before: datetime

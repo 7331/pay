@@ -549,8 +549,9 @@ class InvoiceRepository:
         )
 
     async def delete_stray_payments(self, stray_payment_ids: list[int]) -> None:
-        if stray_payment_ids:
-            await self.session.execute(delete(InvoiceStrayPayment).where(InvoiceStrayPayment.id.in_(stray_payment_ids)))
+        if not stray_payment_ids:
+            return
+        await self.session.execute(delete(InvoiceStrayPayment).where(InvoiceStrayPayment.id.in_(stray_payment_ids)))
 
     async def replace_transaction_stray_payments(
         self,

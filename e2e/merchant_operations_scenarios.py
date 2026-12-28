@@ -300,7 +300,8 @@ class SampleWebhookEvents:
             message=f"late payment sample {late_sample['payments']} {late_sample['sweeps']}",
         )
         sample_read = await self.stack.http_client.get(
-            f"{self.stack.api.url}/invoices/{paid_sample['id']}", headers=self.merchant.bearer_headers
+            f"{self.stack.api.url}/invoices/{paid_sample['id']}",
+            headers={"Authorization": f"Bearer {self.merchant.api_token}"},
         )
         self.checks.require(
             sample_read.status_code == 404, message=f"the sample invoice read {sample_read.status_code}, expected 404"
@@ -321,7 +322,8 @@ class SampleWebhookEvents:
             message=f"customer address samples: {payment_sample} {stray_sample} {failed_sample}",
         )
         sample_address_read = await self.stack.http_client.get(
-            f"{self.stack.api.url}/deposit-addresses/{sample_address['id']}", headers=self.merchant.bearer_headers
+            f"{self.stack.api.url}/deposit-addresses/{sample_address['id']}",
+            headers={"Authorization": f"Bearer {self.merchant.api_token}"},
         )
         self.checks.require(
             sample_address_read.status_code == 404,
@@ -506,7 +508,7 @@ class MerchantOperationsScenarios:
         await self.stack.webhook_receiver.start(receiver_environment={})
         try:
             merchant = await self.stack.sign_up_merchant(payout_address)
-            bearer_headers = merchant.bearer_headers
+            bearer_headers = {"Authorization": f"Bearer {merchant.api_token}"}
             order_id = f"customer-77:order-{secrets.token_hex(4)}"
             paid_invoice = await self.create_paid_invoice(order_id, bearer_headers=bearer_headers)
             invoice_id = str(paid_invoice["id"])

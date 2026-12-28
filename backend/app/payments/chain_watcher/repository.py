@@ -4,8 +4,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.chain_watcher.models import NativeScanRange
-from app.payments.chain_watcher.tables import ChainCursor, CursorStream, NativeSenderScan
+from app.payments.chain_watcher.enums import CursorStream
+from app.payments.chain_watcher.tables import ChainCursor, NativeSenderScan
 
 
 class ChainWatcherRepository:
@@ -32,22 +32,24 @@ class ChainWatcherRepository:
             )
         )
 
-    async def list_native_scan_ranges(self, chain_key: str) -> list[NativeScanRange]:
+    async def list_native_scan_ranges(self, chain_key: str) -> list[NativeSenderScan]:
         """The blocks earlier ticks left unread, oldest range first."""
-        rows = await self.session.scalars(
-            select(NativeSenderScan).where(NativeSenderScan.chain_key == chain_key).order_by(NativeSenderScan.id)
-        )
-        return [
-            NativeScanRange(
-                invoice_id=row.invoice_id,
-                deposit_address=row.deposit_address,
-                is_stray=row.is_stray,
-                next_block_number=row.next_block_number,
-                last_block_number=row.last_block_number,
+        return list(
+            await self.session.scalars(
+                select(NativeSenderScan).where(NativeSenderScan.chain_key == chain_key).order_by(NativeSenderScan.id)
             )
-            for row in rows
-        ]
+        )
 
-    async def replace_native_scan_ranges(self, chain_key: str, *, ranges: list[NativeScanRange]) -> None:
+    async def replace_native_scan_ranges(self, chain_key: str, *, ranges: list[NativeSenderScan]) -> None:
         await self.session.execute(delete(NativeSenderScan).where(NativeSenderScan.chain_key == chain_key))
-        self.session.add_all(NativeSenderScan(chain_key=chain_key, **scan_range.model_dump()) for scan_range in ranges)
+        self.session.add_all(
+            NativeSenderScan(
+                chain_key=chain_key,
+                invoice_id=scan_range.invoice_id,
+                deposit_address=scan_range.deposit_address,
+                is_stray=scan_range.is_stray,
+                next_block_number=scan_range.next_block_number,
+                last_block_number=scan_range.last_block_number,
+            )
+            for scan_range in ranges
+        )

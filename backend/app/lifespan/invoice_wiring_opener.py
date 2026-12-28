@@ -8,18 +8,34 @@ from app.config import ApplicationSettings
 from app.infrastructure.chainlink_api.client import ChainlinkAPIClient
 from app.infrastructure.deposit_factory_api.client import DepositFactoryAPIClient
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
-from app.infrastructure.ip_api.client import IPAPIClient
-from app.infrastructure.ip_api.configuration import IPAPISettings
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.payments.account_webhooks.service import AccountWebhookService
 from app.payments.chains.enums import OperatorKeyRole
-from app.payments.chains.models import ChainConfiguration
+from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.settlements.configuration import OperatorKeyRing, read_operator_key_ring
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 from app.payments.static_deposit_addresses.gateway_deposit_address_service import GatewayDepositAddressService
+
+
+def read_operator_key_rings(enabled_chains: list[ChainConfiguration]) -> dict[str, OperatorKeyRing]:
+    """Each enabled chain's refund and sweeper keys; a chain with no refund key is absent."""
+    operator_key_rings: dict[str, OperatorKeyRing] = {}
+    for chain in enabled_chains:
+        match chain:
+            case EVMChainConfiguration():
+                if key_ring := read_operator_key_ring(chain.key):
+                    operator_key_rings[chain.key] = key_ring
+            case MoneroChainConfiguration():
+                continue
+    return operator_key_rings
+
+
+def collect_key_addresses(operator_key_rings: dict[str, OperatorKeyRing]) -> dict[str, dict[str, OperatorKeyRole]]:
+    return {chain_key: key_ring.addresses for chain_key, key_ring in operator_key_rings.items()}
 
 
 class InvoiceWiringOpener:
@@ -30,7 +46,6 @@ class InvoiceWiringOpener:
         self.public_base_url = application_settings.public_base_url
         self.invoice_settings = InvoiceConfigurationReader().read_invoice_settings()
         self.screening_settings = ScreeningSettings()
-        self.ip_api_key = IPAPISettings().ip_api_key
         self.monero_sidecar_url = MoneroSidecarSettings().monero_sidecar_url
 
     async def open_monero_sidecar(
@@ -99,10 +114,6 @@ class InvoiceWiringOpener:
         passes no operator key addresses, since it holds no key."""
         chains_service = ChainsService(chains=enabled_chains)
         rpc_clients, chainlink_clients = await self.open_chain_clients(exit_stack, chains_service=chains_service)
-        ip_api_client: IPAPIClient | None = None
-        if self.ip_api_key.get_secret_value():
-            ip_api_http_client = await exit_stack.enter_async_context(httpx.AsyncClient())
-            ip_api_client = IPAPIClient(http_client=ip_api_http_client, api_key=self.ip_api_key)
         monero_sidecar = await self.open_monero_sidecar(exit_stack, chains_service=chains_service)
         return InvoiceWiring(
             chains_service=chains_service,
@@ -113,7 +124,6 @@ class InvoiceWiringOpener:
                 if chain.factory_address is not None
             },
             chainlink_clients=chainlink_clients,
-            ip_api_client=ip_api_client,
             monero_sidecar=monero_sidecar,
             operator_key_addresses=operator_key_addresses,
             invoice_settings=self.invoice_settings,

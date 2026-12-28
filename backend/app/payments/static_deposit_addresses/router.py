@@ -2,14 +2,14 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Response
 
 from app.lifespan.dependencies import ResourcesDependency
 from app.payments.accounts.dependencies import AccountOrAPITokenAccessDependency
 from app.payments.accounts.enums import AccountErrorCode
 from app.payments.chains.enums import ChainErrorCode
+from app.payments.invoices.dependencies import InvoiceServiceDependency
 from app.payments.invoices.enums import InvoiceErrorCode
-from app.payments.static_deposit_addresses.dependencies import StaticDepositAddressServiceDependency
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressErrorCode
 from app.payments.static_deposit_addresses.models import (
     CUSTOMER_REFERENCE_PATTERN,
@@ -17,6 +17,7 @@ from app.payments.static_deposit_addresses.models import (
     DepositAddressPageResponse,
     DepositAddressResponse,
 )
+from app.payments.static_deposit_addresses.service import StaticDepositAddressService
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import (
@@ -31,6 +32,19 @@ from app.shared.path_params import (
 static_deposit_addresses_router = APIRouter(prefix=API_PREFIX, tags=["deposit addresses"])
 
 DepositAddressIDPath = Annotated[str, Path(pattern=rf"^sda_{PUBLIC_ID_RANDOM_PART}$")]
+
+
+def get_static_deposit_address_service(
+    *, invoice_service: InvoiceServiceDependency, resources: ResourcesDependency
+) -> StaticDepositAddressService:
+    return StaticDepositAddressService(
+        invoice_service, maximum_addresses=resources.maximum_static_deposit_addresses_per_account
+    )
+
+
+StaticDepositAddressServiceDependency = Annotated[
+    StaticDepositAddressService, Depends(get_static_deposit_address_service)
+]
 
 
 @static_deposit_addresses_router.post(
@@ -56,13 +70,10 @@ async def create_deposit_address(
     *,
     account_access: AccountOrAPITokenAccessDependency,
     static_deposit_address_service: StaticDepositAddressServiceDependency,
-    resources: ResourcesDependency,
 ) -> DepositAddressResponse:
     """The account's permanent address for the customer on the network; repeating it answers the one already made."""
     return await static_deposit_address_service.create_static_deposit_address(
-        creation_request,
-        account_access=account_access,
-        maximum_addresses=resources.maximum_static_deposit_addresses_per_account,
+        creation_request, account_access=account_access
     )
 
 

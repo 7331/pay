@@ -16,7 +16,7 @@ from eth_typing import HexStr
 from eth_utils import function_signature_to_4byte_selector, keccak
 from flow_checks import FlowChecks
 import httpx
-from live_flow import LiveDatabase, LiveFlowLog, PolygonLiveSettings
+from live_flow import LiveDatabase, LiveFlowLog, PolygonLiveSettings, scrub_request_headers
 from pydantic import BaseModel
 
 RPC_URLS = [
@@ -366,13 +366,24 @@ class PolygonLiveGateway:
         self.http_client = http_client
         self.checks = FlowChecks()
         # The account routes take only the passkey session cookie, and a change needs the public origin as Origin.
+        session_token = settings.account_session_token.get_secret_value() if settings.account_session_token else ""
         self.account_headers = {
-            "Cookie": f"__Host-pay_account_session={settings.account_session_token.get_secret_value()}",
+            "Cookie": f"__Host-pay_account_session={session_token}",
             "Origin": settings.public_base_url.rstrip("/"),
         }
-        self.operator_account_headers = {"Authorization": f"Bearer {settings.operator_api_token.get_secret_value()}"}
+        operator_token = settings.operator_api_token.get_secret_value() if settings.operator_api_token else ""
+        self.operator_account_headers = {"Authorization": f"Bearer {operator_token}"}
         # Invoices made with the operator account's token: read with it too, since the throwaway account cannot see them.
         self.operator_account_invoice_ids: set[str] = set()
+
+    async def send(
+        self, method: str, *, url: str, headers: dict[str, str] | None = None, json: object = None
+    ) -> httpx.Response:
+        http_request = self.http_client.build_request(method, url, headers=headers, json=json)
+        try:
+            return await self.http_client.send(http_request)
+        finally:
+            scrub_request_headers(http_request)
 
     async def post_invoice_waiting_out_rate_limit(
         self, request_body: dict, *, headers: dict[str, str]
@@ -381,7 +392,7 @@ class PolygonLiveGateway:
         budget of 10 writes a minute (app/rate_limit_middleware.py), which bad_input_never_errors_500 spends on its
         own."""
         for _ in range(3):
-            reply = await self.http_client.post(f"{API_URL}/invoices", headers=headers, json=request_body)
+            reply = await self.send("POST", url=f"{API_URL}/invoices", headers=headers, json=request_body)
             if reply.status_code != 429:
                 return reply
             await asyncio.sleep(int(reply.headers.get("Retry-After", "60")) + 1)
@@ -409,7 +420,7 @@ class PolygonLiveGateway:
         headers = (
             self.operator_account_headers if invoice_id in self.operator_account_invoice_ids else self.account_headers
         )
-        reply = await self.http_client.get(f"{API_URL}/invoices/{invoice_id}", headers=headers)
+        reply = await self.send("GET", url=f"{API_URL}/invoices/{invoice_id}", headers=headers)
         self.checks.require(reply.status_code == 200, message=f"read invoice: {reply.status_code} {reply.text}")
         return reply.json()
 

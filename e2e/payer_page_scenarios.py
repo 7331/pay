@@ -23,33 +23,34 @@ from playwright.async_api import Browser, expect
 STORED_SEND_CHECK_TIMEOUT_MILLISECONDS = 90_000
 
 
-class PageAmounts:
-    """What a page shows for an amount the API gave as decimal text."""
+def format_amount(decimal_text: str) -> str:
+    """formatDecimalForDisplay: the whole part grouped, at most six places (half up), a shorter fraction kept at its
+    own width, at least two places."""
+    return format_rounded(decimal_text, rounding=ROUND_HALF_UP)
 
-    def format_amount(self, decimal_text: str) -> str:
-        """formatDecimalForDisplay: the whole part grouped, at most six places (half up), a shorter fraction kept at its
-        own width, at least two places."""
-        return self.format_rounded(decimal_text, rounding=ROUND_HALF_UP)
 
-    def format_amount_to_send(self, decimal_text: str) -> str:
-        """formatAmountToSendForDisplay: like ``format_amount``, but rounded up at six places, so a payer typing the
-        shown figure never comes up short."""
-        return self.format_rounded(decimal_text, rounding=ROUND_UP)
+def format_amount_to_send(decimal_text: str) -> str:
+    """formatAmountToSendForDisplay: like ``format_amount``, but rounded up at six places, so a payer typing the
+    shown figure never comes up short."""
+    return format_rounded(decimal_text, rounding=ROUND_UP)
 
-    def format_rounded(self, decimal_text: str, *, rounding: str) -> str:
-        whole_part, _, fraction_part = decimal_text.partition(".")
-        if len(fraction_part) > 6:
-            rounded = Decimal(decimal_text).quantize(Decimal("0.000001"), rounding=rounding)
-            whole_part, _, fraction_part = str(rounded).partition(".")
-        return f"{int(whole_part):,}.{fraction_part.ljust(2, '0')}"
 
-    def pad_decimal_places(self, decimal_text: str, *, places: int) -> str:
-        """ "23.9831" to 5 places is "23.98310", as the underpaid screen lines up the rest and what arrived."""
-        whole_part, _, fraction_part = decimal_text.partition(".")
-        return f"{whole_part}.{fraction_part.ljust(places, '0')}"
+def format_rounded(decimal_text: str, *, rounding: str) -> str:
+    whole_part, _, fraction_part = decimal_text.partition(".")
+    if len(fraction_part) > 6:
+        rounded = Decimal(decimal_text).quantize(Decimal("0.000001"), rounding=rounding)
+        whole_part, _, fraction_part = str(rounded).partition(".")
+    return f"{int(whole_part):,}.{fraction_part.ljust(2, '0')}"
 
-    def format_fiat(self, amount_text: str, *, currency: str) -> str:
-        return {"USD": "$", "EUR": "€"}[currency] + f"{Decimal(amount_text):,.2f}"
+
+def pad_decimal_places(decimal_text: str, *, places: int) -> str:
+    """ "23.9831" to 5 places is "23.98310", as the underpaid screen lines up the rest and what arrived."""
+    whole_part, _, fraction_part = decimal_text.partition(".")
+    return f"{whole_part}.{fraction_part.ljust(places, '0')}"
+
+
+def format_fiat(amount_text: str, *, currency: str) -> str:
+    return {"USD": "$", "EUR": "€"}[currency] + f"{Decimal(amount_text):,.2f}"
 
 
 class PayerPageScenarios:
@@ -66,13 +67,11 @@ class PayerPageScenarios:
         self.api = stack.api
         self.public_base_url = stack.addresses.public_base_url
         self.pages = GatewayPages()
-        self.amounts = PageAmounts()
         self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
         self.usdc_payer = stack.accounts.create()
         self.topping_up_payer = stack.accounts.create()
-        # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
         self.checking_payer = stack.accounts.create()
         self.reloading_payer = stack.accounts.create()
         # POL for gas, no USDC.
@@ -130,12 +129,12 @@ class PayerPageScenarios:
         )
         await expect(payer_page.get_by_test_id("invoice_note")).to_have_text(note)
         await expect(payer_page.get_by_test_id("invoice_crypto_amount")).to_have_text(
-            self.amounts.format_amount(str(invoice["amount_due"]))
+            format_amount(str(invoice["amount_due"]))
         )
         await expect(payer_page.get_by_test_id("invoice_crypto_symbol")).to_have_text("USDC")
         fiat_line = payer_page.get_by_test_id("invoice_fiat_amount")
-        await expect(fiat_line).to_contain_text(self.amounts.format_fiat(str(estimated_value["usd"]), currency="USD"))
-        await expect(fiat_line).to_contain_text(self.amounts.format_fiat(str(estimated_value["eur"]), currency="EUR"))
+        await expect(fiat_line).to_contain_text(format_fiat(str(estimated_value["usd"]), currency="USD"))
+        await expect(fiat_line).to_contain_text(format_fiat(str(estimated_value["eur"]), currency="EUR"))
         await expect(payer_page.get_by_test_id("invoice_deposit_address")).to_have_text(str(invoice["deposit_address"]))
         await expect(payer_page.get_by_test_id("invoice_countdown")).to_have_text(re.compile(r"^1[45]:\d\d$"))
         self.checks.require(
@@ -175,14 +174,14 @@ class PayerPageScenarios:
             await self.pages.wait_for_status(payer_page, title="Confirming", timeout_milliseconds=30_000)
             # While confirming the API's amount_received is still 0; the page shows the amount seen in payments.
             await expect(payer_page.get_by_test_id("invoice_confirming_amount")).to_contain_text(
-                f"{self.amounts.format_amount(str(invoice['amount_due']))} USDC received"
+                f"{format_amount(str(invoice['amount_due']))} USDC received"
             )
             await run.take_screenshot(payer_page, moment="payer_confirming")
         finally:
             await self.chain.call("evm_setIntervalMining", 1)
         await self.pages.wait_for_status(payer_page, title="Paid")
         await expect(payer_page.get_by_test_id("invoice_received_amount")).to_have_text(
-            f"{self.amounts.format_amount(str(invoice['amount_due']))} USDC"
+            f"{format_amount(str(invoice['amount_due']))} USDC"
         )
         await run.take_screenshot(payer_page, moment="payer_paid")
         invoice, account_event_types = await self.invoices.wait_for_paid_and_swept(
@@ -231,7 +230,7 @@ class PayerPageScenarios:
             message=f"asset {invoice['asset']}",
         )
         await expect(payer_page.get_by_test_id("invoice_crypto_amount")).to_have_text(
-            self.amounts.format_amount(str(invoice["amount_due"]))
+            format_amount(str(invoice["amount_due"]))
         )
         await run.take_screenshot(payer_page, moment="payer_invoice_open")
 
@@ -246,12 +245,8 @@ class PayerPageScenarios:
         # The hero is the rest to send, padded to as many places as the amount received beside it; the line says so.
         received_text = str(invoice["amount_received"])
         shared_places = max(2, len(remaining_text.partition(".")[2]), len(received_text.partition(".")[2]))
-        shown_remaining = self.amounts.format_amount_to_send(
-            self.amounts.pad_decimal_places(remaining_text, places=shared_places)
-        )
-        shown_received = self.amounts.format_amount(
-            self.amounts.pad_decimal_places(received_text, places=shared_places)
-        )
+        shown_remaining = format_amount_to_send(pad_decimal_places(remaining_text, places=shared_places))
+        shown_received = format_amount(pad_decimal_places(received_text, places=shared_places))
         await expect(payer_page.get_by_test_id("invoice_crypto_amount")).to_have_text(shown_remaining)
         underpaid_line = payer_page.get_by_test_id("invoice_underpaid_line")
         await expect(underpaid_line).to_have_text(

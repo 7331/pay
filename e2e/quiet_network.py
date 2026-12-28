@@ -9,6 +9,7 @@ reachable, but Docker still is, over its unix socket.
 """
 
 import asyncio
+from contextlib import ExitStack
 from pathlib import Path
 import signal
 import socket
@@ -53,12 +54,15 @@ class PortForwarder:
 
     async def serve_namespace_side(self) -> None:
         """In the namespace: whoever connects to a port talks to its socket."""
-        async with asyncio.TaskGroup() as task_group:
-            for port in self.ports:
-                listener = socket.create_server(("127.0.0.1", port))
-                task_group.create_task(
-                    self.serve(listener, target_family=socket.AF_UNIX, target_address=self.build_socket_path(port))
-                )
+        with ExitStack() as exit_stack:
+            listeners = [
+                (port, exit_stack.enter_context(socket.create_server(("127.0.0.1", port)))) for port in self.ports
+            ]
+            async with asyncio.TaskGroup() as task_group:
+                for port, listener in listeners:
+                    task_group.create_task(
+                        self.serve(listener, target_family=socket.AF_UNIX, target_address=self.build_socket_path(port))
+                    )
 
     def build_socket_path(self, port: int) -> str:
         return str(self.socket_folder / f"{port}.sock")
@@ -110,18 +114,13 @@ class PortForwarder:
             # Its other side ended it already.
             return
 
-
-class QuietNetwork:
-    def __init__(self, forwarder: PortForwarder) -> None:
-        self.forwarder = forwarder
-
-    async def run(self, command: list[str]) -> int:
+    async def run_command(self, command: list[str]) -> int:
         """The command's exit code. A Ctrl-C is passed on to it once and waited for, so it can clean up."""
         for interface_command in INTERFACE_COMMANDS:
             if await (process := await asyncio.create_subprocess_exec(*interface_command)).wait() != 0:
                 raise SystemExit(f"{' '.join(interface_command)} failed")
         async with asyncio.TaskGroup() as task_group:
-            forwarding = task_group.create_task(self.forwarder.serve_namespace_side())
+            forwarding = task_group.create_task(self.serve_namespace_side())
             process = await asyncio.create_subprocess_exec(*command)
             try:
                 exit_code = await process.wait()
@@ -137,4 +136,4 @@ class QuietNetwork:
 if __name__ == "__main__":
     socket_folder, port_list, *command = sys.argv[1:]
     port_forwarder = PortForwarder(Path(socket_folder), ports=[int(port) for port in port_list.split(",")])
-    sys.exit(uvloop.run(QuietNetwork(port_forwarder).run(command)))
+    sys.exit(uvloop.run(port_forwarder.run_command(command)))

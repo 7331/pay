@@ -1,14 +1,26 @@
-"""Declarative base, plus ``BaseUnits``.
+"""Declarative base, ``BaseUnits``, and the PostgreSQL native ENUM helper.
 
 The base adds only the audit timestamps; each model declares its own primary key.
 """
 
 from datetime import datetime
 from decimal import Decimal
+from enum import Enum
 from typing import override
 
 from sqlalchemy import DateTime, Dialect, Numeric, TypeDecorator, func
+from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def list_enum_labels(enum_class: type[Enum]) -> list[str]:
+    """The stored labels for an enum: its member names, lowercased."""
+    return [member.name.lower() for member in enum_class]
+
+
+def build_postgres_enum(enum_class: type[Enum], *, name: str) -> SQLEnum:
+    """Builds the column type of a PostgreSQL native ENUM keyed by lowercased member name."""
+    return SQLEnum(enum_class, name=name, values_callable=list_enum_labels)
 
 
 class BaseUnits(TypeDecorator[int]):

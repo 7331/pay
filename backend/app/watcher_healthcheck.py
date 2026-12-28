@@ -7,7 +7,7 @@ import sys
 from redis.exceptions import RedisError
 import uvloop
 
-from app.config import ApplicationConfigurationReader
+from app.config import read_application_settings
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.infrastructure.redis.client import RedisClient
 from app.payments.chain_watcher.heartbeat_service import (
@@ -17,7 +17,7 @@ from app.payments.chain_watcher.heartbeat_service import (
 )
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
-from app.shared.logging_configurator import LoggingConfigurator
+from app.shared.logging_configurator import configure_logging
 
 
 class WatcherHealthCheck:
@@ -46,7 +46,7 @@ class WatcherHealthCheck:
     async def check_heartbeats(self) -> bool:
         """False when a watched chain's last completed tick is too old or missing, or Redis did not answer."""
         enabled_chains = EnabledChainsReader().read_enabled_chains()
-        settings = ApplicationConfigurationReader().read_application_settings()
+        settings = read_application_settings()
         redis_client = RedisClient(settings.redis_url, client_name="pay-watcher-healthcheck")
         try:
             heartbeat_service = WatcherHeartbeatService(redis_client.client)
@@ -70,5 +70,5 @@ class WatcherHealthCheck:
 
 if __name__ == "__main__":
     # Its own log lines (the Redis client's) are not health output.
-    LoggingConfigurator().configure_logging("WARNING")
+    configure_logging("WARNING")
     sys.exit(0 if uvloop.run(WatcherHealthCheck().check_heartbeats()) else 1)

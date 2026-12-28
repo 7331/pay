@@ -12,6 +12,14 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
+KEY_PREFIX = "pay"
+KEY_SEPARATOR = ":"
+
+
+def build_redis_key(*parts: str | int) -> str:
+    """A namespaced Redis key under this app's one prefix, e.g. ``build_redis_key("prices", "v2", "chain", key)``."""
+    return KEY_SEPARATOR.join((KEY_PREFIX, *(str(part) for part in parts)))
+
 
 class RedisClient:
     """One Redis connection pool with its lifecycle."""

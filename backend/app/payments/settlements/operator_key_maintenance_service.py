@@ -10,10 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.infrastructure.evm_rpc_api import multicall3_codec
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
-from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.infrastructure.postgres.client import SessionFactory
 from app.infrastructure.safe_api.client import SafeAPIClient
 from app.infrastructure.safe_api.models import TokenAllowance
@@ -57,7 +57,6 @@ class OperatorKeyMaintenanceService:
         # Every endpoint of the chain: a new key is adopted at the highest ``latest`` count any of them answers.
         self.rpc_client = rpc_client
         self.last_run_monotonic: float | None = None
-        self.multicall3_codec = Multicall3Codec()
         self.safe_api_client = SafeAPIClient()
         self.chain_facts_service = ChainFactsService()
         self.operation_gas_service = OperationGasService(session_factory=session_factory)
@@ -125,7 +124,9 @@ class OperatorKeyMaintenanceService:
         gas_price, _ = self.operation_gas_service.compute_fee_caps(
             chain, base_fee_per_gas=block_heads.latest.base_fee_per_gas, suggested_priority_fee=0
         )
-        balances_block_number, balances, treasury_balances, allowances = await self.read_treasury_balances(endpoint)
+        balances_block_number, balances, treasury_balances, allowances = await self.read_balances_and_allowances(
+            endpoint
+        )
         native_return_estimated_gas_by_address = await self.operation_gas_service.read_native_return_gas_estimates(
             endpoint,
             chain=chain,
@@ -174,7 +175,7 @@ class OperatorKeyMaintenanceService:
             for address, count in zip(new_addresses, highest_counts, strict=True)
         }
 
-    async def read_treasury_balances(
+    async def read_balances_and_allowances(
         self, endpoint: EVMRPCEndpoint
     ) -> tuple[
         int | None,
@@ -187,9 +188,9 @@ class OperatorKeyMaintenanceService:
         safe_address = self.chain.treasury.treasury_safe_address
         module_address = self.chain.treasury.allowance_module_address
         calls = [
-            self.multicall3_codec.encode_block_number_call(),
+            multicall3_codec.encode_block_number_call(),
             *(
-                self.multicall3_codec.encode_balance_call(address, token_address=asset.token_address)
+                multicall3_codec.encode_balance_call(address, token_address=asset.token_address)
                 for address in self.key_addresses
                 for asset in self.assets
             ),
@@ -197,7 +198,7 @@ class OperatorKeyMaintenanceService:
         allowance_keys: list[tuple[str, AssetConfiguration]] = []
         if safe_address is not None and module_address is not None:
             calls += [
-                self.multicall3_codec.encode_balance_call(safe_address, token_address=asset.token_address)
+                multicall3_codec.encode_balance_call(safe_address, token_address=asset.token_address)
                 for asset in self.assets
             ]
             # The allowance of each key for each coin its role is topped up in.
@@ -217,16 +218,16 @@ class OperatorKeyMaintenanceService:
             ]
         # In the order of the calls.
         results = iter(await endpoint.aggregate3(calls, block_hash=None))
-        balances_block_number = self.multicall3_codec.decode_uint256_result(next(results))
+        balances_block_number = multicall3_codec.decode_uint256_result(next(results))
         balances = {
-            address: {asset.symbol: self.multicall3_codec.decode_uint256_result(next(results)) for asset in self.assets}
+            address: {asset.symbol: multicall3_codec.decode_uint256_result(next(results)) for asset in self.assets}
             for address in self.key_addresses
         }
         treasury_balances: dict[str, int | None] = {}
         allowances: dict[str, dict[str, TokenAllowance | None]] = {}
         if safe_address is not None and module_address is not None:
             treasury_balances = {
-                asset.symbol: self.multicall3_codec.decode_uint256_result(next(results)) for asset in self.assets
+                asset.symbol: multicall3_codec.decode_uint256_result(next(results)) for asset in self.assets
             }
             for address, asset in allowance_keys:
                 allowances.setdefault(address, {})[asset.symbol] = self.safe_api_client.decode_token_allowance(
@@ -263,7 +264,7 @@ class OperatorKeyMaintenanceService:
             operator_address=address,
             role=role.value,
             status=state.status.value if state is not None else "not recorded yet",
-            reason=state.reason if state is not None else "",
+            reason=state.reason if state is not None else None,
             configured=address in self.key_addresses,
             latest_nonce=readings.latest_nonce_by_address.get(address),
             allocator_next_nonce=readings.next_nonce_by_address.get(address),

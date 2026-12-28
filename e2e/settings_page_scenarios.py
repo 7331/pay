@@ -193,7 +193,9 @@ class SettingsPageScenarios:
         close_reply = await self.stack.http_client.post(
             f"{self.api.url}/payment-links/{payment_link['id']}/close", headers=self.api.account_headers
         )
-        close_reply.raise_for_status()
+        self.checks.require(
+            close_reply.status_code == 200, message=f"close link: {close_reply.status_code} {close_reply.text}"
+        )
         return str(link_invoice["id"])
 
     async def check_chain_default_errors(self) -> None:
@@ -228,7 +230,9 @@ class SettingsPageScenarios:
 
     async def read_account_session(self) -> dict[str, object]:
         reply = await self.stack.http_client.get(f"{self.api.url}/sessions/current", headers=self.api.account_headers)
-        reply.raise_for_status()
+        self.checks.require(
+            reply.status_code == 200, message=f"GET /sessions/current answered {reply.status_code} {reply.text}"
+        )
         return reply.json()
 
     async def save_account_settings(self, **fields: object) -> dict[str, object]:

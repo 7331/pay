@@ -39,11 +39,10 @@ class RefundPageScenarios:
         self.public_base_url = stack.addresses.public_base_url
         self.pages = GatewayPages()
         self.documents = JSONDocuments()
+        self.invoices = ScenarioInvoices(stack)
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
         self.overpaying_payer = stack.accounts.create()
         self.underpaying_payer = stack.accounts.create()
-        self.invoices = ScenarioInvoices(stack)
-        # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
         self.wrong_coin_payer = stack.accounts.create()
         self.other_sellers_payer = stack.accounts.create()
         self.late_payer = stack.accounts.create()

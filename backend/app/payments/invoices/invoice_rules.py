@@ -27,7 +27,7 @@ from app.payments.invoices.tables import (
     MoneroPayment,
 )
 from app.payments.price_quotes.models import QuoteValue
-from app.payments.price_quotes.quote_facts_service import QuoteFactsService
+from app.payments.price_quotes.service import is_quote_live_at
 
 # Ten minutes: five mainnet blocks for the sidecar to scan the block a departed transaction landed in.
 MONERO_POOL_DEPARTURE_GRACE_SECONDS = 600
@@ -115,7 +115,7 @@ class InvoiceRules:
 
     def find_live_quote(self, quotes: Sequence[QuoteValue], *, moment: datetime) -> QuoteValue | None:
         """The newest of an invoice's quotes, given oldest first, that was live at the moment."""
-        return next((quote for quote in reversed(quotes) if QuoteFactsService().is_live_at(quote, moment=moment)), None)
+        return next((quote for quote in reversed(quotes) if is_quote_live_at(quote, moment=moment)), None)
 
     def get_offered_assets_by_chain(self, invoice: Invoice) -> dict[str, list[str]]:
         """The invoice's offered chains and coins; a row from before migration 0027 offers its own chain and coins."""

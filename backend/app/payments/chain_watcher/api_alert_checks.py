@@ -15,6 +15,7 @@ from app.payments.chain_watcher.operator_alert_recorder import (
     IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
+from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 from app.payments.sign_up_screening.service import SignUpScreeningService
@@ -46,7 +47,7 @@ class APIAlertChecks:
             )
         ]
         self.sign_up_screening_service = SignUpScreeningService(
-            redis, ip_api_client=wiring.ip_api_client, settings=wiring.screening_settings
+            redis, ip_api_client=None, settings=wiring.screening_settings
         )
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
@@ -76,13 +77,17 @@ class APIAlertChecks:
                 continue
             if seconds_since_tick is not None and seconds_since_tick <= WATCHER_SILENT_ALERT_AFTER_SECONDS:
                 continue
-            stalled_work_text = (
-                "no payment is confirmed or credited until it runs again (`docker inspect` the watcher and the "
-                "xmr-scanner containers, then their logs)."
-                if chain.kind == "monero"
-                else "no payment is confirmed, swept or refunded until it runs again (`docker inspect` its container, "
-                "then its log)."
-            )
+            match chain:
+                case MoneroChainConfiguration():
+                    stalled_work_text = (
+                        "no payment is confirmed or credited until it runs again (`docker inspect` the watcher and "
+                        "the xmr-scanner containers, then their logs)."
+                    )
+                case _:
+                    stalled_work_text = (
+                        "no payment is confirmed, swept or refunded until it runs again (`docker inspect` its "
+                        "container, then its log)."
+                    )
             silence_text = (
                 "in the last 15 minutes, or ever (no heartbeat in Redis)"
                 if seconds_since_tick is None

@@ -2,8 +2,9 @@ from collections.abc import Sequence
 from itertools import batched
 import math
 
+from app.infrastructure.evm_rpc_api import multicall3_codec
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE, Multicall3Codec
+from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 
 # A scan spreads one pass over this share of its interval worth of ticks: a tick takes longer than
@@ -13,9 +14,6 @@ PASS_SHARE_OF_INTERVAL = 0.5
 
 class HolderBalanceReader:
     """Reads what many addresses hold in one ``aggregate3``, and how many of them a scan reads a tick."""
-
-    def __init__(self) -> None:
-        self.multicall3_codec = Multicall3Codec()
 
     async def read_holder_balances(
         self,
@@ -28,7 +26,7 @@ class HolderBalanceReader:
         """Per address, in the order given, its balance by coin symbol; None for a coin whose call failed."""
         results = await endpoint.aggregate3(
             [
-                self.multicall3_codec.encode_balance_call(holder_address, token_address=asset.token_address)
+                multicall3_codec.encode_balance_call(holder_address, token_address=asset.token_address)
                 for holder_address in holder_addresses
                 for asset in assets
             ],
@@ -36,7 +34,7 @@ class HolderBalanceReader:
         )
         return [
             {
-                asset.symbol: self.multicall3_codec.decode_uint256_result(result)
+                asset.symbol: multicall3_codec.decode_uint256_result(result)
                 for asset, result in zip(assets, holder_results, strict=True)
             }
             for holder_results in batched(results, len(assets), strict=True)

@@ -11,8 +11,8 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
+from app.payments.chains.service import select_sweepable_balances
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.price_quotes.models import ChainPrices
@@ -191,6 +191,7 @@ class StaticDepositReadingsService:
             for rise in address_rises:
                 await self.record_rise(
                     row,
+                    chain=chain,
                     rise=rise,
                     prices=prices,
                     transfers=self.select_unrecorded_transfers(
@@ -252,6 +253,7 @@ class StaticDepositReadingsService:
         self,
         row: StaticDepositAddress,
         *,
+        chain: EVMChainConfiguration,
         rise: StaticDepositRise,
         prices: ChainPrices | None,
         transfers: list[StaticDepositTransfer],
@@ -307,9 +309,9 @@ class StaticDepositReadingsService:
                     else StaticDepositAddressEventType.STRAY_PAYMENT
                 ),
                 detail={
-                    "payment": self.static_deposit_address_service.present_payment(
-                        payment, chain=self.chains_service.get_chain(row.chain_key)
-                    ).model_dump(mode="json")
+                    "payment": self.static_deposit_address_service.present_payment(payment, chain=chain).model_dump(
+                        mode="json"
+                    )
                 },
             )
 
@@ -339,7 +341,7 @@ class StaticDepositReadingsService:
         """A sweep when it holds at least a minimum sweep in a coin its sweeps move: the tokens the operator told it
         to skip stay out of the check and out of the sweep, so one unsweepable token does not block every later
         payment."""
-        if not row.sweep_blocked and AssetFactsService().select_sweepable_balances(
+        if not row.sweep_blocked and select_sweepable_balances(
             reading.balances_by_symbol,
             assets=[asset for asset in chain.assets if asset.symbol not in row.skipped_sweep_token_symbols],
         ):
@@ -408,14 +410,16 @@ class StaticDepositReadingsService:
         a sweep without them. False when one is already active."""
         if (row := await self.repository.find_static_deposit_address(static_deposit_address_id, lock=True)) is None:
             raise ValueError("No deposit address with that id.")
-        skipped_assets = [
-            self.chains_service.get_asset(row.chain_key, symbol=symbol) for symbol in skipped_asset_symbols
-        ]
+        chain = self.chains_service.get_evm_chain(row.chain_key)
+        skipped_assets = []
+        for symbol in skipped_asset_symbols:
+            if (asset := self.chains_service.chain_facts_service.find_asset(chain, symbol=symbol)) is None:
+                raise ValueError(f"skip-token: {chain.key} has no asset {symbol!r}")
+            skipped_assets.append(asset)
         if any(asset.token_address is None for asset in skipped_assets):
             raise ValueError("skip-token: the contract always forwards the native coin; it cannot be skipped")
         kept_symbols = set() if clears_skipped_tokens else set(row.skipped_sweep_token_symbols)
         skipped_symbols = kept_symbols | {asset.symbol for asset in skipped_assets}
-        chain = self.chains_service.get_evm_chain(row.chain_key)
         row.skipped_sweep_token_symbols = [asset.symbol for asset in chain.assets if asset.symbol in skipped_symbols]
         row.sweep_blocked = False
         recorded = await self.request_sweep(row, chain=chain)

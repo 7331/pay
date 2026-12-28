@@ -59,7 +59,9 @@ class GatewayAPI:
     async def read_payment_link(self, payment_link_id: str) -> dict[str, object]:
         """The account's view of its quantity link."""
         reply = await self.http_client.get(f"{self.url}/payment-links/{payment_link_id}", headers=self.account_headers)
-        reply.raise_for_status()
+        self.checks.require(
+            reply.status_code == 200, message=f"read {payment_link_id}: {reply.status_code} {reply.text}"
+        )
         return reply.json()
 
     async def read_list_pages(

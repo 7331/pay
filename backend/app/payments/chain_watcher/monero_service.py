@@ -52,12 +52,14 @@ class MoneroChainWatcherService:
                     return True
                 case MoneroChainHealth() as chain_health:
                     pass
-            if self.monero_scanner_health_service.is_tick_stale(self.chain, chain_health=chain_health):
+            if (
+                stale_tick_age_seconds := self.monero_scanner_health_service.find_stale_tick_age_seconds(
+                    self.chain, chain_health=chain_health
+                )
+            ) is not None:
                 logger.warning(
                     "The Monero scanner sidecar answered, but its scan loop has not completed a tick within 3 poll intervals; this tick reads and credits nothing",
-                    seconds_since_tick=int(
-                        self.monero_scanner_health_service.count_seconds_since(chain_health.last_completed_tick_at)
-                    ),
+                    seconds_since_tick=int(stale_tick_age_seconds),
                 )
                 return True
             if wallets_are_unusable := chain_health.unusable_wallet_count > 0:

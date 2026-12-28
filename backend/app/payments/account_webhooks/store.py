@@ -10,7 +10,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 import structlog
 
-from app.infrastructure.redis.keys import RedisKeyBuilder
+from app.infrastructure.redis.client import build_redis_key
 
 logger = structlog.get_logger(__name__)
 
@@ -18,7 +18,7 @@ INVALID_DISCORD_REQUEST_WINDOW_SECONDS = 600
 INVALID_DISCORD_REQUESTS_BEFORE_PAUSE = 2000
 UNEXPLAINED_RATE_LIMIT_PAUSE_SECONDS = 600.0
 PAUSE_READ_TIMEOUT_SECONDS = 0.5
-DISCORD_SENDS_PAUSED_KEY = RedisKeyBuilder().build("account_webhooks", "v1", "discord_sends_paused")
+DISCORD_SENDS_PAUSED_KEY = build_redis_key("account_webhooks", "v1", "discord_sends_paused")
 
 
 class DiscordSendPauseStore:
@@ -26,7 +26,7 @@ class DiscordSendPauseStore:
         self.client = client
 
     def build_invalid_discord_requests_key(self, window_index: int) -> str:
-        return RedisKeyBuilder().build("account_webhooks", "v1", "invalid_discord_requests", window_index)
+        return build_redis_key("account_webhooks", "v1", "invalid_discord_requests", window_index)
 
     async def is_discord_sending_paused(self) -> bool:
         try:

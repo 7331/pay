@@ -69,12 +69,12 @@ class PaymentChecksService:
                 result = await self.check_monero_invoice_payment(
                     invoice, chain=chain, transaction_hash_text=transaction_hash_text
                 )
-            case _:
+            case EVMChainConfiguration():
                 result = await self.check_evm_invoice_payment(
-                    invoice,
-                    chain=self.invoice_service.chains_service.get_evm_chain(chain.key),
-                    transaction_hash_text=transaction_hash_text,
+                    invoice, chain=chain, transaction_hash_text=transaction_hash_text
                 )
+            case _:
+                raise ValueError(f"unsupported chain configuration: {chain.key}")
         logger.info(
             "The payer's I-paid check answered",
             invoice_id=invoice.id,
@@ -87,7 +87,7 @@ class PaymentChecksService:
             else None
         )
         return PaymentCheckResponse(
-            outcome=result.outcome.value,
+            outcome=result.outcome,
             asset_symbol=result.asset_symbol,
             amount=InvoicePresenter().format_optional_base_units(result.amount_base_units, asset=asset),
             invoice=await self.invoice_service.read_public_invoice(invoice.id),
@@ -255,14 +255,15 @@ class PaymentChecksService:
         """Without a transaction id we look at the rows the scanner already found, and with one the scanner checks that
         transaction. This never credits the invoice: the scanner writes the row and the watcher credits it."""
         asset_symbol = chain.assets[0].symbol
-        invoice_rows = await self.repository.list_monero_payments([invoice.id])
         if transaction_hash_text is None:
+            invoice_rows = await self.repository.list_monero_payments([invoice.id])
             return self.check_invoice_rows_without_txid(invoice, invoice_rows=invoice_rows, asset_symbol=asset_symbol)
         if MONERO_TXID_PATTERN.fullmatch(txid := transaction_hash_text.strip().lower()) is None:
             return PaymentCheckResult(outcome=PaymentCheckOutcome.HASH_MALFORMED)
         transaction_check = await self.fetch_transaction_check(invoice, chain=chain, txid=txid)
         if transaction_check.outcome in SIDECAR_OUTCOMES:
             return PaymentCheckResult(outcome=SIDECAR_OUTCOMES[transaction_check.outcome])
+        invoice_rows = await self.repository.list_monero_payments([invoice.id])
         outcome = self.decide_monero_transaction_outcome(invoice, chain=chain, txid=txid, invoice_rows=invoice_rows)
         return PaymentCheckResult(
             outcome=outcome, asset_symbol=asset_symbol, amount_base_units=transaction_check.amount_piconero
@@ -294,7 +295,7 @@ class PaymentChecksService:
         self, invoice: Invoice, *, chain: MoneroChainConfiguration, txid: str
     ) -> MoneroTransactionCheck:
         """The sidecar's check of one txid against the invoice wallet; a sidecar or node failure is unavailable."""
-        match await self.monero_sidecar.check_transaction(chain.key, txid=txid, invoice_id=invoice.id):
+        match await self.monero_sidecar.check_transaction(chain.key, transaction_id=txid, invoice_id=invoice.id):
             case MoneroSidecarFailureKind():
                 raise HTTPException(
                     status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE

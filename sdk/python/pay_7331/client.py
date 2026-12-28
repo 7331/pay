@@ -139,7 +139,8 @@ class Invoices:
         ``lifetime_seconds``: how long the customer has to pay.
         ``underpayment_tolerance_percent``: how much less still counts as paid.
         ``underpaid_open_until``: when an underpaid invoice stops taking top-ups; never, when left out.
-        ``return_url``, ``success_url``: where the page links back to, and where it links after paying.
+        ``return_url``: where the page links back to before paying (and after paying when ``success_url`` is absent).
+        ``success_url``: where the page links after paying.
         ``callback_url``: gets this invoice's events too, signed like your webhook, which must be set.
         ``allow_contract_destination``: needed when ``destination_address`` is a contract, such as a Safe."""
         return self.transport.send(

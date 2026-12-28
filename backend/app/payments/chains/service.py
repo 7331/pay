@@ -1,17 +1,92 @@
+from collections.abc import Iterable, Mapping
+from decimal import Decimal
 from http import HTTPStatus
 
 from fastapi import HTTPException
 
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import (
+    DEFAULT_ACCURACY_PERCENT,
+    DEFAULT_INVOICE_LIFETIME_SECONDS,
     AssetConfiguration,
+    ChainAsset,
     ChainConfiguration,
     ChainListResponse,
     EVMChainConfiguration,
+    InvoiceChain,
+    ListedChainResponse,
     MoneroChainConfiguration,
 )
+from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+
+# Monero's target block time: 2 minutes.
+MONERO_SECONDS_PER_BLOCK = 120
+
+
+def convert_to_base_units(asset: AssetConfiguration, *, amount: Decimal) -> int:
+    """An amount in token units (as chains.toml writes them) in base units."""
+    return int(amount.scaleb(asset.decimals))
+
+
+def get_minimum_sweep_base_units(asset: AssetConfiguration) -> int:
+    return int(asset.minimum_sweep_amount.scaleb(asset.decimals))
+
+
+def select_sweepable_balances(
+    balances_by_symbol: Mapping[str, int | None], *, assets: Iterable[AssetConfiguration]
+) -> dict[str, int]:
+    """The balances worth a sweep: at least their coin's minimum. A coin that could not be read is left out."""
+    return {
+        asset.symbol: balance
+        for asset in assets
+        if (balance := balances_by_symbol.get(asset.symbol)) is not None
+        and balance >= get_minimum_sweep_base_units(asset)
+    }
+
+
+def present_asset(asset: AssetConfiguration) -> ChainAsset:
+    return ChainAsset(symbol=asset.symbol, name=asset.name, decimals=asset.decimals, token_address=asset.token_address)
+
+
+def present_chain(chain: ChainConfiguration) -> InvoiceChain:
+    match chain:
+        case EVMChainConfiguration():
+            evm_chain_id = chain.chain_id
+            expected_finality_seconds = chain.expected_finality_seconds
+            required_confirmations = None
+        case MoneroChainConfiguration():
+            evm_chain_id = None
+            expected_finality_seconds = chain.confirmations_final * MONERO_SECONDS_PER_BLOCK
+            required_confirmations = chain.confirmations_final
+        case _:
+            raise NotImplementedError
+    return InvoiceChain(
+        id=chain.key,
+        name=chain.name,
+        kind=chain.kind,
+        evm_chain_id=evm_chain_id,
+        explorer_url=chain.explorer_url,
+        expected_finality_seconds=expected_finality_seconds,
+        required_confirmations=required_confirmations,
+    )
+
+
+def present_listed_chain(chain: ChainConfiguration) -> ListedChainResponse:
+    presented = present_chain(chain)
+    return ListedChainResponse(
+        id=presented.id,
+        name=presented.name,
+        kind=presented.kind,
+        evm_chain_id=presented.evm_chain_id,
+        explorer_url=presented.explorer_url,
+        expected_finality_seconds=presented.expected_finality_seconds,
+        required_confirmations=presented.required_confirmations,
+        assets=[present_asset(asset) for asset in chain.assets],
+        default_accepted_assets=ChainFactsService().list_default_accepted_asset_symbols(chain),
+        default_invoice_lifetime_seconds=DEFAULT_INVOICE_LIFETIME_SECONDS,
+        default_underpayment_tolerance_percent=DecimalAmountFormatter().format_decimal_text(DEFAULT_ACCURACY_PERCENT),
+    )
 
 
 class ChainsService:
@@ -19,7 +94,6 @@ class ChainsService:
 
     def __init__(self, *, chains: list[ChainConfiguration]) -> None:
         self.chain_facts_service = ChainFactsService()
-        self.chain_presenter = ChainPresenter()
         self.chains_by_key = {chain.key: chain for chain in chains}
         self.chains = list(self.chains_by_key.values())
         self.evm_chains: list[EVMChainConfiguration] = []
@@ -65,9 +139,7 @@ class ChainsService:
         one is the one `/`'s public invoices use."""
         return ChainListResponse(
             items=[
-                self.chain_presenter.present_listed_chain(chain)
-                for chain in self.chains
-                if self.chain_facts_service.takes_invoices(chain)
+                present_listed_chain(chain) for chain in self.chains if self.chain_facts_service.takes_invoices(chain)
             ],
             next_cursor=None,
         )

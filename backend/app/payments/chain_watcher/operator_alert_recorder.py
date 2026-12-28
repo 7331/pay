@@ -2,15 +2,14 @@
 setting asks. A problem not seen for a while is over, so it alerts again when it comes back. A
 database lock keeps the API and the watcher from alerting twice."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 import time
 
 import structlog
 
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
-from app.payments.account_webhooks.operator_alert_repeat_reader import OperatorAlertRepeatReader
+from app.payments.account_webhooks.service import AccountWebhookService
 from app.payments.chain_watcher.enums import OperatorAlertOutcome
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceConfigurationReader, InvoiceSettings
@@ -44,6 +43,7 @@ class OperatorAlertRecorder:
         chains_service: ChainsService,
     ) -> None:
         self.session_factory = session_factory
+        self.invoice_settings = invoice_settings
         self.operator_alert_account_id = InvoiceConfigurationReader().find_operator_alert_account_id(invoice_settings)
         self.public_base_url = public_base_url
         self.chains_service = chains_service
@@ -89,80 +89,29 @@ class OperatorAlertRecorder:
             account_event_service = AccountEventService(
                 session, public_base_url=self.public_base_url, chains_service=self.chains_service
             )
-            # The API's workers, the watcher and the CLI all record: the read of the problems and their writes must not
-            # interleave between them (2026-10-13).
-            await account_event_service.lock_operator_alert_recording()
-            now = datetime.now(UTC)
-            account_id = await account_event_service.account_service.find_operator_account_id(
-                self.operator_alert_account_id
+            account_webhook_service = AccountWebhookService(
+                session,
+                public_base_url=self.public_base_url,
+                chains_service=self.chains_service,
+                invoice_settings=self.invoice_settings,
+                allow_private_hosts=False,
             )
-            if account_id is None:
-                for finding in due_findings:
-                    self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=False)
-                return OperatorAlertOutcome.LOGGED_ONLY
-            await account_event_service.delete_operator_alert_problems_last_seen_before(
-                now - OPERATOR_ALERT_PROBLEM_FORGOTTEN_AFTER
+            account_found, recorded_findings = await account_event_service.record_operator_alert_findings(
+                due_findings,
+                operator_alert_account_id=self.operator_alert_account_id,
+                find_repeat_hours=account_webhook_service.find_operator_alert_repeat_hours,
+                chain_key=chain_key,
+                problem_cleared_after=problem_cleared_after,
+                forgotten_after=OPERATOR_ALERT_PROBLEM_FORGOTTEN_AFTER,
+                reminder_slack=OPERATOR_ALERT_REMINDER_SLACK,
             )
-            repeat_hours = await OperatorAlertRepeatReader(session).find_operator_alert_repeat_hours(account_id)
-            problems_by_key = await account_event_service.list_operator_alert_problems(
-                [finding.problem_key for finding in due_findings]
-            )
-            outcome = OperatorAlertOutcome.NOTHING_DUE
+        if not account_found:
             for finding in due_findings:
-                is_reminder = False
-                if (problem := problems_by_key.get(finding.problem_key)) is None:
-                    problem = await account_event_service.insert_operator_alert_problem(
-                        finding.problem_key, seen_at=now
-                    )
-                    problems_by_key[finding.problem_key] = problem
-                elif now - problem.last_seen_at > problem_cleared_after:
-                    # It cleared and came back: a new problem.
-                    problem.created_at = problem.last_seen_at = problem.last_alerted_at = now
-                else:
-                    problem.last_seen_at = now
-                    # No Discord webhook, or one that repeats nothing.
-                    if not repeat_hours or (
-                        now - problem.last_alerted_at < timedelta(hours=repeat_hours) - OPERATOR_ALERT_REMINDER_SLACK
-                    ):
-                        continue
-                    problem.last_alerted_at = now
-                    is_reminder = True
-                await self.record_operator_alert(
-                    finding,
-                    first_seen_at=problem.created_at,
-                    is_reminder=is_reminder,
-                    chain_key=chain_key,
-                    account_id=account_id,
-                    account_event_service=account_event_service,
-                )
-                outcome = OperatorAlertOutcome.RECORDED
-        return outcome
-
-    async def record_operator_alert(
-        self,
-        finding: ReconciliationFinding,
-        *,
-        first_seen_at: datetime,
-        is_reminder: bool,
-        chain_key: str | None,
-        account_id: int,
-        account_event_service: AccountEventService,
-    ) -> None:
-        self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=True)
-        await account_event_service.record_account_event(
-            None,
-            account_id=account_id,
-            event_type=AccountEventType.OPERATOR_ALERT,
-            data={
-                "kind": finding.alert_kind,
-                "message": finding.message,
-                "problem_key": finding.problem_key,
-                "chain_id": chain_key,
-                "invoice_id": finding.invoice_id,
-                "first_seen_at": first_seen_at.isoformat(),
-                "is_reminder": is_reminder,
-            },
-        )
+                self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=False)
+            return OperatorAlertOutcome.LOGGED_ONLY
+        for finding in recorded_findings:
+            self.log_operator_alert(finding, chain_key=chain_key, recorded_on_account=True)
+        return OperatorAlertOutcome.RECORDED if recorded_findings else OperatorAlertOutcome.NOTHING_DUE
 
     def log_operator_alert(
         self, finding: ReconciliationFinding, *, chain_key: str | None, recorded_on_account: bool

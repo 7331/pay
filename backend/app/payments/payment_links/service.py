@@ -36,7 +36,7 @@ from app.payments.payment_links.tables import PaymentLink
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.enums import RequestErrorCode
-from app.shared.identifiers import PublicIDGenerator
+from app.shared.identifiers import generate_public_id
 from app.shared.page_cursor_codec import PageCursorCodec
 
 logger = structlog.get_logger(__name__)
@@ -194,7 +194,7 @@ class PaymentLinkService:
         first_chain_key = next(iter(offered_symbols))
         payment_link = await self.repository.insert_payment_link(
             PaymentLink(
-                id=PublicIDGenerator().generate_public_id("lnk_"),
+                id=generate_public_id("lnk_"),
                 account_id=account_id,
                 chain_key=first_chain_key,
                 assets=offered_symbols[first_chain_key],

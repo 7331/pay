@@ -12,11 +12,9 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.models import Multicall3Result
-from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import EVMChainConfiguration
+from app.payments.chains.service import select_sweepable_balances
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import DepositRecoveryRequest, InvoicePaymentTarget, RecoveredDeposit
 from app.payments.invoices.wiring import InvoiceWiring
@@ -31,7 +29,6 @@ class EVMDepositService:
     def __init__(self, wiring: InvoiceWiring) -> None:
         self.wiring = wiring
         self.holder_balance_reader = HolderBalanceReader()
-        self.multicall3_codec = Multicall3Codec()
 
     def derive_invoice_salt(self, invoice_id: str) -> bytes:
         """The invoice's 32-byte CREATE2 salt, an HMAC of its id under ``PAY_INVOICE_SALT_SEED``, so the seed gives it back
@@ -76,22 +73,26 @@ class EVMDepositService:
         if allow_contract_destination:
             return address, chains
         passed_chains: list[EVMChainConfiguration] = []
-        unreachable: HTTPException | None = None
+        unreachable_error: httpx.HTTPError | None = None
         for chain in chains:
             try:
-                with_code = await self.read_from_chain(
-                    lambda endpoint: endpoint.read_addresses_with_code([address]), chain=chain
+                with_code = await self.wiring.rpc_clients[chain.key].call_with_failover(
+                    lambda endpoint: endpoint.read_addresses_with_code([address])
                 )
-            except HTTPException as error:
+            except httpx.HTTPError as error:
                 if not defaulted_chains:
-                    raise
-                unreachable = error
+                    raise HTTPException(
+                        status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE
+                    ) from error
+                unreachable_error = error
                 continue
             if with_code:
                 raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.DESTINATION_IS_CONTRACT)
             passed_chains.append(chain)
-        if not passed_chains and unreachable is not None:
-            raise unreachable
+        if not passed_chains and unreachable_error is not None:
+            raise HTTPException(
+                status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE
+            ) from unreachable_error
         return address, passed_chains
 
     async def predict_deposit(
@@ -123,7 +124,7 @@ class EVMDepositService:
             ),
             chain=chain,
         )
-        if AssetFactsService().select_sweepable_balances(balance_by_symbol, assets=chain.assets):
+        if select_sweepable_balances(balance_by_symbol, assets=chain.assets):
             return True
         if None in balance_by_symbol.values():
             raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE)
@@ -142,30 +143,21 @@ class EVMDepositService:
             raise ValueError(f"no deposit factory is configured on {chain.key}")
         invoice_salt = self.derive_invoice_salt(recovery_request.invoice_id)
 
-        async def predict_and_read_balances(endpoint: EVMRPCEndpoint) -> tuple[str, list[Multicall3Result]]:
+        async def predict_and_read_balances(endpoint: EVMRPCEndpoint) -> tuple[str, dict[str, int | None]]:
             deposit_address = await factory_client.predict_deposit_address(
                 endpoint, invoice_salt=invoice_salt, destination_address=destination_address
             )
-            balance_calls = [
-                self.multicall3_codec.encode_balance_call(deposit_address, token_address=asset.token_address)
-                for asset in chain.assets
-            ]
-            return deposit_address, await endpoint.aggregate3(balance_calls, block_hash=None)
+            (balance_by_symbol,) = await self.holder_balance_reader.read_holder_balances(
+                endpoint, holder_addresses=[deposit_address], assets=chain.assets, block_hash=None
+            )
+            return deposit_address, balance_by_symbol
 
-        deposit_address, balance_results = await self.wiring.rpc_clients[chain.key].call_with_failover(
+        deposit_address, balance_by_symbol = await self.wiring.rpc_clients[chain.key].call_with_failover(
             predict_and_read_balances
         )
         # None for a failed call and for an empty answer (a token without code on this fork), so one bad token never
         # stops a recovery.
-        balances = [
-            (
-                asset,
-                self.multicall3_codec.decode_uint256(result.return_data)
-                if result.succeeded and len(result.return_data) == 32
-                else None,
-            )
-            for asset, result in zip(chain.assets, balance_results, strict=True)
-        ]
+        balances = [(asset, balance_by_symbol[asset.symbol]) for asset in chain.assets]
         # Only tokens holding money: a listed token that fails its transfer reverts the whole sweep;
         # the native balance always goes with it.
         sweep_token_addresses = [

@@ -21,6 +21,9 @@ class ScheduleStatus(StrEnum):
     COMPLETED = "completed"
 
 
+LIVE_SCHEDULE_STATUSES = frozenset({ScheduleStatus.ACTIVE, ScheduleStatus.PAUSED})
+
+
 class InvoiceScheduleErrorCode(StrEnum):
     """Why a request about a schedule fails: the answer's ``detail``."""
 

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts.enums import SupportContactKind
 from app.payments.accounts.tables import SUPPORT_CONTACT_MAXIMUM_LENGTH
-from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
+from app.payments.chains.models import AccuracyPercent, InvoiceLifetimeSeconds
 from app.shared.models import APIRequest, APIResponse, SingleLineText
 
 # `__Host-`: the browser takes it only with Secure, Path=/ and no Domain, so no subdomain can set or shadow it

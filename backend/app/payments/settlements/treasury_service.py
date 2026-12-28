@@ -10,18 +10,18 @@ from eth_typing import HexStr
 from eth_utils import keccak, to_checksum_address
 from pydantic import SecretStr
 
+from app.infrastructure.evm_rpc_api import multicall3_codec
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import Multicall3Result, TransactionReceipt
-from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.infrastructure.postgres.client import SessionFactory
 from app.infrastructure.safe_api.client import DAILY_RESET_MINUTES, SafeAPIClient
 from app.infrastructure.safe_api.models import SafeCall
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
+from app.payments.chains.service import convert_to_base_units
 from app.payments.settlements.enums import (
     ACTIVE_STATUSES,
     OperationKind,
@@ -53,7 +53,6 @@ class TreasuryService:
         self.key_addresses = key_addresses
         self.rpc_client = rpc_client
         self.session_factory = session_factory
-        self.multicall3_codec = Multicall3Codec()
         self.safe_api_client = SafeAPIClient()
         self.operation_gas_service = OperationGasService(session_factory=session_factory)
 
@@ -166,7 +165,7 @@ class TreasuryService:
             (
                 address,
                 (asset := assets_by_symbol[rule.asset_symbol]),
-                AssetFactsService().convert_to_base_units(asset, amount=rule.daily_allowance_amount),
+                convert_to_base_units(asset, amount=rule.daily_allowance_amount),
             )
             for address in active_addresses
             for rule in ChainFactsService().list_top_up_rules(chain, role=self.key_addresses[address])
@@ -348,7 +347,7 @@ class TreasuryService:
         return TreasuryStatus(
             safe_address=safe_address,
             owners=self.safe_api_client.decode_owners(results[0]),
-            threshold=self.multicall3_codec.decode_uint256_result(results[1]),
+            threshold=multicall3_codec.decode_uint256_result(results[1]),
             module_enabled=self.safe_api_client.decode_bool(results[2]),
             delegates={
                 address: None

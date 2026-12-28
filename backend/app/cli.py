@@ -30,7 +30,7 @@ from app.payments.chain_watcher.operator_alert_recorder import (
 from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.models import DepositRecoveryRequest
 from app.payments.settlements.models import ReconciliationFinding
-from app.shared.logging_configurator import LoggingConfigurator
+from app.shared.logging_configurator import configure_logging
 
 cli_application = typer.Typer(no_args_is_help=True, add_completion=False)
 refunds_application = typer.Typer(no_args_is_help=True, help="Refunds that wait for the owner (needs_owner).")
@@ -434,5 +434,5 @@ def status_command(
 
 
 if __name__ == "__main__":
-    LoggingConfigurator().configure_logging(LoggingSettings().log_level)
+    configure_logging(LoggingSettings().log_level)
     cli_application()

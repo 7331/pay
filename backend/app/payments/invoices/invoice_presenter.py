@@ -6,13 +6,13 @@ from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import quote as quote_url_text
 
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
     EVMChainConfiguration,
     MoneroChainConfiguration,
 )
+from app.payments.chains.service import present_asset, present_chain
 from app.payments.invoices.accounting_service import InvoiceAccountingService
 from app.payments.invoices.enums import InvoiceStatus, InvoiceSweepStatus
 from app.payments.invoices.invoice_rules import InvoiceRules
@@ -31,7 +31,7 @@ from app.payments.invoices.models import (
 )
 from app.payments.invoices.refund_rules import RefundRules
 from app.payments.price_quotes.models import ChainPrices
-from app.payments.price_quotes.quote_facts_service import QuoteFactsService
+from app.payments.price_quotes.service import get_fiat_price_usd
 from app.payments.settlements.enums import ACTIVE_STATUSES, OperationFailureReason, OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
 from app.shared.base_unit_converter import BaseUnitConverter
@@ -43,7 +43,6 @@ CENT = Decimal("0.01")
 class InvoicePresenter:
     def __init__(self) -> None:
         self.chain_facts_service = ChainFactsService()
-        self.chain_presenter = ChainPresenter()
         self.invoice_accounting_service = InvoiceAccountingService()
         self.invoice_rules = InvoiceRules()
         self.refund_rules = RefundRules()
@@ -68,10 +67,8 @@ class InvoicePresenter:
             is_sweep_blocked=invoice.sweep_blocked,
             # By the pick itself: a coin the gateway no longer lists still names its network. A network switched off
             # has nothing to show.
-            chain=self.chain_presenter.present_chain(chain)
-            if chain is not None and invoice.asset_symbol is not None
-            else None,
-            asset=self.chain_presenter.present_asset(asset) if asset is not None else None,
+            chain=present_chain(chain) if chain is not None and invoice.asset_symbol is not None else None,
+            asset=present_asset(asset) if asset is not None else None,
             payment_options=self.present_invoice_payment_options(snapshot),
             deposit_address=invoice.deposit_address if asset is not None else None,
             amount_due=self.format_optional_base_units(amount_due, asset=asset),
@@ -278,8 +275,8 @@ class InvoicePresenter:
         ``prices_by_chain`` lacks a chain whose prices could not be read: its options have no amount."""
         return [
             PaymentOption(
-                chain=self.chain_presenter.present_chain(chains_by_key[chain_key]),
-                asset=self.chain_presenter.present_asset(asset),
+                chain=present_chain(chains_by_key[chain_key]),
+                asset=present_asset(asset),
                 amount=self.estimate_fiat_amount(
                     fiat_amount, fiat_currency=fiat_currency, asset=asset, prices=prices_by_chain.get(chain_key)
                 ),
@@ -295,7 +292,7 @@ class InvoicePresenter:
         """The coin's amount for ``fiat_amount`` at the live feed price, rounded as a quote is; None without a price."""
         if prices is None:
             return None
-        fiat_price_usd = QuoteFactsService().get_fiat_price_usd(prices, fiat_currency=fiat_currency)
+        fiat_price_usd = get_fiat_price_usd(prices, fiat_currency=fiat_currency)
         amount_base_units = BaseUnitConverter().ceil_to_base_units(
             fiat_amount * fiat_price_usd / prices.asset_prices_usd[asset.symbol],
             decimals=asset.decimals,

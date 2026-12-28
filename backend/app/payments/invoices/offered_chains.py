@@ -8,11 +8,15 @@ from http import HTTPStatus
 from fastapi import HTTPException
 from pydantic import JsonValue
 
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import ChainErrorCode
-from app.payments.chains.invoice_payment_terms import DEFAULT_ACCURACY_PERCENT, DEFAULT_INVOICE_LIFETIME_SECONDS
-from app.payments.chains.models import AssetConfiguration, ChainConfiguration
+from app.payments.chains.models import (
+    DEFAULT_ACCURACY_PERCENT,
+    DEFAULT_INVOICE_LIFETIME_SECONDS,
+    AssetConfiguration,
+    ChainConfiguration,
+)
+from app.payments.chains.service import get_minimum_sweep_base_units
 from app.payments.invoices.enums import FiatCurrency, InvoiceErrorCode
 from app.payments.invoices.models import InvoiceOffer, InvoicePaymentTerms, NewInvoice
 from app.payments.invoices.tables import Invoice
@@ -219,7 +223,7 @@ class InvoiceOffers:
 
     def raise_if_below_minimum_sweep(self, amount_due_base_units: int, *, asset: AssetConfiguration) -> None:
         """An invoice for less than the asset's minimum sweep amount would cost more gas to sweep than it brings."""
-        if amount_due_base_units < AssetFactsService().get_minimum_sweep_base_units(asset):
+        if amount_due_base_units < get_minimum_sweep_base_units(asset):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.AMOUNT_BELOW_ASSET_MINIMUM)
 
     def find_single_asset(self, offered: dict[str, list[AssetConfiguration]]) -> AssetConfiguration | None:
@@ -244,9 +248,11 @@ class InvoiceOffers:
         """Each offered chain's terms, in the offer's order. The saved defaults are the account's (empty signed out)."""
         return {
             chain_key: InvoicePaymentTerms(
-                lifetime_seconds=new_invoice.lifetime_seconds
-                or saved_lifetime_seconds_by_chain.get(chain_key)
-                or DEFAULT_INVOICE_LIFETIME_SECONDS,
+                lifetime_seconds=(
+                    new_invoice.lifetime_seconds
+                    if new_invoice.lifetime_seconds is not None
+                    else saved_lifetime_seconds_by_chain.get(chain_key, DEFAULT_INVOICE_LIFETIME_SECONDS)
+                ),
                 accuracy_percent=(
                     new_invoice.accuracy_percent
                     if new_invoice.accuracy_percent is not None

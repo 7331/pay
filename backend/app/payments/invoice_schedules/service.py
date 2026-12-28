@@ -31,7 +31,7 @@ from app.payments.invoices.service import InvoiceService
 from app.shared.base_unit_converter import BaseUnitConverter
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.enums import RequestErrorCode
-from app.shared.identifiers import PublicIDGenerator
+from app.shared.identifiers import generate_public_id
 from app.shared.page_cursor_codec import PageCursorCodec
 
 logger = structlog.get_logger(__name__)
@@ -50,15 +50,14 @@ RETRY_IN_SECONDS_BY_FAILURES = [60, 120, 300, 900, 1800, 3600]
 class InvoiceScheduleService:
     """An account's invoice schedules and the watcher's billing of their due periods, on one session."""
 
-    def __init__(self, invoice_service: InvoiceService) -> None:
+    def __init__(self, invoice_service: InvoiceService, *, maximum_schedules: int = 1_000) -> None:
         self.repository = InvoiceScheduleRepository(session=invoice_service.repository.session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
+        self.maximum_schedules = maximum_schedules
         self.account_preferences_service = AccountPreferencesService(
             self.repository.session, chains_service=self.chains_service
         )
-
-    # The periods
 
     def compute_period_start(self, invoice_schedule: InvoiceSchedule, *, period_index: int) -> datetime:
         """When period ``period_index`` (0 is the first) starts."""
@@ -212,7 +211,6 @@ class InvoiceScheduleService:
         schedule_request: CreateScheduleRequest,
         *,
         account_access: AccountAccess | AccountAPITokenAccess,
-        maximum_schedules: int,
     ) -> ScheduleResponse:
         """Makes the schedule after the checks its first invoice would get, except the price, which each invoice quotes
         when it is due. Every offered chain must answer now, since the runner does not check the destination again.
@@ -246,10 +244,10 @@ class InvoiceScheduleService:
                 schedule_request.callback_url, account_id=account_id
             )
         await self.repository.lock_account_invoice_schedule_creation(account_id)
-        if await self.repository.count_live_account_invoice_schedules(account_id) >= maximum_schedules:
+        if await self.repository.count_live_account_invoice_schedules(account_id) >= self.maximum_schedules:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.TOO_MANY_SCHEDULES)
         new_schedule = InvoiceSchedule(
-            id=PublicIDGenerator().generate_public_id("sch_"),
+            id=generate_public_id("sch_"),
             account_id=account_id,
             status=ScheduleStatus.ACTIVE.value,
             amount=format(amount, "f"),
@@ -312,6 +310,8 @@ class InvoiceScheduleService:
     def resolve_schedule_window(self, schedule_request: CreateScheduleRequest) -> tuple[datetime, datetime | None]:
         """When the schedule starts (now when not given) and ends, in UTC; an end date next to
         ``ends_after_invoice_count``, or at or before the start, is a 400."""
+        if schedule_request.ends_at is not None and schedule_request.ends_after_invoice_count is not None:
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CONFLICTING_FIELDS)
         starts_at = datetime.now(UTC)
         if schedule_request.starts_at is not None:
             starts_at = self.invoice_service.invoice_rules.read_time_near_now(
@@ -322,8 +322,6 @@ class InvoiceScheduleService:
         ends_at = self.invoice_service.invoice_rules.read_time_near_now(
             schedule_request.ends_at, field="ends_at"
         ).astimezone(UTC)
-        if schedule_request.ends_after_invoice_count is not None:
-            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CONFLICTING_FIELDS)
         if ends_at <= starts_at:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
         return starts_at, ends_at

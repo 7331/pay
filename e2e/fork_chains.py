@@ -49,9 +49,9 @@ class ForkStackSettings(BaseSettings):
     # Left out: a few blocks behind the head.
     polygon_fork_block_number: int | None = None
     # The Docker network of the cache, which the Polygon anvil then joins.
-    fork_state_network: str = ""
+    fork_state_network: str | None = None
     # What the stack's throwaway keys follow from (StackAccounts).
-    account_seed: str = ""
+    account_seed: str | None = None
     # The docs' example responses are written over the committed file instead of compared with it.
     write_docs_responses: bool = False
 
@@ -154,7 +154,7 @@ class StackAccounts:
     order they are made, so parallel stacks sharing the run's seed ask the forked endpoint for the same addresses only
     once."""
 
-    def __init__(self, seed: str) -> None:
+    def __init__(self, seed: str | None) -> None:
         self.seed = seed or secrets.token_hex(32)
         self.by_address: dict[str, LocalAccount] = {}
         # The sweeper pool (PAY_SWEEPER_PRIVATE_KEYS_LOCAL_FORK): fresh keys, so a scenario can also sign

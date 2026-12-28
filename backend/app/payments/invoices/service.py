@@ -19,9 +19,9 @@ from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
 from app.payments.account_events.service import AccountEventService
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
+from app.payments.chains.service import get_minimum_sweep_base_units
 from app.payments.invoices.enums import (
     REFUNDABLE_STATUSES,
     UNPAID_STATUSES,
@@ -29,6 +29,7 @@ from app.payments.invoices.enums import (
     InvoiceErrorCode,
     InvoiceEventType,
     InvoiceStatus,
+    QRKind,
 )
 from app.payments.invoices.evm_deposit_service import EVMDepositService
 from app.payments.invoices.invoice_creation import InvoiceCreation
@@ -55,8 +56,7 @@ from app.payments.invoices.tables import Invoice
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.payments.price_quotes.models import ChainPrices
-from app.payments.price_quotes.quote_facts_service import QuoteFactsService
-from app.payments.price_quotes.service import PriceQuoteService
+from app.payments.price_quotes.service import PriceQuoteService, is_quote_live_at
 from app.payments.settlements.enums import OperationStatus
 from app.payments.settlements.service import SettlementService
 from app.shared.base_unit_converter import BaseUnitConverter
@@ -314,11 +314,11 @@ class InvoiceService:
             ),
         )
 
-    async def render_invoice_qr_svg(self, invoice_id: str, *, address_only: bool) -> str:
+    async def render_invoice_qr_svg(self, invoice_id: str, *, kind: QRKind) -> str:
         if (invoice := await self.get_invoice(invoice_id)).asset_symbol is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         view = InvoicePresenter().present_public_invoice(await self.load_snapshot(invoice))
-        if (text := view.deposit_address if address_only else view.payment_uri) is None:
+        if (text := view.deposit_address if kind == QRKind.ADDRESS else view.payment_uri) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         buffer = BytesIO()
         segno.make(text, error="m").save(buffer, kind="svg", scale=8, border=2, xmldecl=False, svgns=True)
@@ -432,24 +432,28 @@ class InvoiceService:
 
     # Account actions
 
-    async def change_status(self, invoice: Invoice, *, status: InvoiceStatus, event_type: InvoiceEventType) -> None:
+    async def change_status(
+        self, invoice: Invoice, *, status: InvoiceStatus, event_type: InvoiceEventType
+    ) -> InvoiceAccountResponse:
         logger.info(
             "Invoice status changed", invoice_id=invoice.id, previous_status=invoice.status.value, status=status.value
         )
         invoice.status = status
-        await self.record_invoice_event(invoice, event_type=event_type)
+        return await self.record_invoice_event(invoice, event_type=event_type)
 
-    async def record_invoice_event(self, invoice: Invoice, *, event_type: InvoiceEventType) -> None:
+    async def record_invoice_event(self, invoice: Invoice, *, event_type: InvoiceEventType) -> InvoiceAccountResponse:
         """An account event on this session, so it commits with the change it describes; an invoice made signed out
         has no account, and its event is kept but streamed to nobody."""
         await self.repository.session.flush()
         await self.repository.session.refresh(invoice)
-        invoice_json = (
-            InvoicePresenter().present_account_invoice(await self.load_snapshot(invoice)).model_dump(mode="json")
-        )
+        presented = InvoicePresenter().present_account_invoice(await self.load_snapshot(invoice))
         await self.account_event_service.record_account_event(
-            invoice.id, account_id=invoice.account_id, event_type=event_type.value, data={"invoice": invoice_json}
+            invoice.id,
+            account_id=invoice.account_id,
+            event_type=event_type.value,
+            data={"invoice": presented.model_dump(mode="json")},
         )
+        return presented
 
     async def cancel_invoice(self, invoice_id: str, *, account_id: int) -> InvoiceAccountResponse:
         invoice = await self.get_account_invoice(invoice_id, account_id=account_id, lock=True)
@@ -471,8 +475,7 @@ class InvoiceService:
                     status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.INVOICE_PAYMENT_UNDERWAY
                 )
         invoice.closed_at = datetime.now(UTC)
-        await self.change_status(invoice, status=InvoiceStatus.CANCELLED, event_type=InvoiceEventType.CANCELLED)
-        return await self.read_account_invoice(invoice_id, account_id=account_id)
+        return await self.change_status(invoice, status=InvoiceStatus.CANCELLED, event_type=InvoiceEventType.CANCELLED)
 
     async def accept_partial(self, invoice_id: str, *, account_id: int) -> InvoiceAccountResponse:
         """The account takes an underpaid amount as paid; the watcher then sweeps what the deposit holds at finality
@@ -496,8 +499,7 @@ class InvoiceService:
         if self.is_monero_invoice(invoice):
             # The money is in the receiver's wallet already: nothing is swept, so it closes now.
             invoice.closed_at = invoice.paid_at
-        await self.change_status(invoice, status=InvoiceStatus.PAID, event_type=InvoiceEventType.PAID)
-        return await self.read_account_invoice(invoice_id, account_id=account_id)
+        return await self.change_status(invoice, status=InvoiceStatus.PAID, event_type=InvoiceEventType.PAID)
 
     async def request_sweep(self, invoice: Invoice, *, skipped_token_addresses: Sequence[str] = ()) -> bool:
         """False on Monero, where the payer pays the receiver's own wallet and there is nothing to sweep."""
@@ -516,8 +518,9 @@ class InvoiceService:
         """Sweep a deposit being closed only when its last reading holds at least the minimum sweep: a third party may
         have swept it already (2026-10-09, live: a sweep of an empty deposit paid gas for nothing). Money that comes
         later is the rescan's."""
-        if invoice.latest_balance_base_units >= AssetFactsService().get_minimum_sweep_base_units(asset):
-            await self.request_sweep(invoice)
+        if invoice.latest_balance_base_units < get_minimum_sweep_base_units(asset):
+            return
+        await self.request_sweep(invoice)
 
     async def sweep_invoice_by_hand(self, invoice_id: str, *, skipped_asset_symbols: Sequence[str] = ()) -> bool:
         """The CLI's ``sweep-invoice``: clear ``sweep_blocked`` and record a sweep, leaving out the configured tokens
@@ -565,7 +568,7 @@ class InvoiceService:
         ):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.QUOTE_BLOCKED_BY_REFUND)
         latest_quote = await self.price_quote_service.find_latest_quote(invoice.id)
-        if latest_quote is not None and QuoteFactsService().is_live_at(latest_quote, moment=now):
+        if latest_quote is not None and is_quote_live_at(latest_quote, moment=now):
             return await self.read_public_invoice(invoice_id)
         asset = self.chains_service.get_asset(invoice.chain_key, symbol=invoice.asset_symbol)
         quote = await self.price_quote_service.create_quote(
@@ -707,15 +710,14 @@ class InvoiceService:
     ) -> InvoiceAccountResponse:
         """The account's refund of its own invoice to a recorded sender (contract senders included), under the same
         caps and only on an invoice paying the operator (``record_refund``)."""
+        sender = to_checksum_address(to_address)
+        amount = BaseUnitConverter().parse_decimal_amount(amount_text)
         invoice = await self.get_account_invoice(invoice_id, account_id=account_id, lock=True)
         if invoice.asset_symbol is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.NOTHING_TO_REFUND)
         asset = self.chains_service.get_asset(invoice.chain_key, symbol=invoice.asset_symbol)
-        amount_base_units = BaseUnitConverter().to_base_units(
-            BaseUnitConverter().parse_decimal_amount(amount_text),
-            decimals=asset.decimals,
-        )
-        await self.record_refund(invoice, sender=to_checksum_address(to_address), amount_base_units=amount_base_units)
+        amount_base_units = BaseUnitConverter().to_base_units(amount, decimals=asset.decimals)
+        await self.record_refund(invoice, sender=sender, amount_base_units=amount_base_units)
         return await self.read_account_invoice(invoice_id, account_id=account_id)
 
     def raise_if_top_up_is_underway(self, snapshot: InvoiceSnapshot) -> None:

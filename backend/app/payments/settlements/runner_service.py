@@ -21,7 +21,7 @@ from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.settlements.configuration import SettlementConfigurationReader
+from app.payments.settlements.configuration import OperatorKeyRing, read_e2e_failing_resolutions
 from app.payments.settlements.enums import (
     DEPOSIT_SWEEP_KINDS,
     SIGNING_STATUSES,
@@ -36,14 +36,16 @@ from app.payments.settlements.models import (
     StaticDepositSweep,
     TransactionCall,
 )
-from app.payments.settlements.moved_amount_reader import MovedAmountReader
 from app.payments.settlements.operation_gas_service import NATIVE_TRANSFER_GAS, OperationGasService
 from app.payments.settlements.operation_transactions import OperationTransactionBuilder
-from app.payments.settlements.operation_value_builder import OperationValueBuilder
 from app.payments.settlements.operator_key_service import OperatorKeyService
-from app.payments.settlements.operator_keys import OperatorKeyRing
 from app.payments.settlements.pass_readings import SettlementPassReader
 from app.payments.settlements.repository import SettlementRepository
+from app.payments.settlements.service import (
+    build_operation_value,
+    build_static_deposit_sweep,
+    read_moved_by_own_transaction,
+)
 from app.payments.settlements.tables import OperatorNonce, OutgoingAttempt, OutgoingOperation
 
 logger = structlog.get_logger(__name__)
@@ -70,8 +72,7 @@ class SettlementRunner:
         self.apply_settlement_outcome = apply_settlement_outcome
         self.apply_static_deposit_sweep_outcome = apply_static_deposit_sweep_outcome
         self.e2e_failing_resolutions = {
-            chain.key: SettlementConfigurationReader().read_e2e_failing_resolutions(chain.key)
-            for chain in chains_service.evm_chains
+            chain.key: read_e2e_failing_resolutions(chain.key) for chain in chains_service.evm_chains
         }
         self.chains_service = chains_service
         self.operator_key_rings = operator_key_rings
@@ -79,9 +80,7 @@ class SettlementRunner:
             factory_clients=factory_clients, operator_key_rings=operator_key_rings
         )
         self.pass_reader = SettlementPassReader()
-        self.operation_value_builder = OperationValueBuilder()
         self.operation_gas_service = OperationGasService(session_factory=session_factory)
-        self.moved_amount_reader = MovedAmountReader()
         # Every endpoint per chain: an unproven end is decided only after each one is asked for the receipts.
         self.rpc_clients = rpc_clients
         # Passes in a row whose step failed, per active operation (in memory: a restart starts the count again). Since
@@ -116,6 +115,8 @@ class SettlementRunner:
                 self.consecutive_step_failures_by_operation.pop(operation.id, None)
             else:
                 operations_to_step.append(operation)
+        if not operations_to_step:
+            return True
         # Top-ups first: a sweep signed just before a key's own top-up would hold it up.
         operations_to_step.sort(key=lambda operation: operation.kind != OperationKind.TOP_UP)
         readings = await self.pass_reader.read_pass(
@@ -131,29 +132,33 @@ class SettlementRunner:
             operation_id = pass_operation.id
             with structlog.contextvars.bound_contextvars(operation_id=operation_id):
                 try:
-                    try:
-                        await self.advance_operation(
-                            pass_operation,
-                            chain=chain,
-                            endpoint=endpoint,
-                            readings=readings,
-                            attempts=attempts_by_operation_id.get(operation_id, []),
-                        )
-                    except httpx.HTTPError:
-                        node_served_every_step = False
-                        raise
+                    await self.advance_operation(
+                        pass_operation,
+                        chain=chain,
+                        endpoint=endpoint,
+                        readings=readings,
+                        attempts=attempts_by_operation_id.get(operation_id, []),
+                    )
+                except httpx.HTTPError:
+                    node_served_every_step = False
+                    logger.exception(
+                        "One step of an outgoing operation failed; the others went on, it is retried next pass"
+                    )
+                    self.record_step_failure(operation_id, chain_key=chain_key)
                 except Exception:
                     # One operation failing (a node error, a bug, applying its outcome) must not stall the ones
                     # after it (2026-10-09); its transaction rolled back whole, so it is retried next pass.
                     logger.exception(
-                        "One step of an outgoing operation failed; the others went on, it is retried next pass",
-                        operation_id=operation_id,
+                        "One step of an outgoing operation failed; the others went on, it is retried next pass"
                     )
-                    _, failures = self.consecutive_step_failures_by_operation.get(operation_id, (chain_key, 0))
-                    self.consecutive_step_failures_by_operation[operation_id] = (chain_key, failures + 1)
-                    continue
-                self.consecutive_step_failures_by_operation.pop(operation_id, None)
+                    self.record_step_failure(operation_id, chain_key=chain_key)
+                else:
+                    self.consecutive_step_failures_by_operation.pop(operation_id, None)
         return node_served_every_step
+
+    def record_step_failure(self, operation_id: int, *, chain_key: str) -> None:
+        _, failures = self.consecutive_step_failures_by_operation.get(operation_id, (chain_key, 0))
+        self.consecutive_step_failures_by_operation[operation_id] = (chain_key, failures + 1)
 
     def find_operations_failing_repeatedly(self, chain_key: str, *, minimum_failures: int) -> dict[int, int]:
         """Operation id to failed passes in a row, for those of the chain at ``minimum_failures`` or more."""
@@ -187,8 +192,6 @@ class SettlementRunner:
                 )
             case OperationStatus.MINED:
                 await self.finalize_mined(operation, readings=readings)
-            case OperationStatus.FINAL | OperationStatus.FAILED | OperationStatus.NEEDS_OWNER:
-                pass
 
     async def choose_signing_account(
         self, operation: OutgoingOperation, *, chain: EVMChainConfiguration, readings: SettlementPassReadings
@@ -393,7 +396,7 @@ class SettlementRunner:
             next_nonces = await SettlementRepository(session=session).read_next_nonces(
                 operation.chain_key, operator_addresses=[operation.operator_address]
             )
-        return next_nonces.get(operation.operator_address, latest_nonce) > latest_nonce
+        return (next_nonce := next_nonces.get(operation.operator_address)) is not None and next_nonce > latest_nonce
 
     async def wait_or_fail_without_gas(self, operation: OutgoingOperation, *, operator_address: str) -> None:
         """The key cannot pay the operation's gas. A sweep waits, it does not fail: the money is safe in the deposit."""
@@ -716,7 +719,7 @@ class SettlementRunner:
         # A refund, top-up or treasury return moved what its receipt's Transfer logs to the recipient say (a native
         # one its value); a sweep's moves are its DepositSwept events, a Safe creation moves nothing.
         moved = (
-            self.moved_amount_reader.read_moved_by_own_transaction(operation, receipt=receipt)
+            read_moved_by_own_transaction(operation, receipt=receipt)
             if operation.kind in {OperationKind.REFUND, OperationKind.TOP_UP, OperationKind.TREASURY_RETURN}
             else None
         )
@@ -763,11 +766,9 @@ class SettlementRunner:
                     raise RuntimeError(
                         f"PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE: {locked.kind.value} {operation.id} -> {status.value}"
                     )
-                await self.apply_settlement_outcome(session)(self.operation_value_builder.build_operation_value(locked))
+                await self.apply_settlement_outcome(session)(build_operation_value(locked))
             elif locked.kind == OperationKind.STATIC_DEPOSIT_SWEEP:
-                await self.apply_static_deposit_sweep_outcome(session)(
-                    self.operation_value_builder.build_static_deposit_sweep(locked)
-                )
+                await self.apply_static_deposit_sweep_outcome(session)(build_static_deposit_sweep(locked))
         logger.info(
             "Outgoing operation resolved",
             operation_id=operation.id,

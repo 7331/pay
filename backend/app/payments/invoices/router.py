@@ -328,7 +328,7 @@ async def read_invoice_qr_code(
     invoice_id: InvoiceIDPath, *, invoice_service: InvoiceServiceDependency, kind: QRKind = QRKind.PAYMENT
 ) -> SVGImageResponse:
     """The payment URI (or only the deposit address) as a QR code, once a coin is picked."""
-    svg = await invoice_service.render_invoice_qr_svg(invoice_id, address_only=kind == QRKind.ADDRESS)
+    svg = await invoice_service.render_invoice_qr_svg(invoice_id, kind=kind)
     return SVGImageResponse(content=svg, headers=NO_STORE_HEADERS)
 
 
