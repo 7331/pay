@@ -2,14 +2,10 @@
 passkeys, enrollment links). Those changes live here because this domain sits above
 accounts."""
 
-import asyncio
 from collections.abc import AsyncIterable, AsyncIterator
-from contextlib import suppress
-from http import HTTPStatus
-import secrets
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import JsonValue, SecretStr
 
@@ -20,10 +16,7 @@ from app.payments.account_events.models import (
     AccountEventsCaughtUpResponse,
 )
 from app.payments.account_events.service import AccountEventService
-from app.payments.account_events.stream_slot_store import (
-    STREAM_SLOT_RENEW_INTERVAL_SECONDS,
-    AccountEventStreamSlotStore,
-)
+from app.payments.account_events.stream_slot_store import AccountEventStreamSlotStore
 from app.payments.accounts.account_access_updater import AccountAccessUpdater
 from app.payments.accounts.dependencies import (
     AccountAccessDependency,
@@ -35,8 +28,6 @@ from app.payments.accounts.dependencies import (
 )
 from app.payments.accounts.enums import AccountErrorCode
 from app.payments.accounts.models import (
-    AccountAccess,
-    AccountAPITokenAccess,
     AccountPasskeyResponse,
     AccountSessionResponse,
     ChangePayoutAddressRequest,
@@ -99,51 +90,15 @@ async def list_account_events(
     """The account's events, newest first; ``next_cursor`` gives the older page. By API token only the events the
     account webhook sends: never ``operator.alert`` or an ``account.*`` event, which name the operator's problems or
     the account's addresses."""
-    # One rule for the token's list and the webhook: webhook_event_scope.py.
-    match account_access:
-        case AccountAccess():
-            webhook_events_only = False
-        case AccountAPITokenAccess():
-            webhook_events_only = True
     response.headers.update(NO_STORE_HEADERS)
-    return await account_event_service.list_account_events_page(
-        account_access.account_id,
-        cursor=cursor,
-        page_size=limit,
-        webhook_events_only=webhook_events_only,
-    )
-
-
-async def renew_stream_slot_until_cancelled(
-    stream_slot_store: AccountEventStreamSlotStore, *, account_session_id: int, stream_slot_id: str
-) -> None:
-    while True:
-        await asyncio.sleep(STREAM_SLOT_RENEW_INTERVAL_SECONDS)
-        await stream_slot_store.renew_stream_slot(account_session_id, stream_slot_id=stream_slot_id)
+    return await account_event_service.list_account_events_page(account_access, cursor=cursor, page_size=limit)
 
 
 async def hold_account_event_stream_slot(
     *, account_access: AccountAccessDependency, redis: RedisDependency
 ) -> AsyncIterator[None]:
-    """One of the session's stream slots for as long as the stream is open, renewed while it is; 429 when all are
-    held."""
-    stream_slot_store = AccountEventStreamSlotStore(client=redis)
-    stream_slot_id = secrets.token_hex(16)
-    account_session_id = account_access.account_session_id
-    if not await stream_slot_store.claim_stream_slot(account_session_id, stream_slot_id=stream_slot_id):
-        raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RequestErrorCode.TOO_MANY_EVENT_STREAMS)
-    renewal_task = asyncio.create_task(
-        renew_stream_slot_until_cancelled(
-            stream_slot_store, account_session_id=account_session_id, stream_slot_id=stream_slot_id
-        )
-    )
-    try:
+    async with AccountEventStreamSlotStore(client=redis).hold_stream_slot(account_access.account_session_id):
         yield
-    finally:
-        renewal_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await renewal_task
-        await stream_slot_store.release_stream_slot(account_session_id, stream_slot_id=stream_slot_id)
 
 
 @account_events_router.get(
@@ -157,7 +112,7 @@ async def stream_account_events(
     *,
     account_access: AccountAccessDependency,
     resources: ResourcesDependency,
-    # Not validated here: a malformed or unknown id is never refused (stream_service.py).
+    # Not validated here: a malformed or unknown id is no error (stream_service.py).
     last_event_id: Annotated[str | None, Header()] = None,
 ) -> AsyncIterable[ServerSentEvent]:
     """The account's events as they happen, as Server-Sent Events, for a signed-in session only (an API token cannot
@@ -165,9 +120,7 @@ async def stream_account_events(
     ``caught_up``, then each new event. A session can hold three streams open at once, and one more answers 429
     ``too_many_event_streams``."""
     async for item in resources.account_event_stream_service.follow_account_events(
-        account_access.account_id,
-        account_session_id=account_access.account_session_id,
-        last_event_public_id=last_event_id,
+        account_access, last_event_public_id=last_event_id
     ):
         match item:
             case AccountEventResponse():

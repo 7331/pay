@@ -1,4 +1,5 @@
 from contextlib import AsyncExitStack
+import functools
 
 import httpx
 
@@ -10,7 +11,7 @@ from app.infrastructure.ip_api.client import IPAPIClient
 from app.infrastructure.ip_api.configuration import IPAPISettings
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
-from app.payments.account_webhooks.webhook_service_builder import AccountWebhookServiceBuilder
+from app.payments.account_webhooks.service import AccountWebhookService
 from app.payments.chains.models import ChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceConfigurationReader
@@ -126,11 +127,12 @@ class InvoiceWiringOpener:
             invoice_settings=invoice_settings,
             screening_settings=screening_settings,
             public_base_url=public_base_url,
-            invoice_callback_url_check=AccountWebhookServiceBuilder(
+            invoice_callback_url_check=functools.partial(
+                AccountWebhookService,
                 public_base_url=public_base_url,
                 chains_service=chains_service,
-                invoice_salt_seed=invoice_settings.invoice_salt_seed,
+                invoice_settings=invoice_settings,
                 allow_private_hosts=webhook_allow_private_hosts,
-            ).build_account_webhook_service,
+            ),
             gateway_deposit_address_check=GatewayDepositAddressService,
         )

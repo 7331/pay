@@ -72,12 +72,12 @@ class WatcherResourcesOpener:
             )
             enabled_chains = EnabledChainsReader().read_enabled_chains()
             operator_key_rings = OperatorKeyRingReader().read_operator_key_rings(enabled_chains)
-            webhook_switches = AccountWebhookConfigurationReader().read_local_fork_webhook_switches(enabled_chains)
+            webhook_settings = AccountWebhookConfigurationReader().read_local_fork_webhook_switches(enabled_chains)
             invoice_wiring = await InvoiceWiringOpener().open_invoice_wiring(
                 exit_stack,
                 enabled_chains=enabled_chains,
                 operator_key_addresses=OperatorKeyRingReader().collect_key_addresses(operator_key_rings),
-                webhook_allow_private_hosts=webhook_switches.allow_private_hosts,
+                webhook_allow_private_hosts=webhook_settings.webhook_allow_private_hosts,
                 application_settings=application_settings,
             )
             watched_chains = []

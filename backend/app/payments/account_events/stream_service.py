@@ -12,15 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.payments.account_events.account_event_presenter import AccountEventPresenter
-from app.payments.account_events.models import (
-    AccountEventResponse,
-    AccountEventsCaughtUpResponse,
-    StreamedAccountEvent,
-)
+from app.payments.account_events.models import AccountEventResponse, AccountEventsCaughtUpResponse
 from app.payments.account_events.repository import AccountEventRepository
 from app.payments.account_events.service import ACCOUNT_EVENT_PUBLIC_ID_PATTERN
-from app.payments.account_events.stream_subscription import AccountEventSubscription
 from app.payments.account_events.tables import AccountEvent
+from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
 
@@ -30,6 +26,8 @@ logger = structlog.get_logger(__name__)
 POLL_INTERVAL_SECONDS = 2.0
 BACKLOG_EVENT_COUNT = 50
 EVENTS_PER_POLL = 200
+# Events one connection may have waiting; a page that falls further behind is closed and reconnects.
+STREAM_QUEUE_EVENT_COUNT = 1000
 # Ids are taken at insert and committed later, so a lower id can appear after a higher one was sent: every read
 # re-reads this window and skips what it already sent.
 LATE_COMMIT_WINDOW = timedelta(minutes=2)
@@ -43,7 +41,8 @@ class AccountEventStreamService:
         self.public_base_url = public_base_url
         self.chains_service = chains_service
         self.account_event_presenter = AccountEventPresenter()
-        self.subscriptions_by_account_id: dict[int, set[AccountEventSubscription]] = {}
+        # One queue per open stream; shutting it down ends the stream.
+        self.account_access_by_queue: dict[asyncio.Queue[AccountEvent], AccountAccess] = {}
         self.subscriber_present = asyncio.Event()
         # None while idle: the first pass after starts from the newest id.
         self.cursor_event_id: int | None = None
@@ -51,37 +50,28 @@ class AccountEventStreamService:
         self.queued_event_times: dict[int, datetime] = {}
 
     @asynccontextmanager
-    async def subscribe_account(
-        self, account_id: int, *, account_session_id: int
-    ) -> AsyncGenerator[AccountEventSubscription]:
-        subscription = AccountEventSubscription(account_id=account_id, account_session_id=account_session_id)
-        self.subscriptions_by_account_id.setdefault(account_id, set()).add(subscription)
+    async def subscribe_account(self, account_access: AccountAccess) -> AsyncGenerator[asyncio.Queue[AccountEvent]]:
+        queue: asyncio.Queue[AccountEvent] = asyncio.Queue(maxsize=STREAM_QUEUE_EVENT_COUNT)
+        self.account_access_by_queue[queue] = account_access
         self.subscriber_present.set()
         try:
-            yield subscription
+            yield queue
         finally:
-            self.unsubscribe(subscription)
+            self.end_stream(queue)
 
-    def unsubscribe(self, subscription: AccountEventSubscription) -> None:
-        account_subscriptions = self.subscriptions_by_account_id.get(subscription.account_id)
-        if account_subscriptions is not None:
-            account_subscriptions.discard(subscription)
-            if not account_subscriptions:
-                del self.subscriptions_by_account_id[subscription.account_id]
-        if not self.subscriptions_by_account_id:
+    def end_stream(self, queue: asyncio.Queue[AccountEvent]) -> None:
+        queue.shutdown(immediate=True)
+        self.account_access_by_queue.pop(queue, None)
+        if not self.account_access_by_queue:
             self.subscriber_present.clear()
 
     async def poll_subscribed_account_events(self) -> None:
         """One pass of the shared poller; with no subscriber it first waits for one, querying nothing."""
-        if not self.subscriptions_by_account_id:
+        if not self.account_access_by_queue:
             self.cursor_event_id = None
             self.queued_event_times = {}
             await self.subscriber_present.wait()
-        subscriptions = [
-            subscription
-            for account_subscriptions in self.subscriptions_by_account_id.values()
-            for subscription in account_subscriptions
-        ]
+        open_streams = list(self.account_access_by_queue.items())
         window_start = datetime.now(UTC) - LATE_COMMIT_WINDOW
         new_events: list[AccountEvent] = []
         async with self.session_factory() as session, session.begin():
@@ -89,18 +79,19 @@ class AccountEventStreamService:
                 session, public_base_url=self.public_base_url, chains_service=self.chains_service
             )
             account_id_by_live_session_id = await account_service.find_live_session_account_ids(
-                sorted({subscription.account_session_id for subscription in subscriptions})
+                sorted({account_access.account_session_id for _, account_access in open_streams})
             )
-            for subscription in subscriptions:
-                if account_id_by_live_session_id.get(subscription.account_session_id) != subscription.account_id:
-                    subscription.close()
-                    self.unsubscribe(subscription)
-            account_ids = sorted(self.subscriptions_by_account_id)
-            if not account_ids:
+            for queue, account_access in open_streams:
+                if account_id_by_live_session_id.get(account_access.account_session_id) != account_access.account_id:
+                    self.end_stream(queue)
+            if not (
+                account_ids := sorted(
+                    {account_access.account_id for account_access in self.account_access_by_queue.values()}
+                )
+            ):
                 return
             repository = AccountEventRepository(session=session)
-            cursor_event_id = self.cursor_event_id
-            if cursor_event_id is None:
+            if (cursor_event_id := self.cursor_event_id) is None:
                 cursor_event_id = await repository.find_latest_account_event_id() or 0
             after_page_event_id = 0
             while True:
@@ -116,14 +107,11 @@ class AccountEventStreamService:
                     break
                 after_page_event_id = page[-1].id
         for account_event in new_events:
-            if account_event.id in self.queued_event_times or account_event.account_id is None:
+            if account_event.id in self.queued_event_times:
                 continue
             self.queued_event_times[account_event.id] = account_event.created_at
             cursor_event_id = max(cursor_event_id, account_event.id)
-            self.queue_for_account(
-                account_event.account_id,
-                account_event=self.account_event_presenter.present_streamed_account_event(account_event),
-            )
+            self.queue_account_event(account_event)
         self.cursor_event_id = cursor_event_id
         self.queued_event_times = {
             event_id: created_at
@@ -131,15 +119,19 @@ class AccountEventStreamService:
             if created_at >= window_start
         }
 
-    def queue_for_account(self, account_id: int, *, account_event: StreamedAccountEvent) -> None:
-        for subscription in list(self.subscriptions_by_account_id.get(account_id, ())):
-            if not subscription.queue_account_event(account_event):
-                self.unsubscribe(subscription)
+    def queue_account_event(self, account_event: AccountEvent) -> None:
+        for queue, account_access in list(self.account_access_by_queue.items()):
+            if account_access.account_id != account_event.account_id:
+                continue
+            try:
+                queue.put_nowait(account_event)
+            except asyncio.QueueFull:
                 logger.warning(
                     "An event stream fell too far behind and was closed; its page reconnects with Last-Event-ID",
-                    account_id=account_id,
-                    queued_event_count=subscription.queue.qsize(),
+                    account_id=account_access.account_id,
+                    queued_event_count=queue.qsize(),
                 )
+                self.end_stream(queue)
 
     async def read_account_events_after(
         self, account_id: int, *, after_event_id: int, created_since: datetime | None
@@ -149,44 +141,41 @@ class AccountEventStreamService:
                 account_id, after_event_id=after_event_id, created_since=created_since, limit=EVENTS_PER_POLL
             )
 
-    async def resolve_last_event_id(self, account_id: int, *, last_event_public_id: str | None) -> int | None:
-        """The internal id a reconnect resumes after; None without a well-formed ``Last-Event-ID`` or for an id that
-        is not one of this account's events."""
-        if last_event_public_id is None or not ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(last_event_public_id):
-            return None
-        async with self.session_factory() as session, session.begin():
-            return await AccountEventRepository(session=session).find_account_event_id_by_public_id(
-                account_id, public_id=last_event_public_id
-            )
-
     async def read_stream_backlog(
-        self, account_id: int, *, last_event_public_id: str | None, last_event_id: int | None
-    ) -> tuple[list[AccountEvent], bool]:
-        """What a connection sends before ``caught_up``, and whether more pages of it wait."""
-        # A tab from before random ids resends its numeric id: caught up at once, so no burst of old toasts.
-        if last_event_public_id is not None and not ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(last_event_public_id):
-            return [], False
+        self, account_id: int, *, last_event_public_id: str | None
+    ) -> tuple[int | None, list[AccountEvent], bool]:
+        """The internal id a reconnect resumes after (None: not one of this account's events), what the connection
+        sends before ``caught_up``, and whether more pages of it wait."""
+        last_event_id: int | None = None
+        if last_event_public_id is not None:
+            # A tab from before random ids resends its numeric id: caught up at once, so no burst of old toasts.
+            if not ACCOUNT_EVENT_PUBLIC_ID_PATTERN.fullmatch(last_event_public_id):
+                return None, [], False
+            async with self.session_factory() as session, session.begin():
+                last_event_id = await AccountEventRepository(session=session).find_account_event_id_by_public_id(
+                    account_id, public_id=last_event_public_id
+                )
         if last_event_id is None:
             async with self.session_factory() as session, session.begin():
                 latest_events = await AccountEventRepository(session=session).list_latest_account_events(
                     account_id, limit=BACKLOG_EVENT_COUNT
                 )
-            return latest_events, True
+            return None, latest_events, True
         page = await self.read_account_events_after(
             account_id, after_event_id=last_event_id, created_since=datetime.now(UTC) - LATE_COMMIT_WINDOW
         )
-        return page, len(page) == EVENTS_PER_POLL
+        return last_event_id, page, len(page) == EVENTS_PER_POLL
 
     async def follow_account_events(
-        self, account_id: int, *, account_session_id: int, last_event_public_id: str | None
+        self, account_access: AccountAccess, *, last_event_public_id: str | None
     ) -> AsyncIterator[AccountEventResponse | AccountEventsCaughtUpResponse]:
         """The account's latest events (or those after ``Last-Event-ID`` on a reconnect), a caught-up marker, then
         new events until the client leaves, its session stops being valid or it falls too far behind. Ids are
         compared by the internal key; only public ids are sent."""
-        async with self.subscribe_account(account_id, account_session_id=account_session_id) as subscription:
-            last_event_id = await self.resolve_last_event_id(account_id, last_event_public_id=last_event_public_id)
-            backlog, more_backlog_waiting = await self.read_stream_backlog(
-                account_id, last_event_public_id=last_event_public_id, last_event_id=last_event_id
+        account_id = account_access.account_id
+        async with self.subscribe_account(account_access) as queue:
+            last_event_id, backlog, more_backlog_waiting = await self.read_stream_backlog(
+                account_id, last_event_public_id=last_event_public_id
             )
             sent_event_times: dict[int, datetime] = {}
             cursor_event_id = last_event_id or 0
@@ -215,8 +204,9 @@ class AccountEventStreamService:
                     yield self.account_event_presenter.present_account_event(account_event)
                 more_backlog_waiting = len(page) == EVENTS_PER_POLL
             while True:
-                streamed_event = await subscription.queue.get()
-                if streamed_event is None or subscription.closed:
+                try:
+                    account_event = await queue.get()
+                except asyncio.QueueShutDown:
                     return
                 window_start = datetime.now(UTC) - LATE_COMMIT_WINDOW
                 sent_event_times = {
@@ -224,10 +214,10 @@ class AccountEventStreamService:
                     for event_id, created_at in sent_event_times.items()
                     if created_at >= window_start
                 }
-                if streamed_event.account_event_id in sent_event_times or (
-                    streamed_event.account_event_id <= cursor_event_id and streamed_event.created_at < window_start
+                if account_event.id in sent_event_times or (
+                    account_event.id <= cursor_event_id and account_event.created_at < window_start
                 ):
                     continue
-                sent_event_times[streamed_event.account_event_id] = streamed_event.created_at
-                cursor_event_id = max(cursor_event_id, streamed_event.account_event_id)
-                yield streamed_event.account_event_response
+                sent_event_times[account_event.id] = account_event.created_at
+                cursor_event_id = max(cursor_event_id, account_event.id)
+                yield self.account_event_presenter.present_account_event(account_event)

@@ -52,13 +52,5 @@ class ClaimedAccountEvent(BaseModel):
     # The internal key, which deliveries reference; the response carries the public id.
     account_event_id: int
     account_event_response: AccountEventResponse
-
-
-class StreamedAccountEvent(BaseModel):
-    """An event on its way to open streams: the internal id orders and dedupes, the response is what is sent."""
-
-    model_config = ConfigDict(frozen=True)
-
-    account_event_id: int
-    created_at: datetime
-    account_event_response: AccountEventResponse
+    # Whether the account webhook sends it: an invoice's or a deposit address's event.
+    is_webhook_event: bool

@@ -2,11 +2,19 @@
 stream holds a lease it keeps renewing, so a killed process frees its slots within a minute. When Redis is down the
 stream opens anyway, since the cap only stops abuse and ``/activity`` must keep working."""
 
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager, suppress
+from http import HTTPStatus
+import secrets
+
+from fastapi import HTTPException
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 import structlog
 
 from app.infrastructure.redis.keys import RedisKeyBuilder
+from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
@@ -15,7 +23,7 @@ STREAM_SLOT_LEASE_SECONDS = 60
 STREAM_SLOT_RENEW_INTERVAL_SECONDS = 20
 
 # KEYS[1] = the session's sorted set. ARGV: [1] the stream's slot id, [2] lease (ms), [3] most open streams, [4] 1 to
-# claim a slot (refused at the cap), 0 to renew one (re-added if it lapsed). Returns 1 when the slot is held, else 0.
+# claim a slot (not past the cap), 0 to renew one (re-added if it lapsed). Returns 1 when the slot is held, else 0.
 CLAIM_OR_RENEW_STREAM_SLOT_LUA = """
 local server_time = redis.call('TIME')
 local now = tonumber(server_time[1]) * 1000 + math.floor(tonumber(server_time[2]) / 1000)
@@ -38,12 +46,29 @@ class AccountEventStreamSlotStore:
     def build_stream_slots_key(self, account_session_id: int) -> str:
         return RedisKeyBuilder().build("account_events", "v1", "stream_slots", account_session_id)
 
-    async def claim_stream_slot(self, account_session_id: int, *, stream_slot_id: str) -> bool:
-        """Takes one of the session's stream slots: False when all are held."""
-        return await self.run_slot_script(account_session_id, stream_slot_id=stream_slot_id, claim=True, step="claim")
+    @asynccontextmanager
+    async def hold_stream_slot(self, account_session_id: int) -> AsyncGenerator[None]:
+        """One of the session's stream slots, renewed until the stream closes; 429 when all are held."""
+        stream_slot_id = secrets.token_hex(16)
+        if not await self.run_slot_script(account_session_id, stream_slot_id=stream_slot_id, step="claim"):
+            raise HTTPException(
+                status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RequestErrorCode.TOO_MANY_EVENT_STREAMS
+            )
+        renewal_task = asyncio.create_task(
+            self.renew_stream_slot_until_cancelled(account_session_id, stream_slot_id=stream_slot_id)
+        )
+        try:
+            yield
+        finally:
+            renewal_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await renewal_task
+            await self.release_stream_slot(account_session_id, stream_slot_id=stream_slot_id)
 
-    async def renew_stream_slot(self, account_session_id: int, *, stream_slot_id: str) -> None:
-        await self.run_slot_script(account_session_id, stream_slot_id=stream_slot_id, claim=False, step="renew")
+    async def renew_stream_slot_until_cancelled(self, account_session_id: int, *, stream_slot_id: str) -> None:
+        while True:
+            await asyncio.sleep(STREAM_SLOT_RENEW_INTERVAL_SECONDS)
+            await self.run_slot_script(account_session_id, stream_slot_id=stream_slot_id, step="renew")
 
     async def release_stream_slot(self, account_session_id: int, *, stream_slot_id: str) -> None:
         try:
@@ -53,7 +78,7 @@ class AccountEventStreamSlotStore:
                 "Could not reach Redis for the event stream slots; the stream opened uncounted", step="release"
             )
 
-    async def run_slot_script(self, account_session_id: int, *, stream_slot_id: str, claim: bool, step: str) -> bool:
+    async def run_slot_script(self, account_session_id: int, *, stream_slot_id: str, step: str) -> bool:
         try:
             slot_held = await self.script(
                 keys=[self.build_stream_slots_key(account_session_id)],
@@ -61,7 +86,7 @@ class AccountEventStreamSlotStore:
                     stream_slot_id,
                     STREAM_SLOT_LEASE_SECONDS * 1000,
                     MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION,
-                    1 if claim else 0,
+                    1 if step == "claim" else 0,
                 ],
             )
         except (RedisError, TimeoutError):

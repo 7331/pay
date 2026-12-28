@@ -2,14 +2,12 @@
 session only, since an API token must not move where payment news goes. Setting either URL and rotating the secret also
 need a fresh passkey check."""
 
-from http import HTTPStatus
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
+from fastapi import APIRouter, Depends, Path, Response, status
 from pydantic import JsonValue
 
 from app.lifespan.dependencies import DatabaseSession, ResourcesDependency
-from app.payments.account_webhooks.discord_service import AccountDiscordWebhookService
 from app.payments.account_webhooks.enums import AccountWebhookErrorCode
 from app.payments.account_webhooks.models import (
     AccountDiscordWebhookResponse,
@@ -33,16 +31,13 @@ from app.shared.path_params import API_PREFIX
 
 account_webhooks_router = APIRouter(prefix=API_PREFIX)
 
-DISCORD_WEBHOOK_CHANGES_PER_DAY = 10
-SECONDS_PER_DAY = 86400
-
 
 def get_account_webhook_service(session: DatabaseSession, *, resources: ResourcesDependency) -> AccountWebhookService:
     return AccountWebhookService(
         session,
         public_base_url=resources.invoice_wiring.public_base_url,
         chains_service=resources.chains_service,
-        invoice_salt_seed=resources.invoice_wiring.invoice_settings.invoice_salt_seed,
+        invoice_settings=resources.invoice_wiring.invoice_settings,
         allow_private_hosts=resources.webhook_allow_private_hosts,
     )
 
@@ -50,23 +45,6 @@ def get_account_webhook_service(session: DatabaseSession, *, resources: Resource
 AccountWebhookServiceDependency = Annotated[AccountWebhookService, Depends(get_account_webhook_service)]
 # Public ids: a prefix and 22 base58 characters (app/shared/identifiers.py).
 AccountWebhookDeliveryIDPath = Annotated[str, Path(pattern=r"^whd_[1-9A-HJ-NP-Za-km-z]{22}$")]
-
-
-def get_account_discord_webhook_service(
-    session: DatabaseSession, *, resources: ResourcesDependency
-) -> AccountDiscordWebhookService:
-    return AccountDiscordWebhookService(
-        session,
-        public_base_url=resources.invoice_wiring.public_base_url,
-        chains_service=resources.chains_service,
-        invoice_salt_seed=resources.invoice_wiring.invoice_settings.invoice_salt_seed,
-        operator_alert_account_id=resources.operator_alert_account_id,
-    )
-
-
-AccountDiscordWebhookServiceDependency = Annotated[
-    AccountDiscordWebhookService, Depends(get_account_discord_webhook_service)
-]
 
 
 @account_webhooks_router.get("/account/webhook", tags=["webhooks"])
@@ -168,13 +146,9 @@ async def send_account_webhook_test_event(
     *,
     account_access: AccountAccessDependency,
     account_webhook_service: AccountWebhookServiceDependency,
-    resources: ResourcesDependency,
 ) -> AccountWebhookDeliveryResponse:
     return await account_webhook_service.queue_test_delivery(
-        account_access,
-        event_type=(test_request or SendTestWebhookEventRequest()).event_type,
-        chains_service=resources.invoice_wiring.chains_service,
-        public_base_url=resources.invoice_wiring.public_base_url,
+        account_access, event_type=(test_request or SendTestWebhookEventRequest()).event_type
     )
 
 
@@ -204,10 +178,10 @@ async def read_account_discord_webhook(
     *,
     response: Response,
     account_access: AccountAccessDependency,
-    account_discord_webhook_service: AccountDiscordWebhookServiceDependency,
+    account_webhook_service: AccountWebhookServiceDependency,
 ) -> AccountDiscordWebhookResponse:
     response.headers.update(NO_STORE_HEADERS)
-    return await account_discord_webhook_service.read_account_discord_webhook(account_access.account_id)
+    return await account_webhook_service.read_account_discord_webhook(account_access.account_id)
 
 
 @account_webhooks_router.post("/account/discord-webhook/change-options", tags=["webhooks"])
@@ -215,11 +189,11 @@ async def create_account_discord_webhook_change_options(
     *,
     response: Response,
     account_access: AccountAccessDependency,
-    account_discord_webhook_service: AccountDiscordWebhookServiceDependency,
+    account_webhook_service: AccountWebhookServiceDependency,
 ) -> dict[str, JsonValue]:
     """WebAuthn request options for the passkey check setting a Discord webhook needs."""
     response.headers.update(NO_STORE_HEADERS)
-    return await account_discord_webhook_service.create_change_options(account_access)
+    return await account_webhook_service.create_discord_change_options(account_access)
 
 
 @account_webhooks_router.put(
@@ -239,27 +213,15 @@ async def set_account_discord_webhook(
     *,
     response: Response,
     account_access: AccountAccessDependency,
-    account_discord_webhook_service: AccountDiscordWebhookServiceDependency,
+    account_webhook_service: AccountWebhookServiceDependency,
     resources: ResourcesDependency,
 ) -> AccountDiscordWebhookResponse:
     response.headers.update(NO_STORE_HEADERS)
-    discord_webhook_address = await account_discord_webhook_service.verify_discord_webhook_change(
-        account_access, url=set_request.url, credential_json=set_request.credential
-    )
-    # Counted only once the URL and the passkey check passed: a refused attempt spends none of the day's changes.
-    retry_after_seconds = await resources.rate_limiter.seconds_until_admitted(
-        f"discord_webhook_change:{account_access.account_id}",
-        limit=DISCORD_WEBHOOK_CHANGES_PER_DAY,
-        window_seconds=SECONDS_PER_DAY,
-    )
-    if retry_after_seconds > 0:
-        raise HTTPException(
-            status_code=HTTPStatus.TOO_MANY_REQUESTS,
-            detail=RequestErrorCode.TOO_MANY_DISCORD_WEBHOOK_CHANGES,
-            headers={"Retry-After": str(retry_after_seconds)},
-        )
-    return await account_discord_webhook_service.store_account_discord_webhook(
-        account_access, discord_webhook_address=discord_webhook_address
+    return await account_webhook_service.set_account_discord_webhook(
+        account_access,
+        url=set_request.url,
+        credential_json=set_request.credential,
+        rate_limiter=resources.rate_limiter,
     )
 
 
@@ -278,10 +240,10 @@ async def set_operator_alert_repeat(
     *,
     response: Response,
     account_access: AccountAccessDependency,
-    account_discord_webhook_service: AccountDiscordWebhookServiceDependency,
+    account_webhook_service: AccountWebhookServiceDependency,
 ) -> AccountDiscordWebhookResponse:
     response.headers.update(NO_STORE_HEADERS)
-    return await account_discord_webhook_service.set_operator_alert_repeat_hours(
+    return await account_webhook_service.set_operator_alert_repeat_hours(
         account_access, repeat_hours=set_request.operator_alert_repeat_hours
     )
 
@@ -290,9 +252,9 @@ async def set_operator_alert_repeat(
 async def remove_account_discord_webhook(
     *,
     account_access: AccountAccessDependency,
-    account_discord_webhook_service: AccountDiscordWebhookServiceDependency,
+    account_webhook_service: AccountWebhookServiceDependency,
 ) -> None:
-    await account_discord_webhook_service.remove_account_discord_webhook(account_access)
+    await account_webhook_service.remove_account_discord_webhook(account_access)
 
 
 @account_webhooks_router.post(
@@ -306,6 +268,6 @@ async def remove_account_discord_webhook(
 async def send_account_discord_webhook_test_message(
     *,
     account_access: AccountAccessDependency,
-    account_discord_webhook_service: AccountDiscordWebhookServiceDependency,
+    account_webhook_service: AccountWebhookServiceDependency,
 ) -> AccountWebhookDeliveryResponse:
-    return await account_discord_webhook_service.queue_test_message(account_access)
+    return await account_webhook_service.queue_test_message(account_access)

@@ -17,25 +17,17 @@ from app.payments.account_webhooks.tables import OPERATOR_ALERT_REPEAT_HOURS_MAX
 from app.shared.models import APIRequest, APIResponse
 
 
-class LocalForkWebhookSwitches(BaseModel):
-    """The fork e2e's test-only settings; off on every other deployment (configuration.py)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    allow_private_hosts: bool
-    # Where Discord messages go instead of Discord; empty: to Discord.
-    e2e_discord_api_base_url: str
-
-
 class AttemptOutcome(BaseModel):
     """What one claimed delivery came to in a pass."""
 
     model_config = ConfigDict(frozen=True)
 
-    delivered: bool
-    response_status: int | None
+    # None: delivered.
     failure_reason: AccountWebhookFailureReason | None
-    receiver_host: str
+    # None when no answer came.
+    response_status: int | None = None
+    # Empty when the message never reached a host.
+    receiver_host: str = ""
     # Set for a Discord 429 (its `retry_after`): when it is due again, outside the schedule.
     retry_at: datetime | None = None
     # A webhook receiver's `Retry-After` on a failure, capped: the scheduled retry goes no earlier than this.
@@ -51,23 +43,12 @@ class DiscordMessageAnswer(BaseModel):
 
     outcome: AttemptOutcome
     # When the account's next message may go (a spent bucket's reset or a 429's `retry_after`); None: at once.
-    rate_limit_hold_until: datetime | None
+    rate_limit_hold_until: datetime | None = None
     # A 401, 403 or 429 not scoped `shared`: counts toward Discord's invalid request limit (store.py).
     counts_as_invalid_request: bool = False
     # A global or unexplained 429: every account's sends pause this long, for this reason (store.py).
     sending_pause_seconds: float | None = None
     sending_pause_reason: str | None = None
-
-
-class AccountDiscordSendResult(BaseModel):
-    """What one account's claimed Discord messages came to in a pass: an outcome for each one sent, in order; the
-    ones after them were held back unsent."""
-
-    model_config = ConfigDict(frozen=True)
-
-    attempted_outcomes: list[AttemptOutcome]
-    # Discord's rate limit for the webhook: a spent bucket's reset or a 429's `retry_after`. None: none known.
-    rate_limit_hold_until: datetime | None
 
 
 class StandardWebhookDeliveryTarget(BaseModel):
@@ -76,17 +57,7 @@ class StandardWebhookDeliveryTarget(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     url: str
-    secret: str
-
-
-class DiscordDeliveryTarget(BaseModel):
-    """A claimed Discord message's webhook, its token opened, read in the claim's transaction."""
-
-    model_config = ConfigDict(frozen=True)
-
-    discord_webhook_id: str
-    discord_webhook_token: SecretStr
-    discord_thread_id: str | None
+    secret: SecretStr
 
 
 class CheckedReceiverAddress(BaseModel):
@@ -98,10 +69,11 @@ class CheckedReceiverAddress(BaseModel):
     request_url: str
     host_header: str
     hostname: str
-    scheme: str
 
 
 class DiscordWebhookAddress(BaseModel):
+    """Where an account's Discord messages go: read from the pasted URL, or from its row with the token opened."""
+
     model_config = ConfigDict(frozen=True)
 
     discord_webhook_id: str
@@ -110,8 +82,8 @@ class DiscordWebhookAddress(BaseModel):
 
 
 class DiscordErrorBody(BaseModel):
-    """The parts read from the JSON object Discord answers a refused message with, each as it came: a part missing or of
-    another type is the reader's to judge (discord_answer_reader.py)."""
+    """The parts read from the JSON object Discord answers an unsent message with, each as it came: a part missing or of
+    another type is the reader's to judge (discord_delivery.py)."""
 
     model_config = ConfigDict(frozen=True)
 

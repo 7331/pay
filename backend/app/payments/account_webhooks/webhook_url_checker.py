@@ -20,7 +20,7 @@ RESOLVE_TIMEOUT_SECONDS = 5.0
 DEFAULT_PORTS = {"https": 443, "http": 80}
 
 
-class ReceiverAddressResolver:
+class WebhookURLChecker:
     """Checks a webhook URL when it is saved and the addresses its host resolves to before every send."""
 
     def __init__(self, *, allow_private_hosts: bool) -> None:
@@ -97,5 +97,4 @@ class ReceiverAddressResolver:
             request_url=f"{parts.scheme}://{address_text}:{port}{path_and_query}",
             host_header=host_text if parts.port is None else f"{host_text}:{port}",
             hostname=hostname,
-            scheme=parts.scheme,
         )

@@ -11,7 +11,6 @@ from fastapi import HTTPException
 from pydantic import JsonValue
 
 from app.payments.account_webhooks.enums import AccountWebhookErrorCode, WebhookTestEventType
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.enums import ChainErrorCode
@@ -78,7 +77,6 @@ class SampleWebhookEventBuilder:
         self.public_base_url = public_base_url
         self.destination_address = destination_address
         self.chain_presenter = ChainPresenter()
-        self.asset_facts_service = AssetFactsService()
         self.decimal_amount_formatter = DecimalAmountFormatter()
 
     def choose_sample_chain(self) -> EVMChainConfiguration:
@@ -102,9 +100,7 @@ class SampleWebhookEventBuilder:
             )
         chain = self.choose_sample_chain()
         asset = self.choose_sample_asset(chain)
-        native_asset = next(
-            (coin for coin in chain.assets if self.asset_facts_service.is_native(coin)), chain.assets[0]
-        )
+        native_asset = ChainFactsService().get_native_asset(chain)
         amount_due = SAMPLE_FIAT_AMOUNT
         received = {
             "invoice.payment_detected": Decimal(0),
@@ -268,9 +264,7 @@ class SampleWebhookEventBuilder:
         is native coin, which no Transfer log explains, so it has no sender or transaction hash."""
         chain = self.choose_sample_chain()
         asset = self.choose_sample_asset(chain)
-        native_asset = next(
-            (coin for coin in chain.assets if self.asset_facts_service.is_native(coin)), chain.assets[0]
-        )
+        native_asset = ChainFactsService().get_native_asset(chain)
         is_stray = event_type == StaticDepositAddressEventType.STRAY_PAYMENT
         paid_at = now - timedelta(minutes=2)
         deposit_address_response = DepositAddressResponse(

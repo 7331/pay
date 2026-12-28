@@ -6,8 +6,8 @@ from pydantic import JsonValue
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.payments.account_events.enums import WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE
 from app.payments.account_events.tables import AccountEvent, OperatorAlertProblem
-from app.payments.account_events.webhook_event_scope import WebhookEventScope
 
 
 class AccountEventRepository:
@@ -37,14 +37,23 @@ class AccountEventRepository:
         return list(reversed(list(newest_first)))
 
     async def list_account_events_page(
-        self, account_id: int, *, before_event_id: int | None, limit: int, webhook_events_only: bool = False
+        self, account_id: int, *, before_event_id: int | None, limit: int, webhook_events_only: bool
     ) -> list[AccountEvent]:
         """Up to ``limit`` of the account's events below ``before_event_id`` (None: from the newest), newest first, read in
         index order (``ix_account_events_account_id_id`` or the primary key backwards, the planner's choice);
-        ``webhook_events_only`` keeps those the webhook sends (``webhook_event_scope.py``)."""
+        ``webhook_events_only`` keeps those the webhook sends, the rule ``claim_account_events_for_webhooks`` of the
+        service has in Python (``autoescape``: ``_`` and ``%`` in a prefix match themselves, not any character)."""
         query = select(AccountEvent).where(AccountEvent.account_id == account_id)
         if webhook_events_only:
-            query = query.where(WebhookEventScope().build_webhook_event_condition())
+            query = query.where(
+                or_(
+                    AccountEvent.invoice_id.is_not(None),
+                    *(
+                        AccountEvent.event_type.startswith(prefix, autoescape=True)
+                        for prefix in WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE
+                    ),
+                )
+            )
         if before_event_id is not None:
             query = query.where(AccountEvent.id < before_event_id)
         return list(await self.session.scalars(query.order_by(AccountEvent.id.desc()).limit(limit)))

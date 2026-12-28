@@ -59,12 +59,12 @@ class APIResourcesOpener:
                 side_transaction_pool_size=SIDE_TRANSACTION_POOL_SIZE,
             )
             enabled_chains = EnabledChainsReader().read_enabled_chains()
-            webhook_switches = AccountWebhookConfigurationReader().read_local_fork_webhook_switches(enabled_chains)
+            webhook_settings = AccountWebhookConfigurationReader().read_local_fork_webhook_switches(enabled_chains)
             invoice_wiring = await InvoiceWiringOpener().open_invoice_wiring(
                 exit_stack,
                 enabled_chains=enabled_chains,
                 operator_key_addresses={},
-                webhook_allow_private_hosts=webhook_switches.allow_private_hosts,
+                webhook_allow_private_hosts=webhook_settings.webhook_allow_private_hosts,
                 application_settings=application_settings,
             )
             operator_alert_account_id = OperatorAccountIDsParser().find_operator_alert_account_id(
@@ -126,12 +126,8 @@ class APIResourcesOpener:
                     webhook_http_client=webhook_http_client,
                     discord_http_client=discord_http_client,
                     redis=redis_client.client,
-                    invoice_salt_seed=invoice_wiring.invoice_settings.invoice_salt_seed,
-                    allow_private_hosts=webhook_switches.allow_private_hosts,
-                    e2e_discord_api_base_url=webhook_switches.e2e_discord_api_base_url,
-                    public_base_url=invoice_wiring.public_base_url,
-                    chains_service=invoice_wiring.chains_service,
-                    operator_alert_account_id=operator_alert_account_id,
+                    wiring=invoice_wiring,
+                    webhook_settings=webhook_settings,
                 ),
                 account_event_stream_service=AccountEventStreamService(
                     session_factory=database.session_factory,
@@ -139,7 +135,7 @@ class APIResourcesOpener:
                     chains_service=invoice_wiring.chains_service,
                 ),
                 operator_alert_account_id=operator_alert_account_id,
-                webhook_allow_private_hosts=webhook_switches.allow_private_hosts,
+                webhook_allow_private_hosts=webhook_settings.webhook_allow_private_hosts,
                 maximum_invoice_schedules_per_account=InvoiceScheduleSettings().maximum_invoice_schedules_per_account,
                 maximum_static_deposit_addresses_per_account=(
                     StaticDepositAddressSettings().maximum_static_deposit_addresses_per_account
