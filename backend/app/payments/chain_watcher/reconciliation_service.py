@@ -1,44 +1,15 @@
-"""ReconciliationService: what needs the operator on one chain, read from Postgres, Redis and the chain (2026-10-12).
-
-Read only: it never changes a row and never sends a transaction. ``python -m app.cli reconcile`` runs every check;
-the watcher runs ``run_alert_checks`` (the cheap ones) every few ticks and tells the operator account about what they
-find (``operator_alerts_service.py``). Each check returns one summary line and its findings:
-
-- watcher progress: the finalized head against the last one the watcher applied (``chain_cursors``), and, for
-  ``reconcile``, how long ago its last completed tick was (the Redis heartbeat).
-- price feeds: each Chainlink feed's ``latestRoundData`` ``updatedAt`` (read as the price code reads it,
-  https://docs.chain.link/data-feeds/api-reference#latestrounddata) against its own
-  ``price_feed_heartbeat_seconds`` (the asset's, which is the chain's unless the asset sets one) plus a grace minute;
-  a feed that reverts or answers nonsense.
-- outgoing operations: sweeps and refunds still pending, broadcast or mined after ``STUCK_OPERATION_AGE``; refunds
-  ``needs_owner`` and ``waiting_for_float``; invoices whose sweep failed (``sweep_blocked``); the same for static
-  deposit addresses (``static_deposit_reconciliation.py``, PLAN.md section 17).
-- operator float: per asset, the refunds waiting for float against what the operator holds at ``latest``.
-- unapplied outcomes: per invoice, operations whose outcome records an event (a failed sweep, a final, needs_owner or
-  waiting refund) against those events; fewer events than operations means an outcome was committed on its operation
-  but never applied to the invoice. Several failed sweeps on one invoice hint at a lost block too.
-- settlement consistency: a failed sweep on an invoice that is not ``sweep_blocked`` and has had no later final sweep
-  and no ``DepositSwept`` since (the block was lost and nothing will sweep it); an underpaid invoice whose final
-  refunds in its own asset moved at least what it received (the refund's cancel was missed).
-- stray money with no sender (``owner_settles``).
-- automatic refunds deferred for want of a price for longer than ``DEFERRED_REFUND_MAXIMUM_AGE``.
-- WAL archiving (``wal_archiving_check_service.py``): Postgres archiving its WAL off the box failing or stalled while
-  ``archive_mode`` is on; not about the chain, so every chain's run reads the same server.
-- deposit balances: every deposit ever made, in every configured asset, at the finalized block (Multicall3, as the
-  rescan reads them); money at or above the asset's minimum sweep on an invoice whose payment window is over and
-  that has no active sweep. ``reconcile`` only: it reads every deposit.
-- static deposit balances: the same over every static deposit address (``static_deposit_reconciliation.py``).
-  ``reconcile`` only.
-"""
+"""Finds what needs the operator on one chain: stuck payouts, failed sweeps, stale prices, money left behind. It only
+reads: it never changes a row or sends a transaction. ``reconcile`` runs every check, the watcher only the cheap
+ones."""
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.account_events.service import AccountEventService
@@ -49,14 +20,14 @@ from app.payments.chain_watcher.heartbeat_service import (
 from app.payments.chain_watcher.holdings_describer import HoldingsDescriber
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chain_watcher.price_feed_reconciliation import PriceFeedReconciliationService
-from app.payments.chain_watcher.repository import ChainCursorRepository
+from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chain_watcher.settlement_consistency import SettlementConsistencyFinder
 from app.payments.chain_watcher.static_deposit_reconciliation import StaticDepositReconciliationService
 from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chain_watcher.wal_archiving_check_service import WalArchivingCheckService
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import ChainConfiguration, EvmChainConfiguration
+from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
 from app.payments.invoices.wiring import InvoiceWiring
@@ -91,7 +62,7 @@ class ReconciliationService:
     def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
         self.wiring = wiring
         self.heartbeat_service = WatcherHeartbeatService(redis)
-        self.cursor_repository = ChainCursorRepository(session=session)
+        self.cursor_repository = ChainWatcherRepository(session=session)
         self.invoice_reconciliation_service = InvoiceReconciliationService(session)
         self.settlement_service = SettlementService(session, operator_key_addresses=wiring.operator_key_addresses)
         self.account_event_service = AccountEventService(
@@ -111,7 +82,7 @@ class ReconciliationService:
         """``reconcile``: every check, the deposit balance read over every deposit included. A Monero chain has the
         price feeds and the database here; ``monero_reconciliation.py`` checks its scanner (PLAN.md section 14)."""
         match chain:
-            case EvmChainConfiguration():
+            case EVMChainConfiguration():
                 return await self.run_every_evm_check(chain)
             case _:
                 return [
@@ -119,7 +90,7 @@ class ReconciliationService:
                     await self.wal_archiving_check_service.check_wal_archiving(),
                 ]
 
-    async def run_every_evm_check(self, chain: EvmChainConfiguration) -> list[ReconciliationCheckResult]:
+    async def run_every_evm_check(self, chain: EVMChainConfiguration) -> list[ReconciliationCheckResult]:
         return [
             await self.check_watcher_progress(chain, include_heartbeat=True),
             await self.check_price_feeds(chain),
@@ -138,7 +109,7 @@ class ReconciliationService:
             ),
         ]
 
-    async def run_alert_checks(self, chain: EvmChainConfiguration) -> list[ReconciliationCheckResult]:
+    async def run_alert_checks(self, chain: EVMChainConfiguration) -> list[ReconciliationCheckResult]:
         """The watcher's: a few reads each, nothing that grows with the deposit count. Its own heartbeat is left out
         (a watcher that runs this just ticked; the container healthcheck covers one that stopped)."""
         return [
@@ -155,7 +126,7 @@ class ReconciliationService:
     # Watcher progress
 
     async def check_watcher_progress(
-        self, chain: EvmChainConfiguration, *, include_heartbeat: bool
+        self, chain: EVMChainConfiguration, *, include_heartbeat: bool
     ) -> ReconciliationCheckResult:
         findings: list[ReconciliationFinding] = []
         summary_parts: list[str] = []
@@ -163,9 +134,7 @@ class ReconciliationService:
             block_heads = await self.wiring.rpc_clients[chain.key].call_with_failover(
                 lambda endpoint: endpoint.read_block_heads()
             )
-        except ConnectionError as error:
-            if not EvmRpcFailureReader().is_unavailable(error):
-                raise
+        except httpx.HTTPError:
             block_heads = None
             findings.append(self.chain_unreadable_finding(chain, check_name="watcher_progress"))
         applied_block_number = (await self.cursor_repository.read_cursors(chain.key)).get(CursorStream.FINALIZED_HEAD)
@@ -224,7 +193,7 @@ class ReconciliationService:
             check_name="watcher_progress", summary="; ".join(summary_parts) or "chain unreadable", findings=findings
         )
 
-    def chain_unreadable_finding(self, chain: EvmChainConfiguration, *, check_name: str) -> ReconciliationFinding:
+    def chain_unreadable_finding(self, chain: EVMChainConfiguration, *, check_name: str) -> ReconciliationFinding:
         return ReconciliationFinding(
             problem_key=f"chain_unreadable:{chain.key}:{check_name}",
             alert_kind=None,
@@ -242,7 +211,7 @@ class ReconciliationService:
 
     # Outgoing operations
 
-    async def check_outgoing_operations(self, chain: EvmChainConfiguration) -> ReconciliationCheckResult:
+    async def check_outgoing_operations(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         now = datetime.now(UTC)
         # A mined operation waits for its block to be finalized, so the chain's finality is added to the normal age.
         stuck_after = STUCK_OPERATION_AGE + timedelta(seconds=chain.expected_finality_seconds)
@@ -334,7 +303,7 @@ class ReconciliationService:
 
     # Operator float
 
-    async def check_operator_float(self, chain: EvmChainConfiguration) -> ReconciliationCheckResult:
+    async def check_operator_float(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         # Refunds are paid by the refund key alone; the sweepers' gas is the operator key check's.
         key_addresses = self.wiring.operator_key_addresses.get(chain.key)
         operator_address = key_addresses.refund_key_address if key_addresses is not None else None
@@ -372,14 +341,12 @@ class ReconciliationService:
             for asset in read_assets
         ]
 
-        async def read_operator_balances(endpoint: EvmRpcEndpoint) -> list[Multicall3Result]:
+        async def read_operator_balances(endpoint: EVMRPCEndpoint) -> list[Multicall3Result]:
             return await endpoint.aggregate3(balance_calls, block_hash=None)
 
         try:
             results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_operator_balances)
-        except ConnectionError as error:
-            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
-                raise
+        except httpx.HTTPError:
             return ReconciliationCheckResult(
                 check_name="operator_float",
                 summary=f"operator {operator_address}: balances not readable",
@@ -432,7 +399,7 @@ class ReconciliationService:
 
     # Outcomes committed on an operation but never applied to its invoice
 
-    async def check_unapplied_outcomes(self, chain: EvmChainConfiguration) -> ReconciliationCheckResult:
+    async def check_unapplied_outcomes(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         operation_counts = [
             count
             for count in await self.settlement_service.count_operations_by_invoice(
@@ -484,7 +451,7 @@ class ReconciliationService:
 
     # Settlement consistency
 
-    async def check_settlement_consistency(self, chain: EvmChainConfiguration) -> ReconciliationCheckResult:
+    async def check_settlement_consistency(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         counts = await self.settlement_service.count_operations_by_invoice(
             chain.key, statuses=[OperationStatus.FAILED, OperationStatus.FINAL]
         )
@@ -546,7 +513,7 @@ class ReconciliationService:
 
     # Stray money with no sender
 
-    async def check_sender_less_stray_payments(self, chain: EvmChainConfiguration) -> ReconciliationCheckResult:
+    async def check_sender_less_stray_payments(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         rows = await self.invoice_reconciliation_service.list_sender_less_stray_payments(chain.key)
         findings: list[ReconciliationFinding] = []
         for row in rows:
@@ -575,7 +542,7 @@ class ReconciliationService:
 
     # Automatic refunds waiting for a price
 
-    async def check_deferred_automatic_refunds(self, chain: EvmChainConfiguration) -> ReconciliationCheckResult:
+    async def check_deferred_automatic_refunds(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         now = datetime.now(UTC)
         deferred = await self.invoice_reconciliation_service.list_automatic_refunds_deferred_before(
             chain.key, deferred_before=now - DEFERRED_REFUND_MAXIMUM_AGE
@@ -604,7 +571,7 @@ class ReconciliationService:
 
     # Deposit balances
 
-    async def check_deposit_balances(self, chain: EvmChainConfiguration) -> ReconciliationCheckResult:
+    async def check_deposit_balances(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         deposits = []
         after_invoice_id: str | None = None
         while True:
@@ -621,16 +588,14 @@ class ReconciliationService:
             for asset in chain.assets
         ]
 
-        async def read_finalized_balances(endpoint: EvmRpcEndpoint) -> tuple[BlockHeads, list[Multicall3Result]]:
+        async def read_finalized_balances(endpoint: EVMRPCEndpoint) -> tuple[BlockHeads, list[Multicall3Result]]:
             # Heads and balances from one endpoint: another may not know the pinned block hash.
             block_heads = await endpoint.read_block_heads()
             return block_heads, await endpoint.aggregate3(calls, block_hash=block_heads.finalized.hash)
 
         try:
             block_heads, results = await self.wiring.rpc_clients[chain.key].call_with_failover(read_finalized_balances)
-        except ConnectionError as error:
-            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
-                raise
+        except httpx.HTTPError:
             return ReconciliationCheckResult(
                 check_name="deposit_balances",
                 summary=f"{len(deposits)} deposits, balances not readable",

@@ -4,7 +4,7 @@ import httpx
 import typer
 
 from app.cli_commands.command_argument_reader import CommandArgumentReader
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 
 # Keyless Token Lists file per chain id (856 tokens on Polygon, 2026-10-11).
 COINGECKO_TOKEN_LIST_URLS = {137: "https://tokens.coingecko.com/polygon-pos/all.json"}
@@ -27,14 +27,14 @@ class CoinLogoDownloader:
 
     def download_coin_logos(self, chain_key: str) -> None:
         match CommandArgumentReader().get_enabled_chain(chain_key):
-            case EvmChainConfiguration() as chain:
+            case EVMChainConfiguration() as chain:
                 self.download_evm_coin_logos(chain)
             case _:
                 raise typer.BadParameter(
                     f"{chain_key} is a Monero chain: it has no token list to fetch logos from", param_hint="--chain"
                 )
 
-    def download_evm_coin_logos(self, chain: EvmChainConfiguration) -> None:
+    def download_evm_coin_logos(self, chain: EVMChainConfiguration) -> None:
         token_list_url = COINGECKO_TOKEN_LIST_URLS.get(chain.chain_id)
         if token_list_url is None:
             raise typer.BadParameter(f"no token list is known for chain id {chain.chain_id}", param_hint="--chain")

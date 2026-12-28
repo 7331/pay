@@ -1,22 +1,19 @@
-"""DepositForwarderFactory (contracts/src/DepositForwarderFactory.sol, PLAN.md section 3).
-
-The ABI is the contracts build's own ``contracts/abi/DepositForwarderFactory.json`` (regenerated with ``forge
-inspect``), read by path relative to the repository; the image keeps the same layout. Selectors
-and the event topic are derived from that ABI at import, so a changed signature fails the start, not a sweep.
-"""
+"""Calls the DepositForwarderFactory contract (PLAN.md section 3). The ABI is the contracts build's own
+``contracts/abi/DepositForwarderFactory.json`` and the selectors come from it at import, so a changed signature fails
+the start and not a sweep."""
 
 from collections.abc import Sequence
 
 from eth_abi import decode, encode
 from eth_utils import keccak, to_checksum_address
 
-from app.infrastructure.deposit_factory_api.factory_abi import FactoryAbi
+from app.infrastructure.deposit_factory_api.factory_abi import FactoryABI
 from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import LogEntry
 
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
-FACTORY_ABI = FactoryAbi()
+FACTORY_ABI = FactoryABI()
 PREDICT_SIGNATURE, PREDICT_INPUT_TYPES = FACTORY_ABI.signature_of("predictDepositAddress", entry_type="function")
 SWEEP_SIGNATURE, SWEEP_INPUT_TYPES = FACTORY_ABI.signature_of("sweepToDestination", entry_type="function")
 DEPOSIT_SWEPT_SIGNATURE, _ = FACTORY_ABI.signature_of("DepositSwept", entry_type="event")
@@ -25,14 +22,14 @@ SWEEP_SELECTOR = keccak(text=SWEEP_SIGNATURE)[:4]
 DEPOSIT_SWEPT_TOPIC = "0x" + keccak(text=DEPOSIT_SWEPT_SIGNATURE).hex()
 
 
-class DepositFactoryApiClient:
+class DepositFactoryAPIClient:
     """One chain's factory. Calls go through the endpoint the caller's tick (or request) uses."""
 
     def __init__(self, factory_address: str) -> None:
         self.factory_address = to_checksum_address(factory_address)
 
     async def predict_deposit_address(
-        self, endpoint: EvmRpcEndpoint, *, invoice_salt: bytes, destination_address: str
+        self, endpoint: EVMRPCEndpoint, *, invoice_salt: bytes, destination_address: str
     ) -> str:
         """The factory's own ``predictDepositAddress`` (one eth_call), never a local copy of the init code."""
         call_data = PREDICT_SELECTOR + encode(PREDICT_INPUT_TYPES, [invoice_salt, destination_address])
@@ -69,10 +66,13 @@ class DepositFactoryApiClient:
         return to_checksum_address("0x" + topic.removeprefix("0x")[-40:])
 
     async def read_deposit_swept_events(
-        self, endpoint: EvmRpcEndpoint, *, from_block: int, to_block: int
-    ) -> list[DepositSweptEvent]:
+        self, endpoint: EVMRPCEndpoint, *, from_block: int, to_block: int
+    ) -> list[DepositSweptEvent] | None:
+        """None when the range is too large for the endpoint."""
         log_entries = await endpoint.read_logs(
             addresses=[self.factory_address], topics=[DEPOSIT_SWEPT_TOPIC], from_block=from_block, to_block=to_block
         )
+        if log_entries is None:
+            return None
         events = [self.decode_deposit_swept(log_entry) for log_entry in log_entries]
         return [event for event in events if event is not None]

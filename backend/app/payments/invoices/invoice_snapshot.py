@@ -21,7 +21,8 @@ class InvoiceSnapshot(BaseModel):
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
     invoice: Invoice
-    chain: ChainConfiguration
+    # None while the operator has the invoice's chain switched off: its coins and their decimals are unknown then.
+    chain: ChainConfiguration | None
     # The picked coin as the chain configures it; None until a coin is picked.
     asset: AssetConfiguration | None
     payments: list[InvoicePayment]
@@ -32,8 +33,8 @@ class InvoiceSnapshot(BaseModel):
     latest_quote: QuoteValue | None
     # None when no feed answered.
     prices: ChainPrices | None
-    # While the invoice awaits its pick: every offered chain and, of those, the ones whose feeds answered (PLAN.md
-    # section 15); empty otherwise.
+    # While the invoice awaits its pick: every offered chain still switched on and, of those, the ones whose feeds
+    # answered (PLAN.md section 15); empty otherwise.
     offered_chains: dict[str, ChainConfiguration]
     option_prices_by_chain: dict[str, ChainPrices]
     minimum_refund_usd: Decimal

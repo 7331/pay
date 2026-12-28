@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
-from app.payments.invoices.csv_time_formatter import CsvTimeFormatter
+from app.payments.invoices.csv_time_formatter import CSVTimeFormatter
 from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.tables import Invoice, InvoicePayment, InvoiceStrayPayment, MoneroPayment
 from app.payments.price_quotes.models import QuoteValue
@@ -16,7 +16,7 @@ class InvoiceExportPaymentRowBuilder:
     def __init__(self) -> None:
         self.chain_facts_service = ChainFactsService()
         self.quote_facts_service = QuoteFactsService()
-        self.csv_time_formatter = CsvTimeFormatter()
+        self.csv_time_formatter = CSVTimeFormatter()
         self.decimal_amount_formatter = DecimalAmountFormatter()
 
     def build_payment_row(

@@ -1,19 +1,16 @@
-// The creator's share overlay over the invoice they just made (PLAN.md section 10): the amount and note, the receiver
-// and coins ("To 0x6244…53Db · POL, USDC, USDT"), the link as a QR you tap to copy,
-// the link on one line (middle ellipsis, the copy takes the whole string), "Share link" (the Web Share API where the
-// browser has it, else a copy), "Make another" and "Done". A bottom Drawer on a phone, a Dialog from 768 px like the
-// account sheet (shadcn's responsive pattern, https://ui.shadcn.com/docs/components/drawer). Both are modal, so
-// nothing on the payer page under it takes a tap while it is open: the one-way coin choice stays untouched.
+// The creator's share overlay over the invoice they just made: its link as a QR and as text, "Share link", "Make another"
+// and "Done". A bottom Drawer on a phone, a Dialog from 768 px. Both are modal, so nothing on the payer page under it
+// takes a tap while it is open: the one-way coin choice stays untouched.
 import { Copy, Plus, Share } from "lucide-react"
 import { QRCodeSVG } from "qrcode.react"
-import { useEffect, useRef, useState } from "react"
 
 import { OneLineLinkText } from "@/components/one_line_link_text"
-import { TapToCopyButton, copyTextToClipboard } from "@/components/tap_to_copy_button"
+import { TapToCopyButton } from "@/components/tap_to_copy_button"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import type { CreatedInvoiceShare } from "@/hooks/use_created_invoice_share"
+import { useLinkSharing } from "@/hooks/use_link_sharing"
 import { useMediaQuery } from "@/hooks/use_media_query"
 import { shortenHexString } from "@/lib/amount_formatting"
 import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
@@ -24,7 +21,7 @@ const shareOverlayTitle = "Your link is ready"
 const coinsNamedOnReceiverLine = 3
 
 // "To 0x6244…53Db · POL, USDC, USDT": where the money goes and in what, so a wrong paste or a missed coin is caught
-// before the link goes out (2026-10-11).
+// before the link goes out.
 function ReceiverAndCoinsLine({ receiverAddress, acceptedSymbols }: { receiverAddress: string; acceptedSymbols: string[] }) {
   if (!receiverAddress) return null
   const namedSymbols = acceptedSymbols.slice(0, coinsNamedOnReceiverLine)
@@ -57,8 +54,8 @@ export function CreatorShareOverlay({
   )
   const receiverAndCoinsLine = (
     <ReceiverAndCoinsLine
-      receiverAddress={createdInvoiceShare.receiverAddress ?? ""}
-      acceptedSymbols={createdInvoiceShare.acceptedSymbols ?? []}
+      receiverAddress={createdInvoiceShare.receiverAddress}
+      acceptedSymbols={createdInvoiceShare.acceptedSymbols}
     />
   )
   const shareContents = (
@@ -105,29 +102,8 @@ function CreatorShareContents({
   onMakeAnother(): void
 }) {
   const { linkUrl, amountText } = createdInvoiceShare
-  const [shareFeedback, setShareFeedback] = useState("")
-  const shareFeedbackTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(shareFeedbackTimer.current), [])
-  const canShare = typeof navigator.share === "function"
-
-  async function shareInvoiceLink() {
-    if (canShare) {
-      try {
-        await navigator.share({ title: `Pay ${amountText}`, url: linkUrl })
-        return
-      } catch (shareError) {
-        if ((shareError as Error).name === "AbortError") return
-      }
-    }
-    window.clearTimeout(shareFeedbackTimer.current)
-    try {
-      await copyTextToClipboard(linkUrl)
-      setShareFeedback("Link copied")
-    } catch {
-      setShareFeedback("Couldn't copy")
-    }
-    shareFeedbackTimer.current = window.setTimeout(() => setShareFeedback(""), 1600)
-  }
+  const { browserCanShare, copyFeedback, shareLink } = useLinkSharing({ linkUrl, amountText })
+  const shareButtonText = browserCanShare ? "Share link" : "Copy link"
 
   return (
     <div className="flex min-w-0 flex-col">
@@ -144,8 +120,9 @@ function CreatorShareContents({
         <OneLineLinkText linkUrl={linkUrl} id="invoice_link_text" className="justify-center" />
       </TapToCopyButton>
       <div className="mt-7 flex flex-col gap-2">
-        <Button id="share_link_button" className={cn(primaryActionButtonClassName, "w-full")} onClick={() => void shareInvoiceLink()}>
-          {canShare ? <Share /> : <Copy />} {shareFeedback || (canShare ? "Share link" : "Copy link")}
+        <Button id="share_link_button" className={cn(primaryActionButtonClassName, "w-full")} onClick={() => void shareLink()}>
+          {browserCanShare ? <Share /> : <Copy />}{" "}
+          {copyFeedback === "copied" ? "Link copied" : copyFeedback === "copy_failed" ? "Couldn't copy" : shareButtonText}
         </Button>
         <div className="grid grid-cols-2 gap-2">
           <Button id="make_another_invoice_button" variant="outline" className={cn(touchTargetButtonClassName, "w-full")} onClick={onMakeAnother}>

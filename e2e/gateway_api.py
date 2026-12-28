@@ -13,7 +13,7 @@ SCENARIO_TIMEOUT_SECONDS = 180
 MAXIMUM_RATE_LIMIT_WAIT_SECONDS = 70
 
 
-class GatewayApi:
+class GatewayAPI:
     """Invoices and lists of the e2e stack's API. ``account_headers`` sign requests in as the stack's account
     (AccountPasskeySession.build_request_headers) once it has signed up."""
 

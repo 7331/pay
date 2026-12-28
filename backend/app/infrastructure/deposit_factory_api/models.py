@@ -17,7 +17,7 @@ class DepositSweptEvent(BaseModel):
     log_index: int
 
 
-class AbiEntry(BaseModel):
+class ABIEntry(BaseModel):
     """The parts of a forge ABI entry the signatures are built from."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
@@ -27,9 +27,9 @@ class AbiEntry(BaseModel):
     inputs: list[dict[str, JsonValue]] = []
 
 
-class AbiArtifact(BaseModel):
+class ABIArtifact(BaseModel):
     """A full forge artifact, as far as it is read."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
-    abi: list[AbiEntry]
+    abi: list[ABIEntry]

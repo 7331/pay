@@ -3,7 +3,7 @@ section 9)."""
 
 from redis.asyncio import Redis
 
-from app.infrastructure.ip_api.models import IpAddressReputation
+from app.infrastructure.ip_api.models import IPAddressReputation
 from app.infrastructure.redis.keys import RedisKeyBuilder
 
 VERDICT_CACHE_SECONDS = 60 * 60
@@ -19,11 +19,11 @@ class ScreeningStore:
     def build_reputation_key(self, client_ip_hash: str) -> str:
         return RedisKeyBuilder().build("screening", "v1", "reputation", client_ip_hash)
 
-    async def find_reputation(self, client_ip_hash: str) -> IpAddressReputation | None:
+    async def find_reputation(self, client_ip_hash: str) -> IPAddressReputation | None:
         cached = await self.client.get(self.build_reputation_key(client_ip_hash))
-        return IpAddressReputation.model_validate_json(cached) if cached is not None else None
+        return IPAddressReputation.model_validate_json(cached) if cached is not None else None
 
-    async def write_reputation(self, client_ip_hash: str, *, reputation: IpAddressReputation) -> None:
+    async def write_reputation(self, client_ip_hash: str, *, reputation: IPAddressReputation) -> None:
         await self.client.set(
             self.build_reputation_key(client_ip_hash),
             reputation.model_dump_json(by_alias=True),

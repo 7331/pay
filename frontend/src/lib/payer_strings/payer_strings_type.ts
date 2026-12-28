@@ -1,13 +1,12 @@
-// The words on the payer's pages (`/i/` and `/l/`), one object per language (PLAN.md section 10, 2026-10-21). Amounts,
-// addresses, coin symbols and network names come in as arguments and are never translated or reformatted here: the
-// crypto amount stays the exact formatted API string. Each language file is typed against this
-// interface, so a missing or extra sentence fails the typecheck.
+// The words on the payer's pages (`/i/` and `/l/`), one object per language. Amounts, addresses, coin symbols and
+// network names come in as arguments and are never translated or reformatted here: the crypto amount stays the exact
+// formatted API string.
 import type { InterfaceLabels } from "@/components/interface_labels_context"
 
-// What became of money in a coin the invoice did not ask for (INC-001).
-type StrayPaymentOutcome = "being_sent_back" | "was_sent_back" | "goes_to_seller"
+// What became of money in a coin the invoice did not ask for.
+export type StrayPaymentOutcome = "being_sent_back" | "was_sent_back" | "goes_to_seller"
 
-// The API refusals a payer can meet, in the payer's words. English keeps `describeError`'s sentences in
+// The API errors a payer can meet, in the payer's words. English keeps `describeError`'s sentences in
 // lib/api_client.ts, the one English source, so the English strings carry none of these.
 export interface PayerErrorSentences {
   cantReachServer: string
@@ -24,13 +23,14 @@ export interface PayerErrorSentences {
   refundUnderwayNoMorePayments: string
   cantGetNewPrice: string
   pickCoinFirst: string
-  invoiceChangedReload: string
   paymentLinkNotFound: string
   soldOut: string
   paymentLinkClosed: string
   refundReceiverPaidDirectly: string
   refundOnceTimeToPayIsUp: string
   refundAlreadyUnderway: string
+  paymentStillConfirming: string
+  refundAmountTooLarge: string
   nothingToRefund: string
   refundOfferGone: string
   refundOfferUsed: string
@@ -43,8 +43,6 @@ export interface PayerErrorSentences {
   moneroUnavailable: string
   networkCantDoThis: string
   notHereAnymore: string
-  notAllowed: string
-  changedInTheMeantime: string
   somethingBrokeOnOurSide: string
   somethingWentWrong: string
 }
@@ -53,6 +51,8 @@ export interface PayerStrings {
   // Loading and broken links.
   makeYourOwnInvoice: string
   thisLinkDoesNotWork: string
+  // The network or the server failed, not the link.
+  pageCouldNotLoad: string
   checkYouCopiedTheWholeLink: string
   checkYouHaveTheWholeLink: string
   connectionProblemStillTrying(problemText: string): string
@@ -190,6 +190,7 @@ export interface PayerStrings {
   yourAmountWentBackTo(amountText: string, recipientText: string): string
   yourAmountGoingBackTo(amountText: string, recipientText: string): string
   refundHeldUpSellerFollowsUp: string
+  topUpsAreOver(amountText: string): string
   receiverCancelledInvoice: string
   invoiceClosed: string
   moneyOnItsWayBack: string
@@ -240,6 +241,8 @@ export interface PayerStrings {
   checkHashMalformedMonero: string
   checkNothingFound(chainName: string): string
   checkNothingFoundMonero: string
+  // Nothing beyond what the page already shows as arrived.
+  checkNothingNew(chainName: string): string
 
   // A quantity link's `/l/`.
   slotsLeft(slotsLeft: number, quantity: number): string
@@ -250,23 +253,24 @@ export interface PayerStrings {
   allTakenForNow: string
   allTakenForNowLine: string
   soldOut: string
-  allArePaidFor(quantity: number): string
+  noneLeft: string
   linkClosed: string
   linkClosedLine: string
   checkAgain: string
 
-  // Refusals whose account-page sentence (describeError) speaks to the maker, so every language, English too,
+  // Errors whose account-page sentence (describeError) speaks to the maker, so every language, English too,
   // says them to the payer: the per-network cap on unpaid invoices (too_many_open_invoices), the gateway-wide cap on
-  // public invoices waiting for payment (public_invoice_capacity_reached), and a seller's Monero wallet that can't
-  // take another invoice (monero_wallet_missing, monero_lookahead_exhausted).
+  // public invoices waiting for payment (public_invoice_capacity_reached), a seller's Monero wallet that can't take
+  // another invoice (monero_...), and a coin that can't carry so small an amount (amount_below_asset_minimum).
   tooManyOpenInvoices: string
   tooManyPeoplePayingNow: string
   linkCantTakePaymentsNow: string
+  amountTooSmallForCoin: string
   // What the shared components say on their own (sandbox strip, dialog close, spinner), given to them on payer pages.
   interfaceLabels: InterfaceLabels
   // Null in English only (see PayerErrorSentences).
   errors: PayerErrorSentences | null
 }
 
-// Every language but English: its own sentence for each refusal, never English's null.
+// Every language but English: its own sentence for each error, never English's null.
 export type TranslatedPayerStrings = PayerStrings & { errors: PayerErrorSentences }

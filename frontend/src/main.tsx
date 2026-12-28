@@ -1,6 +1,5 @@
-// The one app behind every page route (PLAN.md section 10): the API answers `/`, `/new`, `/activity`, `/settings`, `/docs`,
-// `/enroll-passkey`, `/i/{invoice_id}` and `/l/{payment_link_id}` with dist/index.html and the router picks the screen here. `/new`, the
-// old account form, only redirects to `/` with its options sheet open, for old bookmarks.
+// The one app behind every page route: the API answers each of them with dist/index.html and the router picks the
+// screen here. `/new`, the old account form, only redirects to `/` with its options sheet open, for old bookmarks.
 import { MotionConfig } from "motion/react"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
@@ -17,10 +16,8 @@ async function loadPayerLanguageForPayerRoute(): Promise<void> {
 }
 
 // A deploy replaces every hashed chunk, so a tab opened before it fails to load the next page's chunk: reload to pick
-// up the new index.html (https://vite.dev/guide/build#load-error-handling, 2026-10-11). It reloads on every such
-// failure, not just once. A payer language chunk is the exception: its failure reaches lib/payer_language.ts, which
-// shows the page in English instead. Chromium and Firefox name the chunk's URL in the error; Safari's "Importing a
-// module script failed." does not, so there it still reloads.
+// up the new index.html (https://vite.dev/guide/build#load-error-handling). A payer language chunk is the exception:
+// lib/payer_language.ts then shows the page in English. Safari's error doesn't name the chunk, so there it reloads.
 window.addEventListener("vite:preloadError", (preloadErrorEvent) => {
   if (String(preloadErrorEvent.payload?.message).includes("/payer_strings_")) return
   preloadErrorEvent.preventDefault()
@@ -28,12 +25,9 @@ window.addEventListener("vite:preloadError", (preloadErrorEvent) => {
 })
 
 // Each page is its own chunk, so a payer on /i/... never downloads the account pages
-// (https://reactrouter.com/start/data/route-object#lazy). The payer routes also load the payer's language (a chunk of
-// its own, https://vite.dev/guide/features#dynamic-import) alongside the page, so the page renders in it at once.
-// The pathless root route only carries the HydrateFallback: on the first load the matched page's lazy chunk is still
-// on its way and the router renders the nearest ancestor's fallback (https://reactrouter.com/explanation/hydration);
-// without one it renders nothing and warns "No `HydrateFallback` element provided" on every page. The root has no
-// Component, so it renders its matched child through an Outlet.
+// (https://reactrouter.com/start/data/route-object#lazy); the payer routes load the payer's language beside the page.
+// The pathless root route only carries the HydrateFallback, what shows until the matched page's chunk has loaded
+// (https://reactrouter.com/explanation/hydration); without one the router renders nothing and warns.
 const applicationRouter = createBrowserRouter([
   {
     HydrateFallback: PageChunkLoadingFallback,

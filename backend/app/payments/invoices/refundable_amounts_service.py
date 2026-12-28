@@ -73,6 +73,8 @@ class RefundableAmountsService:
     def compute_stray_refundables(self, snapshot: InvoiceSnapshot) -> list[StraySenderRefundable]:
         """Per sender and asset, final stray rows only; an unknown sender (no transaction explains the money) is one
         group of its own and is never refunded."""
+        if snapshot.chain is None:
+            return []
         final_by_sender_and_symbol: dict[tuple[str | None, str], int] = {}
         has_code_by_sender: dict[str, bool] = {}
         for stray_payment in snapshot.stray_payments:

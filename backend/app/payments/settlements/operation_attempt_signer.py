@@ -4,7 +4,7 @@ from eth_typing import HexStr
 from eth_utils import to_checksum_address
 from hexbytes import HexBytes
 
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 
 
@@ -17,7 +17,7 @@ class OperationAttemptSigner:
         operation: OutgoingOperation,
         *,
         account: LocalAccount,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         nonce: int,
         target_address: str,
         call_data: bytes,

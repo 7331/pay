@@ -11,11 +11,9 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+import structlog
 
-from app.infrastructure.postgres.models import DatabaseClosed
-from app.shared.logging import EventLogger
-
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # backend/alembic.ini, next to the app package in the repository and in the image alike.
 ALEMBIC_INI = Path(__file__).resolve().parents[3] / "alembic.ini"
@@ -119,4 +117,4 @@ class Database:
         await self.engine.dispose()
         if self.side_transaction_engine is not None:
             await self.side_transaction_engine.dispose()
-        logger.emit(DatabaseClosed())
+        logger.info("Database engine closed")

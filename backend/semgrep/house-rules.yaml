@@ -9,74 +9,12 @@
 # CI's self-test, which requires every rule below to fire on them. Rule paths are unanchored (`app/**`, not `/app/**`):
 # a directory scan anchors a leading `/` at the git root.
 #
-# Paths: the logging module is app/shared/logging.py, its setup app/shared/logging_configurator.py; the Resources
+# Paths: the logging setup is app/shared/logging_configurator.py; the Resources
 # classes are app/lifespan/resources.py's. Each "existing violations" list names files that predate its rule. Those
 # lists only shrink: a file is removed in the change that fixes it, never added.
 # Run: `uvx pre-commit run --hook-stage pre-push --all-files backend-house-rules`.
 
 rules:
-  - id: typed-log-factory
-    languages: [python]
-    severity: ERROR
-    message: Application modules log through app.shared.logging.EventLogger.
-    paths:
-      include:
-        - app/**
-        - semgrep/tests/typed_logging_bad.py
-      exclude:
-        - app/shared/logging.py
-        - app/shared/logging_configurator.py
-    patterns:
-      - pattern-either:
-          - pattern: structlog.get_logger(...)
-          - pattern: structlog.stdlib.get_logger(...)
-          - pattern: logging.getLogger(...)
-          - pattern: structlog.stdlib.BoundLogger(...)
-
-  - id: typed-log-emission
-    languages: [python]
-    severity: ERROR
-    message: Emit a LogEvent through an app.shared.logging.EventLogger (logger.emit, logger.exception).
-    paths:
-      include:
-        - app/**
-        - semgrep/tests/typed_logging_bad.py
-      exclude:
-        - app/shared/logging.py
-    patterns:
-      - pattern: $LOGGER.$METHOD(...)
-      - metavariable-regex:
-          metavariable: $METHOD
-          regex: ^(debug|info|warning|warn|error|exception|critical|fatal|log|msg)$
-      - pattern-not: $TASK.exception()
-      # The typed logger's own method, and only that one: any other spelling above has no place on an EventLogger.
-      - pattern-not:
-          patterns:
-            - pattern: $LOGGER.exception(...)
-            - pattern-inside: |
-                $LOGGER = app.shared.logging.EventLogger(...)
-                ...
-
-  - id: typed-log-context
-    languages: [python]
-    severity: ERROR
-    message: Bind log context through EventLogger.bound_log_context (app.shared.logging) and its validated LogContext.
-    paths:
-      include:
-        - app/**
-        - semgrep/tests/typed_logging_bad.py
-      exclude:
-        - app/shared/logging.py
-    patterns:
-      - pattern-either:
-          - pattern: structlog.contextvars.bind_contextvars(...)
-          - pattern: structlog.contextvars.bound_contextvars(...)
-          - pattern: $LOGGER.bind(...)
-          - pattern: $LOGGER.new(...)
-      # Native constructors are not logger context, even though the method spelling matches.
-      - pattern-not: PIL.Image.new(...)
-      - pattern-not: hmac.new(...)
-
   - id: prefer-taskgroup-over-gather
     languages: [python]
     severity: WARNING
@@ -140,7 +78,7 @@ rules:
       - pattern: self.$ATTRIBUTE = $RESOURCES
       - metavariable-regex:
           metavariable: $RESOURCES_TYPE
-          regex: ^(Store|Api|Watcher|CliInvoice)?Resources$
+          regex: ^(Store|API|Watcher|CliInvoice)?Resources$
 
   - id: runtime-checkable-needs-runtime-consumer
     languages: [python]
@@ -171,21 +109,30 @@ rules:
           metavariable: $F
           regex: ^_(?!_).*
 
-  - id: no-httpexception-in-domain-code
+  - id: acronyms-are-capitals-in-class-names
+    languages: [python]
+    severity: ERROR
+    message: An acronym in a class name is written in capitals (`APIResources`, `EVMRPCClient`, `InvoiceIDPath`).
+    patterns:
+      - pattern: |
+          class $C(...): ...
+      - metavariable-regex:
+          metavariable: $C
+          regex: ^.*(Abi|Api|Csv|Evm|Http|Id|Ip|Json|Qr|Rpc|Svg|Uri|Url)s?([A-Z0-9].*)?$
+
+  - id: httpexception-carries-an-error-code
     languages: [python]
     severity: ERROR
     message: >-
-      A refusal is `ApiRefusalBuilder().build(ApiErrorCode..., message=...)` (app/shared/api_refusal_builder.py), which
-      alone makes an HTTPException: it carries a stable client `code` and its one status. A hand-made one answers an
-      unversioned shape, and code that reads a caught refusal fails on it.
-    paths:
-      exclude:
-        - app/shared/api_refusal_builder.py
-    pattern-either:
-      - pattern: HTTPException(...)
-      - pattern: fastapi.HTTPException(...)
-      - pattern: fastapi.exceptions.HTTPException(...)
-      - pattern: starlette.exceptions.HTTPException(...)
+      Raise `HTTPException(status_code=HTTPStatus..., detail=<Domain>ErrorCode...)`: the answer is
+      `{"detail": "<code>"}`, clients branch on the code and write their own sentence.
+    patterns:
+      - pattern-either:
+          - pattern: HTTPException(...)
+          - pattern: fastapi.HTTPException(...)
+          - pattern: starlette.exceptions.HTTPException(...)
+      # A code by name or from a table of codes, or the detail of a caught error raised again.
+      - pattern-not-regex: detail=(\w+ErrorCode\.[A-Z_]+|\w+_ERROR_CODES\[\w+\]|\w*error\.detail)\s*[,)]
 
   - id: no-model-dump-of-an-orm-row
     languages: [python]
@@ -206,7 +153,7 @@ rules:
       Raise an explicit client-safe message and keep the original exception only as the cause.
     pattern-either:
       - pattern: raise $ERROR(str($EXCEPTION))
-      - pattern: raise $BUILDER.build(..., message=str($EXCEPTION), ...)
+      - pattern: raise HTTPException(..., detail=str($EXCEPTION), ...)
 
   - id: app-state-through-resources
     languages: [python]

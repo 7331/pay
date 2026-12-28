@@ -1,29 +1,6 @@
-"""TreasuryService: the ``treasury`` CLI's side of the treasury Safe the operator keys are topped up from (2026-10-13;
-PLAN.md section 5, "Treasury").
-
-- ``create_safe``: records a ``treasury_safe_creation`` operation the watcher sends from the refund key, like any
-  other (stored before broadcast, the nonce allocator, finality). Its SafeL2 proxy comes from SafeProxyFactory
-  ``createProxyWithNonce`` with owners [owner], threshold 1 and the fallback handler, so the Safe's address follows
-  from the chain, the owner and a ``saltNonce`` derived from both: running it again finds the same Safe.
-- ``build_setup_calls``: what the Safe must do so the keys can pull top-ups: ``enableModule(AllowanceModule)``,
-  ``addDelegate`` for every active configured key, ``setAllowance`` per key and per asset of its role's top-up rules
-  (daily, ``resetTimeMin`` 1440), and ``removeDelegate`` (allowances included) for frozen or retired keys and for
-  keys no longer configured (a key's state row outlives its environment variable). Each is
-  left out when the chain already shows it, so a second run lists only what changed. As a Safe Transaction Builder
-  batch file (``SafeBatchFileBuilder``) the owner loads it in the Safe app and signs it there.
-- ``execute_setup``: the same calls as one ``execTransaction`` delegatecall to MultiSendCallOnly, sent by the owner
-  with its pre-validated signature (``v`` 1). It needs the owner's key in this process: only for fork e2e and test
-  Safes, never a Safe holding real money.
-- ``create_safe`` and ``execute_setup`` refuse an owner that is an operator key (configured or ever recorded): a
-  server key must never own the treasury it is topped up from.
-- ``read_status``: owners, threshold, the module, each key's delegate entry, and the key report the watcher works from.
-
-Sources (checked 2026-10-13): Safe v1.4.1 ``Safe.sol`` (``setup``, ``execTransaction``, ``checkNSignatures``),
-``SafeProxyFactory.sol``, ``MultiSendCallOnly.sol`` (https://github.com/safe-global/safe-smart-account/tree/v1.4.1),
-AllowanceModule.sol at tag ``allowance/v0.1.1``
-(https://github.com/safe-global/safe-modules/blob/allowance/v0.1.1/modules/allowances/contracts/AllowanceModule.sol),
-the Transaction Builder's batch file (``safe_batch_file_builder.py``).
-"""
+"""Makes and sets up the treasury Safe that tops up the operator keys (PLAN.md section 5.1). Its owner can never be an
+operator key, since a key on the server must not own the money it is topped up from. ``execute_setup`` needs the owner's
+key in this process, so it is only for test Safes."""
 
 import asyncio
 from collections.abc import Callable
@@ -34,15 +11,16 @@ from eth_utils import keccak, to_checksum_address
 from pydantic import BaseModel, ConfigDict, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.client import EVMRPCClient
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import Multicall3Result, TransactionReceipt
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
-from app.infrastructure.safe_api.client import DAILY_RESET_MINUTES, OPERATION_DELEGATE_CALL, SafeApiClient
+from app.infrastructure.safe_api.client import DAILY_RESET_MINUTES, OPERATION_DELEGATE_CALL, SafeAPIClient
 from app.infrastructure.safe_api.models import SafeCall
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import EvmChainConfiguration, TopUpRule
+from app.payments.chains.models import EVMChainConfiguration, TopUpRule
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.models import OperatorKeyReport
 from app.payments.settlements.operation_gas_service import GAS_LIMIT_MARGIN_FLAT
@@ -52,8 +30,6 @@ from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
 
 type SessionFactory = Callable[[], AsyncSession]
 
@@ -96,9 +72,9 @@ class TreasuryService:
     def __init__(
         self,
         *,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         key_addresses: OperatorKeyAddresses,
-        rpc_client: EvmRpcClient,
+        rpc_client: EVMRPCClient,
         session_factory: SessionFactory,
     ) -> None:
         self.chain = chain
@@ -106,16 +82,15 @@ class TreasuryService:
         self.rpc_client = rpc_client
         self.session_factory = session_factory
         self.multicall3_codec = Multicall3Codec()
-        self.safe_api_client = SafeApiClient()
+        self.safe_api_client = SafeAPIClient()
         self.operator_key_facts_service = OperatorKeyFactsService()
 
     def configured_safe_and_module(self) -> tuple[str, str]:
         treasury = self.chain.treasury
         if treasury.treasury_safe_address is None or treasury.allowance_module_address is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.TREASURY_NOT_CONFIGURED,
-                message=f"no treasury Safe or Allowance Module for {self.chain.key} "
-                f"(PAY_TREASURY_SAFE_ADDRESS_{self.chain.key.upper()}, chains.toml)",
+            raise ValueError(
+                f"no treasury Safe or Allowance Module for {self.chain.key} "
+                f"(PAY_TREASURY_SAFE_ADDRESS_{self.chain.key.upper()}, chains.toml)"
             )
         return treasury.treasury_safe_address, treasury.allowance_module_address
 
@@ -123,7 +98,7 @@ class TreasuryService:
         role = self.operator_key_facts_service.find_role(self.key_addresses, address=address)
         return ChainFactsService().list_top_up_rules(self.chain, role=role.value) if role is not None else []
 
-    async def refuse_operator_key_owner(self, owner_address: str) -> None:
+    async def raise_if_owner_is_operator_key(self, owner_address: str) -> None:
         async with self.session_factory() as session:
             key_states = await OperatorKeyService(session).list_key_states(self.chain.key)
         operator_addresses = {
@@ -131,9 +106,8 @@ class TreasuryService:
             *(state.operator_address for state in key_states),
         }
         if to_checksum_address(owner_address) in operator_addresses:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.TREASURY_OWNER_IS_OPERATOR_KEY,
-                message="that address is an operator key: the treasury Safe's owner must be the owner's own wallet",
+            raise ValueError(
+                "that address is an operator key: the treasury Safe's owner must be the owner's own wallet"
             )
 
     # create-safe
@@ -152,10 +126,10 @@ class TreasuryService:
     async def create_safe(self, *, owner_address: str) -> TreasurySafeCreation:
         chain = self.chain
         owner_address = to_checksum_address(owner_address)
-        await self.refuse_operator_key_owner(owner_address)
+        await self.raise_if_owner_is_operator_key(owner_address)
         salt_nonce = self.compute_salt_nonce(owner_address)
 
-        async def predict(endpoint: EvmRpcEndpoint) -> tuple[str, bool]:
+        async def predict(endpoint: EVMRPCEndpoint) -> tuple[str, bool]:
             safe_address = await self.safe_api_client.predict_safe_proxy_address(
                 endpoint,
                 proxy_factory_address=chain.treasury.safe_proxy_factory_address,
@@ -195,7 +169,7 @@ class TreasuryService:
     # setup-transactions, execute-setup
 
     async def build_setup_calls(self) -> list[SafeCall]:
-        """What the Safe still has to do (module docstring), read at ``latest``."""
+        """What the Safe still has to do so the keys can pull their top-ups, read at ``latest``."""
         chain = self.chain
         safe_address, module_address = self.configured_safe_and_module()
         async with self.session_factory() as session:
@@ -220,7 +194,7 @@ class TreasuryService:
         ]
         delegate_addresses = [*active_addresses, *removed_addresses]
 
-        async def read(endpoint: EvmRpcEndpoint) -> list[Multicall3Result]:
+        async def read(endpoint: EVMRPCEndpoint) -> list[Multicall3Result]:
             return await endpoint.aggregate3(
                 [
                     self.safe_api_client.encode_is_module_enabled_call(
@@ -291,11 +265,11 @@ class TreasuryService:
         return calls
 
     async def execute_setup(self, *, owner_private_key: SecretStr) -> SetupExecution:
-        """The setup calls in one ``execTransaction`` sent by the owner (module docstring: test Safes only)."""
+        """The setup calls in one ``execTransaction`` sent by the owner, for test Safes only."""
         chain = self.chain
         safe_address, _ = self.configured_safe_and_module()
         owner_account = Account.from_key(owner_private_key.get_secret_value())
-        await self.refuse_operator_key_owner(owner_account.address)
+        await self.raise_if_owner_is_operator_key(owner_account.address)
         calls = await self.build_setup_calls()
         if not calls:
             return SetupExecution(transaction_hash=None, succeeded=True, call_count=0)
@@ -307,7 +281,7 @@ class TreasuryService:
             owner_address=owner_account.address,
         )
 
-        async def send(endpoint: EvmRpcEndpoint) -> str:
+        async def send(endpoint: EVMRPCEndpoint) -> str:
             block_heads = await endpoint.read_block_heads()
             priority_fee = max(
                 await endpoint.read_max_priority_fee_per_gas(),
@@ -317,6 +291,9 @@ class TreasuryService:
             estimated_gas = await endpoint.estimate_gas(
                 sender_address=owner_account.address, target_address=safe_address, call_data=call_data, value=0
             )
+            match estimated_gas:
+                case GasEstimateProblem():
+                    raise RuntimeError(f"the node refuses the Safe transaction: {estimated_gas}")
             signed = owner_account.sign_transaction(
                 {
                     "type": 2,
@@ -330,7 +307,8 @@ class TreasuryService:
                     "maxPriorityFeePerGas": min(priority_fee, fee_cap),
                 }
             )
-            await endpoint.send_raw_transaction(bytes(signed.raw_transaction))
+            if not await endpoint.send_raw_transaction(bytes(signed.raw_transaction)):
+                raise RuntimeError("the owner key cannot pay the Safe transaction's gas")
             return "0x" + bytes(signed.hash).hex()
 
         transaction_hash = await self.rpc_client.call_with_failover(send)
@@ -344,7 +322,7 @@ class TreasuryService:
     async def wait_for_receipt(self, transaction_hash: str) -> TransactionReceipt | None:
         for _ in range(SETUP_RECEIPT_WAIT_SECONDS // SETUP_RECEIPT_POLL_SECONDS):
 
-            async def read(endpoint: EvmRpcEndpoint) -> TransactionReceipt | None:
+            async def read(endpoint: EVMRPCEndpoint) -> TransactionReceipt | None:
                 (receipt,) = await endpoint.read_transaction_receipts([transaction_hash])
                 return receipt
 
@@ -360,7 +338,7 @@ class TreasuryService:
         safe_address, module_address = self.configured_safe_and_module()
         addresses = self.operator_key_facts_service.list_all_addresses(self.key_addresses)
 
-        async def read(endpoint: EvmRpcEndpoint) -> tuple[list[Multicall3Result], OperatorKeyReport]:
+        async def read(endpoint: EVMRPCEndpoint) -> tuple[list[Multicall3Result], OperatorKeyReport]:
             results = await endpoint.aggregate3(
                 [
                     self.safe_api_client.encode_get_owners_call(safe_address),

@@ -6,7 +6,7 @@ from eth_abi import encode
 from eth_account import Account
 from eth_utils import keccak
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 
 class InvoicePaymentScenarios:
@@ -20,7 +20,7 @@ class InvoicePaymentScenarios:
         self.api = stack.api
         self.http_client = stack.http_client
         self.database = stack.database
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.usdc_payer = stack.accounts.create()
         self.eur_payer = stack.accounts.create()
         self.overpaying_payer = stack.accounts.create()
@@ -175,7 +175,7 @@ class InvoicePaymentScenarios:
         invoice_id = str(invoice["id"])
         # Five minutes is the shortest lifetime; move the deadline instead of waiting it out.
         await self.database.run_sql(
-            f"update invoices set expires_at = now() - interval '1 second' where id = '{invoice_id}'"  # noqa: S608
+            f"update invoices set expires_at = now() - interval '1 day' where id = '{invoice_id}'"  # noqa: S608
         )
         await self.api.wait_for_invoice(
             invoice_id, description="expired", condition=lambda current: current["status"] == "expired"

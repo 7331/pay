@@ -9,15 +9,9 @@ UNKNOWN_CLIENT_IP_ADDRESS = "unknown"
 
 
 class RequestReader:
-    """Reads the real client IP behind the host Caddy and the matched route template off a request.
-
-    Caddy sets ``X-Real-IP`` to its resolved client IP. Behind Cloudflare that is ``CF-Connecting-IP``, which the host
-    Caddy reads only from a peer in Cloudflare's ranges (its global ``trusted_proxies`` and ``client_ip_headers``); a
-    request straight to the origin gets its TCP address. The header is trusted here only from a peer listed in
-    ``PAY_TRUSTED_PROXY_ADDRESSES`` (Caddy's pinned address on the shared proxy network): other containers share that
-    network, and a private peer is not proof of being Caddy (2026-10-09). Any other caller is identified by its TCP
-    address. The API never reads ``CF-Connecting-IP`` itself.
-    """
+    """Reads the client's real IP address and the route's template from a request. ``X-Real-IP`` counts only from an
+    address in ``PAY_TRUSTED_PROXY_ADDRESSES``, since other containers share the proxy's network and could send it too.
+    Behind Cloudflare the proxy works out the address, and we never read ``CF-Connecting-IP`` ourselves."""
 
     def read_client_ip_address(self, connection: HTTPConnection, *, trusted_proxy_addresses: frozenset[str]) -> str:
         peer_host = connection.client.host if connection.client is not None else ""

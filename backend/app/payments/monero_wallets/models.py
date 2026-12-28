@@ -1,16 +1,8 @@
-"""Read types of the Monero wallet domain, and the ports the scanner sidecar fills in (PLAN.md section 14).
-
-One client fills every port: ``app.infrastructure.monero_sidecar_api.client.MoneroSidecarApiClient`` when a Monero
-chain is enabled and ``PAY_MONERO_SIDECAR_URL`` is set, else ``UnavailableMoneroSidecar``. Every port answers the
-client's ``MoneroSidecarFailureKind`` when the sidecar is not set up, does not answer, answers nonsense or refuses the
-input (a 400); callers turn it into a ``monero_sidecar_unavailable`` refusal (503) or a refusal of their own. No port logs a key
-or a body.
-
-Typed log records of the Monero wallet domain. Ids and counts only: never an address, a key or a username.
-"""
+"""The Monero wallet's read types and what we ask of the scanner (PLAN.md section 14). Every port answers a
+``MoneroSidecarFailureKind`` when the scanner is missing, does not answer or rejects the input. None of them logs a key
+or a body."""
 
 from datetime import datetime
-import logging
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, SecretStr
@@ -23,7 +15,6 @@ from app.infrastructure.monero_sidecar_api.models import (
     MoneroWalletCheckResult,
 )
 from app.payments.chains.enums import MoneroNetwork
-from app.shared.logging import LogEvent
 
 
 class MoneroKeyChecks(Protocol):
@@ -148,53 +139,3 @@ class MoneroSubaddressAllocation(BaseModel):
     subaddress_minor: int
     # True when the gap has reached the warning: the caller raises it in `/activity`'s Needs you.
     lookahead_warning: bool
-
-
-class MoneroWalletSet(LogEvent):
-    message = "Monero wallet set"
-    operation = "monero_wallet"
-    account_id: int
-    chain_key: str
-    wallet_id: int
-    replaced_wallet_id: int | None
-    # True when the account went back to an address it held before: its old row, with its minors, is active again.
-    reactivated: bool
-
-
-class MoneroSubaddressAllocated(LogEvent):
-    message = "Monero subaddress minor allocated"
-    operation = "monero_subaddress"
-    wallet_id: int
-    subaddress_minor: int
-
-
-class MoneroSubaddressRefused(LogEvent):
-    level = logging.ERROR
-    message = "The Monero sidecar answered a subaddress of the wrong length or network; the invoice was refused"
-    operation = "monero_subaddress"
-    wallet_id: int
-
-
-class MoneroLookaheadWarning(LogEvent):
-    level = logging.WARNING
-    message = "A Monero wallet's gap of subaddresses past its last received output reached the lookahead warning"
-    operation = "monero_subaddress"
-    wallet_id: int
-    unreceived_minor_gap: int
-    confirmed_lookahead_minor_count: int
-
-
-class MoneroLookaheadRefused(LogEvent):
-    level = logging.WARNING
-    message = "A new Monero invoice was refused: the gap past the last received output reached the lookahead limit"
-    operation = "monero_subaddress"
-    wallet_id: int
-    unreceived_minor_gap: int
-    confirmed_lookahead_minor_count: int
-
-
-class MoneroLookaheadConfirmed(LogEvent):
-    message = "A receiver confirmed a wider Monero wallet lookahead"
-    operation = "monero_subaddress"
-    wallet_id: int
-    confirmed_lookahead_minor_count: int

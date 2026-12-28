@@ -1,56 +1,25 @@
-"""MoneroReadingsService: what the scanner sidecar wrote to ``monero_payments``, applied to XMR invoices (PLAN.md
-section 14), on the caller's session and transaction.
-
-The section 4 state machine is unchanged; Monero readings map onto it (rules in ``monero_payment_rules.py``):
-
-- A pool transaction paying the subaddress makes the invoice "seen" (``invoice.seen``) and changes nothing else.
-- An output in a block whose first check on a second operator agreed is credited (``credited_at``); credited outputs
-  play `latest`: a rise drives ``awaiting_payment`` to ``confirming`` (``invoice.payment_detected``).
-- Gross received is the sum of credited outputs with ``confirmations_final`` confirmations at the confirmed tip (the
-  lower of the sidecar's tip and a second operator's) whose second check agreed; a rise is credited as a finalized
-  rise is on EVM, valued at the quote live when its newest output was first seen (a block row's ``first_seen_at`` is
-  its block's time), with the same paid, underpaid and overpaid decisions. There is no sweep and no refund on this kind: a paid or
-  overpaid invoice closes at once (the money is in the receiver's wallet), an overpaid one's excess is the receiver's
-  to settle (its ``refund_offer`` says ``receiver_settles``), an underpaid one stays open for top-ups.
-- A check that disagreed holds the invoice at ``confirming`` and credits nothing, from that row or any other; the
-  account gets ``invoice.payment_held`` once and the watcher tells the operator.
-- A credited output that is no longer creditable is uncredited: its block left the chain (the sidecar nulls height
-  and hash and resets the checks), even when the transaction was mined again before this tick looked; it is
-  credited again once its new block's check agrees. An invoice whose credited outputs all went falls back to
-  ``awaiting_payment``.
-- An output that reaches an invoice closed within the chain's ``recent_deposit_window_seconds`` is a late payment:
-  credited as a row, ``late_payment`` set and ``invoice.late_payment`` recorded, as on EVM; no amount or status
-  changes and there is no sweep. A late row whose block then left the chain is uncredited in the same pass; the
-  invoice keeps ``late_payment``, as an EVM invoice keeps it once set.
-- The invoice's ``latest_reading_block_number`` is the confirmed tip (the tip final counting reads), so the payer
-  page's "n of 10" and "I paid" count from the same tip as the watcher.
-
-Invoices are locked in id order, then their payment rows, as the sidecar only ever updates a row on its own.
-"""
+"""Applies the scanner's ``monero_payments`` rows to XMR invoices, locking the invoices in id order before their rows
+(PLAN.md section 14). The money is already in the receiver's wallet, so there is no sweep and no refund. A block that
+leaves the chain takes its credit back, and a failed cross-check holds the invoice at ``confirming``."""
 
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
 from app.payments.chains.models import AssetConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
+from app.payments.invoices.invoice_facts_service import InvoiceFactsService
 from app.payments.invoices.invoice_status_facts_service import InvoiceStatusFactsService
-from app.payments.invoices.models import (
-    MoneroLatePaymentCredited,
-    MoneroPaymentCredited,
-    MoneroPaymentHeld,
-    MoneroPaymentUncredited,
-)
 from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class MoneroReadingsService:
@@ -58,6 +27,7 @@ class MoneroReadingsService:
         self.repository = InvoiceRepository(session=session)
         self.chain_readings_service = ChainReadingsService(session, redis=redis, wiring=wiring)
         self.invoice_service = self.chain_readings_service.invoice_service
+        self.invoice_facts_service = InvoiceFactsService()
         self.monero_payment_rules = MoneroPaymentRules()
 
     async def apply_monero_payments(
@@ -104,10 +74,18 @@ class MoneroReadingsService:
         for monero_payment in invoice_rows:
             if monero_payment.credited_at is None and self.monero_payment_rules.is_creditable(monero_payment):
                 monero_payment.credited_at = now
-                logger.emit(MoneroPaymentCredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id))
+                logger.info(
+                    "A Monero output in a block, agreed by a second node operator, was credited to its invoice",
+                    invoice_id=invoice.id,
+                    monero_payment_id=monero_payment.id,
+                )
             elif monero_payment.credited_at is not None and not self.monero_payment_rules.is_creditable(monero_payment):
                 monero_payment.credited_at = None
-                logger.emit(MoneroPaymentUncredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id))
+                logger.warning(
+                    "A credited Monero output's block left the chain (a reorg); its credit was taken back",
+                    invoice_id=invoice.id,
+                    monero_payment_id=monero_payment.id,
+                )
 
     async def apply_invoice_reading(
         self,
@@ -194,7 +172,10 @@ class MoneroReadingsService:
             )
         ).get((invoice.id, InvoiceEventType.PAYMENT_HELD.value), 0)
         if held_event_count == 0:
-            logger.emit(MoneroPaymentHeld(invoice_id=invoice.id))
+            logger.warning(
+                "A Monero output's check on a second node operator disagreed; the invoice is held at confirming",
+                invoice_id=invoice.id,
+            )
             await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.PAYMENT_HELD)
 
     # Late payments
@@ -223,8 +204,10 @@ class MoneroReadingsService:
                     monero_payment
                 ):
                     monero_payment.credited_at = None
-                    logger.emit(
-                        MoneroPaymentUncredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id),
+                    logger.warning(
+                        "A credited Monero output's block left the chain (a reorg); its credit was taken back",
+                        invoice_id=invoice.id,
+                        monero_payment_id=monero_payment.id,
                     )
             late_rows = [
                 monero_payment
@@ -235,8 +218,10 @@ class MoneroReadingsService:
                 continue
             for monero_payment in late_rows:
                 monero_payment.credited_at = now
-                logger.emit(
-                    MoneroLatePaymentCredited(invoice_id=invoice.id, monero_payment_id=monero_payment.id),
+                logger.warning(
+                    "A Monero output reached a closed invoice; it is marked late and the account told, nothing else changes",
+                    invoice_id=invoice.id,
+                    monero_payment_id=monero_payment.id,
                 )
             invoice.late_payment = True
             await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.LATE_PAYMENT)
@@ -246,25 +231,15 @@ class MoneroReadingsService:
     async def expire_and_close_monero_invoices(
         self, chain: MoneroChainConfiguration, *, confirmed_tip_height: int | None
     ) -> None:
-        """As ``ChainReadingsService.expire_and_close_invoices``, with two differences: an invoice waits while an
-        output of it is in the pool or just left it (``MoneroPaymentRules.has_just_left_pool``), or in a block and
-        not yet counted at final (its payer paid in time; a Monero
-        block takes about two minutes and its check a few seconds more), an underpaid one too, so closing it never
-        drops a top-up in flight; and closing an underpaid one sweeps nothing."""
+        """Expires unpaid invoices and closes underpaid ones past their deadline, with nothing to sweep. An invoice
+        waits while an output of it is in the pool or just left it (``MoneroPaymentRules.has_just_left_pool``), in a
+        block and not yet counted at final, or final and not credited for want of a price: its payer paid in time."""
         now = datetime.now(UTC)
         due_invoices = [
             invoice
             for invoice in await self.repository.list_unclosed_invoices(chain.key)
-            if (
-                invoice.status in {InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT}
-                and invoice.expires_at is not None
-                and invoice.expires_at <= now
-            )
-            or (
-                invoice.status == InvoiceStatus.UNDERPAID
-                and invoice.underpaid_open_until is not None
-                and invoice.underpaid_open_until <= now
-            )
+            if self.invoice_facts_service.is_unpaid_past_expiry(invoice, moment=now)
+            or self.invoice_facts_service.is_underpaid_past_top_up_deadline(invoice, moment=now)
         ]
         due_invoice_ids = [invoice.id for invoice in due_invoices]
         locked_invoices = await self.repository.lock_invoices(due_invoice_ids)
@@ -285,13 +260,13 @@ class MoneroReadingsService:
             )
         }
         for invoice in locked_invoices:
-            if invoice.closed_at is not None:
+            if invoice.closed_at is not None or invoice.id in waiting_invoice_ids:
                 continue
-            if invoice.id in waiting_invoice_ids:
+            if invoice.status == InvoiceStatus.UNDERPAID:
+                if invoice.latest_gross_base_units <= invoice.received_base_units:
+                    invoice.closed_at = now
                 continue
             invoice.closed_at = now
-            if invoice.status == InvoiceStatus.UNDERPAID:
-                continue
             await self.invoice_service.change_status(
                 invoice, status=InvoiceStatus.EXPIRED, event_type=InvoiceEventType.EXPIRED
             )

@@ -1,9 +1,5 @@
-"""Server-minted request correlation, the id every log line of one request carries.
-
-The id is minted per request; an inbound ``X-Request-ID`` is never read, so a client cannot fabricate a grouping.
-The minted id is returned in ``X-Request-ID`` for support to grep; asgi-correlation-id's contextvar carries it to
-``app.shared.logging``.
-"""
+"""Gives every request an id that all its log lines carry, and returns it in ``X-Request-ID`` so support can find them.
+An ``X-Request-ID`` sent to us is never read, so nobody can mix their requests into someone else's."""
 
 from uuid import uuid4
 
@@ -12,7 +8,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
-class ServerMintedCorrelationIdMiddleware:
+class ServerMintedCorrelationIDMiddleware:
     """Set a fresh 32-hex uuid4 as the request's correlation id and stamp it on the response."""
 
     def __init__(self, app: ASGIApp) -> None:

@@ -1,17 +1,20 @@
-// The browser wallet's last send for an invoice, kept in sessionStorage so the send lock survives a reload
-// (2026-10-12: a reload in the window before the watcher saw the payment showed a fresh "Pay with wallet"). The page
-// session "survives over page reloads and restores" and is "partitioned by both origin and browser tabs"
-// (https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage): a reload keeps the lock, a new tab starts
-// without it. A browser that refuses storage (SecurityError, some private modes) keeps the lock for the page's life
-// only, as before.
+// The browser wallet's last send for an invoice, kept in sessionStorage so a reload before the watcher saw the payment
+// keeps the send lock; a new tab starts without it
+// (https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage). A browser that refuses storage keeps the
+// lock for the page's life only.
+import * as z from "zod/mini"
+
 const storageKeyPrefix = "pay_7331_sent_wallet_payment:"
 
-export interface SentWalletPayment {
-  transactionHash: string
-  sentAtMilliseconds: number
+const sentWalletPaymentSchema = z.object({
+  // Null when the wallet answered no hash: the lock then holds with nothing to ask the chain.
+  transactionHash: z.nullable(z.string()),
+  sentAtMilliseconds: z.number(),
   // The invoice as it stood when the wallet sent (`describeInvoiceProgressKey`); a different key means it moved.
-  invoiceProgressKeyWhenSent: string
-}
+  invoiceProgressKeyWhenSent: z.string(),
+})
+
+export type SentWalletPayment = z.infer<typeof sentWalletPaymentSchema>
 
 function buildSentWalletPaymentKey(invoiceId: string): string {
   return `${storageKeyPrefix}${invoiceId}`
@@ -21,20 +24,7 @@ export function readSentWalletPayment(invoiceId: string): SentWalletPayment | nu
   try {
     const storedText = window.sessionStorage.getItem(buildSentWalletPaymentKey(invoiceId))
     if (!storedText) return null
-    const stored: Partial<Record<keyof SentWalletPayment, unknown>> | null = JSON.parse(storedText)
-    if (
-      stored === null ||
-      typeof stored.transactionHash !== "string" ||
-      typeof stored.sentAtMilliseconds !== "number" ||
-      typeof stored.invoiceProgressKeyWhenSent !== "string"
-    ) {
-      return null
-    }
-    return {
-      transactionHash: stored.transactionHash,
-      sentAtMilliseconds: stored.sentAtMilliseconds,
-      invoiceProgressKeyWhenSent: stored.invoiceProgressKeyWhenSent,
-    }
+    return sentWalletPaymentSchema.safeParse(JSON.parse(storedText)).data ?? null
   } catch {
     return null
   }

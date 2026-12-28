@@ -9,7 +9,7 @@ from flow_command import Scenarios
 from fork_stack import ForkStack
 from gateway_pages import GatewayPages
 from injected_browser_wallet import InjectedBrowserWallet
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from payer_page_steps import PayerPageSteps
 from playwright.async_api import Browser, expect
 from scenario_invoices import ScenarioInvoices
@@ -32,7 +32,7 @@ class WrongCoinPageScenarios:
         self.database = stack.database
         self.public_base_url = stack.addresses.public_base_url
         self.pages = GatewayPages()
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
         self.wrong_coin_payer = stack.accounts.create()
@@ -150,7 +150,7 @@ class WrongCoinPageScenarios:
 
         # Closed by the clock, the stray POL goes to the receiver; recorded while live, so it is not late money.
         await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 second' WHERE id = '{invoice_id}'"  # noqa: S608
+            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{invoice_id}'"  # noqa: S608
         )
         invoice = await self.api.wait_for_invoice(
             invoice_id,
@@ -233,7 +233,7 @@ class WrongCoinPageScenarios:
         )
         closed_invoice_id = str(closed_invoice["id"])
         await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 second' WHERE id = '{closed_invoice_id}'"  # noqa: S608
+            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{closed_invoice_id}'"  # noqa: S608
         )
         await self.api.wait_for_invoice(
             closed_invoice_id, description="expired", condition=lambda current: current["status"] == "expired"
@@ -327,14 +327,14 @@ class WrongCoinPageScenarios:
         other_handling = self.documents.read_value(other_invoice, "stray_payments", 0, "refund_handling")
         self.checks.require(other_handling == "receiver_settles", message=f"stray handling {other_handling}")
         await asyncio.sleep(5)  # a few watcher ticks: no refund may appear
-        refused_reply = await self.stack.http_client.post(
+        error_reply = await self.stack.http_client.post(
             f"{self.api.url}/invoices/{other_invoice_id}/refunds",
             headers=self.api.account_headers,
             json={"to_address": other_payer.address, "amount": STRAY_AMOUNT_TEXT},
         )
         self.checks.require(
-            refused_reply.status_code == 409 and refused_reply.json()["code"] == "refund_not_allowed",
-            message=f"a refund on someone else's invoice answered {refused_reply.status_code} {refused_reply.text}",
+            error_reply.status_code == 400 and error_reply.json()["detail"] == "nothing_to_refund",
+            message=f"a refund on someone else's invoice answered {error_reply.status_code} {error_reply.text}",
         )
         self.checks.require(
             not (await self.api.read_invoice(other_invoice_id))["refunds"],
@@ -359,4 +359,4 @@ class WrongCoinPageScenarios:
         await settle_page.wait_for_timeout(600)
         await run.take_screenshot(settle_page, moment="account_wrong_coin_receiver_settles")
         await settle_page.context.close()
-        return other_invoice_id, refused_reply.json()
+        return other_invoice_id, error_reply.json()

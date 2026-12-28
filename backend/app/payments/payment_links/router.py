@@ -5,14 +5,19 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Response
 
-from app.lifespan.dependencies import ClientIpAddressDependency
+from app.lifespan.dependencies import ClientIPAddressDependency
 from app.payments.accounts.dependencies import (
-    AccountOrApiTokenAccessDependency,
+    AccountOrAPITokenAccessDependency,
     AccountPreferencesServiceDependency,
 )
-from app.payments.accounts.models import AccountAccess, AccountApiTokenAccess
+from app.payments.accounts.enums import AccountErrorCode
+from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
+from app.payments.chains.enums import ChainErrorCode
+from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import InvoicePageResponse, InvoicePublicResponse
+from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.payment_links.dependencies import PaymentLinkServiceDependency
+from app.payments.payment_links.enums import PaymentLinkErrorCode
 from app.payments.payment_links.models import (
     CreatePaymentLinkInvoiceRequest,
     CreatePaymentLinkRequest,
@@ -20,38 +25,47 @@ from app.payments.payment_links.models import (
     PaymentLinkPageResponse,
     PaymentLinkPublicResponse,
 )
-from app.shared.enums import ApiErrorCode
+from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import ErrorResponseDescriber
 from app.shared.path_params import API_PREFIX, DEFAULT_PAGE_LIMIT, PageCursor, PageLimit
 
 payment_links_router = APIRouter(prefix=API_PREFIX, tags=["payment links"])
 
 # `lnk_` and 22 base58 characters (app/shared/identifiers.py).
-PaymentLinkIdPath = Annotated[str, Path(pattern=r"^lnk_[1-9A-HJ-NP-Za-km-z]{22}$")]
+PaymentLinkIDPath = Annotated[str, Path(pattern=r"^lnk_[1-9A-HJ-NP-Za-km-z]{22}$")]
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
-PAYMENT_LINK_READ_ERRORS = (ApiErrorCode.VALIDATION_ERROR, ApiErrorCode.PAYMENT_LINK_NOT_FOUND)
+PAYMENT_LINK_READ_ERRORS = (RequestErrorCode.VALIDATION_ERROR, PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND)
 
 
 @payment_links_router.post(
     "/payment-links",
     status_code=201,
     responses=ErrorResponseDescriber().describe_error_responses(
-        ApiErrorCode.VALIDATION_ERROR,
-        ApiErrorCode.DESTINATION_REFUSED,
-        ApiErrorCode.CHAIN_NOT_ENABLED,
-        ApiErrorCode.ASSET_NOT_SUPPORTED,
-        ApiErrorCode.CHAIN_KIND_NOT_SUPPORTED,
-        ApiErrorCode.ORIGIN_MISMATCH,
-        ApiErrorCode.MONERO_WALLET_MISSING,
-        ApiErrorCode.FACTORY_NOT_DEPLOYED,
-        ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
-        ApiErrorCode.SERVICE_UNAVAILABLE,
+        RequestErrorCode.VALIDATION_ERROR,
+        RequestErrorCode.AMOUNT_INVALID,
+        RequestErrorCode.AMOUNT_HAS_TOO_MANY_DECIMALS,
+        InvoiceErrorCode.AMOUNT_BELOW_MINIMUM,
+        InvoiceErrorCode.AMOUNT_BELOW_ASSET_MINIMUM,
+        ChainErrorCode.NO_ASSET_PICKED,
+        InvoiceErrorCode.MONERO_WITH_OTHER_CHAINS,
+        InvoiceErrorCode.DESTINATION_REQUIRED,
+        InvoiceErrorCode.DESTINATION_IS_CONTRACT,
+        InvoiceErrorCode.DESTINATION_IS_DEPOSIT_ADDRESS,
+        InvoiceErrorCode.DESTINATION_NOT_PAYABLE,
+        ChainErrorCode.CHAIN_NOT_ENABLED,
+        ChainErrorCode.ASSET_NOT_SUPPORTED,
+        ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+        AccountErrorCode.ORIGIN_MISMATCH,
+        MoneroWalletErrorCode.MONERO_WALLET_MISSING,
+        ChainErrorCode.FACTORY_NOT_DEPLOYED,
+        RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE,
+        RequestErrorCode.SERVICE_UNAVAILABLE,
     ),
 )
 async def create_payment_link(
     link_request: CreatePaymentLinkRequest,
     *,
-    account_access: AccountOrApiTokenAccessDependency,
+    account_access: AccountOrAPITokenAccessDependency,
     payment_link_service: PaymentLinkServiceDependency,
     account_preferences_service: AccountPreferencesServiceDependency,
 ) -> PaymentLinkAccountResponse:
@@ -65,17 +79,20 @@ async def create_payment_link(
             await account_preferences_service.save_accepted_asset_symbols(
                 account_access, accepted_asset_symbols_by_chain=offered_assets_by_chain
             )
-        case AccountApiTokenAccess():
+        case AccountAPITokenAccess():
             pass
     return payment_link
 
 
 @payment_links_router.get(
-    "/payment-links", responses=ErrorResponseDescriber().describe_error_responses(ApiErrorCode.VALIDATION_ERROR)
+    "/payment-links",
+    responses=ErrorResponseDescriber().describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.CURSOR_INVALID
+    ),
 )
 async def list_payment_links(
     *,
-    account_access: AccountOrApiTokenAccessDependency,
+    account_access: AccountOrAPITokenAccessDependency,
     payment_link_service: PaymentLinkServiceDependency,
     limit: PageLimit = DEFAULT_PAGE_LIMIT,
     cursor: PageCursor = None,
@@ -91,9 +108,9 @@ async def list_payment_links(
     responses=ErrorResponseDescriber().describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
 )
 async def read_payment_link(
-    payment_link_id: PaymentLinkIdPath,
+    payment_link_id: PaymentLinkIDPath,
     *,
-    account_access: AccountOrApiTokenAccessDependency,
+    account_access: AccountOrAPITokenAccessDependency,
     payment_link_service: PaymentLinkServiceDependency,
 ) -> PaymentLinkAccountResponse:
     """By session or API token; another account's link is 404."""
@@ -102,12 +119,14 @@ async def read_payment_link(
 
 @payment_links_router.get(
     "/payment-links/{payment_link_id}/invoices",
-    responses=ErrorResponseDescriber().describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
+    responses=ErrorResponseDescriber().describe_error_responses(
+        *PAYMENT_LINK_READ_ERRORS, RequestErrorCode.CURSOR_INVALID
+    ),
 )
 async def list_payment_link_invoices(
-    payment_link_id: PaymentLinkIdPath,
+    payment_link_id: PaymentLinkIDPath,
     *,
-    account_access: AccountOrApiTokenAccessDependency,
+    account_access: AccountOrAPITokenAccessDependency,
     payment_link_service: PaymentLinkServiceDependency,
     limit: PageLimit = DEFAULT_PAGE_LIMIT,
     cursor: PageCursor = None,
@@ -121,13 +140,13 @@ async def list_payment_link_invoices(
 @payment_links_router.post(
     "/payment-links/{payment_link_id}/close",
     responses=ErrorResponseDescriber().describe_error_responses(
-        *PAYMENT_LINK_READ_ERRORS, ApiErrorCode.ORIGIN_MISMATCH
+        *PAYMENT_LINK_READ_ERRORS, AccountErrorCode.ORIGIN_MISMATCH
     ),
 )
 async def close_payment_link(
-    payment_link_id: PaymentLinkIdPath,
+    payment_link_id: PaymentLinkIDPath,
     *,
-    account_access: AccountOrApiTokenAccessDependency,
+    account_access: AccountOrAPITokenAccessDependency,
     payment_link_service: PaymentLinkServiceDependency,
 ) -> PaymentLinkAccountResponse:
     """No new payer after this; invoices already made run their course."""
@@ -139,7 +158,7 @@ async def close_payment_link(
     responses=ErrorResponseDescriber().describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
 )
 async def read_public_payment_link(
-    payment_link_id: PaymentLinkIdPath, *, response: Response, payment_link_service: PaymentLinkServiceDependency
+    payment_link_id: PaymentLinkIDPath, *, response: Response, payment_link_service: PaymentLinkServiceDependency
 ) -> PaymentLinkPublicResponse:
     response.headers.update(NO_STORE_HEADERS)
     return await payment_link_service.read_public_payment_link(payment_link_id)
@@ -150,23 +169,28 @@ async def read_public_payment_link(
     status_code=201,
     responses=ErrorResponseDescriber().describe_error_responses(
         *PAYMENT_LINK_READ_ERRORS,
-        ApiErrorCode.TOO_MANY_OPEN_INVOICES,
-        ApiErrorCode.SOLD_OUT,
-        ApiErrorCode.PAYMENT_LINK_CLOSED,
-        ApiErrorCode.INVOICE_STATE_CONFLICT,
-        ApiErrorCode.MONERO_WALLET_MISSING,
-        ApiErrorCode.MONERO_LOOKAHEAD_EXHAUSTED,
-        ApiErrorCode.FACTORY_NOT_DEPLOYED,
-        ApiErrorCode.PRICE_UNAVAILABLE,
-        ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
-        ApiErrorCode.SERVICE_UNAVAILABLE,
+        RequestErrorCode.TOO_MANY_OPEN_INVOICES,
+        RequestErrorCode.PUBLIC_INVOICE_CAPACITY_REACHED,
+        PaymentLinkErrorCode.SOLD_OUT,
+        PaymentLinkErrorCode.PAYMENT_LINK_CLOSED,
+        InvoiceErrorCode.CHAIN_REQUIRED,
+        ChainErrorCode.CHAIN_NOT_ENABLED,
+        ChainErrorCode.ASSET_NOT_SUPPORTED,
+        InvoiceErrorCode.AMOUNT_BELOW_ASSET_MINIMUM,
+        MoneroWalletErrorCode.MONERO_WALLET_MISSING,
+        MoneroWalletErrorCode.MONERO_WALLET_CHANGE_CONFLICT,
+        MoneroWalletErrorCode.MONERO_LOOKAHEAD_EXHAUSTED,
+        ChainErrorCode.FACTORY_NOT_DEPLOYED,
+        RequestErrorCode.PRICE_UNAVAILABLE,
+        RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE,
+        RequestErrorCode.SERVICE_UNAVAILABLE,
     ),
 )
 async def create_payment_link_invoice(
-    payment_link_id: PaymentLinkIdPath,
+    payment_link_id: PaymentLinkIDPath,
     *,
     invoice_request: CreatePaymentLinkInvoiceRequest,
-    client_ip_address: ClientIpAddressDependency,
+    client_ip_address: ClientIPAddressDependency,
     payment_link_service: PaymentLinkServiceDependency,
 ) -> InvoicePublicResponse:
     """The payer's own invoice in the picked coin on the picked chain, its quote live at once: takes a slot."""

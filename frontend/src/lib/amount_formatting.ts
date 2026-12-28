@@ -26,7 +26,7 @@ export function convertBaseUnitsToDecimal(baseUnits: bigint, decimals: number): 
   return (isNegative ? "-" : "") + wholePart + (fractionPart ? `.${fractionPart}` : "")
 }
 
-// The most fraction digits an amount shows (2026-10-11); copies and links keep the exact API string.
+// The most fraction digits an amount shows; copies and links keep the exact API string.
 const maximumDisplayedDecimalPlaces = 6
 
 // "12345.678" reads "12,345.678"; "5" reads "5.00"; "40.000066726951455907" reads "40.000067" (half up, BigInt). A
@@ -36,7 +36,7 @@ export function formatDecimalForDisplay(decimalText: string | null | undefined):
 }
 
 // An amount the payer must send rounds up, never down: someone who types the shown figure instead of copying must
-// not come up short (WBTC quotes 7 places; display stops at 6). Copy still gives the exact API string (2026-10-11).
+// not come up short (WBTC quotes 7 places; display stops at 6). Copy still gives the exact API string.
 export function formatAmountToSendForDisplay(decimalText: string | null | undefined): string {
   return formatDecimalWithRounding(decimalText, "up")
 }

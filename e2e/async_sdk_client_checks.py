@@ -5,7 +5,10 @@ import time
 
 from flow_checks import FlowChecks
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
-from pay_7331 import AsyncPayClient, Invoice, PayNotFoundError
+import httpx
+from pay_7331.async_client import AsyncPayClient
+from pay_7331.invoices.invoice_checker import InvoiceChecker
+from pay_7331.models import Invoice
 
 
 class AsyncSdkClientChecks:
@@ -19,7 +22,7 @@ class AsyncSdkClientChecks:
         deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
         while True:
             invoice = await self.async_client.invoices.get(invoice_id)
-            if invoice.is_paid and invoice.sweeps and invoice.sweeps[-1].status == "final":
+            if InvoiceChecker().is_paid(invoice) and invoice.sweeps and invoice.sweeps[-1].status == "final":
                 return invoice
             self.checks.require(
                 time.monotonic() < deadline, message=f"{invoice_id}: not paid and swept in {SCENARIO_TIMEOUT_SECONDS} s"
@@ -52,7 +55,10 @@ class AsyncSdkClientChecks:
     async def check_unknown_invoice(self, unknown_invoice_id: str) -> None:
         try:
             await self.async_client.invoices.get(unknown_invoice_id)
-        except PayNotFoundError as error:
-            self.checks.require(error.status_code == 404 and bool(error.code), message=f"async 404 as {error.code}")
+        except httpx.HTTPStatusError as error:
+            self.checks.require(
+                error.response.status_code == 404 and error.response.json()["detail"] == "invoice_not_found",
+                message=f"async 404 as {error.response.text}",
+            )
         else:
-            raise AssertionError("async read of an unknown invoice did not raise PayNotFoundError")
+            raise AssertionError("async read of an unknown invoice did not raise HTTPStatusError")

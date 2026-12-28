@@ -1,10 +1,6 @@
-"""Schedule request bodies and resources. Amounts are decimal strings.
-
-Typed log records of the invoice_schedules domain. Ids, codes and counts only; never a note, an address or a URL.
-"""
+"""Schedule request bodies and resources. Amounts are decimal strings."""
 
 from datetime import datetime
-import logging
 
 from pydantic import Field, JsonValue
 
@@ -23,8 +19,7 @@ from app.payments.invoices.models import (
     InvoicePriceRequest,
     RequestTime,
 )
-from app.shared.logging import LogEvent
-from app.shared.models import ApiRequest, ApiResponse, IdentifierText, MultilineText, WebPageUrl
+from app.shared.models import APIRequest, APIResponse, IdentifierText, MultilineText, WebPageURL
 
 # The payer gets the link from the account's server, not at checkout, so where the schedule sets no window a scheduled
 # invoice waits the longest an invoice may (12 hours), whatever the account's per-network window says;
@@ -35,7 +30,7 @@ MAXIMUM_ORDER_ID_PREFIX_LENGTH = 100
 MAXIMUM_ENDS_AFTER_INVOICE_COUNT = 10_000
 
 
-class CreateScheduleRequest(ApiRequest):
+class CreateScheduleRequest(APIRequest):
     """``POST /invoices``' fields for every invoice (no ``order_id``, ``replace_expired`` or
     ``underpaid_open_until``: each invoice gets its own order id, and an absolute time would not repeat), plus when."""
 
@@ -56,8 +51,8 @@ class CreateScheduleRequest(ApiRequest):
     # the invoice is made, else 1%.
     lifetime_seconds: InvoiceLifetimeSeconds | None = None
     underpayment_tolerance_percent: AccuracyPercent | None = None
-    return_url: WebPageUrl | None = None
-    success_url: WebPageUrl | None = None
+    return_url: WebPageURL | None = None
+    success_url: WebPageURL | None = None
     callback_url: str | None = Field(default=None, min_length=1, max_length=2048)
     interval: ScheduleInterval
     # The first period's start (a time without a zone is UTC); now when left out, so the first invoice comes at once.
@@ -67,7 +62,7 @@ class CreateScheduleRequest(ApiRequest):
     ends_at: RequestTime | None = None
 
 
-class ScheduleResponse(ApiResponse):
+class ScheduleResponse(APIResponse):
     id: str
     status: ScheduleStatus
     interval: ScheduleInterval
@@ -101,65 +96,7 @@ class ScheduleResponse(ApiResponse):
     updated_at: datetime
 
 
-class SchedulePageResponse(ApiResponse):
+class SchedulePageResponse(APIResponse):
     items: list[ScheduleResponse]
     # Fetches the page after this one; null once there is none.
     next_cursor: str | None
-
-
-class InvoiceScheduleCreated(LogEvent):
-    message = "Invoice schedule created"
-    operation = "invoice_schedule_create"
-    invoice_schedule_id: str
-    interval: str
-
-
-class InvoiceScheduleStatusChanged(LogEvent):
-    message = "Invoice schedule status changed by its account"
-    operation = "invoice_schedule_status"
-    invoice_schedule_id: str
-    previous_status: str
-    status: str
-
-
-class ScheduledInvoiceCreated(LogEvent):
-    message = "A schedule's period came due and its invoice was made"
-    operation = "scheduled_invoice_create"
-    invoice_schedule_id: str
-    invoice_id: str
-    period_index: int
-    # Periods that came due while nothing could bill them (the watcher was down, or attempts failed past the next
-    # period's start): never billed afterwards.
-    skipped_period_count: int
-
-
-class ScheduledInvoiceFailed(LogEvent):
-    level = logging.WARNING
-    message = "A schedule's due invoice could not be made; retried later"
-    operation = "scheduled_invoice_create"
-    invoice_schedule_id: str
-    period_index: int
-    failure_code: str
-    consecutive_failure_count: int
-    retry_in_seconds: int
-
-
-class ScheduledInvoiceFailedUnexpectedly(LogEvent):
-    level = logging.ERROR
-    message = "A schedule's due invoice failed with an unexpected error; retried later"
-    operation = "scheduled_invoice_create"
-    invoice_schedule_id: str
-
-
-class ScheduledInvoicePeriodAlreadyBilled(LogEvent):
-    level = logging.WARNING
-    message = "A schedule's due invoice hit the one-invoice-per-period index; another runner billed it, retried later"
-    operation = "scheduled_invoice_create"
-    invoice_schedule_id: str
-
-
-class InvoiceScheduleCompleted(LogEvent):
-    message = "Invoice schedule reached its end"
-    operation = "scheduled_invoice_create"
-    invoice_schedule_id: str
-    created_invoice_count: int

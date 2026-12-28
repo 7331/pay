@@ -1,11 +1,10 @@
-from starlette.exceptions import HTTPException
+from fastapi import HTTPException
+import httpx
 import typer
 
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
-from app.lifespan.cli_resources_opener import CliResourcesOpener
+from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.settlements.service import SettlementService
-from app.shared.api_refusal_reader import ApiRefusalReader
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 
 
@@ -14,7 +13,7 @@ class RefundCommands:
 
     async def list_refunds_needing_owner(self) -> None:
         async with (
-            CliResourcesOpener().open_cli_invoice_resources() as resources,
+            CLIResourcesOpener().open_cli_invoice_resources() as resources,
             resources.database.session_factory() as session,
         ):
             chains_service = resources.invoice_wiring.chains_service
@@ -37,7 +36,7 @@ class RefundCommands:
     ) -> None:
         try:
             async with (
-                CliResourcesOpener().open_cli_invoice_resources() as resources,
+                CLIResourcesOpener().open_cli_invoice_resources() as resources,
                 resources.database.session_factory() as session,
                 session.begin(),
             ):
@@ -49,15 +48,12 @@ class RefundCommands:
                     paid_transaction_hash=paid_transaction_hash,
                     nonce_taking_transaction_hash=nonce_taking_transaction_hash,
                 )
-        except HTTPException as error:
-            typer.echo(f"refused: {ApiRefusalReader().read_api_refusal(error).message}", err=True)
+        except (HTTPException, ValueError) as error:
+            typer.echo(f"refused: {error}", err=True)
             raise typer.Exit(1) from error
-        except ConnectionError as error:
-            failure = EvmRpcFailureReader().find_unavailable_failure(error)
-            if failure is None:
-                raise
+        except httpx.HTTPError as error:
             typer.echo(
-                f"refused: the chain did not answer ({failure.message}); nothing changed, try again in a minute",
+                f"refused: the chain did not answer ({error!r}); nothing changed, try again in a minute",
                 err=True,
             )
             raise typer.Exit(1) from error
@@ -67,7 +63,7 @@ class RefundCommands:
         """Thin wrapper over ``ChainReadingsService.record_stray_payment_from_transaction`` (INC-001)."""
         try:
             async with (
-                CliResourcesOpener().open_cli_invoice_resources() as resources,
+                CLIResourcesOpener().open_cli_invoice_resources() as resources,
                 resources.database.session_factory() as session,
                 session.begin(),
             ):
@@ -77,15 +73,12 @@ class RefundCommands:
                 invoice_ids = await readings_service.record_stray_payment_from_transaction(
                     transaction_hash, chain_key=chain_key
                 )
-        except HTTPException as error:
-            typer.echo(f"refused: {ApiRefusalReader().read_api_refusal(error).message}", err=True)
+        except (HTTPException, ValueError) as error:
+            typer.echo(f"refused: {error}", err=True)
             raise typer.Exit(1) from error
-        except ConnectionError as error:
-            failure = EvmRpcFailureReader().find_unavailable_failure(error)
-            if failure is None:
-                raise
+        except httpx.HTTPError as error:
             typer.echo(
-                f"refused: the chain did not answer ({failure.message}); nothing changed, try again in a minute",
+                f"refused: the chain did not answer ({error!r}); nothing changed, try again in a minute",
                 err=True,
             )
             raise typer.Exit(1) from error

@@ -6,17 +6,10 @@ LOOKAHEAD_WARNING_MARGIN_MINOR_COUNT = 50
 
 
 class MoneroLookaheadService:
-    """How close a wallet's run of unreceived subaddress minors is to the end of its receiver's lookahead.
-
-    wallet2 scans minors up to its highest minor with a received output plus its lookahead, less one
-    (``expand_subaddresses``: ``minor_end`` is the received-minor label count less one plus
-    ``m_subaddress_lookahead_minor``, default ``SUBADDRESS_LOOKAHEAD_MINOR`` 200;
-    https://github.com/monero-project/monero/blob/release-v0.18/src/wallet/wallet2.cpp). Confirming a wider lookahead
-    does not move that base, it only widens the window past it, so the gap counts from the highest received minor
-    and the limits follow the confirmed lookahead: the gate refuses at lookahead minus 1, and warns
-    ``LOOKAHEAD_WARNING_MARGIN_MINOR_COUNT`` minors before the confirmed lookahead (150 of 200, 950 of 1000), where
-    `/activity` shows the exact widening line.
-    """
+    """How close a wallet is to missing a payment. A receiver's wallet scans only so many subaddresses past the last one
+    that was paid (200, or what they confirmed), so a long run of unpaid invoices hides the next payment from it
+    (https://github.com/monero-project/monero/blob/release-v0.18/src/wallet/wallet2.cpp). We warn 50 before that limit
+    and make no more invoices one before it."""
 
     def count_unreceived_minors(self, wallet: MoneroWalletValue, *, last_received_minor: int) -> int:
         """How many allocated minors lie past ``last_received_minor``: the highest minor of this wallet with an output
@@ -27,6 +20,6 @@ class MoneroLookaheadService:
         warning_minor_gap = wallet.confirmed_lookahead_minor_count - LOOKAHEAD_WARNING_MARGIN_MINOR_COUNT
         return self.count_unreceived_minors(wallet, last_received_minor=last_received_minor) >= warning_minor_gap
 
-    def is_past_refusal(self, wallet: MoneroWalletValue, *, last_received_minor: int) -> bool:
-        refusal_minor_gap = wallet.confirmed_lookahead_minor_count - 1
-        return self.count_unreceived_minors(wallet, last_received_minor=last_received_minor) >= refusal_minor_gap
+    def is_past_limit(self, wallet: MoneroWalletValue, *, last_received_minor: int) -> bool:
+        maximum_minor_gap = wallet.confirmed_lookahead_minor_count - 1
+        return self.count_unreceived_minors(wallet, last_received_minor=last_received_minor) >= maximum_minor_gap

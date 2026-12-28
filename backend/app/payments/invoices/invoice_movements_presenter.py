@@ -19,7 +19,7 @@ class InvoiceMovementsPresenter:
     def present_sweeps(self, snapshot: InvoiceSnapshot) -> list[InvoiceSweep]:
         """Every final sweep in every asset (a stray coin's too, INC-001), then the gateway's sweeps under way or
         failed."""
-        asset_by_token = {asset.token_address: asset for asset in snapshot.chain.assets}
+        asset_by_token = {asset.token_address: asset for asset in snapshot.chain.assets} if snapshot.chain else {}
         views = [
             InvoiceSweep(
                 transaction_hash=event.transaction_hash,
@@ -68,9 +68,11 @@ class InvoiceMovementsPresenter:
         )
 
     def present_refunds(self, snapshot: InvoiceSnapshot, *, hide_superseded_failures: bool) -> list[InvoiceRefund]:
-        """Every refund attempt, oldest first. The payer's view (``hide_superseded_failures``) shows only outcomes: a failed
-        attempt that a later one to the same sender and coin replaced is left out; one with nothing after it stays, the
-        receiver follows it up. The account and the operator see every attempt (2026-10-14)."""
+        """Every refund attempt, oldest first; none on a chain that is switched off, whose decimals are unknown. With
+        ``hide_superseded_failures`` (the payer's view) a failed attempt is left out once a later one to the same sender
+        in the same coin replaced it."""
+        if snapshot.chain is None:
+            return []
         refund_operations = [operation for operation in snapshot.operations if operation.kind == OperationKind.REFUND]
         views: list[InvoiceRefund] = []
         for index, operation in enumerate(refund_operations):

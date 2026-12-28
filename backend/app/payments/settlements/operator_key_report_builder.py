@@ -1,7 +1,7 @@
-from app.infrastructure.safe_api.client import SafeApiClient
+from app.infrastructure.safe_api.client import SafeAPIClient
 from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
+from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.settlements.models import OperatorKeyPlan, OperatorKeyReadings, OperatorKeyReport, OperatorKeyRow
 from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
 from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
@@ -13,10 +13,10 @@ class OperatorKeyReportBuilder:
     """Builds the operator key report ``reconcile`` and ``operator list-keys`` print, from one look's readings and
     plan (``operator_key_maintenance_service.py``)."""
 
-    def __init__(self, *, chain: EvmChainConfiguration, key_addresses: OperatorKeyAddresses) -> None:
+    def __init__(self, *, chain: EVMChainConfiguration, key_addresses: OperatorKeyAddresses) -> None:
         self.chain = chain
         self.key_addresses = key_addresses
-        self.safe_api_client = SafeApiClient()
+        self.safe_api_client = SafeAPIClient()
         self.operator_key_assets_service = OperatorKeyAssetsService()
         self.operator_key_facts_service = OperatorKeyFactsService()
 

@@ -1,23 +1,6 @@
-"""What the watcher and ``reconcile`` make of the scanner sidecar's health for one Monero chain (PLAN.md section 14).
-
-The sidecar answers ``/healthz`` from memory, so an answer alone does not mean its scan loop is running: a loop that
-stopped completing ticks keeps its last tip. Three readings beyond "it answered":
-
-- stale: its last completed tick is older than ``MONERO_SCANNER_TICK_MAXIMUM_POLL_INTERVALS`` poll intervals. The
-  watcher then treats the sidecar as unreadable: it credits nothing and writes no heartbeat.
-- behind: its scanned height trails its tip by more than ``MONERO_SCAN_LAG_WARNING_BLOCKS`` (catching up after an
-  outage, or holding for an unusable wallet). A warning: rows already written stay correct to credit.
-- unusable wallets: a watched wallet whose sealed view key does not open or match; the sidecar holds its cursor
-  until it is fixed. The watcher then neither expires nor closes the chain's invoices (a payment it cannot see may
-  be on its way) and writes no heartbeat, so ``watcher_not_ticking`` fires too; and an operator alert
-  (``monero_wallets_unusable``).
-- confirmed tip lagging: the confirmed tip (the lower of the sidecar's tip and another operator's) has trailed the
-  tip by more than 3 blocks, or been unknown, for over ``MONERO_SCANNER_TICK_MAXIMUM_POLL_INTERVALS`` poll intervals:
-  nothing becomes final meanwhile. An operator alert (``monero_confirmed_tip_lagging``).
-
-``find_scanner_loop_problems`` turns these into findings for ``reconcile``; the watcher records those with an
-``alert_kind`` each tick through ``OperatorAlertRecorder`` (once a problem, then at the reminder cadence).
-"""
+"""Decides whether the Monero scanner can be trusted right now. It answers from memory, so an answer does not mean it is
+still scanning: we also look at when it last finished a round. While a wallet cannot be scanned a payment may be on its
+way unseen, so no invoice on that chain expires."""
 
 from datetime import UTC, datetime
 

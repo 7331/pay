@@ -1,7 +1,7 @@
-// `/settings`' "Invoice export" row and its sheet (2026-10-21): the account's invoices with their payments, sweeps and
-// refunds as one CSV for accounting, from `GET /api/v1/invoices/export.csv`. The download is a plain link: a GET the
-// session cookie rides along with, streamed by the API straight to a file, so nothing large passes through this page.
-// The two dates are optional and read as whole UTC days, as the file's times are UTC.
+// `/settings`' "Invoice export" row and its sheet: the account's invoices with their payments, sweeps and refunds as
+// one CSV for accounting, from `GET /api/v1/invoices/export.csv`. The download is a plain link: a GET the session
+// cookie rides along with, streamed by the API straight to a file, so nothing large passes through this page. The two
+// dates are optional and read as whole UTC days, as the file's times are UTC.
 import { Download } from "lucide-react"
 import { useState } from "react"
 
@@ -28,11 +28,18 @@ function buildInvoiceExportUrl(fromDateText: string, toDateText: string): string
   return queryText ? `${invoiceExportPath}?${queryText}` : invoiceExportPath
 }
 
+// The API reads years up to 9999, and "to" asks for the day after it.
+function dateIsTooFarAway(dateText: string): boolean {
+  return dateText !== "" && !(Date.parse(`${dateText}T00:00:00Z`) + millisecondsPerDay < Date.UTC(10000, 0, 1))
+}
+
 export function AccountInvoiceExportSettings() {
   const [sheetIsOpen, setSheetIsOpen] = useState(false)
   const [fromDateText, setFromDateText] = useState("")
   const [toDateText, setToDateText] = useState("")
-  const datesAreReversed = Boolean(fromDateText && toDateText && toDateText < fromDateText)
+  let datesProblem = ""
+  if (dateIsTooFarAway(fromDateText) || dateIsTooFarAway(toDateText)) datesProblem = "That date is too far away. Check the year."
+  else if (fromDateText && toDateText && toDateText < fromDateText) datesProblem = 'Pick a "to" date on or after "from".'
 
   return (
     <>
@@ -56,20 +63,20 @@ export function AccountInvoiceExportSettings() {
                 onChange={(changeEvent) => setFromDateText(changeEvent.target.value)}
               />
             </Field>
-            <Field data-invalid={datesAreReversed || undefined} className="min-w-0">
+            <Field data-invalid={Boolean(datesProblem) || undefined} className="min-w-0">
               <FieldLabel htmlFor="settings_invoice_export_to_input">To</FieldLabel>
               <TemporalInput
                 id="settings_invoice_export_to_input"
                 type="date"
                 value={toDateText}
-                aria-invalid={datesAreReversed}
+                aria-invalid={Boolean(datesProblem)}
                 onChange={(changeEvent) => setToDateText(changeEvent.target.value)}
               />
             </Field>
           </div>
-          {datesAreReversed ? <FieldError id="settings_invoice_export_dates_error">Pick a "to" date on or after "from".</FieldError> : null}
+          {datesProblem ? <FieldError id="settings_invoice_export_dates_error">{datesProblem}</FieldError> : null}
           <FieldDescription>Leave both empty for all time. Days and times are UTC.</FieldDescription>
-          {datesAreReversed ? (
+          {datesProblem ? (
             <Button type="button" className={cn(primaryActionButtonClassName, "w-full")} disabled>
               <Download /> Download CSV
             </Button>

@@ -1,11 +1,7 @@
-// `/settings`' "Coins and networks" sheet (PLAN.md section 10), one section per network that takes invoices: its coins
-// to tick, then that network's defaults for invoices made without them: the payment window in minutes and the accepted
-// shortfall in percent (empty: the server's default, which `/chains` names). Only an empty field means the default:
-// minutes or confirmations the browser could not read (`validity.badInput`, whose value reads "") are field errors, and
-// the shortfall is a text field that reads a decimal comma as a point. An EVM network says it counts a payment final at
-// its finalized block (no count to set, PLAN.md section 4); a Monero network holds its wallet (changed only behind a
-// fresh passkey check, account_monero_wallet_settings.tsx) and, once it takes XMR, its confirmations. "Save" sends only
-// what changed, in one `PATCH /api/v1/account`; invoices already made keep the terms they were made with.
+// `/settings`' "Coins and networks" sheet, one section per network that takes invoices: its coins, then its defaults
+// for invoices made without them, and on a Monero network its wallet and confirmations. Only an empty field means the
+// server's default; text the browser could not read is a field error. "Save" sends only what changed, in one
+// `PATCH /api/v1/account`; invoices already made keep the terms they were made with.
 import { useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
@@ -21,7 +17,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { useChainList } from "@/hooks/use_chain_list"
 import { describeError } from "@/lib/api_client"
-import { normalizeUnderpaymentTolerancePercentText } from "@/lib/underpayment_tolerance_percent_text"
+import { describeUnderpaymentTolerancePercentProblem, normalizeUnderpaymentTolerancePercentText } from "@/lib/underpayment_tolerance_percent_text"
 import type { AccountChainSettings, AccountSession, ListedChain, UpdateAccountRequest } from "@/lib/api_types"
 import { saveAccountSettings } from "@/lib/account_settings_requests"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
@@ -47,13 +43,6 @@ function describeLifetimeMinutesProblem(minutesText: string, isUnreadable: boole
   if (!minutesText.trim() && !isUnreadable) return ""
   const minutes = Number(minutesText)
   return Number.isInteger(minutes) && minutes >= 5 && minutes <= 720 ? "" : "Whole minutes from 5 to 720, or empty for the default."
-}
-
-function describeUnderpaymentTolerancePercentProblem(percentText: string): string {
-  const trimmedText = normalizeUnderpaymentTolerancePercentText(percentText)
-  if (!trimmedText) return ""
-  const percent = Number(trimmedText)
-  return /^\d+(\.\d{1,2})?$/.test(trimmedText) && percent >= 0 && percent <= 5 ? "" : "From 0 to 5, at most 2 decimals, or empty for the default."
 }
 
 function describeConfirmationsProblem(countText: string, isUnreadable: boolean): string {

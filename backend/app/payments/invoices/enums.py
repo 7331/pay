@@ -94,10 +94,9 @@ class RefundUnavailableReason(StrEnum):
 
 
 class StrayRefundHandling(StrEnum):
-    """What becomes of a stray payment:
-    ``automatic`` goes back to its sender from the float once final (its refund shows in ``refunds``);
-    ``receiver_settles`` went to someone else's address with the sweep; ``owner_settles`` came from a contract or an
-    unknown sender; ``below_minimum`` is too small to send back."""
+    """What happens to money in a coin the invoice did not ask for. ``automatic`` goes back to its sender once final and
+    then shows in ``refunds``, and ``receiver_settles`` went to the receiver's address with the sweep. ``owner_settles``
+    came from a contract or an unknown sender, and ``below_minimum`` is too little to send back."""
 
     AUTOMATIC = "automatic"
     RECEIVER_SETTLES = "receiver_settles"
@@ -105,7 +104,7 @@ class StrayRefundHandling(StrEnum):
     BELOW_MINIMUM = "below_minimum"
 
 
-class QrKind(StrEnum):
+class QRKind(StrEnum):
     """``payment`` encodes the EIP-681 URI; ``address`` only the deposit address, for wallets that read no more."""
 
     PAYMENT = "payment"
@@ -157,3 +156,46 @@ class MoneroCrossCheckState(StrEnum):
     CONFIRMED = "confirmed"
     # The second operator's copy disagrees: the invoice is held at `confirming` and the owner is told; nothing credits.
     MISMATCH = "mismatch"
+
+
+class InvoiceErrorCode(StrEnum):
+    """Why a request about an invoice fails: the answer's ``detail``."""
+
+    # Below the asset's ``minimum_sweep_amount``: sweeping it would cost more gas than it brings.
+    AMOUNT_BELOW_ASSET_MINIMUM = "amount_below_asset_minimum"
+    # Worth less than ``MINIMUM_FIAT_INVOICE_AMOUNT``.
+    AMOUNT_BELOW_MINIMUM = "amount_below_minimum"
+    ASSET_ALREADY_PICKED = "asset_already_picked"
+    # The invoice has no payment address until a coin is picked.
+    ASSET_NOT_PICKED = "asset_not_picked"
+    CALLBACK_URL_NEEDS_ACCOUNT = "callback_url_needs_account"
+    # The coin is offered on several chains and the request names none.
+    CHAIN_REQUIRED = "chain_required"
+    CRYPTO_PRICE_NEEDS_ONE_ASSET = "crypto_price_needs_one_asset"
+    # A contract that may not take the native coin; ``allow_contract_destination`` allows it.
+    DESTINATION_IS_CONTRACT = "destination_is_contract"
+    DESTINATION_IS_DEPOSIT_ADDRESS = "destination_is_deposit_address"
+    DESTINATION_NOT_PAYABLE = "destination_not_payable"
+    # Signed out, the receiver address must be pasted: there is no default receiver (2026-10-09).
+    DESTINATION_REQUIRED = "destination_required"
+    INVOICE_ALREADY_REFUNDED = "invoice_already_refunded"
+    INVOICE_CANCELLED = "invoice_cancelled"
+    # The time to pay ran out before a coin was picked.
+    INVOICE_EXPIRED = "invoice_expired"
+    INVOICE_HAS_PAYMENT = "invoice_has_payment"
+    INVOICE_NOT_FOUND = "invoice_not_found"
+    # ``replace_expired`` on an order whose expired invoice got money (a payment, late or stray money): a fresh invoice
+    # could make the payer pay twice, so the account settles that one first (2026-10-21).
+    INVOICE_NOT_REPLACEABLE = "invoice_not_replaceable"
+    INVOICE_NOT_UNDERPAID = "invoice_not_underpaid"
+    INVOICE_PAYMENT_UNDERWAY = "invoice_payment_underway"
+    MONERO_WITH_OTHER_CHAINS = "monero_with_other_chains"
+    NOTHING_TO_REFUND = "nothing_to_refund"
+    QUOTE_BLOCKED_BY_REFUND = "quote_blocked_by_refund"
+    # Only an open underpaid fiat invoice gets a fresh quote.
+    QUOTE_NOT_REFRESHABLE = "quote_not_refreshable"
+    REFUND_AMOUNT_TOO_LARGE = "refund_amount_too_large"
+    REFUND_RECEIVER_PAID_DIRECTLY = "refund_receiver_paid_directly"
+    # An underpaid amount can be asked back once the payment window has passed.
+    REFUND_TOO_EARLY = "refund_too_early"
+    REFUND_UNDERWAY = "refund_underway"

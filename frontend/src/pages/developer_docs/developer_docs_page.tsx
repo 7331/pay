@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { deploymentIsSandbox } from "@/lib/deployment_mode"
 import {
   acceptedAssetsExample,
-  type ApiRequestExample,
+  type APIRequestExample,
   apiBaseUrl,
   arbitrumChainId,
   type CodeLanguage,
@@ -84,8 +84,8 @@ const documentationSections = [
   { id: "rates", title: "Exchange rates" },
   { id: "quantity-links", title: "Quantity links" },
   { id: "scheduled-invoices", title: "Scheduled invoices" },
-  // Production's docs leave the sandbox out until it makes invoices (its refund key needs testnet gas and factories,
-  // PLAN.md section 16); the sandbox's own docs show it.
+  // Production's docs leave the sandbox out until it makes invoices (its refund key needs testnet gas and factories);
+  // the sandbox's own docs show it.
   ...(deploymentIsSandbox ? [{ id: "sandbox", title: "Sandbox" }] : []),
   { id: "deposit-addresses", title: "Customer addresses" },
 ]
@@ -159,7 +159,7 @@ function DocumentationRequestExampleBlock({
   onCodeLanguageChange,
 }: {
   title: string
-  example: ApiRequestExample
+  example: APIRequestExample
   exampleResponse: DocumentationExampleResponse
   codeLanguage: CodeLanguage
   onCodeLanguageChange: (codeLanguage: CodeLanguage) => void
@@ -283,15 +283,15 @@ export function DeveloperDocsPage() {
               <dl className="documentation-reference">
                 <div><dt><code>POST /invoices</code></dt><dd>Create an invoice. Returns HTTP 201 with the account view.</dd></div>
                 <div><dt><code>GET /invoices/&#123;id&#125;</code></dt><dd>Read your invoice. Another account’s invoice is 404.</dd></div>
-                <div><dt><code>GET /invoices</code></dt><dd>Filter by <code>status</code> and either <code>order_id</code> (0 or 1 invoice) or <code>order_id_prefix</code> (every order ID starting with it, matched literally; both at once is 400). Newest first. Each invoice has <code>paid_at</code>, null until paid.</dd></div>
-                <div><dt><code>POST /invoices/&#123;id&#125;/cancel</code></dt><dd>Cancel an invoice with nothing received; otherwise 409.</dd></div>
+                <div><dt><code>GET /invoices</code></dt><dd>Filter by <code>status</code> and either <code>order_id</code> (0 or 1 invoice) or <code>order_id_prefix</code> (every order ID starting with it, matched literally; both at once is 400). Newest first. <code>paid_from</code> leaves only those paid at that time or later. Each invoice has <code>paid_at</code>, null until paid, and <code>closed_at</code>, null while money still counts for it.</dd></div>
+                <div><dt><code>POST /invoices/&#123;id&#125;/cancel</code></dt><dd>Cancel an invoice with nothing received; otherwise 400 <code>invoice_has_payment</code>, or <code>invoice_payment_underway</code> while one is on its way.</dd></div>
                 <div><dt><code>POST /invoices/&#123;id&#125;/accept-partial-payment</code></dt><dd>Accept an <code>underpaid</code> invoice as paid (<code>is_partial_payment_accepted: true</code>). The money goes to the invoice’s own destination.</dd></div>
               </dl>
               <p>Every list, here and below, answers with <code>items</code> and <code>next_cursor</code>. Pass <code>next_cursor</code> as <code>cursor</code> for the next page, until it is null; <code>limit</code> sets the page size, 1 to 200, 50 if left out. The short lists <code>GET /chains</code> and <code>GET /rates</code> come whole.</p>
               <DocumentationRequestExampleBlock title="Cancel an unpaid invoice" example={cancelInvoiceExample} exampleResponse={cancelInvoiceResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
               <p>pay makes each invoice’s <code>id</code>. Optionally send your own <code>order_id</code> too (e.g. <code>"order_id": "order-1042"</code>), one per purchase, with no spaces at either end and no control characters (either is 400), so a retry is safe: reusing it returns the same invoice unchanged, even if expired. Use a new ID for a new checkout.</p>
               <DocumentationRequestExampleBlock title="Find an order after a lost response" example={findOrderExample} exampleResponse={findOrderResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
-              <p>To replace an expired order’s invoice with a fresh one, send the same <code>order_id</code> with <code>"replace_expired": true</code>. If its invoice is <code>expired</code> with nothing received, you get a new invoice: new <code>id</code>, <code>url</code> and payment address, made from this request’s fields, with <code>replaces_invoice_id</code>. The old one gets <code>replaced_by_invoice_id</code>; <code>?order_id=</code> now finds the new one. Money sent late to the old address still counts there, as <code>has_late_payment: true</code>, never on the new one. Money already on the expired invoice, or already mined to its address, gets 409 <code>invoice_not_replaceable</code>. A payment still waiting to be mined can’t be seen yet: if it lands after the replacement, it shows up as a late payment on the old invoice, which means that payer paid twice; settle the second payment with them. Any other invoice comes back unchanged.</p>
+              <p>To replace an expired order’s invoice with a fresh one, send the same <code>order_id</code> with <code>"replace_expired": true</code>. If its invoice is <code>expired</code> with nothing received, you get a new invoice: new <code>id</code>, <code>url</code> and payment address, made from this request’s fields, with <code>replaces_invoice_id</code>. The old one gets <code>replaced_by_invoice_id</code>; <code>?order_id=</code> now finds the new one. Money sent late to the old address still counts there, as <code>has_late_payment: true</code>, never on the new one. Money already on the expired invoice, or already mined to its address, gets 400 <code>invoice_not_replaceable</code>. A payment still waiting to be mined can’t be seen yet: if it lands after the replacement, it shows up as a late payment on the old invoice, which means that payer paid twice; settle the second payment with them. Any other invoice comes back unchanged.</p>
               <DocumentationRequestExampleBlock title="Replace an expired order’s invoice" example={replaceExpiredOrderExample} exampleResponse={replaceExpiredOrderResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
               <p>Prefix order IDs with your customer, e.g. <code>customer-77:order-1042</code>, to list one customer’s invoices:</p>
               <DocumentationRequestExampleBlock title="List one customer’s paid invoices" example={listCustomerInvoicesExample} exampleResponse={listCustomerInvoicesResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
@@ -313,7 +313,7 @@ export function DeveloperDocsPage() {
                 </dl>
               </details>
               <DocumentationRequestExampleBlock title="Shop links and a per-invoice callback" example={shopLinksAndCallbackExample} exampleResponse={shopLinksAndCallbackResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
-              <p>Errors contain <code>code</code>, to branch on, and <code>message</code>, to read: 400 invalid input, 401 invalid/revoked token, 409 state conflict. On 429, respect <code>Retry-After</code> if present. API creation caps open invoices per account; public writes also have rate limits.</p>
+              <p>An error is a code to branch on: <code>&#123;"detail": "invoice_not_found"&#125;</code>. 400: the request can’t be done, and the code says why; for a field of the wrong shape it is <code>validation_error</code>, with the field’s name in <code>field</code>. 401: an invalid or revoked token. 404: nothing with that id. 503: prices, a network or another service is down, so try again later. On 429, respect <code>Retry-After</code> if present. API creation caps open invoices per account; public writes also have rate limits.</p>
             </DocumentationSection>
 
             <DocumentationSection id="networks" title="Networks & coins">
@@ -323,7 +323,7 @@ export function DeveloperDocsPage() {
               <DocumentationCodeBlock title="Creation field for two networks" code={acceptedAssetsExample} />
               <p>Invoices offering several pairs start in <code>awaiting_asset</code>. <code>payment_options</code> lists each pair with an estimated amount. <code>chain</code>, <code>asset</code>, <code>deposit_address</code> and the amounts stay null until the payer picks, and for good if the invoice ends before that.</p>
               <DocumentationRequestExampleBlock title="Select a pair on an awaiting_asset invoice" example={choosePaymentOptionExample} exampleResponse={choosePaymentOptionResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
-              <p>This public call locks the pair, starts the payment window and returns a quote. Another pick gets 409. <code>chain_id</code> may be left out when the coin is offered on one network only. Send the exact <code>amount_due</code> on the selected network, to <code>deposit_address</code>, using the returned token address.</p>
+              <p>This public call locks the pair, starts the payment window and returns a quote. Another pick gets 400 <code>asset_already_picked</code>. <code>chain_id</code> may be left out when the coin is offered on one network only. Send the exact <code>amount_due</code> on the selected network, to <code>deposit_address</code>, using the returned token address.</p>
               <p>pay uses Chainlink prices, quoting USD stablecoins at $1 within 0.5% of the peg; otherwise at the feed price, capped at $1. Stale feeds or an <a href="https://docs.chain.link/data-feeds/l2-sequencer-feeds">Arbitrum sequencer outage or recovery grace period</a> can block quotes. Estimates with <code>amount: null</code> aren’t payable.</p>
               <p>Keep amounts as decimal strings, never floats. For an open underpaid USD or EUR invoice with an expired quote, <code>POST /public/invoices/&#123;id&#125;/quote</code> without a body refreshes the price. Send <code>amount_remaining</code> for a top-up; the pair stays fixed.</p>
             </DocumentationSection>
@@ -356,7 +356,7 @@ export function DeveloperDocsPage() {
               <DocumentationCodeBlock title="Python verification helper" code={verifyWebhookExample} />
               <p>To try your handler, pick a type next to <strong>Send test</strong> in <Link to="/settings">Settings</Link>. An invoice type sends a made-up invoice in that state, signed with your secret like a real event, and marked three ways: <code>"is_test": true</code> at the top of the body (real events have no <code>is_test</code> key), a <code>webhook-id</code> starting with <code>test_</code>, and <code>"test": true</code> in its <code>metadata</code>. Its <code>id</code> reads 404, so a handler that rereads the invoice won’t fulfil it. Refund events have no sample: only invoices paid to pay’s own address get refunds, so your webhook never receives them.</p>
               <p>Atomically save <code>webhook-id</code> with queued work, then return 2xx promptly. Delivery is at least once; retries and resends keep the ID and body. A real event’s <code>webhook-id</code> is its event id (<code>evt_…</code>), the same <code>id</code> <code>GET /events</code> lists. Deduplicate that ID and fulfil each invoice once. Events can arrive out of order; reread the invoice with your API token before fulfilling its order.</p>
-              <p>A <code>callback_url</code> on an invoice gets that invoice’s events in addition to your account webhook. They use the same body, <code>webhook-id</code>, secret and retries. It follows the webhook URL rules: public HTTPS, no user info or fragment. Without an account webhook, creating it returns 409 <code>webhook_not_set</code>, because the callback needs that webhook’s secret. A 410 from the callback stops that delivery only. Removing the webhook fails pending callbacks.</p>
+              <p>A <code>callback_url</code> on an invoice gets that invoice’s events in addition to your account webhook. They use the same body, <code>webhook-id</code>, secret and retries. It follows the webhook URL rules: public HTTPS, no user info or fragment. Without an account webhook, creating it returns 400 <code>callback_url_needs_webhook</code>, because the callback needs that webhook’s secret. A 410 from the callback stops that delivery only. Removing the webhook fails pending callbacks.</p>
               <p>Missed something? Read your events with your token, newest first, paged like every list. A token sees exactly the events your webhook gets.</p>
               <DocumentationRequestExampleBlock title="List invoice events" example={listInvoiceEventsExample} exampleResponse={listInvoiceEventsResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
               <details>
@@ -396,7 +396,7 @@ export function DeveloperDocsPage() {
               </dl>
               <DocumentationRequestExampleBlock title="Create a link for 10 payers" example={createPaymentLinkExample} exampleResponse={createPaymentLinkResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
               <DocumentationRequestExampleBlock title="Close a link" example={closePaymentLinkExample} exampleResponse={closePaymentLinkResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
-              <p>Viewing <code>/l/…</code> holds no slot. <code>POST /public/payment-links/&#123;id&#125;/invoices</code> with <code>chain_id</code> and <code>asset_symbol</code> reserves one with a separate invoice and deposit. If full, it returns 409 <code>sold_out</code>.</p>
+              <p>Viewing <code>/l/…</code> holds no slot. <code>POST /public/payment-links/&#123;id&#125;/invoices</code> with <code>chain_id</code> and <code>asset_symbol</code> reserves one with a separate invoice and deposit. If full, it returns 400 <code>sold_out</code>.</p>
               <p>Invoices hold slots unless expired or cancelled without a late payment. Each sends invoice webhooks; <code>data.invoice.payment_link_id</code> names the link.</p>
             </DocumentationSection>
 
@@ -407,7 +407,7 @@ export function DeveloperDocsPage() {
                 <div><dt><code>GET /schedules</code></dt><dd>Your schedules, newest first, with their <code>status</code>.</dd></div>
                 <div><dt><code>GET /schedules/&#123;id&#125;</code></dt><dd>Your schedule with <code>next_period_start</code> (the next period still to come), <code>created_invoice_count</code> and <code>last_failure_code</code>.</dd></div>
                 <div><dt><code>GET /schedules/&#123;id&#125;/invoices</code></dt><dd>Its invoices, newest period first.</dd></div>
-                <div><dt><code>POST /schedules/&#123;id&#125;/pause</code>, <code>/resume</code>, <code>/cancel</code></dt><dd>Pause stops new invoices; resume starts again from the next period that hasn’t started yet, never billing one missed while paused. Cancel is for good. Invoices already made run their course. Pausing or resuming a cancelled or completed schedule is 409 <code>schedule_state_conflict</code>.</dd></div>
+                <div><dt><code>POST /schedules/&#123;id&#125;/pause</code>, <code>/resume</code>, <code>/cancel</code></dt><dd>Pause stops new invoices; resume starts again from the next period that hasn’t started yet, never billing one missed while paused. Cancel is for good. Invoices already made run their course. Pausing or resuming a cancelled or completed schedule is 400 <code>schedule_cancelled</code> or <code>schedule_completed</code>.</dd></div>
               </dl>
               <DocumentationRequestExampleBlock title="Bill a customer $5 a month for a year" example={createScheduleExample} exampleResponse={createScheduleResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
               <p>Each period gets exactly one invoice, made within a minute of the period’s start, with <code>order_id</code> <code>&lt;order_id_prefix&gt;-&lt;YYYYMMDD&gt;</code> (the period’s start day in UTC; the schedule’s <code>id</code> stands in for a missing prefix), so <code>GET /invoices?order_id_prefix=customer-77-premium-</code> pages through them all. Periods are counted in UTC: a monthly schedule keeps the start’s UTC day of the month and time, or the month’s last day when it is shorter: one started on 31 January bills on 28 February, 31 March and 30 April. Its invoices wait 12 hours for payment unless you set <code>lifetime_seconds</code>; your account’s time to pay for a network does not apply to them, its accepted shortfall does when you leave <code>underpayment_tolerance_percent</code> out (a schedule made without them returns both as null); an expired one can be replaced with <code>replace_expired</code> on <code>POST /invoices</code> like any order.</p>
@@ -417,7 +417,7 @@ export function DeveloperDocsPage() {
               <DocumentationRequestExampleBlock title="Pause a schedule" example={pauseScheduleExample} exampleResponse={pauseScheduleResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
               <DocumentationRequestExampleBlock title="Resume it" example={resumeScheduleExample} exampleResponse={resumeScheduleResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
               <DocumentationRequestExampleBlock title="Cancel it" example={cancelScheduleExample} exampleResponse={cancelScheduleResponse} codeLanguage={codeLanguage} onCodeLanguageChange={setCodeLanguage} />
-              <p>The destination and coins are fixed when the schedule is made; to change them, cancel it and make a new one. If an invoice can’t be made (prices down, say), <code>last_failure_code</code> says why and pay retries, backing off up to an hour. A period that passed before its invoice could be made (pay down for days, say) is skipped, never billed late. Schedules work on EVM networks only, at most 100 active or paused per account (409 <code>too_many_schedules</code>), and two live schedules can’t share an <code>order_id_prefix</code> (409 <code>order_id_prefix_taken</code>), nor can a new one whose first invoice’s order id one of your invoices already has (a cancelled schedule’s, say).</p>
+              <p>The destination and coins are fixed when the schedule is made; to change them, cancel it and make a new one. If an invoice can’t be made (prices down, say), <code>last_failure_code</code> says why and pay retries, backing off up to an hour. A period that passed before its invoice could be made (pay down for days, say) is skipped, never billed late. Schedules work on EVM networks only, at most 100 active or paused per account (400 <code>too_many_schedules</code>), and two live schedules can’t share an <code>order_id_prefix</code> (400 <code>order_id_prefix_used_by_schedule</code>), nor can a new one whose first invoice’s order id one of your invoices already has (a cancelled schedule’s, say; <code>order_id_prefix_used_by_invoice</code>).</p>
             </DocumentationSection>
 
             {deploymentIsSandbox && <DocumentationSection id="sandbox" title="Sandbox">
@@ -435,7 +435,7 @@ export function DeveloperDocsPage() {
             <DocumentationSection id="deposit-addresses" title="Customer addresses">
               <p>A permanent deposit address per customer, for top-ups or a balance: it takes every amount in its coins, as often as they send, and never expires. Every final payment goes to the payout address it was made with and is counted at its USD value when it arrived.</p>
               <dl className="documentation-reference">
-                <div><dt><code>POST /deposit-addresses</code></dt><dd><code>customer_reference</code> (1–128 of <code>A–Z a–z 0–9 _ . : @ + -</code>). Optional <code>chain_id</code> (left out, the first network <code>GET /chains</code> lists), <code>asset_symbols</code> (left out, your saved coins there) and <code>allow_contract_destination</code>. Returns 201 with the address; the same reference on the same network returns the same address unchanged, so a retry is safe. 409 <code>deposit_address_limit_reached</code> past the account’s limit.</dd></div>
+                <div><dt><code>POST /deposit-addresses</code></dt><dd><code>customer_reference</code> (1–128 of <code>A–Z a–z 0–9 _ . : @ + -</code>). Optional <code>chain_id</code> (left out, the first network <code>GET /chains</code> lists), <code>asset_symbols</code> (left out, your saved coins there) and <code>allow_contract_destination</code>. Returns 201 with the address; the same reference on the same network returns the same address unchanged, so a retry is safe. 400 <code>deposit_address_limit_reached</code> past the account’s limit.</dd></div>
                 <div><dt><code>GET /deposit-addresses/&#123;id&#125;</code></dt><dd>The address with its newest 100 payments.</dd></div>
                 <div><dt><code>GET /deposit-addresses</code></dt><dd>Filter by <code>customer_reference</code>, <code>customer_reference_prefix</code> (matched literally) or <code>chain_id</code>. Newest first, without the payments.</dd></div>
               </dl>

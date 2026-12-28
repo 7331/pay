@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { usePagedList } from "@/hooks/use_paged_list"
 import type { AccountInvoice } from "@/lib/api_types"
 import { InvoiceStatusBadge } from "@/pages/account_activity/invoice_status_badge"
+import { ListLoadProblem } from "@/pages/account_activity/list_load_problem"
 import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
 
 // Keyed by the link or schedule: another one's drawer starts from an empty list.
@@ -15,7 +16,7 @@ export function DrawerInvoiceList({
   invoicesPath,
   reloadCount,
   emptyText,
-  loadErrorLead,
+  listName,
   describeRow,
 }: {
   listId: string
@@ -23,22 +24,24 @@ export function DrawerInvoiceList({
   // Changes when an account event arrives, so an open drawer's invoices follow.
   reloadCount: number
   emptyText: string
-  loadErrorLead: string
+  // What the error line calls these invoices.
+  listName: string
   describeRow(invoice: AccountInvoice): { title: string; line: string }
 }) {
   const invoiceList = usePagedList<AccountInvoice>(invoicesPath, reloadCount)
-  if (invoiceList.rows === null) {
-    return invoiceList.loadError ? (
-      <p className="py-3 text-sm text-destructive">
-        {loadErrorLead}: {invoiceList.loadError}
-      </p>
-    ) : (
-      <Skeleton className="h-14 w-full rounded-2xl" />
+  const loadProblem = <ListLoadProblem listName={listName} list={invoiceList} />
+  if (invoiceList.rows === null) return invoiceList.loadError ? loadProblem : <Skeleton className="h-14 w-full rounded-2xl" />
+  if (invoiceList.rows.length === 0) {
+    return (
+      <>
+        {loadProblem}
+        <p className="px-1 py-3 text-sm text-muted-foreground">{emptyText}</p>
+      </>
     )
   }
-  if (invoiceList.rows.length === 0) return <p className="px-1 py-3 text-sm text-muted-foreground">{emptyText}</p>
   return (
     <>
+      {loadProblem}
       <ItemGroup id={listId} className="gap-0 rounded-2xl border">
         {invoiceList.rows.map((invoice) => {
           const { title, line } = describeRow(invoice)

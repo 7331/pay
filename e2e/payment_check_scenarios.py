@@ -8,7 +8,7 @@ from flow_command import Scenarios
 from fork_stack import ForkStack
 from gateway_pages import GatewayPages
 from injected_browser_wallet import InjectedBrowserWallet
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from payer_page_steps import PayerPageSteps
 from playwright.async_api import Browser, expect
 from scenario_invoices import ScenarioInvoices
@@ -31,7 +31,7 @@ class PaymentCheckScenarios:
         self.api = stack.api
         self.public_base_url = stack.addresses.public_base_url
         self.pages = GatewayPages()
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
         self.checking_payer = stack.accounts.create()

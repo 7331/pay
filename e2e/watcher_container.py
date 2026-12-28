@@ -4,7 +4,7 @@ import asyncio
 import time
 
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 # The watcher's test-only hook (backend settlements/configuration.py): resolutions named `kind:status` raise after the
 # operation's new status is written and before its invoice effect, so the transaction rolls back whole.
@@ -19,7 +19,7 @@ class WatcherContainer:
         self.compose = stack.compose
         self.runner = stack.runner
         self.environment = stack.environment
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def stop(self) -> None:
         await self.compose.run("stop", "watcher")
@@ -27,11 +27,11 @@ class WatcherContainer:
     async def start(self) -> None:
         await self.compose.run("start", "watcher")
 
-    async def read_log_records(self, *, operation: str) -> list[dict[str, object]]:
-        """The watcher's JSON log records with that ``operation``."""
+    async def read_log_records(self, *, message: str) -> list[dict[str, object]]:
+        """The watcher's JSON log records with that ``message``."""
         output = await self.compose.run("logs", "--no-color", "--no-log-prefix", "watcher")
         records = [self.documents.parse_object(line) for line in output.splitlines() if line.startswith("{")]
-        return [record for record in records if record.get("operation") == operation]
+        return [record for record in records if record.get("message") == message]
 
     async def read_health(self, container_id: str) -> str:
         health = await self.runner.run(["docker", "inspect", "--format", "{{.State.Health.Status}}", container_id])
@@ -65,7 +65,9 @@ class WatcherContainer:
         while True:
             failures = [
                 record
-                for record in await self.read_log_records(operation="settlement_step")
+                for record in await self.read_log_records(
+                    message="One step of an outgoing operation failed; the others went on, it is retried next pass"
+                )
                 if str(record.get("operation_id")) == operation_id
                 and RESOLVE_FAILURE_HOOK_SETTING in self.documents.format_line(record)
             ]

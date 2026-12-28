@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from command_runner import REPOSITORY_ROOT
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from port_forwarder import PortForwarder
 from pydantic import BaseModel
 
@@ -95,5 +95,5 @@ class ParallelFlowLane:
                 await process.wait()
                 raise
         results_path = flow_folder / "e2e_results.json"
-        scenarios = JsonDocuments().parse_object(results_path.read_text()) if results_path.exists() else {}
+        scenarios = JSONDocuments().parse_object(results_path.read_text()) if results_path.exists() else {}
         return {"exit_code": exit_code, "scenarios": scenarios}

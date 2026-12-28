@@ -157,7 +157,7 @@ class FrontPageForm:
         await visitor_page.fill("#amount_input", "0.50")
         await visitor_page.click("#create_button")
         await expect(visitor_page.locator("#amount_error")).to_contain_text("$1")
-        await self.run.take_screenshot(visitor_page, moment="visitor_form_refusals")
+        await self.run.take_screenshot(visitor_page, moment="visitor_form_errors")
         await visitor_page.get_by_test_id("quick_amount_1").click()
         await visitor_page.click("#create_button")
         link_url = await self.run.read_link_from_share_overlay(visitor_page, who="visitor")

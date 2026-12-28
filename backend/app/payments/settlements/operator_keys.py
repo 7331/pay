@@ -1,32 +1,6 @@
-"""The operator keys of a chain: one refund key and a pool of sweeper keys (2026-10-13; PLAN.md section 5).
-
-``OperatorKeyAddresses`` is what every process knows (the addresses, no key); ``OperatorKeyRing`` holds the signing
-accounts and is opened by the watcher, the only process that signs. A new sweep gets the
-usable sweeper with the fewest active operations (ties: the lowest address); with no sweeper key set, the refund key
-sweeps as before. A key that is not ``active`` (frozen or retired, ``operator_key_states``) gets no new work.
-
-In the settlement runner (``runner_service.py``), each operation is signed by the operator key its
-``operator_address`` names (2026-10-13): a sweep by a sweeper key
-(below), a refund and a Safe creation by the refund key, a top-up by the key it fills or by another
-that pays its gas (``operator_key_maintenance_service.py``), a treasury return by the key it is for. A frozen key never
-signs: its stored attempts are still rebroadcast (top-ups excepted), never bumped. Its
-unmined sweeps end ``failed`` with ``operator_key_frozen`` once the newest attempt is ``NONCE_TAKEN_ELSEWHERE_AFTER``
-(``runner_service.py``)
-old and every endpoint was asked for a receipt; the invoice side then asks for a new sweep in that transaction, which
-another key signs (its nonce may never be used, so waiting for the nonce-taken-elsewhere path could hold the money
-forever). A late mine of the old attempt is harmless: ``sweepToDestination`` pays only the destination baked into the
-deposit, and the second sweep then moves whatever is left, nothing included, without reverting. Its unmined top-ups
-are never rebroadcast and end the same way, so no more allowance flows into a leaked key. A top-up another key
-sends for a key that froze after its first attempt goes on: its replacements resend the stored call, so the frozen key
-signs nothing and the sender's nonce gets used, not left as a gap that would stall the sender (the leaked delegate
-could pull that allowance itself until the owner removes it, after which the call reverts). Its other operations end
-by the nonce-taken-elsewhere path; a refund is never issued again this way. A nonce an operation ended unused leaves
-a gap before the key's next one, so ``operator unfreeze-key`` and ``retire-key`` refuse the key until ``operator
-fill-abandoned-nonces`` has used every such nonce (``abandoned_nonce_service.py``). A pending sweep whose key is
-frozen, retired, no longer configured or not yet recorded moves to another sweeper when it is signed; a refund or Safe
-creation waits for a usable refund key; a top-up or treasury return whose key cannot sign fails before any nonce is
-spent.
-"""
+"""A chain's operator keys: one refund key and the sweepers (PLAN.md section 5.1). ``OperatorKeyRing`` holds the
+accounts that sign, so only the watcher and the CLI may open it, while ``OperatorKeyAddresses`` has just their
+addresses."""
 
 from datetime import datetime
 

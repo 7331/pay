@@ -16,7 +16,9 @@ interface ListPage<Row> {
 export interface PagedList<Row> {
   // Null until the first page answers.
   rows: Row[] | null
+  // The last read of the shown rows failed; rows read before it stay.
   loadError: string
+  reloadShownRows(): void
   hasOlderRows: boolean
   olderRowsAreLoading: boolean
   olderRowsLoadError: string
@@ -85,6 +87,11 @@ export function usePagedList<Row extends { id: string }>(path: string, reloadCou
     lastRequest.current = lastRequest.current.then(loadShownRows)
   }, [loadShownRows, reloadCount])
 
+  const reloadShownRows = useCallback(() => {
+    setLoadError("")
+    lastRequest.current = lastRequest.current.then(loadShownRows)
+  }, [loadShownRows])
+
   const firstPageIsMissing = rows === null
   const loadOlderRows = useCallback(() => {
     setOlderRowsAreLoading(true)
@@ -95,5 +102,5 @@ export function usePagedList<Row extends { id: string }>(path: string, reloadCou
     setRows((currentRows) => currentRows?.map((row) => (row.id === rowId ? change(row) : row)) ?? null)
   }, [])
 
-  return { rows, loadError, hasOlderRows: nextCursor !== null, olderRowsAreLoading, olderRowsLoadError, loadOlderRows, changeRow }
+  return { rows, loadError, reloadShownRows, hasOlderRows: nextCursor !== null, olderRowsAreLoading, olderRowsLoadError, loadOlderRows, changeRow }
 }

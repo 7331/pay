@@ -39,7 +39,7 @@ neither.
    back and the page shows it refunded, in one sentence naming the amount and the address.
 5. Quantity link: the account sets "How many payers" to 2 in /'s Options and lands on /l/... under the share overlay; payer A picks
    USDC and pays from the wallet, payer B picks POL and pays; a third payer sees "Sold out" (light and dark) and the
-   API refuses 409 `sold_out`; /activity's Links tab says "Sold 2 of 2" with both payers. Race: two slot requests at
+   API refuses 400 `sold_out`; /activity's Links tab says "Sold 2 of 2" with both payers. Race: two slot requests at
    once for a quantity-1 link get exactly one invoice; the page says "All taken for now"; closed from /activity, the
    page says "Link closed".
 6. Wrong coin (INC-001): a USDC-only invoice to the operator's address gets POL instead; within seconds the payer page

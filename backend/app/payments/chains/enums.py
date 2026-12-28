@@ -25,3 +25,15 @@ class TopUpRole(StrEnum):
     REFUND = "refund"
     # Each sweeper key: gas only.
     SWEEPER = "sweeper"
+
+
+class ChainErrorCode(StrEnum):
+    """Why a request about a chain or coin fails: the answer's ``detail``."""
+
+    ASSET_NOT_SUPPORTED = "asset_not_supported"
+    # The chain is of the other kind (EVM or Monero), or a Monero invoice has no account with a Monero wallet.
+    CHAIN_KIND_NOT_SUPPORTED = "chain_kind_not_supported"
+    CHAIN_NOT_ENABLED = "chain_not_enabled"
+    # No deposit factory is configured on the chain yet.
+    FACTORY_NOT_DEPLOYED = "factory_not_deployed"
+    NO_ASSET_PICKED = "no_asset_picked"

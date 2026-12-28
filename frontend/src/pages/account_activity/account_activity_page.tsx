@@ -1,9 +1,6 @@
-// `/activity` (PLAN.md sections 8.1 and 10): "Paid today" and the stream's state on one line, "Needs you"
-// (needs_you_section.tsx), the account's invoices ("Invoices", account_invoice_list.tsx), its quantity links and
-// schedules ("Links", payment_link_list.tsx and schedule_list.tsx), its customers' deposit addresses ("Customers",
-// deposit_address_list.tsx, PLAN.md section 17) and its events ("Updates", account_event_list.tsx). Every list is read a
-// page at a time (use_paged_list.ts) and again after live events. The events arrive over SSE: after `caught_up`, each
-// new one is a toast and, once allowed on the bell, a browser notification while the tab is open.
+// `/activity`: "Paid today" and the stream's state on one line, "Needs you", and one tab per list. Every list is read a
+// page at a time and again after live events. The events arrive over SSE: after `caught_up`, each new one is a toast
+// and, once allowed on the bell, a browser notification while the tab is open.
 import { BellRing } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -18,8 +15,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { usePagedList } from "@/hooks/use_paged_list"
 import { followAccountEventStream, type EventStreamConnectionState } from "@/lib/account_event_stream"
-import { formatFiatAmount } from "@/lib/amount_formatting"
-import { describeError } from "@/lib/api_client"
 import type { AccountEvent, AccountInvoice, AccountPaymentLink, AccountSchedule, DepositAddress } from "@/lib/api_types"
 import { popSpring } from "@/lib/motion_presets"
 import { readNotificationPermission, showBrowserNotification, showEventToast } from "@/pages/account_activity/account_event_alerts"
@@ -29,12 +24,12 @@ import { AccountDepositAddressList } from "@/pages/account_activity/deposit_addr
 import { InvoiceActionsOverlay } from "@/pages/account_activity/invoice_actions_overlay"
 import { findAccountEventHref, findAccountEventInvoiceId } from "@/pages/account_activity/invoice_descriptions"
 import { NeedsYouSection } from "@/pages/account_activity/needs_you_section"
+import { PaidTodayTotal } from "@/pages/account_activity/paid_today_total"
 import { AccountPaymentLinkList } from "@/pages/account_activity/payment_link_list"
 import { AccountScheduleList } from "@/pages/account_activity/schedule_list"
 import { useAccountMoneroWallets } from "@/pages/account_activity/use_account_monero_wallets"
 
 const liveReloadDelayMilliseconds = 1000
-const paidStatuses = new Set(["paid", "overpaid"])
 
 // For screen readers only; on screen the stream's state is the dot (and "Reconnecting…" while it is).
 const connectionLabels: Record<EventStreamConnectionState, string> = {
@@ -42,18 +37,7 @@ const connectionLabels: Record<EventStreamConnectionState, string> = {
   live: "Live",
   reconnecting: "Reconnecting…",
   signed_out: "Signed out",
-  refused: "Not live in this tab",
-}
-
-// Sums what was paid today by the time it was paid, not when the invoice was made.
-function sumPaidTodayUsd(invoices: AccountInvoice[]): string {
-  const todayText = new Date().toDateString()
-  const totalCents = invoices
-    .filter(
-      (invoice) => paidStatuses.has(invoice.status) && invoice.estimated_value.usd !== null && invoice.paid_at !== null && new Date(invoice.paid_at).toDateString() === todayText,
-    )
-    .reduce((sumCents, invoice) => sumCents + Math.round(Number(invoice.estimated_value.usd) * 100), 0)
-  return formatFiatAmount((totalCents / 100).toFixed(2), "USD")
+  too_many_streams: "Not live in this tab",
 }
 
 export function AccountActivityPage() {
@@ -96,7 +80,6 @@ function SignedInAccountActivity() {
   const [liveEvents, setLiveEvents] = useState<AccountEvent[]>([])
   const [eventsCaughtUp, setEventsCaughtUp] = useState(false)
   const [connectionState, setConnectionState] = useState<EventStreamConnectionState>("connecting")
-  const [eventStreamRefusal, setEventStreamRefusal] = useState("")
   const [notificationPermission, setNotificationPermission] = useState(readNotificationPermission)
   const [openedInvoiceId, setOpenedInvoiceId] = useState<string | null>(null)
   const liveReloadTimer = useRef<number | undefined>(undefined)
@@ -106,10 +89,8 @@ function SignedInAccountActivity() {
     loadedInvoicesRef.current = invoices
   }, [invoices])
 
-  // A toast's "View", a notification and an Updates row all open the same thing: the invoice's overlay here
-  // when it is in the list, else (older than the list reaches) the invoice page in a new tab.
-  // An invoice event opens that invoice's overlay (or a new tab when it is older than the loaded list); an account
-  // event without an invoice (the payout address changed) opens its page; an operator alert opens the invoice it names.
+  // A toast's "View", a notification and an Updates row all open the same thing: the overlay of the invoice the event
+  // names, or its page in a new tab when the loaded list doesn't reach it; an event without an invoice opens its page.
   const openAccountEvent = useCallback((accountEvent: AccountEvent) => {
     const invoiceId = findAccountEventInvoiceId(accountEvent)
     if (invoiceId === null) {
@@ -142,9 +123,6 @@ function SignedInAccountActivity() {
       onCaughtUp() {
         setEventsCaughtUp(true)
       },
-      onStreamRefused(refusal) {
-        setEventStreamRefusal(describeError(refusal))
-      },
       onConnectionStateChange(nextConnectionState) {
         setConnectionState(nextConnectionState)
         if (nextConnectionState === "signed_out") void refreshAccountSession()
@@ -156,7 +134,7 @@ function SignedInAccountActivity() {
     }
   }, [changeInvoice, refreshAccountSession, openAccountEvent])
 
-  // Only this open page pops them: there is no push to a closed page (2026-10-13).
+  // Only this open page pops them: there is no push to a closed page.
   async function askForNotificationPermission() {
     await Notification.requestPermission()
     setNotificationPermission(Notification.permission)
@@ -167,12 +145,7 @@ function SignedInAccountActivity() {
   return (
     <PageColumn topBar={<SiteTopBar />}>
       <section className="mt-3 flex min-h-11 items-center justify-between gap-3">
-        <p className="text-[15px] text-muted-foreground">
-          Paid today{" "}
-          <span data-testid="paid_today_total" className="font-semibold text-foreground tabular-nums">
-            {invoices ? sumPaidTodayUsd(invoices) : "…"}
-          </span>
-        </p>
+        <PaidTodayTotal reloadCount={liveReloadCount} />
         <div className="flex items-center gap-1">
           <span data-testid="event_stream_state" role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="sr-only">{connectionLabels[connectionState]}</span>
@@ -206,9 +179,9 @@ function SignedInAccountActivity() {
           ) : null}
         </div>
       </section>
-      {eventStreamRefusal ? (
-        <p data-testid="event_stream_refusal" role="alert" className="text-sm text-muted-foreground">
-          {eventStreamRefusal}
+      {connectionState === "too_many_streams" ? (
+        <p data-testid="event_stream_error" role="alert" className="text-sm text-muted-foreground">
+          Activity is open in too many tabs. Close one and reload this page.
         </p>
       ) : null}
 
@@ -242,7 +215,7 @@ function SignedInAccountActivity() {
         </TabsContent>
         <TabsContent value="payment_links" className="mt-3">
           <AccountPaymentLinkList paymentLinkList={paymentLinkList} liveReloadCount={liveReloadCount} />
-          {/* Repeating invoices sit under the links: five tabs don't fit a 390 px phone (PLAN.md section 18). */}
+          {/* Repeating invoices sit under the links: five tabs don't fit a 390 px phone. */}
           <h2 id="schedules" className="mt-6 mb-2 scroll-mt-24 px-1 text-sm font-medium text-muted-foreground">
             Repeating invoices
           </h2>

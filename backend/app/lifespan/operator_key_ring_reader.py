@@ -1,4 +1,4 @@
-from app.payments.chains.models import ChainConfiguration, EvmChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.settlements.configuration import SettlementConfigurationReader
 from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyRing
 
@@ -11,7 +11,7 @@ class OperatorKeyRingReader:
         operator_key_rings: dict[str, OperatorKeyRing] = {}
         for chain in enabled_chains:
             match chain:
-                case EvmChainConfiguration():
+                case EVMChainConfiguration():
                     key_ring = SettlementConfigurationReader().read_operator_key_ring(chain.key)
                     if key_ring is not None:
                         operator_key_rings[chain.key] = key_ring

@@ -1,26 +1,21 @@
-"""The reads a settlement pass's steps share (``runner_service.py``'s docstring), split from it (2026-10-13).
-
-Each is one request or one JSON-RPC batch: the receipts of every ``broadcast`` attempt and of every ``mined``
-operation whose block is final, then the nonce at ``latest`` of each key with a ``broadcast`` operation lacking a
-receipt, then the node's priority fee suggestion. A batch that fails is read again one request at a time, so one
-transaction or key an endpoint refuses fails only the steps that need it (``get_receipt``, a
-missing nonce), never the whole pass (PLAN.md section 5, step 6: one operation failing never stalls the others). A
-failing tip suggestion falls back to the chain's minimum tip, which every fee already starts from.
-"""
+"""Reads what a settlement pass's steps share, in one batch each, so the calls do not grow with the number of
+operations. A batch that fails is read again one request at a time, so one bad transaction or key never holds up the
+others (PLAN.md section 5)."""
 
 from collections.abc import Awaitable, Callable
 
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+import httpx
+import structlog
+
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.enums import OperationStatus, OperatorKeyStatus
-from app.payments.settlements.models import PassBatchReadFailed, PassSingleReadFailed, SettlementPassReadings
+from app.payments.settlements.models import SettlementPassReadings
 from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 SIGNING_STATUSES = {OperationStatus.PENDING, OperationStatus.WAITING_FOR_FLOAT}
 
@@ -41,8 +36,8 @@ class SettlementPassReader:
         self,
         operations: list[OutgoingOperation],
         *,
-        chain: EvmChainConfiguration,
-        endpoint: EvmRpcEndpoint,
+        chain: EVMChainConfiguration,
+        endpoint: EVMRPCEndpoint,
         block_heads: BlockHeads,
         attempts_by_operation_id: dict[int, list[OutgoingAttempt]],
         key_status_by_address: dict[str, OperatorKeyStatus],
@@ -84,10 +79,11 @@ class SettlementPassReader:
         if addresses_without_receipt or any(operation.status in SIGNING_STATUSES for operation in operations):
             try:
                 suggested_max_priority_fee_per_gas = await endpoint.read_max_priority_fee_per_gas()
-            except ConnectionError as error:
-                if not EvmRpcFailureReader().is_unavailable(error):
-                    raise
-                logger.emit(PassBatchReadFailed(read_name="priority_fee"))
+            except httpx.HTTPError:
+                logger.warning(
+                    "A settlement pass's batched read failed; it reads one request at a time instead",
+                    read_name="priority_fee",
+                )
                 suggested_max_priority_fee_per_gas = ChainFactsService().get_minimum_priority_fee_per_gas_wei(chain)
         return SettlementPassReadings(
             block_heads=block_heads,
@@ -109,18 +105,19 @@ class SettlementPassReader:
             return {}
         try:
             return dict(zip(keys, await read_batch(keys), strict=True))
-        except ConnectionError as error:
-            if not EvmRpcFailureReader().is_unavailable(error):
-                raise
-            logger.emit(PassBatchReadFailed(read_name=read_name))
+        except httpx.HTTPError:
+            logger.warning(
+                "A settlement pass's batched read failed; it reads one request at a time instead", read_name=read_name
+            )
         values: dict[str, Value] = {}
         for key in keys:
             try:
                 (values[key],) = await read_batch([key])
-            except ConnectionError as error:
-                if not EvmRpcFailureReader().is_unavailable(error):
-                    raise
-                logger.emit(PassSingleReadFailed(read_name=read_name))
+            except httpx.HTTPError:
+                logger.warning(
+                    "One read of a settlement pass failed; only the operations that need it wait for the next pass",
+                    read_name=read_name,
+                )
         return values
 
     def get_key_status(self, readings: SettlementPassReadings, *, address: str) -> OperatorKeyStatus:
@@ -132,7 +129,7 @@ class SettlementPassReader:
         return readings.key_status_by_address.get(address) == OperatorKeyStatus.ACTIVE
 
     def get_receipt(self, readings: SettlementPassReadings, *, transaction_hash: str) -> TransactionReceipt | None:
-        """Raises when the pass could not read it: the step that needs it fails alone and runs next pass."""
+        """Raises when the node could not read it: the step that needs it fails alone and runs next pass, on another node."""
         if transaction_hash not in readings.receipts_by_transaction_hash:
-            raise RuntimeError(f"the pass could not read the receipt of {transaction_hash}")
+            raise httpx.TransportError(f"the pass could not read the receipt of {transaction_hash}")
         return readings.receipts_by_transaction_hash[transaction_hash]

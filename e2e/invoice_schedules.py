@@ -7,7 +7,7 @@ import time
 from fork_stack import ForkStack
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
 import httpx
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 INVOICE_SCHEDULE_ID_PATTERN = re.compile(r"sch_[1-9A-HJ-NP-Za-km-z]{22}")
 
@@ -22,7 +22,7 @@ class InvoiceSchedules:
         self.bearer_headers = bearer_headers
         self.url = f"{stack.api.url}/schedules"
         self.usdc_on_fork = {stack.chain.network.chain_key: ["USDC"]}
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def post(self, *, amount: str, **fields: object) -> httpx.Response:
         """The answer to a new schedule in USD. ``fields`` are the request's other fields by their own names."""

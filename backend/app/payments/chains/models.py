@@ -8,7 +8,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict
 
 from app.payments.chains.enums import ChainKind, MoneroNetwork, TopUpRole
-from app.shared.models import ApiResponse
+from app.shared.models import APIResponse
 
 
 class AssetConfiguration(BaseModel):
@@ -67,7 +67,7 @@ class TreasuryConfiguration(BaseModel):
 
 class ChainConfiguration(BaseModel):
     """What every chain kind has: its name, its assets and how they are priced (a Chainlink feed over an EVM RPC, as
-    PLAN.md section 14 prices XMR). ``EvmChainConfiguration`` and ``MoneroChainConfiguration`` add the rest."""
+    PLAN.md section 14 prices XMR). ``EVMChainConfiguration`` and ``MoneroChainConfiguration`` add the rest."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -94,7 +94,7 @@ class ChainConfiguration(BaseModel):
     assets: list[AssetConfiguration]
 
 
-class EvmChainConfiguration(ChainConfiguration):
+class EVMChainConfiguration(ChainConfiguration):
     kind: ChainKind = ChainKind.EVM
     chain_id: int
     rpc_urls: list[str]
@@ -155,14 +155,14 @@ class MoneroChainConfiguration(ChainConfiguration):
     recent_deposit_window_seconds: float = 86400
 
 
-class ChainAsset(ApiResponse):
+class ChainAsset(APIResponse):
     symbol: str
     name: str
     decimals: int
     token_address: str | None
 
 
-class InvoiceChain(ApiResponse):
+class InvoiceChain(APIResponse):
     """A chain as an invoice, a payment option or a deposit address names it."""
 
     # The network's name in this API, such as `polygon`: what every `chain_id` field takes and answers.
@@ -192,7 +192,7 @@ class ListedChainResponse(InvoiceChain):
     default_underpayment_tolerance_percent: str
 
 
-class ChainListResponse(ApiResponse):
+class ChainListResponse(APIResponse):
     """Every chain at once: ``next_cursor`` is always null."""
 
     items: list[ListedChainResponse]

@@ -1,18 +1,20 @@
 // The webhook sheet's URL step (account_webhook_settings.tsx): the URL, then a fresh passkey check of this account.
-import { ArrowLeft, Fingerprint } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
+import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { describeError, findRefusedFieldName, sessionHasEnded } from "@/lib/api_client"
+import { describeError, findApiError, sessionHasEnded } from "@/lib/api_client"
 import type { ChangedAccountWebhook } from "@/lib/api_types"
-import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
-import { cn } from "@/lib/class_names"
 import { describePasskeyError, setAccountWebhookWithPasskey } from "@/lib/passkey_access"
+
+// The API takes only https:// from the public internet. A page served over http is a local stack, whose webhook receiver
+// is on http too.
+const webhookUrlProtocols = new Set(["https:", window.location.protocol])
+
+const maximumWebhookUrlLength = 2048
 
 export function AccountWebhookUrlForm({
   currentWebhookUrl,
@@ -43,7 +45,8 @@ export function AccountWebhookUrlForm({
     let nextUrlError = ""
     try {
       if (!trimmedUrl) nextUrlError = "Paste your server's webhook URL."
-      else if (!/^https?:$/.test(new URL(trimmedUrl).protocol)) nextUrlError = "Use an https:// URL."
+      else if (trimmedUrl.length > maximumWebhookUrlLength) nextUrlError = `That URL is too long: at most ${maximumWebhookUrlLength} characters.`
+      else if (!webhookUrlProtocols.has(new URL(trimmedUrl).protocol)) nextUrlError = "Use an https:// URL."
     } catch {
       nextUrlError = "That's not a URL. It starts with https://."
     }
@@ -60,7 +63,9 @@ export function AccountWebhookUrlForm({
         await refreshAccountSession()
         return
       }
-      if (findRefusedFieldName(saveFailure) === "url") setWebhookUrlError(describeError(saveFailure))
+      const apiError = findApiError(saveFailure)
+      if (apiError?.field === "url" || apiError?.code === "webhook_url_invalid" || apiError?.code === "webhook_url_not_public")
+        setWebhookUrlError(describeError(saveFailure))
       else setSaveError(describePasskeyError(saveFailure))
     }
   }
@@ -73,7 +78,6 @@ export function AccountWebhookUrlForm({
           id="settings_webhook_url_input"
           type="url"
           inputMode="url"
-          maxLength={2048}
           autoComplete="off"
           spellCheck={false}
           autoCapitalize="off"
@@ -94,13 +98,7 @@ export function AccountWebhookUrlForm({
           <AlertDescription>{saveError}</AlertDescription>
         </Alert>
       ) : null}
-      <Button id="settings_confirm_webhook_button" type="submit" className={cn(primaryActionButtonClassName, "mt-6 w-full")} disabled={passkeyPromptIsOpen}>
-        {passkeyPromptIsOpen ? <Spinner /> : <Fingerprint />}
-        {passkeyPromptIsOpen ? "Waiting for your passkey…" : "Confirm with passkey"}
-      </Button>
-      <Button type="button" variant="ghost" className={cn(touchTargetButtonClassName, "mt-2 w-full")} disabled={passkeyPromptIsOpen} onClick={onBack}>
-        <ArrowLeft /> Back
-      </Button>
+      <PasskeyConfirmButtons confirmButtonId="settings_confirm_webhook_button" passkeyPromptIsOpen={passkeyPromptIsOpen} onBack={onBack} />
     </form>
   )
 }

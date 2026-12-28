@@ -9,14 +9,14 @@ from account_settings_page import AccountSettingsPage
 from eth_account import Account
 from fork_stack import ForkStack
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from playwright.async_api import async_playwright, expect
 from signed_webhook_deliveries import SignedWebhookDeliveries
 
 PUBLIC_EVENT_ID_PATTERN = re.compile(r"evt_[1-9A-HJ-NP-Za-km-z]{22}")
 
 
-class ApiTokenWebhookScenarios:
+class APITokenWebhookScenarios:
     """Invoices by bearer token, signed deliveries and the public event ids."""
 
     def __init__(self, stack: ForkStack) -> None:
@@ -29,7 +29,7 @@ class ApiTokenWebhookScenarios:
         self.webhook_receiver = stack.webhook_receiver
         self.passkey_session = stack.passkey_session
         self.deliveries = SignedWebhookDeliveries(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
 
     async def scenario_api_token_invoice_paid_with_signed_webhook(self) -> dict[str, object]:

@@ -1,21 +1,6 @@
-"""OperatorAlertService: one chain's after-tick duties that tell the operator something is wrong (2026-10-12).
-
-After every completed tick it writes the watcher heartbeat (the container healthcheck reads it). Every
-``OPERATOR_ALERT_CHECK_INTERVAL_SECONDS`` it runs ``ReconciliationService.run_alert_checks`` (a stuck or failed sweep,
-a refund needing the owner, refunds waiting for a float that cannot pay them, a stale or unreadable price feed, the
-watcher behind the finalized head, Postgres's WAL archiving failing or stalled), adds the static deposit scan's
-slow tiers, and hands the findings to
-``OperatorAlertRecorder``: an ``operator.alert`` account event on the operator's account when a problem opens, then at
-its Discord reminder cadence. Its /activity shows it over the account event stream, and its Discord webhook gets it
-(PLAN.md section 8.4). A failure here is
-logged and never fails or slows the tick's own work. That the watcher stopped is noticed by the API
-(``WatcherLivenessService``), since a dead watcher raises nothing.
-
-Before each settlement pass, ``maintain_operator_keys`` runs the chain's ``OperatorKeyMaintenanceService`` (once a
-minute: the leak check, top-ups from the treasury Safe, retired keys' returns; 2026-10-13) and alerts its findings the
-same way. It runs before the pass so a key used elsewhere is frozen before the pass may sign with it; a failure is
-logged and the pass goes on.
-"""
+"""What the watcher does for the operator around each tick: write the sign of life, look for problems once a minute and
+look after the operator keys. The keys come before any payout, so a key somebody else used is frozen before we sign with
+it. A failure here is logged and never holds up payments."""
 
 import asyncio
 from collections.abc import Callable
@@ -24,27 +9,24 @@ import time
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import (
-    OperatorAlertCheckFailed,
-    OperatorKeyMaintenanceFailed,
     ReconciliationFinding,
-    WatcherHeartbeatNotWritten,
 )
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
-from app.payments.chains.models import EvmChainConfiguration
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
+from app.payments.chains.models import EVMChainConfiguration
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import OperatorKeyFinding
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.runner_service import SettlementRunner
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # About 30 ticks on Polygon: a few RPC reads and indexed queries a minute.
 OPERATOR_ALERT_CHECK_INTERVAL_SECONDS = 60
@@ -62,7 +44,7 @@ class OperatorAlertService:
     def __init__(
         self,
         *,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         session_factory: SessionFactory,
         redis: Redis,
         wiring: InvoiceWiring,
@@ -78,7 +60,7 @@ class OperatorAlertService:
         self.heartbeat_service = WatcherHeartbeatService(redis)
         self.operator_alert_recorder = OperatorAlertRecorder(
             session_factory=session_factory,
-            operator_alert_account_id=OperatorAccountIdsParser().find_operator_alert_account_id(
+            operator_alert_account_id=OperatorAccountIDsParser().find_operator_alert_account_id(
                 wiring.invoice_settings.operator_account_ids_text
             ),
             public_base_url=wiring.public_base_url,
@@ -92,7 +74,10 @@ class OperatorAlertService:
         try:
             await self.heartbeat_service.record_completed_tick(self.chain.key)
         except RedisError:
-            logger.emit(WatcherHeartbeatNotWritten(chain_key=self.chain.key))
+            logger.warning(
+                "The watcher's heartbeat could not be written to Redis; the container healthcheck will see it stale",
+                chain_key=self.chain.key,
+            )
         now = time.monotonic()
         if (
             self.last_check_monotonic is not None
@@ -105,9 +90,9 @@ class OperatorAlertService:
             async with asyncio.timeout(OPERATOR_ALERT_CHECK_TIMEOUT_SECONDS):
                 await self.raise_operator_alerts(static_deposit_scan_findings=static_deposit_scan_findings)
         except Exception:
-            logger.exception(OperatorAlertCheckFailed(chain_key=self.chain.key))
+            logger.exception("The operator alert checks failed; the next check retries", chain_key=self.chain.key)
 
-    async def maintain_operator_keys(self, endpoint: EvmRpcEndpoint, *, block_heads: BlockHeads) -> None:
+    async def maintain_operator_keys(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> None:
         # Broad on purpose, as above: the settlement pass after it must run whatever happens here.
         try:
             async with asyncio.timeout(OPERATOR_KEY_MAINTENANCE_TIMEOUT_SECONDS):
@@ -122,7 +107,10 @@ class OperatorAlertService:
                         chain_key=self.chain.key,
                     )
         except Exception:
-            logger.exception(OperatorKeyMaintenanceFailed(chain_key=self.chain.key))
+            logger.exception(
+                "The operator key look (leak check, top-ups, returns) failed; the next one retries",
+                chain_key=self.chain.key,
+            )
 
     async def raise_operator_alerts(self, *, static_deposit_scan_findings: list[ReconciliationFinding]) -> None:
         async with self.session_factory() as session:
@@ -145,7 +133,7 @@ class OperatorAlertService:
                 alert_kind="operation_step_failing",
                 invoice_id=None,
                 message=f"Operation {operation_id} on {self.chain.name} failed its step {failures} passes in a row; "
-                "it stays unresolved until the cause is fixed (watcher log `settlement_step`).",
+                "it stays unresolved until the cause is fixed (search the watcher log for `operation_id` {operation_id}).",
                 columns={"operation": str(operation_id), "failed passes": str(failures)},
             )
             for operation_id, failures in self.settlement_runner.find_operations_failing_repeatedly(

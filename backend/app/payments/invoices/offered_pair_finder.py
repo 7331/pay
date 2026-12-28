@@ -1,5 +1,9 @@
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
+from http import HTTPStatus
+
+from fastapi import HTTPException
+
+from app.payments.chains.enums import ChainErrorCode
+from app.payments.invoices.enums import InvoiceErrorCode
 
 
 class OfferedPairFinder:
@@ -11,17 +15,12 @@ class OfferedPairFinder:
         """The one (chain key, asset symbol) the request names among the offered pairs. The coin matches
         case-insensitively; ``chain_key`` may be left out only when the coin is offered on one chain."""
         if chain_key is not None and chain_key not in offered_assets_by_chain:
-            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message="chain_id: not one offered here")
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_NOT_ENABLED)
         candidates = self.list_matching_pairs(offered_assets_by_chain, chain_key=chain_key, asset_symbol=asset_symbol)
         if not candidates:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR, message="asset_symbol: not one accepted here"
-            )
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.ASSET_NOT_SUPPORTED)
         if len(candidates) > 1:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR,
-                message="chain_id: this coin is offered on several networks; say which one",
-            )
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.CHAIN_REQUIRED)
         return candidates[0]
 
     def list_matching_pairs(

@@ -1,23 +1,17 @@
-"""Account, passkey and session routes, thin (PLAN.md sections 7 and 7.1).
-
-Sign-up (`/accounts/...`) and sign-in (`/sessions`) are public and rate-limited as public writes; both set the session
-cookie. Listing and renaming passkeys need the cookie; adding and deleting one also a fresh passkey check, and they
-record an account event, so those routes live in account_events. The API token routes need the cookie, and making a
-token a fresh passkey check (2026-10-12). The options routes return WebAuthn's JSON forms, which the pages hand to
-``PublicKeyCredential.parseCreationOptionsFromJSON`` / ``parseRequestOptionsFromJSON``.
-"""
+"""Sign-up, sign-in, passkey, settings and API token routes (PLAN.md sections 7 and 7.1). Adding and deleting a passkey
+record an account event, so those routes live in account_events."""
 
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Response
 from pydantic import JsonValue
 
-from app.lifespan.dependencies import ClientIpAddressDependency, ResourcesDependency
+from app.lifespan.dependencies import ClientIPAddressDependency, ResourcesDependency
 from app.payments.accounts.account_session_presenter import AccountSessionPresenter
 from app.payments.accounts.dependencies import (
     ACCOUNT_SESSION_COOKIE_NAME,
     AccountAccessDependency,
-    AccountApiTokenServiceDependency,
+    AccountAPITokenServiceDependency,
     AccountPasskeyServiceDependency,
     AccountPreferencesServiceDependency,
     AccountServiceDependency,
@@ -25,16 +19,17 @@ from app.payments.accounts.dependencies import (
     AccountSessionTokenDependency,
     OptionalAccountAccessDependency,
 )
+from app.payments.accounts.enums import AccountErrorCode
 from app.payments.accounts.models import (
-    AccountApiTokenListResponse,
-    AccountApiTokenResponse,
-    AccountApiTokenSummary,
+    AccountAPITokenListResponse,
+    AccountAPITokenResponse,
+    AccountAPITokenSummary,
     AccountPasskeyListResponse,
     AccountPasskeyResponse,
     AccountPasskeySummary,
     AccountSessionResponse,
-    CreateApiTokenRequest,
-    CreatedAccountApiTokenResponse,
+    CreateAPITokenRequest,
+    CreatedAccountAPITokenResponse,
     PasskeyCredentialRequest,
     RenameAccountPasskeyRequest,
     SignInWithPasskeyRequest,
@@ -43,14 +38,25 @@ from app.payments.accounts.models import (
     UpdateAccountRequest,
 )
 from app.payments.accounts.service import ACCOUNT_SESSION_LIFETIME
+from app.payments.chains.enums import ChainErrorCode
+from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.sign_up_screening.dependencies import SignUpScreeningServiceDependency
-from app.shared.path_params import API_PREFIX, AccountPasskeyIdPath
+from app.payments.sign_up_screening.enums import SignUpErrorCode
+from app.shared.enums import RequestErrorCode
+from app.shared.openapi_error_responses import ErrorResponseDescriber
+from app.shared.path_params import API_PREFIX, AccountPasskeyIDPath
 
 accounts_router = APIRouter(prefix=API_PREFIX)
 
+# A change that takes a fresh passkey check can fail with these on top of its own errors.
+FRESH_PASSKEY_CHECK_ERRORS = (
+    AccountErrorCode.PASSKEY_RESPONSE_INVALID,
+    AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED,
+    AccountErrorCode.PASSKEY_NOT_FOR_THIS_ACCOUNT,
+)
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 # Public ids: a prefix and 22 base58 characters (app/shared/identifiers.py).
-AccountApiTokenIdPath = Annotated[str, Path(pattern=r"^tok_[1-9A-HJ-NP-Za-km-z]{22}$")]
+AccountAPITokenIDPath = Annotated[str, Path(pattern=r"^tok_[1-9A-HJ-NP-Za-km-z]{22}$")]
 
 
 def present_account_passkey_response(summary: AccountPasskeySummary) -> AccountPasskeyResponse:
@@ -79,13 +85,27 @@ def start_session_response(
     return account_session_presenter.present_account_session(started_session)
 
 
-@accounts_router.post("/accounts/registration-options", tags=["accounts"])
+@accounts_router.post(
+    "/accounts/registration-options",
+    tags=["accounts"],
+    responses=ErrorResponseDescriber().describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR,
+        AccountErrorCode.ORIGIN_MISMATCH,
+        AccountErrorCode.USERNAME_TAKEN,
+        AccountErrorCode.PAYOUT_ADDRESS_INVALID,
+        AccountErrorCode.PAYOUT_ADDRESS_IS_DEPOSIT_ADDRESS,
+        SignUpErrorCode.SIGN_UP_COUNTRY_NOT_ALLOWED,
+        SignUpErrorCode.SIGN_UP_DATA_CENTRE_NOT_ALLOWED,
+        SignUpErrorCode.SIGN_UP_VPN_NOT_ALLOWED,
+        RequestErrorCode.SIGN_UP_SCREENING_UNAVAILABLE,
+    ),
+)
 async def create_sign_up_options(
     options_request: SignUpOptionsRequest,
     *,
     response: Response,
     account_service: AccountServiceDependency,
-    client_ip_address: ClientIpAddressDependency,
+    client_ip_address: ClientIPAddressDependency,
     sign_up_screening_service: SignUpScreeningServiceDependency,
     resources: ResourcesDependency,
 ) -> dict[str, JsonValue]:
@@ -100,13 +120,29 @@ async def create_sign_up_options(
     )
 
 
-@accounts_router.post("/accounts", status_code=201, tags=["accounts"])
+@accounts_router.post(
+    "/accounts",
+    status_code=201,
+    tags=["accounts"],
+    responses=ErrorResponseDescriber().describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR,
+        AccountErrorCode.ORIGIN_MISMATCH,
+        AccountErrorCode.PASSKEY_RESPONSE_INVALID,
+        AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED,
+        AccountErrorCode.PASSKEY_ALREADY_REGISTERED,
+        AccountErrorCode.USERNAME_TAKEN,
+        SignUpErrorCode.SIGN_UP_COUNTRY_NOT_ALLOWED,
+        SignUpErrorCode.SIGN_UP_DATA_CENTRE_NOT_ALLOWED,
+        SignUpErrorCode.SIGN_UP_VPN_NOT_ALLOWED,
+        RequestErrorCode.SIGN_UP_SCREENING_UNAVAILABLE,
+    ),
+)
 async def sign_up(
     sign_up_request: PasskeyCredentialRequest,
     *,
     response: Response,
     account_service: AccountServiceDependency,
-    client_ip_address: ClientIpAddressDependency,
+    client_ip_address: ClientIPAddressDependency,
     sign_up_screening_service: SignUpScreeningServiceDependency,
     account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
@@ -133,9 +169,15 @@ async def list_account_passkeys(
     )
 
 
-@accounts_router.patch("/account/passkeys/{account_passkey_id}", tags=["passkeys"])
+@accounts_router.patch(
+    "/account/passkeys/{account_passkey_id}",
+    tags=["passkeys"],
+    responses=ErrorResponseDescriber().describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR, AccountErrorCode.ORIGIN_MISMATCH, AccountErrorCode.ACCOUNT_PASSKEY_NOT_FOUND
+    ),
+)
 async def rename_account_passkey(
-    account_passkey_id: AccountPasskeyIdPath,
+    account_passkey_id: AccountPasskeyIDPath,
     *,
     rename_request: RenameAccountPasskeyRequest,
     account_access: AccountAccessDependency,
@@ -155,7 +197,19 @@ async def create_sign_in_options(
     return await account_service.create_sign_in_options()
 
 
-@accounts_router.post("/sessions", status_code=201, tags=["accounts"])
+@accounts_router.post(
+    "/sessions",
+    status_code=201,
+    tags=["accounts"],
+    responses=ErrorResponseDescriber().describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR,
+        AccountErrorCode.ORIGIN_MISMATCH,
+        AccountErrorCode.PASSKEY_RESPONSE_INVALID,
+        AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED,
+        RequestErrorCode.PASSKEY_UNKNOWN,
+        RequestErrorCode.PASSKEY_ACCOUNT_GONE,
+    ),
+)
 async def sign_in_with_passkey(
     sign_in_request: SignInWithPasskeyRequest,
     *,
@@ -184,7 +238,20 @@ async def read_current_session(
     return account_session_presenter.present_account_session(account_access)
 
 
-@accounts_router.patch("/account", tags=["accounts"])
+@accounts_router.patch(
+    "/account",
+    tags=["accounts"],
+    responses=ErrorResponseDescriber().describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR,
+        AccountErrorCode.ORIGIN_MISMATCH,
+        AccountErrorCode.SUPPORT_CONTACT_INVALID,
+        ChainErrorCode.NO_ASSET_PICKED,
+        ChainErrorCode.CHAIN_NOT_ENABLED,
+        ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED,
+        ChainErrorCode.ASSET_NOT_SUPPORTED,
+        MoneroWalletErrorCode.MONERO_WALLET_MISSING,
+    ),
+)
 async def update_account(
     update_request: UpdateAccountRequest,
     *,
@@ -193,10 +260,9 @@ async def update_account(
     account_preferences_service: AccountPreferencesServiceDependency,
     account_session_presenter: AccountSessionPresenterDependency,
 ) -> AccountSessionResponse:
-    """The signed-in account's settings: per network, the coins its invoices start with ticked, the payment window and
-    accepted shortfall they take when their maker sets none and, on a Monero network, the confirmations they count final
-    at; and the support contact its payers see. Only the fields sent change. Answers the session view as ``GET
-    /sessions/current`` would after the change. The payout address is not here: it changes only behind a fresh passkey
+    """Changes your account's settings and answers the session view: per network the starting coins, the payment window,
+    the accepted shortfall and on Monero the confirmations that count as final, plus the support contact your payers
+    see. Only the fields you send change. The payout address is not here, since it changes only behind a fresh passkey
     check (``PUT /account/payout-address``)."""
     response.headers.update(NO_STORE_HEADERS)
     return account_session_presenter.present_account_session(
@@ -204,8 +270,8 @@ async def update_account(
     )
 
 
-def present_account_api_token_response(summary: AccountApiTokenSummary) -> AccountApiTokenResponse:
-    return AccountApiTokenResponse(
+def present_account_api_token_response(summary: AccountAPITokenSummary) -> AccountAPITokenResponse:
+    return AccountAPITokenResponse(
         id=summary.account_api_token_public_id,
         name=summary.name,
         created_at=summary.created_at,
@@ -218,27 +284,34 @@ async def create_api_token_options(
     *,
     response: Response,
     account_access: AccountAccessDependency,
-    account_api_token_service: AccountApiTokenServiceDependency,
+    account_api_token_service: AccountAPITokenServiceDependency,
 ) -> dict[str, JsonValue]:
     """WebAuthn request options for the fresh passkey check a new API token needs."""
     response.headers.update(NO_STORE_HEADERS)
     return await account_api_token_service.create_api_token_options(account_access)
 
 
-@accounts_router.post("/account/api-tokens", status_code=201, tags=["accounts"])
+@accounts_router.post(
+    "/account/api-tokens",
+    status_code=201,
+    tags=["accounts"],
+    responses=ErrorResponseDescriber().describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR, AccountErrorCode.ORIGIN_MISMATCH, *FRESH_PASSKEY_CHECK_ERRORS
+    ),
+)
 async def create_api_token(
-    token_request: CreateApiTokenRequest,
+    token_request: CreateAPITokenRequest,
     *,
     response: Response,
     account_access: AccountAccessDependency,
-    account_api_token_service: AccountApiTokenServiceDependency,
-) -> CreatedAccountApiTokenResponse:
+    account_api_token_service: AccountAPITokenServiceDependency,
+) -> CreatedAccountAPITokenResponse:
     """A new API token once the passkey check verifies; ``token`` is in this answer only."""
     response.headers.update(NO_STORE_HEADERS)
     created = await account_api_token_service.create_api_token(
         account_access, name=token_request.name, credential_json=token_request.credential
     )
-    return CreatedAccountApiTokenResponse(
+    return CreatedAccountAPITokenResponse(
         id=created.summary.account_api_token_public_id,
         name=created.summary.name,
         created_at=created.summary.created_at,
@@ -252,10 +325,10 @@ async def list_api_tokens(
     *,
     response: Response,
     account_access: AccountAccessDependency,
-    account_api_token_service: AccountApiTokenServiceDependency,
-) -> AccountApiTokenListResponse:
+    account_api_token_service: AccountAPITokenServiceDependency,
+) -> AccountAPITokenListResponse:
     response.headers.update(NO_STORE_HEADERS)
-    return AccountApiTokenListResponse(
+    return AccountAPITokenListResponse(
         items=[
             present_account_api_token_response(summary)
             for summary in await account_api_token_service.list_api_tokens(account_access)
@@ -265,10 +338,10 @@ async def list_api_tokens(
 
 @accounts_router.delete("/account/api-tokens/{account_api_token_id}", status_code=204, tags=["accounts"])
 async def revoke_api_token(
-    account_api_token_id: AccountApiTokenIdPath,
+    account_api_token_id: AccountAPITokenIDPath,
     *,
     account_access: AccountAccessDependency,
-    account_api_token_service: AccountApiTokenServiceDependency,
+    account_api_token_service: AccountAPITokenServiceDependency,
 ) -> None:
     """Revokes at once: the next bearer request with it is 401."""
     await account_api_token_service.revoke_api_token(account_access, account_api_token_public_id=account_api_token_id)

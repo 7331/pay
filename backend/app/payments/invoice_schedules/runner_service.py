@@ -1,33 +1,20 @@
-"""ScheduledInvoiceRunner: the watcher's loop that makes each invoice schedule's due invoice (PLAN.md section 18).
-
-Every ``SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS`` a pass lists at most ``SCHEDULES_PER_PASS`` due schedules (one
-indexed read) and bills each in a transaction of its own, so one schedule's refusal (no price, the chain unreachable,
-the account at its open-invoice cap, its webhook removed) rolls back only that schedule and is recorded on it with a
-backoff, and never holds the others up. A pass that found more due schedules than it took asks for the next pass at
-once (``run_process_loop``), so no pass does unbounded work. Two runners at once (a second
-watcher, a restart overlapping) are safe: each schedule is billed under its row lock with ``SKIP LOCKED``, and the
-invoices' unique ``(invoice_schedule_id, invoice_schedule_period_start)`` index refuses a second invoice for a period.
-"""
+"""Makes each invoice schedule's due invoice (PLAN.md section 18). Every schedule gets a transaction of its own, so one
+that fails is noted and tried later without holding up the rest. A row lock and a unique index on the period keep two
+watchers from billing it twice."""
 
 from datetime import UTC, datetime
 
+from fastapi import HTTPException
 from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from starlette.exceptions import HTTPException
+import structlog
 
-from app.payments.invoice_schedules.models import (
-    ScheduledInvoiceFailed,
-    ScheduledInvoiceFailedUnexpectedly,
-    ScheduledInvoicePeriodAlreadyBilled,
-)
 from app.payments.invoice_schedules.service import InvoiceScheduleService
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.api_refusal_reader import ApiRefusalReader
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS = 15
 SCHEDULES_PER_PASS = 20
@@ -72,23 +59,30 @@ class ScheduledInvoiceRunner:
                 await self.build_invoice_schedule_service(session).create_due_scheduled_invoice(
                     invoice_schedule_id, now=now
                 )
-        except HTTPException as refusal:
-            await self.record_failure(
-                invoice_schedule_id, failure_code=ApiRefusalReader().read_api_refusal(refusal).code
-            )
+        except HTTPException as error:
+            await self.record_failure(invoice_schedule_id, failure_code=error.detail)
         except IntegrityError as conflict:
             if SCHEDULED_INVOICE_UNIQUE_INDEX not in str(conflict.orig):
-                logger.exception(ScheduledInvoiceFailedUnexpectedly(invoice_schedule_id=invoice_schedule_id))
+                logger.exception(
+                    "A schedule's due invoice failed with an unexpected error; retried later",
+                    invoice_schedule_id=invoice_schedule_id,
+                )
                 await self.record_failure(invoice_schedule_id, failure_code=UNEXPECTED_FAILURE_CODE)
                 return
             # Another runner billed this period between the check and the insert. Backing off keeps a schedule whose
             # row disagrees with its invoices (moved back by hand) from hitting the index every pass; the next attempt
             # finds the period's invoice and moves on.
-            logger.emit(ScheduledInvoicePeriodAlreadyBilled(invoice_schedule_id=invoice_schedule_id))
+            logger.warning(
+                "A schedule's due invoice hit the one-invoice-per-period index; another runner billed it, retried later",
+                invoice_schedule_id=invoice_schedule_id,
+            )
             await self.record_failure(invoice_schedule_id, failure_code=PERIOD_ALREADY_BILLED_FAILURE_CODE)
         # Broad on purpose: one schedule's crash (an RPC error, not a refusal) must not stop the pass.
         except Exception:
-            logger.exception(ScheduledInvoiceFailedUnexpectedly(invoice_schedule_id=invoice_schedule_id))
+            logger.exception(
+                "A schedule's due invoice failed with an unexpected error; retried later",
+                invoice_schedule_id=invoice_schedule_id,
+            )
             await self.record_failure(invoice_schedule_id, failure_code=UNEXPECTED_FAILURE_CODE)
 
     async def record_failure(self, invoice_schedule_id: str, *, failure_code: str) -> None:
@@ -101,12 +95,11 @@ class ScheduledInvoiceRunner:
             )
         if recorded is not None:
             period_index, consecutive_failure_count, retry_in_seconds = recorded
-            logger.emit(
-                ScheduledInvoiceFailed(
-                    invoice_schedule_id=invoice_schedule_id,
-                    period_index=period_index,
-                    failure_code=failure_code,
-                    consecutive_failure_count=consecutive_failure_count,
-                    retry_in_seconds=retry_in_seconds,
-                ),
+            logger.warning(
+                "A schedule's due invoice could not be made; retried later",
+                invoice_schedule_id=invoice_schedule_id,
+                period_index=period_index,
+                failure_code=failure_code,
+                consecutive_failure_count=consecutive_failure_count,
+                retry_in_seconds=retry_in_seconds,
             )

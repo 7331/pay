@@ -8,7 +8,7 @@ from front_page_form import AccountFormEntry, FrontPageForm
 from gateway_pages import GatewayPages
 import httpx
 from injected_browser_wallet import InjectedBrowserWallet
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from payer_page_steps import PayerPageSteps
 from playwright.async_api import Browser, expect
 from scenario_invoices import ScenarioInvoices
@@ -28,7 +28,7 @@ class QuantityLinkPageScenarios:
         self.database = stack.database
         self.public_base_url = stack.addresses.public_base_url
         self.pages = GatewayPages()
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
         self.usdc_payer = stack.accounts.create()
@@ -39,9 +39,9 @@ class QuantityLinkPageScenarios:
 
     async def scenario_quantity_link_two_payers_then_sold_out(self) -> dict[str, object]:
         """5. The account makes a quantity-2 link on /; payer A picks USDC and pays from the wallet, payer B picks POL
-        and pays; a third payer sees "Sold out" and the API refuses 409 `sold_out`; /activity's Links tab says "Sold 2
+        and pays; a third payer sees "Sold out" and the API refuses 400 `sold_out`; /activity's Links tab says "Sold 2
         of 2" with both payers. Race: on a quantity-1 link two slot requests at once get exactly one invoice and one
-        409; the page says "All taken for now"; the account closes that link from /activity and the page says "Link
+        400; the page says "All taken for now"; the account closes that link from /activity and the page says "Link
         closed"."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="quantity_link")
         steps = PayerPageSteps(run)
@@ -184,7 +184,7 @@ class QuantityLinkPageScenarios:
             f"{self.api.url}/public/payment-links/{payment_link_id}/invoices", json={"asset_symbol": "USDC"}
         )
         self.checks.require(
-            sold_out_reply.status_code == 409 and sold_out_reply.json()["code"] == "sold_out",
+            sold_out_reply.status_code == 400 and sold_out_reply.json()["detail"] == "sold_out",
             message=f"a fourth slot answered {sold_out_reply.status_code} {sold_out_reply.text}",
         )
         payment_link = await self.read_payment_link(payment_link_id)
@@ -234,13 +234,13 @@ class QuantityLinkPageScenarios:
         race_replies = await self.request_last_slot_twice_at_once(race_link_id)
         race_statuses = sorted(reply.status_code for reply in race_replies)
         self.stack.log.write(
-            "quantity_link_race", statuses=race_statuses, codes=[reply.json().get("code") for reply in race_replies]
+            "quantity_link_race", statuses=race_statuses, codes=[reply.json().get("detail") for reply in race_replies]
         )
         self.checks.require(
-            race_statuses == [201, 409], message=f"two requests for the last slot answered {race_statuses}"
+            race_statuses == [201, 400], message=f"two requests for the last slot answered {race_statuses}"
         )
         self.checks.require(
-            next(reply for reply in race_replies if reply.status_code == 409).json()["code"] == "sold_out",
+            next(reply for reply in race_replies if reply.status_code == 400).json()["detail"] == "sold_out",
             message="the losing slot request was not refused as sold_out",
         )
         race_invoice_count = await self.database.run_sql(
@@ -276,7 +276,7 @@ class QuantityLinkPageScenarios:
             f"{self.api.url}/public/payment-links/{race_link_id}/invoices", json={"asset_symbol": "USDC"}
         )
         self.checks.require(
-            closed_reply.status_code == 409 and closed_reply.json()["code"] == "payment_link_closed",
+            closed_reply.status_code == 400 and closed_reply.json()["detail"] == "payment_link_closed",
             message=f"a closed link answered {closed_reply.status_code} {closed_reply.text}",
         )
         return race_link_id, race_statuses

@@ -14,4 +14,4 @@ class MoneroSidecarFailureKind(StrEnum):
     CHAIN_NOT_FOLLOWED = "chain_not_followed"
     # The sidecar answered 400: it could not parse the input at all. Its ``error`` text is not kept, as it may quote the
     # input.
-    INPUT_REFUSED = "input_refused"
+    INPUT_INVALID = "input_invalid"

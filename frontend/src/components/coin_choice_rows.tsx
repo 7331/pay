@@ -1,7 +1,6 @@
-// The payer's coin rows, one card per accepted coin with what it would ask now: `/i/` while `awaiting_asset` (or its
-// one fixed coin, picked, until the payer confirms it) and a quantity link's `/l/`. A shadcn RadioGroup styled as cards, so the list is one keyboard stop with arrow keys moving
-// the pick (UX pass 2026-10-11); a tap only selects, the screen's forward button commits and its Back deselects. The
-// picked row scrolls into view above the footer that appears with it.
+// The payer's coin rows on `/i/` and `/l/`, one card per accepted coin with what it would ask now. A shadcn RadioGroup,
+// so the list is one keyboard stop with arrow keys moving the pick; a tap only selects, the screen's forward button
+// commits. The picked row scrolls into view above the footer that appears with it.
 import { motion } from "motion/react"
 import { useEffect, useState } from "react"
 
@@ -65,7 +64,7 @@ export function CoinChoiceRows({
             key={optionKey}
             className="min-w-0"
             initial={{ opacity: 0, y: 12 }}
-            // Unpicked rows stay at full strength: dimmed, they read as disabled (2026-10-11 walkthrough).
+            // Unpicked rows stay at full strength: dimmed, they read as disabled.
             animate={{ opacity: 1, y: 0, scale: isSelected ? 1.015 : 1 }}
             // Rows stagger in once; after that a pick springs at once, without the stagger delay.
             transition={{ default: { ...settleSpring, delay: coinRowsHaveEntered ? 0 : coinIndex * 0.04 }, scale: popSpring }}

@@ -50,8 +50,8 @@ function describeCheckedAmount(paymentCheck: PaymentCheckResponse): string {
     : readPayerStrings().checkYourPaymentFallback
 }
 
-// An XMR invoice's outcomes (PLAN.md section 14): the reread looks at the scanner's rows, a txid goes to the sidecar,
-// which decodes it with the view key. No wrong coin there (one coin), and a payment takes about 20 minutes to count.
+// An XMR invoice's outcomes: the reread looks at the scanner's rows, a txid goes to the sidecar, which decodes it with
+// the view key. No wrong coin there (one coin), and a payment takes about 20 minutes to count.
 function describeMoneroPaymentCheckOutcome(paymentCheck: PaymentCheckResponse): string {
   const payerStrings = readPayerStrings()
   const amountText = describeCheckedAmount(paymentCheck)
@@ -116,6 +116,22 @@ function describeEvmPaymentCheckOutcome(paymentCheck: PaymentCheckResponse): str
   }
 }
 
+// The reread's answer as news: it names all the money the deposit ever took, so on a short invoice the part the page
+// already showed when the sheet opened reads as found again, though the rest the payer just sent isn't there yet.
+function describeRereadOutcome(paymentCheck: PaymentCheckResponse, invoiceWhenOpened: PublicInvoice): CheckSentence {
+  const { outcome, invoice } = paymentCheck
+  const strayMoneyIsNew = invoice.stray_payments.length > invoiceWhenOpened.stray_payments.length
+  const nothingMoreCounted =
+    outcome === "payment_counted" && invoice.status === "underpaid" && invoice.amount_received === invoiceWhenOpened.amount_received
+  if (nothingMoreCounted) {
+    return strayMoneyIsNew
+      ? { tone: "found", text: describeStrayPaymentLine(invoice) }
+      : { tone: "not_found", text: readPayerStrings().checkNothingNew(invoice.chain?.name ?? "") }
+  }
+  const foundThePayment = outcomesThatFoundThePayment.has(outcome) && (outcome !== "wrong_coin_recorded" || strayMoneyIsNew)
+  return { tone: foundThePayment ? "found" : "not_found", text: describePaymentCheckOutcome(paymentCheck) }
+}
+
 export function PaymentCheckSheet({
   invoice,
   isOpen,
@@ -151,20 +167,19 @@ export function PaymentCheckSheet({
   useEffect(() => {
     if (!isOpen) return
     let isCurrent = true
-    fetchApiJson<PaymentCheckResponse>(publicInvoiceApiPath(latestInvoice.current.id, "/payment-checks"), { method: "POST", body: {} })
+    const invoiceWhenOpened = latestInvoice.current
+    fetchApiJson<PaymentCheckResponse>(publicInvoiceApiPath(invoiceWhenOpened.id, "/payment-checks"), { method: "POST", body: {} })
       .then((paymentCheck) => {
         if (!isCurrent) return
         latestCallbacks.current.onInvoiceChange(paymentCheck.invoice)
-        if (outcomesThatFoundThePayment.has(paymentCheck.outcome)) {
-          setPaymentWasFound(true)
-          setCheckSentence({ tone: "found", text: describePaymentCheckOutcome(paymentCheck) })
-          // Off the spinner: the sentence and "Done" show until the sheet closes by itself.
-          setSheetPhase("asking_for_hash")
-          closeTimer.current = window.setTimeout(() => latestCallbacks.current.onOpenChange(false), foundPaymentCloseDelayMilliseconds)
-          return
-        }
-        setCheckSentence({ tone: "not_found", text: describePaymentCheckOutcome(paymentCheck) })
+        const rereadSentence = describeRereadOutcome(paymentCheck, invoiceWhenOpened)
+        setCheckSentence(rereadSentence)
         setSheetPhase("asking_for_hash")
+        if (rereadSentence.tone === "found") {
+          // The sentence and "Done" show until the sheet closes by itself.
+          setPaymentWasFound(true)
+          closeTimer.current = window.setTimeout(() => latestCallbacks.current.onOpenChange(false), foundPaymentCloseDelayMilliseconds)
+        }
       })
       .catch((rereadError) => {
         if (!isCurrent) return

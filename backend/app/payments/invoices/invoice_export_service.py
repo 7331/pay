@@ -49,24 +49,9 @@ INVOICE_EXPORT_COLUMNS = [
 
 
 class InvoiceExportService:
-    """An account's invoices and their money movements as CSV, for accounting (2026-10-21).
-
-    One row per invoice (``row_kind`` ``invoice``), then one per payment, wrong-coin payment, sweep and refund of it, each
-    repeating the invoice's columns, so a sheet filtered to one kind still reads on its own. BTCPay's invoice report does
-    the same ("An invoice with several payments can produce several rows", https://docs.btcpayserver.org/Users/invoices/;
-    its columns in https://github.com/btcpayserver/btcpayserver/blob/master/BTCPayServer/Services/Reporting/
-    InvoicesReportProvider.cs: created date, id, currency, due, price, status, payment date, address, currency, amount
-    and rate); this keeps those and adds the chain's transaction hash, block and the sweep and refund rows.
-
-    Amounts are exact decimal strings in the row's coin, a fiat price as stored (2 decimals), times ISO 8601 UTC.
-    ``chain_id`` and ``asset_symbol`` are blank until the payer picks, as on the Invoice resource. A
-    payment's ``asset_price_usd`` is the quote live at its block's time; blank when none was live then (a coin-amount
-    invoice, or a block after the quote lapsed). Streamed: invoices are read 200 at a time, oldest first, each batch in its
-    own short REPEATABLE READ read-only transaction, so a batch's invoices, payments, sweeps and refunds come from one
-    snapshot and a large account never sits in memory or holds one long transaction.
-
-    Text a person typed goes through ``SpreadsheetTextNeutralizer``.
-    """
+    """An account's invoices and their money movements as CSV for accounting (PLAN.md section 7.1). Each payment, sweep
+    and refund is a row that repeats its invoice's columns, so a sheet filtered to one kind still makes sense. Invoices
+    are read in batches, each from one snapshot, so a large account never holds one long transaction."""
 
     def __init__(
         self, *, session_factory: async_sessionmaker[AsyncSession], redis: Redis, wiring: InvoiceWiring

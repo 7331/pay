@@ -21,8 +21,8 @@ const statusClassNames: Partial<Record<InvoiceStatus, string>> = {
   underpaid: "bg-warning/15 text-warning",
 }
 
-// `paymentIsSeen`: a Monero payment is in the pool or in a block but not credited yet (the invoice's `is_payment_seen`),
-// so the badge says what the payer page already says instead of "Unpaid".
+// `paymentIsSeen`: money is on its way and not counted yet (the invoice's `is_payment_seen`), so the badge says what the
+// payer page already says instead of "Unpaid".
 export function InvoiceStatusBadge({ invoiceStatus, paymentIsSeen = false }: { invoiceStatus: InvoiceStatus; paymentIsSeen?: boolean }) {
   const statusIsUnpaid = invoiceStatus === "awaiting_payment" || invoiceStatus === "awaiting_asset"
   const statusLabel = statusIsUnpaid && paymentIsSeen ? "Seen" : (statusLabels[invoiceStatus] ?? invoiceStatus)

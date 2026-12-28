@@ -4,7 +4,7 @@ from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
-    EvmChainConfiguration,
+    EVMChainConfiguration,
     MoneroChainConfiguration,
     TopUpRule,
 )
@@ -27,7 +27,7 @@ class ChainFactsService:
     def takes_invoices(self, chain: ChainConfiguration) -> bool:
         """Whether a new invoice can be made on this chain right now."""
         match chain:
-            case EvmChainConfiguration():
+            case EVMChainConfiguration():
                 return chain.factory_address is not None
             case MoneroChainConfiguration():
                 # Always: an account with a Monero wallet on the chain makes XMR invoices and links (PLAN.md section 14);
@@ -39,7 +39,7 @@ class ChainFactsService:
     def find_evm_chain_id(self, chain: ChainConfiguration) -> int | None:
         """The chain id the API shows; None on a chain that has none."""
         match chain:
-            case EvmChainConfiguration():
+            case EVMChainConfiguration():
                 return chain.chain_id
             case MoneroChainConfiguration():
                 return None
@@ -49,7 +49,7 @@ class ChainFactsService:
     def get_payer_finality_seconds(self, chain: ChainConfiguration) -> int:
         """How long a payment usually takes to count, as the payer's confirming screen says it."""
         match chain:
-            case EvmChainConfiguration():
+            case EVMChainConfiguration():
                 return chain.expected_finality_seconds
             case MoneroChainConfiguration():
                 return chain.confirmations_final * MONERO_SECONDS_PER_BLOCK
@@ -76,21 +76,21 @@ class ChainFactsService:
         folded_symbols = {symbol.casefold() for symbol in asset_symbols}
         return [asset.symbol for asset in chain.assets if asset.symbol.casefold() in folded_symbols]
 
-    def list_token_addresses(self, chain: EvmChainConfiguration) -> list[str]:
+    def list_token_addresses(self, chain: EVMChainConfiguration) -> list[str]:
         return [asset.token_address for asset in chain.assets if asset.token_address is not None]
 
-    def get_minimum_priority_fee_per_gas_wei(self, chain: EvmChainConfiguration) -> int:
+    def get_minimum_priority_fee_per_gas_wei(self, chain: EVMChainConfiguration) -> int:
         return int(chain.minimum_priority_fee_gwei.scaleb(9))
 
-    def get_maximum_fee_per_gas_wei(self, chain: EvmChainConfiguration) -> int:
+    def get_maximum_fee_per_gas_wei(self, chain: EVMChainConfiguration) -> int:
         return int(chain.maximum_fee_per_gas_gwei.scaleb(9))
 
-    def count_blocks_in_seconds(self, chain: EvmChainConfiguration, *, seconds: float) -> int:
+    def count_blocks_in_seconds(self, chain: EVMChainConfiguration, *, seconds: float) -> int:
         """How many of this chain's blocks span ``seconds``, rounded up, at least 1."""
         return max(1, int((Decimal(str(seconds)) / chain.seconds_per_block).to_integral_value(ROUND_CEILING)))
 
-    def has_enabled_treasury(self, chain: EvmChainConfiguration) -> bool:
+    def has_enabled_treasury(self, chain: EVMChainConfiguration) -> bool:
         return chain.treasury.treasury_safe_address is not None and chain.treasury.allowance_module_address is not None
 
-    def list_top_up_rules(self, chain: EvmChainConfiguration, *, role: str) -> list[TopUpRule]:
+    def list_top_up_rules(self, chain: EVMChainConfiguration, *, role: str) -> list[TopUpRule]:
         return [rule for rule in chain.treasury.top_up_rules if rule.role == role]

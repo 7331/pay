@@ -1,20 +1,15 @@
-"""GCRA rate limiter over Redis.
-
-Each scope keeps one value, a theoretical arrival time. A request pays ``window / limit`` of bucket time and
-the bucket tolerates a burst of the whole window. The read-compute-admit is one atomic Lua call, and the key
-carries a TTL of its current depth so an idle scope evicts itself.
-"""
+"""Rate limits in Redis with GCRA: each scope keeps one timestamp, and a burst can spend the whole window at once. One
+Lua call reads and writes it, so two requests cannot both take the last slot."""
 
 import math
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
+import structlog
 
-from app.infrastructure.rate_limit.models import RateLimitDegraded
 from app.infrastructure.redis.keys import RedisKeyBuilder
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # KEYS[1] = the scope's TAT key. ARGV: [1] window (ms), [2] limit. Returns 0 on admit, else the milliseconds
 # until the next slot (at least 1).
@@ -49,6 +44,6 @@ class RateLimiter:
                 await self.script(keys=[RedisKeyBuilder().build("rate", scope)], args=[window_seconds * 1000, limit])
             )
         except (RedisError, TimeoutError):
-            logger.emit(RateLimitDegraded(scope_kind=scope.split(":", 1)[0]))
+            logger.warning("Rate limiter could not reach Redis; the budget degraded", scope_kind=scope.split(":", 1)[0])
             return 0
         return math.ceil(wait_milliseconds / 1000)

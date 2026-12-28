@@ -16,7 +16,7 @@ alone, ``PayClient`` and ``AsyncPayClient`` both:
   by prefix; creates, pauses, resumes and cancels a schedule that starts tomorrow;
 - lists the token's events (sync page, async iteration) with the invoice's ``invoice.paid`` parsed as an ``Invoice``;
 - verifies a "Send test event" delivery (``is_test``, and refused unless tests are accepted), and gets
-  ``PayNotFoundError`` for an unknown invoice (both clients) and ``PayAuthenticationError`` for a bad token.
+  a 404 for an unknown invoice (both clients) and a 401 for a bad token.
 
 The log and results go to the scratch folder; the stack is removed at the end unless ``--keep-stack``.
 """
@@ -28,7 +28,10 @@ from async_sdk_client_checks import AsyncSdkClientChecks
 from eth_account import Account
 from flow_command import FlowCommand, Scenarios
 from fork_stack import ForkStack
-from pay_7331 import AsyncPayClient, Invoice, PayAuthenticationError, PayClient
+import httpx
+from pay_7331.async_client import AsyncPayClient
+from pay_7331.client import PayClient
+from pay_7331.models import Invoice
 from sdk_webhook_checks import SdkWebhookChecks
 from sync_sdk_client_checks import SyncSdkClientChecks
 import uvloop
@@ -126,15 +129,17 @@ class PythonSdkScenarios:
         return paid_invoice, csv_bytes
 
     def check_unknown_token(self, invoice_id: str) -> str:
-        """A well-formed token no account has reads nothing; the refusal's code."""
+        """A well-formed token no account has reads nothing; the error's code."""
         with PayClient("pay_tok_" + secrets.token_urlsafe(32), base_url=self.api_origin) as unknown_token_client:
             try:
                 unknown_token_client.invoices.get(invoice_id)
-            except PayAuthenticationError as error:
+            except httpx.HTTPStatusError as error:
+                error_code = error.response.json()["detail"]
                 self.checks.require(
-                    error.status_code == 401 and error.code == "api_token_invalid", message=f"bad token as {error.code}"
+                    error.response.status_code == 401 and error_code == "api_token_invalid",
+                    message=f"bad token as {error_code}",
                 )
-                return error.code
+                return error_code
         raise AssertionError("an unknown token read an invoice")
 
 

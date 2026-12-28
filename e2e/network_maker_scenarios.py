@@ -8,7 +8,7 @@ from eth_account import Account
 from flow_command import Scenarios
 from fork_stack import ForkStack
 from gateway_pages import GatewayPages
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from network_choice import NetworkChoice
 from network_choice_pages import NetworkChoicePages
 from playwright.async_api import Browser, Locator, Page, expect
@@ -30,7 +30,7 @@ class NetworkMakerScenarios:
         self.pages = GatewayPages()
         self.choice = NetworkChoice(stack)
         self.choice_pages = NetworkChoicePages(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     def scenarios(self) -> Scenarios:
         return {

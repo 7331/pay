@@ -8,7 +8,7 @@ from eth_abi import encode
 from eth_typing import HexStr
 from fork_chains import ForkChain
 import httpx
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from stack_accounts import StackAccounts
 
 
@@ -19,7 +19,7 @@ class ForkChainClient:
         self.network = network
         self.http_client = http_client
         self.accounts = accounts
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def call(self, method: str, *params: object) -> object:
         body = await self.call_raw(method, params=list(params))

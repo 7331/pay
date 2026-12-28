@@ -1,10 +1,6 @@
-"""The watcher's own read types: what one tick works out before it writes (PLAN.md section 5).
-
-Typed log records of the chain watcher.
-"""
+"""The watcher's own read types: what one tick works out before it writes (PLAN.md section 5)."""
 
 from datetime import datetime
-import logging
 
 from pydantic import BaseModel, ConfigDict
 
@@ -19,7 +15,6 @@ from app.payments.invoices.models import (
     WatchedDeposit,
 )
 from app.payments.static_deposit_addresses.models import ScannedStaticDeposit
-from app.shared.logging import LogEvent
 
 
 class ResolvedFinality(BaseModel):
@@ -31,25 +26,39 @@ class ResolvedFinality(BaseModel):
     rows_off_chain: list[int]
 
 
+class NativeScanRange(BaseModel):
+    """The blocks still to read for the sender of native coin that raised one deposit's balance. ``is_stray`` when the
+    deposit's invoice asked for another coin (INC-001)."""
+
+    invoice_id: str
+    deposit_address: str
+    is_stray: bool
+    next_block_number: int
+    last_block_number: int
+
+
 class NativeAttribution(BaseModel):
     """Native money into watched deposits found this tick: payments of native invoices, and native stray payments
     into token invoices' deposits (INC-001)."""
 
     payments: list[AttributedPayment]
     stray_payments: list[AttributedStrayPayment]
+    # Found in blocks an earlier tick left unread: that tick recorded the money with no sender.
+    late_stray_payments: list[AttributedStrayPayment]
+    # What later ticks read.
+    unfinished_ranges: list[NativeScanRange]
+    # False when the node did not serve the blocks, so the next tick should use another one.
+    blocks_were_read: bool
 
 
 class NativeRiseSelection(BaseModel):
-    """The watched deposits whose native balance rose, and from which block each range of native attribution reads:
-    ``start_blocks`` back from ``latest``, ``finalized_start_blocks`` back from the finalized head. A token invoice's
+    """The watched deposits whose native balance rose, each with the blocks to look for its sender in. A token invoice's
     deposit is in ``stray_deposit_by_invoice`` too (INC-001)."""
 
     model_config = ConfigDict(frozen=True)
 
-    invoice_by_deposit: dict[str, str]
+    ranges: list[NativeScanRange]
     stray_deposit_by_invoice: dict[str, WatchedDeposit]
-    start_blocks: list[int]
-    finalized_start_blocks: list[int]
 
 
 class RescanPassPosition(BaseModel):
@@ -169,205 +178,3 @@ class MoneroScannerAssessment(BaseModel):
     scan_lag_blocks: int | None
     unusable_wallet_count: int
     seconds_confirmed_tip_lagging: float | None
-
-
-class MoneroScannerUnreadable(LogEvent):
-    level = logging.WARNING
-    message = "The Monero scanner sidecar did not answer its health read; this tick reads and credits nothing"
-    operation = "monero_chain_watcher_tick"
-    chain_key: str
-
-
-class MoneroScannerStalled(LogEvent):
-    level = logging.WARNING
-    message = (
-        "The Monero scanner sidecar answered, but its scan loop has not completed a tick within 3 poll intervals; this"
-        " tick reads and credits nothing"
-    )
-    operation = "monero_chain_watcher_tick"
-    chain_key: str
-    seconds_since_tick: int
-
-
-class MoneroScannerBehind(LogEvent):
-    level = logging.WARNING
-    message = "The Monero scanner sidecar's scan trails its tip; payments in the unscanned blocks are not seen yet"
-    operation = "monero_chain_watcher_tick"
-    chain_key: str
-    scanned_height: int | None
-    tip_height: int
-
-
-class MoneroWalletsUnusable(LogEvent):
-    level = logging.ERROR
-    message = (
-        "The Monero scanner sidecar cannot open or match the view key of watched wallets and holds its scan until they"
-        " are fixed (its log names them: monero_wallet_unusable); no invoice of the chain expires and no heartbeat is"
-        " written meanwhile"
-    )
-    operation = "monero_chain_watcher_tick"
-    chain_key: str
-    unusable_wallet_count: int
-
-
-class WatcherCatchingUp(LogEvent):
-    message = "The watcher is behind the chain; reading more logs before applying balances"
-    operation = "chain_watcher_tick"
-    chain_key: str
-    stream_name: str
-    last_block_number: int
-    target_block_number: int
-
-
-class LogRangeNarrowed(LogEvent):
-    message = "The endpoint refused an eth_getLogs range; reading half of it while ticks stay on this endpoint"
-    operation = "chain_watcher_tick"
-    chain_key: str
-    stream_name: str
-    from_block_number: int
-    refused_range_blocks: int
-    next_range_blocks: int
-
-
-class TransferLogsStoppedAtFinalized(LogEvent):
-    message = "An eth_getLogs toBlock past the endpoint's head was refused; Transfer reads stop at finalized this tick"
-    operation = "chain_watcher_tick"
-    chain_key: str
-    refused_to_block_number: int
-    finalized_block_number: int
-
-
-class FinalizedHeadWentBack(LogEvent):
-    level = logging.WARNING
-    message = "The endpoint's finalized block is below the last one applied; tick skipped"
-    operation = "chain_watcher_tick"
-    chain_key: str
-    finalized_block_number: int
-    last_applied_block_number: int
-
-
-class DepositsRescanned(LogEvent):
-    message = "Every deposit of a rescan tier rescanned in every asset"
-    operation = "chain_watcher_rescan"
-    chain_key: str
-    # `recent` or `old` (RescanTier).
-    rescan_tier: str
-    deposit_count: int
-    deposits_with_money: int
-    tick_count: int
-    pass_seconds: float
-
-
-class RescanSlowerThanInterval(LogEvent):
-    level = logging.WARNING
-    message = (
-        "A rescan tier's pass took longer than its interval; raise RESCAN_MAXIMUM_BALANCE_CALLS_PER_TICK or shorten"
-        " recent_deposit_window_seconds"
-    )
-    operation = "chain_watcher_rescan"
-    chain_key: str
-    # `recent` or `old` (RescanTier).
-    rescan_tier: str
-    pass_seconds: float
-    # The tier's interval: `rescan_interval_seconds` or `old_deposit_rescan_interval_seconds`.
-    tier_interval_seconds: float
-
-
-class StaticDepositsScanned(LogEvent):
-    message = "Every static deposit address of a scan tier scanned in every asset"
-    operation = "chain_watcher_static_deposit_scan"
-    chain_key: str
-    # `hot` or `cold` (PLAN.md section 17).
-    scan_tier: str
-    address_count: int
-    addresses_with_new_money: int
-    tick_count: int
-    pass_seconds: float
-
-
-class StaticDepositScanSlowerThanInterval(LogEvent):
-    level = logging.WARNING
-    message = (
-        "A static deposit scan tier's pass took longer than its interval; raise "
-        "STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK or cap PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT lower"
-    )
-    operation = "chain_watcher_static_deposit_scan"
-    chain_key: str
-    # `hot` or `cold`.
-    scan_tier: str
-    pass_seconds: float
-    interval_seconds: float
-
-
-class StaticDepositAttributionSkipped(LogEvent):
-    level = logging.WARNING
-    message = "Transfer logs into static deposit addresses unreadable; their money is recorded with no sender"
-    operation = "chain_watcher_static_deposit_scan"
-    chain_key: str
-    from_block_number: int
-    to_block_number: int
-    error_type: str
-
-
-class OldRescanTierStateUnavailable(LogEvent):
-    level = logging.WARNING
-    message = (
-        "The old rescan tier's pass could not be read from or written to Redis; it goes on in memory, and a restart"
-        " now would start it afresh"
-    )
-    operation = "chain_watcher_rescan"
-    chain_key: str
-    # `read` or `write`.
-    redis_operation: str
-
-
-class WatcherHeartbeatNotWritten(LogEvent):
-    level = logging.WARNING
-    message = "The watcher's heartbeat could not be written to Redis; the container healthcheck will see it stale"
-    operation = "chain_watcher_heartbeat"
-    chain_key: str
-
-
-class OperatorAlertRaised(LogEvent):
-    level = logging.WARNING
-    message = "Operator alert: something needs the operator (kept on the operator account's /activity)"
-    operation = "operator_alert"
-    # None for an alert about no chain (the host's backups).
-    chain_key: str | None
-    alert_kind: str
-    problem_key: str
-    # False when PAY_OPERATOR_ACCOUNT_IDS is empty or its first id names no account: this line is all there is.
-    recorded_on_account: bool
-
-
-class OperatorAlertCheckFailed(LogEvent):
-    level = logging.ERROR
-    message = "The operator alert checks failed; the next check retries"
-    operation = "operator_alert"
-    chain_key: str
-
-
-class OperatorKeyMaintenanceFailed(LogEvent):
-    level = logging.ERROR
-    message = "The operator key look (leak check, top-ups, returns) failed; the next one retries"
-    operation = "operator_key"
-    chain_key: str
-
-
-class WatcherLivenessUnreadable(LogEvent):
-    level = logging.WARNING
-    message = "The API could not read the watcher's heartbeat from Redis; this liveness check is skipped"
-    operation = "watcher_liveness"
-    chain_key: str
-
-
-class IpApiKeyRejectionUnreadable(LogEvent):
-    level = logging.WARNING
-    message = "The API could not read the ip-api key rejection marker from Redis; this check is skipped"
-    operation = "ip_api_key_alert"
-
-
-class WatcherLockHeldElsewhere(LogEvent):
-    level = logging.WARNING
-    message = "Another watcher holds the advisory lock; this one idles"
-    operation = "chain_watcher_lock"

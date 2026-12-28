@@ -1,24 +1,6 @@
-"""StaticDepositReadingsService: the watcher's half of static deposit addresses (PLAN.md section 17), on one session.
-
-The chain watcher's ``StaticDepositScanService`` reads balances and Transfer logs; this applies them:
-
-- What an address ever received in a coin at the finalized block is its balance there plus every stored
-  ``DepositSwept`` of it in that coin at or before that block (PLAN.md section 4's gross), summed in Postgres. The
-  rise over what its payment rows hold is new money (``find_rises``, read only, so the scan knows whose logs to read).
-- ``apply_readings`` locks the addresses (``FOR UPDATE``), works the rises out again, and records each as payment
-  rows: the coin's unrecorded Transfer logs into it after its last scanned block, in chain order while they fit, then
-  one row with no sender for the rest. Money in a coin the address takes is credited at the chain's price now (a
-  pegged stablecoin at the peg rule) with ``deposit_address.payment_received``; money in another configured coin is
-  ``wrong_coin`` with ``deposit_address.stray_payment``. Every final rise is recorded and announced: the chain cannot
-  be told to refuse money, so there is no disable (PLAN.md section 17). Recording money sets ``last_received_at``,
-  which keeps the address in the scan's hot tier. An address whose credited coin has no price is left whole for the
-  next pass (no price is no verdict).
-- Then each address holding at least a coin's ``minimum_sweep_amount`` gets a sweep unless one is active or it is
-  ``sweep_blocked``. No float refunds exist here: a static address has no amount due, so no excess.
-- ``apply_sweep_outcome`` runs on the settlement runner's resolving transaction: ``final`` records
-  ``deposit_address.swept``; a failure (not a frozen key's) sets ``sweep_blocked`` and records
-  ``deposit_address.sweep_failed``.
-"""
+"""Applies what the watcher read on static deposit addresses (PLAN.md section 17). New money is what an address received
+minus what its rows already hold, worked out under the address's lock, so it is recorded once. When a coin has no price
+the whole address waits for the next pass, so nothing is credited at zero."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -27,9 +9,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from pydantic import JsonValue
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
 from app.payments.chains.asset_facts_service import AssetFactsService
-from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
+from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.price_quotes.models import ChainPrices
@@ -40,21 +23,15 @@ from app.payments.static_deposit_addresses.enums import StaticDepositAddressEven
 from app.payments.static_deposit_addresses.models import (
     DepositAddressSweep,
     ScannedStaticDeposit,
-    StaticDepositPaymentRecorded,
     StaticDepositReading,
     StaticDepositRise,
     StaticDepositRiseSearch,
-    StaticDepositSweepOutcomeApplied,
-    StaticDepositSweepRequestedByHand,
     StaticDepositTransfer,
 )
 from app.payments.static_deposit_addresses.service import StaticDepositAddressService
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # A payment row no Transfer log explains.
 UNATTRIBUTED_LOG_INDEX = -1
@@ -129,7 +106,7 @@ class StaticDepositReadingsService:
 
     async def compute_rises(
         self,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         *,
         static_deposit_addresses: Sequence[StaticDepositAddress],
         readings: list[StaticDepositReading],
@@ -327,14 +304,13 @@ class StaticDepositReadingsService:
                 )
             )
             await self.repository.session.refresh(payment)
-            logger.emit(
-                StaticDepositPaymentRecorded(
-                    static_deposit_address_id=row.id,
-                    asset_symbol=asset.symbol,
-                    credited=payment.credited,
-                    uncredited_reason=payment.uncredited_reason,
-                    attributed=transfer is not None,
-                ),
+            logger.info(
+                "Money on a static deposit address recorded",
+                static_deposit_address_id=row.id,
+                asset_symbol=asset.symbol,
+                credited=payment.credited,
+                uncredited_reason=payment.uncredited_reason,
+                attributed=transfer is not None,
             )
             await self.record_event(
                 row,
@@ -344,7 +320,9 @@ class StaticDepositReadingsService:
                     else StaticDepositAddressEventType.STRAY_PAYMENT
                 ),
                 detail={
-                    "payment": self.presenter.present_payment(payment, chain_key=row.chain_key).model_dump(mode="json")
+                    "payment": self.presenter.present_payment(
+                        payment, chain=self.chains_service.get_chain(row.chain_key)
+                    ).model_dump(mode="json")
                 },
             )
 
@@ -369,7 +347,7 @@ class StaticDepositReadingsService:
         )
 
     async def request_sweep_when_held(
-        self, row: StaticDepositAddress, *, chain: EvmChainConfiguration, reading: StaticDepositReading
+        self, row: StaticDepositAddress, *, chain: EVMChainConfiguration, reading: StaticDepositReading
     ) -> None:
         """A sweep when it holds at least a minimum sweep in a coin its sweeps move: the tokens the operator told it
         to skip stay out of the check and out of the sweep, so one unsweepable token does not block every later
@@ -419,10 +397,11 @@ class StaticDepositReadingsService:
         await self.record_event(
             row, event_type=event_type, detail={"sweep": deposit_address_sweep.model_dump(mode="json")}
         )
-        logger.emit(
-            StaticDepositSweepOutcomeApplied(
-                static_deposit_address_id=row.id, operation_id=outcome.operation_id, status=outcome.status.value
-            ),
+        logger.info(
+            "Static deposit sweep outcome applied",
+            static_deposit_address_id=row.id,
+            operation_id=outcome.operation_id,
+            status=outcome.status.value,
         )
 
     async def sweep_by_hand(
@@ -437,17 +416,12 @@ class StaticDepositReadingsService:
         a sweep without them. False when one is already active."""
         row = await self.repository.get_static_deposit_address(static_deposit_address_id, lock=True)
         if row is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.DEPOSIT_ADDRESS_NOT_FOUND, message="No deposit address with that id."
-            )
+            raise ValueError("No deposit address with that id.")
         skipped_assets = [
             self.chains_service.get_asset(row.chain_key, symbol=symbol) for symbol in skipped_asset_symbols
         ]
         if any(asset.token_address is None for asset in skipped_assets):
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.VALIDATION_ERROR,
-                message="skip-token: the contract always forwards the native coin; it cannot be skipped",
-            )
+            raise ValueError("skip-token: the contract always forwards the native coin; it cannot be skipped")
         kept_symbols = set() if clears_skipped_tokens else set(row.skipped_sweep_token_symbols)
         skipped_symbols = kept_symbols | {asset.symbol for asset in skipped_assets}
         chain = self.chains_service.get_evm_chain(row.chain_key)
@@ -465,5 +439,9 @@ class StaticDepositReadingsService:
                 if asset.symbol in skipped_symbols and asset.token_address is not None
             ],
         )
-        logger.emit(StaticDepositSweepRequestedByHand(static_deposit_address_id=row.id, recorded=recorded))
+        logger.info(
+            "Static deposit address sweep requested by the operator",
+            static_deposit_address_id=row.id,
+            recorded=recorded,
+        )
         return recorded

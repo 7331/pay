@@ -1,25 +1,6 @@
-"""WalArchivingCheckService: is Postgres still archiving its WAL off the box (2026-10-12)?
-
-Production archives every WAL segment to R2 with WAL-G (``archive_command``, ``archive_timeout`` 60 s;
-deploy/docker-compose.production.yml). When the archive cannot be reached, "the ``pg_wal/`` directory will continue to
-fill with WAL segment files until the situation is resolved", and a full disk is a PANIC shutdown
-(https://www.postgresql.org/docs/18/continuous-archiving.html#BACKUP-ARCHIVING-WAL): about 23 GB a day here. The check
-reads only the server's own report (``app/infrastructure/postgres/wal_archiver.py``), so it needs no host access:
-
-- failing: a failed attempt newer than the last success, and no success for ``WAL_ARCHIVING_FAILING_AFTER``. The
-  archiver tries a segment 3 times, then again at least every 60 s
-  (https://github.com/postgres/postgres/blob/REL_18_STABLE/src/backend/postmaster/pgarch.c, ``NUM_ARCHIVE_RETRIES``,
-  ``PGARCH_AUTOWAKE_INTERVAL``), so a lasting failure keeps ``last_failed_time`` fresh and a blip the next try fixes
-  never alerts. With no success on record (a fresh cluster, or statistics lost to a crash), the time since the
-  server started stands in for the last success, so a restart's first failed try does not alert either.
-- stalled: no failure recorded, but a segment waits and nothing was archived for ``WAL_ARCHIVING_STALLED_AFTER`` (an
-  ``archive_command`` hanging on the network records no failure). ``archive_timeout`` switches segments only when
-  there was activity (https://www.postgresql.org/docs/18/runtime-config-wal.html#GUC-ARCHIVE-TIMEOUT), so an idle
-  server with nothing waiting is not stalled; where the waiting segments cannot be listed, the age alone decides.
-
-``archive_mode`` off (local and e2e stacks) is reported and checks nothing. The watcher runs it with its alert checks
-once a minute and ``reconcile`` with its own; both through ``ReconciliationService``.
-"""
+"""Checks that Postgres still copies its changes off this machine: when it cannot, the disk fills up and the database
+stops. We report it when copying keeps failing, and when it hangs, because Postgres records no failure for that. An idle
+server with nothing to copy is fine."""
 
 from datetime import datetime, timedelta
 

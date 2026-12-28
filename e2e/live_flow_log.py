@@ -3,7 +3,7 @@
 import sys
 import time
 
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from pydantic_core import PydanticSerializationError
 
 
@@ -12,7 +12,7 @@ class LiveFlowLog:
 
     def __init__(self, *, shows_time: bool) -> None:
         self.shows_time = shows_time
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     def write(self, step: str, **details: object) -> None:
         clock = {"time": time.strftime("%H:%M:%S")} if self.shows_time else {}
@@ -28,5 +28,5 @@ class LiveFlowLog:
         text = self.documents.format_indented(result) if is_indented else self.documents.format_line(result)
         print(text, flush=True)  # noqa: T201
 
-    def print_refusal(self, message: str) -> None:
+    def print_error(self, message: str) -> None:
         print(message, file=sys.stderr)  # noqa: T201

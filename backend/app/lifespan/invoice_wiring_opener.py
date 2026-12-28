@@ -3,12 +3,12 @@ from contextlib import AsyncExitStack
 import httpx
 
 from app.config import ApplicationSettings
-from app.infrastructure.chainlink_api.client import ChainlinkApiClient
-from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.ip_api.client import IpApiClient
-from app.infrastructure.ip_api.configuration import IpApiSettings
-from app.infrastructure.monero_sidecar_api.client import MoneroSidecarApiClient
+from app.infrastructure.chainlink_api.client import ChainlinkAPIClient
+from app.infrastructure.deposit_factory_api.client import DepositFactoryAPIClient
+from app.infrastructure.evm_rpc_api.client import EVMRPCClient
+from app.infrastructure.ip_api.client import IPAPIClient
+from app.infrastructure.ip_api.configuration import IPAPISettings
+from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.payments.account_webhooks.webhook_service_builder import AccountWebhookServiceBuilder
 from app.payments.chains.models import ChainConfiguration
@@ -28,39 +28,39 @@ class InvoiceWiringOpener:
     async def open_monero_sidecar(
         self, exit_stack: AsyncExitStack, *, chains_service: ChainsService, monero_sidecar_url: str
     ) -> MoneroSidecar:
-        """The scanner sidecar's client for every Monero port (PLAN.md section 14): wallet checks, subaddresses, the tip and
-        txid checks. Only with a Monero chain enabled and ``PAY_MONERO_SIDECAR_URL`` set; otherwise every call is
-        ``monero_sidecar_unavailable`` (503), so wallets cannot be set, XMR invoices are refused and Monero ticks credit
-        nothing. No redirects and no proxy from the environment: the URL is the compose network's own."""
+        """The Monero scanner's client (PLAN.md section 14). Without a Monero chain or ``PAY_MONERO_SIDECAR_URL``
+        everything that needs it answers ``monero_sidecar_unavailable`` (503), so nobody can set a wallet or make an XMR
+        invoice. It follows no redirect and takes no proxy from the environment, since the URL is the compose network's
+        own."""
         if not chains_service.monero_chains or not monero_sidecar_url:
             return UnavailableMoneroSidecar()
         monero_sidecar_http_client = await exit_stack.enter_async_context(
             httpx.AsyncClient(follow_redirects=False, trust_env=False)
         )
-        return MoneroSidecarApiClient(http_client=monero_sidecar_http_client, base_url=monero_sidecar_url)
+        return MoneroSidecarAPIClient(http_client=monero_sidecar_http_client, base_url=monero_sidecar_url)
 
     async def open_chain_clients(
         self, exit_stack: AsyncExitStack, *, chains_service: ChainsService
-    ) -> tuple[dict[str, EvmRpcClient], dict[str, ChainlinkApiClient]]:
-        rpc_clients: dict[str, EvmRpcClient] = {}
-        chainlink_clients: dict[str, ChainlinkApiClient] = {}
+    ) -> tuple[dict[str, EVMRPCClient], dict[str, ChainlinkAPIClient]]:
+        rpc_clients: dict[str, EVMRPCClient] = {}
+        chainlink_clients: dict[str, ChainlinkAPIClient] = {}
         # An EVM chain has its own RPC client and prices over it unless it names price endpoints (Amoy reads mainnet
         # feeds over its own). A Monero chain has no RPC client of its own (PLAN.md section 14): it prices over the enabled
         # EVM chain whose `chain_id` is its `price_chain_id` (Polygon's client, so Polygon's boot gains no second chain-id
         # check of its own URLs), and only with no such chain enabled over a client of its `price_rpc_urls`, shared by
         # every Monero chain that names the same price chain.
         for chain in chains_service.evm_chains:
-            rpc_client = EvmRpcClient(chain_id=chain.chain_id, rpc_urls=chain.rpc_urls)
+            rpc_client = EVMRPCClient(chain_id=chain.chain_id, rpc_urls=chain.rpc_urls)
             exit_stack.push_async_callback(rpc_client.close)
             await rpc_client.verify_chain_id()
             rpc_clients[chain.key] = rpc_client
             price_rpc_client = rpc_client
             if chain.price_rpc_urls:
-                price_rpc_client = EvmRpcClient(chain_id=chain.price_chain_id, rpc_urls=chain.price_rpc_urls)
+                price_rpc_client = EVMRPCClient(chain_id=chain.price_chain_id, rpc_urls=chain.price_rpc_urls)
                 exit_stack.push_async_callback(price_rpc_client.close)
                 await price_rpc_client.verify_chain_id()
-            chainlink_clients[chain.key] = ChainlinkApiClient(rpc_client=price_rpc_client)
-        monero_price_rpc_clients_by_chain_key: dict[str, EvmRpcClient] = {}
+            chainlink_clients[chain.key] = ChainlinkAPIClient(rpc_client=price_rpc_client)
+        monero_price_rpc_clients_by_chain_key: dict[str, EVMRPCClient] = {}
         for chain in chains_service.monero_chains:
             # The feeds are read over `price_chain_key`'s own client when that chain is enabled (one boot dependency,
             # not two), else over `price_rpc_urls`, shared by the Monero chains that name the same price chain.
@@ -72,11 +72,11 @@ class InvoiceWiringOpener:
             if price_rpc_client is None:
                 price_rpc_client = monero_price_rpc_clients_by_chain_key.get(chain.price_chain_key)
             if price_rpc_client is None:
-                price_rpc_client = EvmRpcClient(chain_id=chain.price_chain_id, rpc_urls=chain.price_rpc_urls)
+                price_rpc_client = EVMRPCClient(chain_id=chain.price_chain_id, rpc_urls=chain.price_rpc_urls)
                 exit_stack.push_async_callback(price_rpc_client.close)
                 await price_rpc_client.verify_chain_id()
                 monero_price_rpc_clients_by_chain_key[chain.price_chain_key] = price_rpc_client
-            chainlink_clients[chain.key] = ChainlinkApiClient(rpc_client=price_rpc_client)
+            chainlink_clients[chain.key] = ChainlinkAPIClient(rpc_client=price_rpc_client)
         return rpc_clients, chainlink_clients
 
     async def open_invoice_wiring(
@@ -93,11 +93,11 @@ class InvoiceWiringOpener:
         that opens no store and so has not read them yet: they are read here, last."""
         chains_service = ChainsService(chains=enabled_chains)
         rpc_clients, chainlink_clients = await self.open_chain_clients(exit_stack, chains_service=chains_service)
-        ip_api_key = IpApiSettings().ip_api_key
-        ip_api_client: IpApiClient | None = None
+        ip_api_key = IPAPISettings().ip_api_key
+        ip_api_client: IPAPIClient | None = None
         if ip_api_key.get_secret_value():
             ip_api_http_client = await exit_stack.enter_async_context(httpx.AsyncClient())
-            ip_api_client = IpApiClient(http_client=ip_api_http_client, api_key=ip_api_key)
+            ip_api_client = IPAPIClient(http_client=ip_api_http_client, api_key=ip_api_key)
         monero_sidecar_url = MoneroSidecarSettings().monero_sidecar_url
         monero_sidecar = await self.open_monero_sidecar(
             exit_stack, chains_service=chains_service, monero_sidecar_url=monero_sidecar_url
@@ -111,7 +111,7 @@ class InvoiceWiringOpener:
             chains_service=chains_service,
             rpc_clients=rpc_clients,
             factory_clients={
-                chain.key: DepositFactoryApiClient(chain.factory_address)
+                chain.key: DepositFactoryAPIClient(chain.factory_address)
                 for chain in chains_service.evm_chains
                 if chain.factory_address is not None
             },

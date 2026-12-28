@@ -11,7 +11,7 @@ from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.models import (
     AssetConfiguration,
     ChainConfiguration,
-    EvmChainConfiguration,
+    EVMChainConfiguration,
     MoneroChainConfiguration,
     MoneroNodeConfiguration,
     TreasuryConfiguration,
@@ -40,13 +40,13 @@ class ChainConfigurationReader:
             return self.read_monero_chain(chain_key, table=table)
         raise ValueError(f"chains.{chain_key}: unknown kind {kind!r} (evm or monero)")
 
-    def read_evm_chain(self, chain_key: str, *, table: dict[str, object]) -> EvmChainConfiguration:
+    def read_evm_chain(self, chain_key: str, *, table: dict[str, object]) -> EVMChainConfiguration:
         overrides = self.read_environment_overrides(chain_key)
         treasury = self.read_treasury(
             chain_key, table=table.pop("treasury"), safe_override=overrides.treasury_safe_address
         )
         assets = self.read_assets(chain_key, table=table)
-        chain = EvmChainConfiguration.model_validate(
+        chain = EVMChainConfiguration.model_validate(
             {
                 **table,
                 "key": chain_key,
@@ -159,9 +159,9 @@ class ChainConfigurationReader:
         ]
 
     def read_monero_nodes_override(self, chain_key: str, *, network: object) -> list[MoneroNodeConfiguration]:
-        """``PAY_MONERO_NODES_<CHAIN>``: comma-separated ``url=operator`` pairs, the operator named explicitly (two hosts
-        of one operator must say so, since the cross-check counts operators); no query in a URL. Mainnet takes ``https://`` only, stagenet
-        ``http://`` too (some stagenet nodes answer over http only). Empty or unset: chains.toml's ``nodes``."""
+        """``PAY_MONERO_NODES_<CHAIN>`` as ``url=operator`` pairs with commas between them, or chains.toml's ``nodes``
+        when it is empty. Two hosts of one operator must carry the same name, because the cross-check counts operators.
+        Mainnet takes https only, and stagenet http too, since some of its nodes have nothing else."""
         variable_name = f"PAY_MONERO_NODES_{chain_key.upper()}"
         allowed_schemes = {"https"} if network == MoneroNetwork.MAINNET else {"https", "http"}
         nodes: list[MoneroNodeConfiguration] = []

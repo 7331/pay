@@ -1,6 +1,6 @@
-// What `/` offers the maker across networks (PLAN.md section 15). Coins are ticked per network (`accepted_assets`), so
-// USDC can be accepted on Polygon alone; each network keeps its own saved or default coins. These helpers read the
-// network list the API gave; none keeps a list here.
+// What `/` offers the maker across networks. Coins are ticked per network (`accepted_assets`), so USDC can be accepted
+// on Polygon alone; each network keeps its own saved or default coins. These helpers read the network list the API
+// gave; none keeps a list here.
 import type { AccountSession, ChainAsset, ListedChain } from "@/lib/api_types"
 
 // Every coin the networks list, one per symbol, in the server's order (the first network's entry names it): what a link can be priced in.

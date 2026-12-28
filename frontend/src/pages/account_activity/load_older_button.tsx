@@ -1,4 +1,4 @@
-// "Load older" under a list that has more pages: one full-width 44 px tap that reads the next one, the API's refusal
+// "Load older" under a list that has more pages: one full-width 44 px tap that reads the next one, the API's error
 // under it. Nothing once every page is shown.
 import { ChevronDown } from "lucide-react"
 

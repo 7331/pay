@@ -1,33 +1,21 @@
-"""MoneroWalletSettingsService: `/settings`' "Monero wallet" (PLAN.md sections 7 and 14, 2026-10-14).
-
-It lives here, above monero_wallets, accounts and account_events, because the view needs this domain's read of the
-highest subaddress minor with a received output (the lookahead gap), the change needs the accounts domain's fresh
-passkey check, and the change records ``account.monero_wallet_set``; the same reason the payout address change lives
-in account_events.
-
-- ``read_wallet_settings``: the enabled Monero chains and the account's active wallet of one of them, with its gap.
-- ``create_change_options`` and ``set_wallet``: a fresh passkey check (``change_monero``) bound to the wallet it
-  approves (SHA-256 of ``chain_key|primary_address``, as the payout change binds its address), so an assertion sets
-  only that wallet. ``set_wallet`` runs every refusal that needs no race first (the sidecar's checks, unchanged,
-  taken), then the passkey check, which consumes its challenge in a committed step of its own, then the locked save
-  (one row per address and chain) and the account event (ids only). A refusal after the check is a change that landed
-  meanwhile, and the assertion is spent either way.
-- ``confirm_lookahead``: session only; it can only make the account's own wallet refuse fewer invoices.
-"""
+"""The Monero wallet in ``/settings`` (PLAN.md sections 7 and 14). A change needs a passkey check bound to that one
+wallet, run after every check that needs no lock, since it is used up either way. It lives in this domain because the
+warning about unpaid subaddresses reads ``monero_payments``."""
 
 import hashlib
+from http import HTTPStatus
 
+from fastapi import HTTPException
 from pydantic import JsonValue, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.exceptions import HTTPException
+import structlog
 
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.service import AccountEventService
-from app.payments.accounts import models as account_models
 from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
-from app.payments.chains.enums import MoneroNetwork
+from app.payments.chains.enums import ChainErrorCode, MoneroNetwork
 from app.payments.invoices.models import (
     MoneroChainSummary,
     MoneroWallet,
@@ -38,12 +26,8 @@ from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.monero_wallets.lookahead_service import MoneroLookaheadService
 from app.payments.monero_wallets.models import MoneroWalletValue
 from app.payments.monero_wallets.service import MoneroWalletService
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.api_refusal_reader import ApiRefusalReader
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class MoneroWalletSettingsService:
@@ -110,7 +94,7 @@ class MoneroWalletSettingsService:
         """Passkey check options approving this one wallet. No Monero chain enabled here: 400 ``chain_not_enabled``,
         and no challenge is stored."""
         if not self.chains_service.monero_chains:
-            raise ApiRefusalBuilder().build(ApiErrorCode.CHAIN_NOT_ENABLED, message="no Monero chain is enabled here")
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_NOT_ENABLED)
         self.chains_service.get_monero_chain(chain_key)
         return await self.account_service.create_fresh_passkey_check_options(
             account_access,
@@ -136,20 +120,12 @@ class MoneroWalletSettingsService:
             primary_address=primary_address,
             private_view_key=private_view_key,
         )
-        try:
-            await self.account_service.verify_fresh_passkey_check(
-                account_access,
-                purpose=ChallengePurpose.CHANGE_MONERO_WALLET,
-                credential_json=credential_json,
-                requested_change_digest=self.hash_wallet_change(chain_key, primary_address=primary_address),
-            )
-        except HTTPException as refusal:
-            logger.emit(
-                account_models.PasskeyCeremonyRefused(
-                    ceremony="change_monero_wallet", reason=ApiRefusalReader().read_api_refusal(refusal).code
-                ),
-            )
-            raise
+        await self.account_service.verify_fresh_passkey_check(
+            account_access,
+            purpose=ChallengePurpose.CHANGE_MONERO_WALLET,
+            credential_json=credential_json,
+            requested_change_digest=self.hash_wallet_change(chain_key, primary_address=primary_address),
+        )
         wallet = await self.monero_wallet_service.save_checked_wallet(
             account_access.account_id,
             chain_key=chain_key,

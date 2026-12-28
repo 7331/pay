@@ -16,6 +16,8 @@ export function TemporalInput({ className, type, ...inputProps }: ComponentProps
     >
       <input
         type={type}
+        // Browsers let the year run to six digits unless a maximum has four.
+        max={type === "date" ? "9999-12-31" : "9999-12-31T23:59"}
         data-slot="input"
         className="block h-full w-full min-w-0 appearance-none border-0 bg-transparent p-0 text-base outline-none"
         {...inputProps}

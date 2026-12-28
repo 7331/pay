@@ -1,7 +1,6 @@
-// The payer's hero amounts step down a font size as they grow, so "$999,999,999.99" or a quarter-million POL with all
-// its decimals stays inside a 360 px phone instead of being cut at both edges (UX pass 2026-10-11). Like `/`'s amount
-// field, but sized from the formatted text's estimated width rather than its length, since grouped and long-decimal
-// amounts mix wide digits and narrow punctuation. The hero also wraps (`break-all`) as a last resort.
+// The payer's hero amounts step down a font size as they grow, so "$999,999,999.99" stays inside a 360 px phone. Sized
+// from the formatted text's estimated width, not its length: grouped and long-decimal amounts mix wide digits and narrow
+// punctuation. The hero also wraps (`break-all`) as a last resort.
 
 // Tailwind's text sizes, largest first, with their pixel size.
 const heroFontSizes = [

@@ -1,17 +1,5 @@
-"""``python -m app.cli treasury ...``: the treasury Safe the operator keys are topped up from (2026-10-13; PLAN.md
-section 5, "Treasury"; ``settlements/treasury_service.py``).
-
-- ``create-safe --chain polygon --owner-address 0x...``: a SafeL2 proxy with that one owner and threshold 1, sent by
-  the watcher from the refund key (it needs a little gas). An operator key's address is refused as the owner.
-  Prints the Safe's address, the same on every run for the same owner. Set ``PAY_TREASURY_SAFE_ADDRESS_<CHAIN>`` to it and restart the watcher.
-- ``setup-transactions --chain polygon``: a Safe Transaction Builder batch file on stdout (what each call does on
-  stderr) that enables the Allowance Module, adds every active key as a delegate with its daily allowances, and
-  removes frozen, retired and no longer configured keys. Load it in the Safe app, check it and sign it there.
-- ``execute-setup --chain polygon --owner-key-environment-variable NAME``: the same batch sent at once by the owner's
-  key, read from the named environment variable (never an operator key's). For fork e2e and test Safes only.
-- ``status --chain polygon``: the Safe's owners, threshold, module, delegates, the setup still missing, balances and
-  each key's allowance.
-"""
+"""The ``treasury`` commands: the Safe that tops up the operator keys (PLAN.md section 5.1). An operator key can never
+be its owner, and ``execute-setup`` is for fork and test Safes only."""
 
 from pydantic import SecretStr
 from pydantic_core import to_json
@@ -19,8 +7,8 @@ from pydantic_settings import BaseSettings, EnvSettingsSource
 import typer
 
 from app.cli_commands.operator_key_report_formatter import OperatorKeyReportFormatter
-from app.lifespan.cli_resources_opener import CliResourcesOpener
-from app.lifespan.resources import CliInvoiceResources
+from app.lifespan.cli_resources_opener import CLIResourcesOpener
+from app.lifespan.resources import CLIInvoiceResources
 from app.payments.settlements.configuration import OPERATOR_KEY_VARIABLE_PREFIXES
 from app.payments.settlements.safe_batch_file_builder import SafeBatchFileBuilder
 from app.payments.settlements.treasury_service import TreasuryService
@@ -30,7 +18,7 @@ class TreasuryCommands:
     """Runs the ``treasury`` commands on one chain's treasury Safe."""
 
     async def create_safe(self, chain_key: str, *, owner_address: str) -> None:
-        async with CliResourcesOpener().open_cli_invoice_resources() as resources:
+        async with CLIResourcesOpener().open_cli_invoice_resources() as resources:
             creation = await self.build_treasury_service(resources, chain_key=chain_key).create_safe(
                 owner_address=owner_address
             )
@@ -43,7 +31,7 @@ class TreasuryCommands:
         typer.echo(f"then set PAY_TREASURY_SAFE_ADDRESS_{chain_key.upper()}={creation.safe_address} and restart")
 
     async def print_setup_transactions(self, chain_key: str) -> None:
-        async with CliResourcesOpener().open_cli_invoice_resources() as resources:
+        async with CLIResourcesOpener().open_cli_invoice_resources() as resources:
             treasury_service = self.build_treasury_service(resources, chain_key=chain_key)
             calls = await treasury_service.build_setup_calls()
             safe_address, _ = treasury_service.configured_safe_and_module()
@@ -73,7 +61,7 @@ class TreasuryCommands:
 
     async def execute_setup(self, chain_key: str, *, owner_private_key: SecretStr) -> bool:
         """False when the setup transaction reverted or had no receipt in time."""
-        async with CliResourcesOpener().open_cli_invoice_resources() as resources:
+        async with CLIResourcesOpener().open_cli_invoice_resources() as resources:
             execution = await self.build_treasury_service(resources, chain_key=chain_key).execute_setup(
                 owner_private_key=owner_private_key
             )
@@ -86,7 +74,7 @@ class TreasuryCommands:
 
     async def print_status(self, chain_key: str) -> bool:
         """False when a setup call is missing or a key needs the operator."""
-        async with CliResourcesOpener().open_cli_invoice_resources() as resources:
+        async with CLIResourcesOpener().open_cli_invoice_resources() as resources:
             status = await self.build_treasury_service(resources, chain_key=chain_key).read_status()
         owners_text = "unreadable" if status.owners is None else ", ".join(status.owners) or "none (no Safe there)"
         typer.echo(f"treasury Safe {status.safe_address}: owners {owners_text}, threshold {status.threshold}")
@@ -99,7 +87,7 @@ class TreasuryCommands:
             typer.echo(line)
         return not status.pending_setup_calls and not status.key_report.findings
 
-    def build_treasury_service(self, resources: CliInvoiceResources, *, chain_key: str) -> TreasuryService:
+    def build_treasury_service(self, resources: CLIInvoiceResources, *, chain_key: str) -> TreasuryService:
         wiring = resources.invoice_wiring
         key_addresses = wiring.operator_key_addresses.get(chain_key)
         if key_addresses is None:

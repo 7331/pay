@@ -3,7 +3,7 @@ decisions."""
 
 from datetime import datetime
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,8 @@ from app.payments.settlements.tables import (
 
 ACTIVE_STATUSES = [status for status in OperationStatus if OperationFactsService().is_active(status)]
 UNRESOLVED_SENDING_STATUSES = [OperationStatus.PENDING, OperationStatus.BROADCAST, OperationStatus.MINED]
+# Signed: its nonce is taken, and it may still mine or be reorged out.
+SIGNED_STATUSES = [OperationStatus.BROADCAST, OperationStatus.MINED]
 KEY_OPERATION_KINDS = [kind for kind in OperationKind if OperationFactsService().is_key_operation(kind)]
 
 
@@ -206,6 +208,40 @@ class SettlementRepository:
         )
         return sum(amount or 0 for amount in amounts)
 
+    async def read_unmined_native_costs(
+        self, chain_key: str, *, excluding_operation_id: int | None = None
+    ) -> dict[str, int]:
+        """The most each key's unmined transactions may still take from its native balance: their gas at the fee cap they
+        were signed with, and what a native refund or treasury return sends."""
+        native_value = case(
+            (
+                and_(
+                    OutgoingOperation.kind.in_([OperationKind.REFUND, OperationKind.TREASURY_RETURN]),
+                    OutgoingOperation.token_address.is_(None),
+                ),
+                OutgoingOperation.amount_base_units,
+            ),
+            else_=0,
+        )
+        costs = (
+            select(
+                OutgoingOperation.operator_address,
+                (native_value + func.max(OutgoingAttempt.max_fee_per_gas * OutgoingAttempt.gas_limit)).label("cost"),
+            )
+            .join(OutgoingAttempt, OutgoingAttempt.operation_id == OutgoingOperation.id)
+            .where(
+                OutgoingOperation.chain_key == chain_key,
+                OutgoingOperation.status == OperationStatus.BROADCAST,
+                OutgoingOperation.id.is_distinct_from(excluding_operation_id),
+            )
+            .group_by(OutgoingOperation.id)
+            .subquery()
+        )
+        rows = await self.session.execute(
+            select(costs.c.operator_address, func.sum(costs.c.cost)).group_by(costs.c.operator_address)
+        )
+        return {operator_address: int(cost) for operator_address, cost in rows}
+
     async def insert_attempt(self, attempt: OutgoingAttempt) -> OutgoingAttempt:
         self.session.add(attempt)
         await self.session.flush()
@@ -225,6 +261,11 @@ class SettlementRepository:
                 .where(OutgoingAttempt.operation_id.in_(operation_ids))
                 .order_by(OutgoingAttempt.id)
             )
+        )
+
+    async def find_attempt_by_transaction_hash(self, transaction_hash: str) -> OutgoingAttempt | None:
+        return await self.session.scalar(
+            select(OutgoingAttempt).where(OutgoingAttempt.transaction_hash == transaction_hash)
         )
 
     async def lock_operator_nonce(self, chain_key: str, *, operator_address: str) -> OperatorNonce | None:
@@ -337,6 +378,16 @@ class SettlementRepository:
             .group_by(OutgoingOperation.operator_address)
         )
         return dict(rows.tuples().all())
+
+    async def list_addresses_with_signed_operations(self, chain_key: str) -> set[str]:
+        """The keys with a transaction that is not final yet."""
+        return set(
+            await self.session.scalars(
+                select(OutgoingOperation.operator_address).where(
+                    OutgoingOperation.chain_key == chain_key, OutgoingOperation.status.in_(SIGNED_STATUSES)
+                )
+            )
+        )
 
     async def list_key_operations(
         self,

@@ -4,8 +4,8 @@ else, so a missing setting fails the start, not a request."""
 from fastapi import FastAPI
 
 from app.config import LoggingSettings
-from app.lifespan.lifespan import ApiLifespan
-from app.openapi_contract import OpenApiContract
+from app.lifespan.lifespan import APILifespan
+from app.openapi_contract import OpenAPIContract
 from app.payments.account_events.router import account_events_router
 from app.payments.account_webhooks.router import account_webhooks_router
 from app.payments.accounts.router import accounts_router
@@ -21,25 +21,25 @@ from app.payments.price_quotes.router import price_quotes_router
 from app.payments.static_deposit_addresses.router import static_deposit_addresses_router
 from app.rate_limit_middleware import RateLimitRequestsMiddleware
 from app.request_log_middleware import RequestLogMiddleware
-from app.shared.correlation import ServerMintedCorrelationIdMiddleware
+from app.shared.correlation import ServerMintedCorrelationIDMiddleware
 from app.shared.exception_handlers import ExceptionHandlers
 from app.shared.logging_configurator import LoggingConfigurator
 from app.shared.path_params import API_PREFIX
 from app.unhandled_error_middleware import UnhandledErrorMiddleware
 
 
-class ApiApplicationBuilder:
+class APIApplicationBuilder:
     async def read_health(self) -> dict[str, str]:
         """200 while the process runs; checks nothing else."""
         return {"status": "ok"}
 
     def build_application(self) -> FastAPI:
         LoggingConfigurator().configure_logging(LoggingSettings().log_level)
-        openapi_contract = OpenApiContract()
+        openapi_contract = OpenAPIContract()
         # The OpenAPI document is not served; tools/dump_openapi.py writes it out.
         application = FastAPI(
             title="pay-7331",
-            lifespan=ApiLifespan().run_lifespan,
+            lifespan=APILifespan().run_lifespan,
             docs_url=None,
             redoc_url=None,
             openapi_url=None,
@@ -72,10 +72,10 @@ class ApiApplicationBuilder:
         application.add_middleware(RateLimitRequestsMiddleware)
         application.add_middleware(UnhandledErrorMiddleware)
         application.add_middleware(RequestLogMiddleware)
-        application.add_middleware(ServerMintedCorrelationIdMiddleware)
+        application.add_middleware(ServerMintedCorrelationIDMiddleware)
         ExceptionHandlers().register_exception_handlers(application)
         openapi_contract.install_openapi_contract(application)
         return application
 
 
-app = ApiApplicationBuilder().build_application()
+app = APIApplicationBuilder().build_application()

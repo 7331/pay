@@ -1,14 +1,13 @@
-// `/settings`' "Discord" row ("Off" or the webhook's id) and its sheet (2026-10-13, rows 2026-10-14): a Discord channel
-// webhook that gets a short line for every invoice event, in /activity's words. Setting it asks for a fresh passkey
-// check, like the webhook URL; the page never gets the URL back (its token posts to the channel), only the webhook's
-// id. "Send test message" queues one; the last message's status shows under it. Once Discord says the webhook was
-// deleted, sending stops and this says so. Acts at once. On the operator's account, "Alert reminders" sets how often an
-// operator alert that lasts is sent again (2026-10-18); off sends each problem once.
-import { ArrowLeft, Fingerprint, Send } from "lucide-react"
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+// `/settings`' "Discord" row and its sheet: a channel webhook that gets a short line for every invoice event. The API
+// never sends its URL back, since the token in it posts to the channel, so the page shows the webhook's id. Once
+// Discord says the webhook was deleted, sending stops and this says so.
+import { Send } from "lucide-react"
+import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
+import { DiscordWebhookUrlForm } from "@/components/discord_webhook_url_form"
+import { OperatorAlertRepeatField } from "@/components/operator_alert_repeat_field"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import {
   AlertDialog,
@@ -23,64 +22,30 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Field, FieldError, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { describeError, fetchApiJson, findRefusedFieldName, sessionHasEnded } from "@/lib/api_client"
-import type { AccountDiscordWebhook, AccountWebhookDelivery } from "@/lib/api_types"
-import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
-import { describePasskeyError, passkeysAreSupported, setAccountDiscordWebhookWithPasskey } from "@/lib/passkey_access"
+import { describeError, fetchApiJson, sessionHasEnded } from "@/lib/api_client"
+import type { AccountDiscordWebhook, AccountWebhookDelivery, AccountWebhookFailureReason } from "@/lib/api_types"
+import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
+import { describePasskeyError, passkeysAreSupported } from "@/lib/passkey_access"
 import { formatShortTime } from "@/lib/time_formatting"
 import { cn } from "@/lib/class_names"
-
-// The reminder choices; the API takes any whole hour from 0 to 168, and one set there shows too.
-const operatorAlertRepeatHourChoices = [0, 1, 2, 4, 8, 12, 24]
-
-function describeOperatorAlertRepeatHours(repeatHours: number): string {
-  if (repeatHours === 0) return "Off, alert once"
-  return repeatHours === 1 ? "Every hour" : `Every ${repeatHours} hours`
-}
 
 // While the last message is queued or retrying soon, the state rereads itself this often.
 const pendingMessageRefreshMilliseconds = 4000
 
-// The URLs the API takes (backend discord_webhook_urls.py): Discord's "Copy Webhook URL", and for a forum or media
-// channel, whose webhook posts only into a thread, the same with `?thread_id=<thread id>`.
-const discordWebhookHosts = new Set(["discord.com", "ptb.discord.com", "canary.discord.com", "discordapp.com"])
-const discordWebhookPathPattern = /^\/api(\/v\d{1,2})?\/webhooks\/\d{15,20}\/[A-Za-z0-9_-]{20,200}\/?$/
-const discordThreadQueryPattern = /^\?thread_id=\d{15,20}$/
-
-const messageFailureDescriptions: Record<string, string> = {
+// `http_status` reads as the answer's status.
+const messageFailureDescriptions: Partial<Record<AccountWebhookFailureReason, string>> = {
   timeout: "Discord didn't answer in 15 s",
   connection_failed: "couldn't reach Discord",
   unresolvable_host: "couldn't reach Discord",
-  refused_address: "couldn't reach Discord",
+  address_not_public: "couldn't reach Discord",
   no_webhook: "the webhook was removed",
   rate_limited: "Discord asked to wait",
   discord_webhook_deleted: "the webhook is gone in Discord",
-  discord_refused_message: "Discord refused the message",
+  discord_message_invalid: "Discord rejected the message",
   discord_thread_required: "this is a forum channel, so set the URL with ?thread_id= of a post",
-}
-
-function checkDiscordWebhookUrl(typedUrl: string): string {
-  if (!typedUrl) return "Paste the webhook URL from Discord."
-  let parsedUrl: URL
-  try {
-    parsedUrl = new URL(typedUrl)
-  } catch {
-    return "That's not a URL. It starts with https://discord.com/api/webhooks/."
-  }
-  const isDiscordWebhookUrl =
-    parsedUrl.protocol === "https:" &&
-    discordWebhookHosts.has(parsedUrl.hostname) &&
-    !parsedUrl.port &&
-    (!parsedUrl.search || discordThreadQueryPattern.test(parsedUrl.search)) &&
-    !parsedUrl.hash &&
-    discordWebhookPathPattern.test(parsedUrl.pathname)
-  return isDiscordWebhookUrl ? "" : "Use the URL from Discord's Copy Webhook URL: https://discord.com/api/webhooks/…"
 }
 
 function describeLatestMessage(latestMessage: AccountWebhookDelivery): string {
@@ -292,146 +257,5 @@ export function AccountDiscordWebhookSettings() {
         )}
       </ResponsiveSheet>
     </>
-  )
-}
-
-function OperatorAlertRepeatField({
-  repeatHours,
-  onSaved,
-  onActionFailure,
-}: {
-  repeatHours: number
-  onSaved(updatedDiscordWebhook: AccountDiscordWebhook): void
-  onActionFailure(actionFailure: unknown): Promise<void>
-}) {
-  const [isSaving, setIsSaving] = useState(false)
-  const repeatHourChoices = operatorAlertRepeatHourChoices.includes(repeatHours)
-    ? operatorAlertRepeatHourChoices
-    : [...operatorAlertRepeatHourChoices, repeatHours].sort((left, right) => left - right)
-
-  async function saveRepeatHours(nextRepeatHours: number) {
-    setIsSaving(true)
-    try {
-      const updatedDiscordWebhook = await fetchApiJson<AccountDiscordWebhook>("/api/v1/account/discord-webhook/operator-alert-repeat", {
-        method: "PUT",
-        body: { operator_alert_repeat_hours: nextRepeatHours },
-      })
-      onSaved(updatedDiscordWebhook)
-      toast.success(nextRepeatHours === 0 ? "Alert reminders off." : `Alert reminders ${describeOperatorAlertRepeatHours(nextRepeatHours).toLowerCase()}.`)
-    } catch (saveFailure) {
-      await onActionFailure(saveFailure)
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
-  return (
-    <Field>
-      <FieldLabel htmlFor="settings_operator_alert_repeat_select">Alert reminders</FieldLabel>
-      <Select value={String(repeatHours)} disabled={isSaving} onValueChange={(nextValue) => void saveRepeatHours(Number(nextValue))}>
-        <SelectTrigger id="settings_operator_alert_repeat_select" className="h-12! w-full rounded-xl text-base">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {repeatHourChoices.map((repeatHourChoice) => (
-            <SelectItem key={repeatHourChoice} value={String(repeatHourChoice)} className="min-h-11">
-              {describeOperatorAlertRepeatHours(repeatHourChoice)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <p className="px-1 text-sm text-muted-foreground">
-        How often a problem that needs you is sent here again while it lasts. Activity shows each one either way.
-      </p>
-    </Field>
-  )
-}
-
-function DiscordWebhookUrlForm({
-  onPasskeyPromptChange,
-  onBack,
-  onSaved,
-}: {
-  onPasskeyPromptChange(passkeyPromptIsOpen: boolean): void
-  onBack(): void
-  onSaved(updatedDiscordWebhook: AccountDiscordWebhook): void
-}) {
-  const { refreshAccountSession } = useAccountSession()
-  // The URL holds the webhook's token: it lives only in this form, gone once the form unmounts.
-  const [typedUrl, setTypedUrl] = useState("")
-  const [urlError, setUrlError] = useState("")
-  const [saveError, setSaveError] = useState("")
-  const [passkeyPromptIsOpen, setPasskeyPromptIsOpen] = useState(false)
-
-  function changePasskeyPromptState(nextPasskeyPromptIsOpen: boolean) {
-    setPasskeyPromptIsOpen(nextPasskeyPromptIsOpen)
-    onPasskeyPromptChange(nextPasskeyPromptIsOpen)
-  }
-
-  async function confirmWithPasskey(submitEvent: FormEvent) {
-    submitEvent.preventDefault()
-    setSaveError("")
-    const trimmedUrl = typedUrl.trim()
-    const nextUrlError = checkDiscordWebhookUrl(trimmedUrl)
-    setUrlError(nextUrlError)
-    if (nextUrlError) return
-    changePasskeyPromptState(true)
-    try {
-      const updatedDiscordWebhook = await setAccountDiscordWebhookWithPasskey(trimmedUrl)
-      changePasskeyPromptState(false)
-      onSaved(updatedDiscordWebhook)
-    } catch (saveFailure) {
-      changePasskeyPromptState(false)
-      if (sessionHasEnded(saveFailure)) {
-        await refreshAccountSession()
-        return
-      }
-      if (findRefusedFieldName(saveFailure) === "url") setUrlError(describeError(saveFailure))
-      else setSaveError(describePasskeyError(saveFailure))
-    }
-  }
-
-  return (
-    <form onSubmit={(submitEvent) => void confirmWithPasskey(submitEvent)} noValidate className="flex flex-col">
-      <Field data-invalid={Boolean(urlError) || undefined}>
-        <FieldLabel htmlFor="settings_discord_webhook_url_input">Webhook URL</FieldLabel>
-        <Input
-          id="settings_discord_webhook_url_input"
-          type="url"
-          inputMode="url"
-          maxLength={2048}
-          autoComplete="off"
-          spellCheck={false}
-          autoCapitalize="off"
-          placeholder="e.g. https://discord.com/api/webhooks/…"
-          value={typedUrl}
-          aria-invalid={Boolean(urlError)}
-          onChange={(changeEvent) => {
-            setTypedUrl(changeEvent.target.value)
-            setUrlError("")
-            setSaveError("")
-          }}
-          className="h-12 rounded-xl px-3.5 font-mono text-base"
-        />
-        <FieldError id="settings_discord_webhook_url_error">{urlError}</FieldError>
-      </Field>
-      {saveError ? (
-        <Alert id="settings_discord_webhook_change_message" variant="destructive" className="mt-4">
-          <AlertDescription>{saveError}</AlertDescription>
-        </Alert>
-      ) : null}
-      <Button
-        id="settings_confirm_discord_webhook_button"
-        type="submit"
-        className={cn(primaryActionButtonClassName, "mt-6 w-full")}
-        disabled={passkeyPromptIsOpen}
-      >
-        {passkeyPromptIsOpen ? <Spinner /> : <Fingerprint />}
-        {passkeyPromptIsOpen ? "Waiting for your passkey…" : "Confirm with passkey"}
-      </Button>
-      <Button type="button" variant="ghost" className={cn(touchTargetButtonClassName, "mt-2 w-full")} disabled={passkeyPromptIsOpen} onClick={onBack}>
-        <ArrowLeft /> Back
-      </Button>
-    </form>
   )
 }

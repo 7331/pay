@@ -199,9 +199,10 @@ class FrozenTokenScenarios:
                 invoice_id, description="underpaid", condition=lambda current: current["status"] == "underpaid"
             )
             # An underpaid invoice closes at underpaid_open_until; move it (and the payment window) instead of waiting.
+            # A day back, since the finalized block's own time decides and the fork's clock runs behind.
             await self.database.run_sql(
-                "update invoices set expires_at = now() - interval '1 second', "
-                f"underpaid_open_until = now() - interval '1 second' where id = '{invoice_id}'",
+                "update invoices set expires_at = now() - interval '1 day', "
+                f"underpaid_open_until = now() - interval '1 day' where id = '{invoice_id}'",
             )
             await self.api.wait_for_invoice(
                 invoice_id,

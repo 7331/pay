@@ -10,7 +10,7 @@ from eth_utils import is_address, to_checksum_address
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.payments.invoices.operator_account_ids_parser import OperatorAccountIdsParser
+from app.payments.invoices.operator_account_ids_parser import OperatorAccountIDsParser
 
 INVOICE_SALT_SEED_BYTES = 32
 
@@ -24,7 +24,7 @@ class InvoiceSettings(BaseSettings):
     # The operator's own accounts, by id, comma-separated; order matters. Operator alerts go to the first, and only
     # these accounts' own invoices paying ``default_destination_address`` get float refunds: payout addresses are not
     # verified, so anyone can sign up with the operator's address or make a signed-out invoice paying it. Empty: no
-    # account gets operator alerts and no invoice gets float refunds. Read through ``OperatorAccountIdsParser``.
+    # account gets operator alerts and no invoice gets float refunds. Read through ``OperatorAccountIDsParser``.
     operator_account_ids_text: str = Field(default="", validation_alias="PAY_OPERATOR_ACCOUNT_IDS")
     # An excess below this is kept, and a refund below it is not offered (PLAN.md section 4).
     minimum_refund_usd: Decimal = Decimal("1.00")
@@ -60,8 +60,8 @@ class InvoiceConfigurationReader:
         invoice_settings.default_destination_address = self.checksum_default_destination_address(
             invoice_settings.default_destination_address
         )
-        OperatorAccountIdsParser().refuse_invalid_operator_account_ids(invoice_settings.operator_account_ids_text)
-        self.refuse_invalid_invoice_salt_seed(invoice_settings.invoice_salt_seed)
+        OperatorAccountIDsParser().raise_if_operator_account_ids_are_invalid(invoice_settings.operator_account_ids_text)
+        self.raise_if_invoice_salt_seed_is_invalid(invoice_settings.invoice_salt_seed)
         return invoice_settings
 
     def checksum_default_destination_address(self, default_destination_address: str) -> str:
@@ -71,7 +71,7 @@ class InvoiceConfigurationReader:
             raise ValueError("PAY_DEFAULT_DESTINATION_ADDRESS must be a 0x address")
         return to_checksum_address(default_destination_address)
 
-    def refuse_invalid_invoice_salt_seed(self, invoice_salt_seed: SecretStr) -> None:
+    def raise_if_invoice_salt_seed_is_invalid(self, invoice_salt_seed: SecretStr) -> None:
         # RFC 2104 section 3: a key shorter than the hash output (32 bytes for SHA-256) is "strongly discouraged".
         try:
             seed_bytes = bytes.fromhex(invoice_salt_seed.get_secret_value())

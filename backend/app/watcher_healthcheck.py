@@ -1,13 +1,6 @@
-"""The watcher container's compose healthcheck: ``python -m app.watcher_healthcheck`` (2026-10-12).
-
-Exit 0 while every EVM chain the watcher watches (enabled, with a factory address) completed a tick within
-``WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS`` and every Monero chain within ``MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS``
-poll intervals (its tick completes only when the scanner sidecar answered; PLAN.md section 14), else 1. With
-``PAY_MONERO_SIDECAR_URL`` empty the watcher runs no Monero loop, so Monero chains are skipped here. It reads the
-heartbeat the watcher writes to Redis after every completed tick, over the stack's internal network the container is
-already on; no other network access. Docker keeps the last lines it prints in ``docker inspect``'s health log
-(https://docs.docker.com/reference/compose-file/services/#healthcheck).
-"""
+"""The watcher container's health check, ``python -m app.watcher_healthcheck``. It exits 0 while every watched chain
+completed a tick recently, which it reads from the heartbeat in Redis. Monero chains are skipped while
+``PAY_MONERO_SIDECAR_URL`` is empty, since the watcher does not watch them then."""
 
 import sys
 
@@ -23,7 +16,7 @@ from app.payments.chain_watcher.heartbeat_service import (
 )
 from app.payments.chain_watcher.monero_service import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
 from app.payments.chains.configuration import EnabledChainsReader
-from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 from app.shared.logging_configurator import LoggingConfigurator
 
 
@@ -36,7 +29,7 @@ class WatcherHealthCheck:
         maximum_age_seconds_by_chain_key: dict[str, float] = {}
         for chain in EnabledChainsReader().read_enabled_chains():
             match chain:
-                case EvmChainConfiguration() if chain.factory_address is not None:
+                case EVMChainConfiguration() if chain.factory_address is not None:
                     maximum_age_seconds_by_chain_key[chain.key] = WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS
                 case MoneroChainConfiguration():
                     if not MoneroSidecarSettings().monero_sidecar_url:

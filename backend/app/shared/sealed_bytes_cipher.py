@@ -10,16 +10,9 @@ NONCE_BYTES = 12
 
 
 class SealedBytesCipher:
-    """AES-256-GCM sealing of small secrets at rest (2026-10-12): the one copy of the AES-GCM code; each caller picks
-    its own ``info`` and associated data.
-
-    A random 96-bit nonce per seal, the caller's row binding (an account id, or more) as associated data so a sealed
-    value cannot be moved to another row
-    (https://cryptography.io/en/latest/hazmat/primitives/aead/#cryptography.hazmat.primitives.ciphers.aead.AESGCM),
-    under a key derived with HKDF-SHA256 from ``PAY_INVOICE_SALT_SEED``
-    (https://cryptography.io/en/latest/hazmat/primitives/key-derivation-functions/#hkdf; RFC 5869 section 3.2: a
-    distinct ``info`` gives an independent key from one secret). A database dump alone opens nothing.
-    """
+    """Encrypts small secrets in the database with AES-256-GCM. Each user of it has its own ``info``, which gives it its
+    own key from ``PAY_INVOICE_SALT_SEED`` (RFC 5869 section 3.2), and ties a value to its row, so a sealed value cannot
+    be moved to another one. A database dump alone opens nothing."""
 
     def derive_sealing_key(self, invoice_salt_seed: SecretStr, *, info: bytes) -> bytes:
         return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info).derive(

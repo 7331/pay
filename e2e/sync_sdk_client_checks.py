@@ -4,7 +4,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from flow_checks import FlowChecks
-from pay_7331 import Invoice, PayClient, PayNotFoundError
+import httpx
+from pay_7331.client import PayClient
+from pay_7331.invoices.invoice_checker import InvoiceChecker
+from pay_7331.models import Invoice
 
 
 class SyncSdkClientChecks:
@@ -166,7 +169,7 @@ class SyncSdkClientChecks:
         ]
         paid_event_invoice = paid_events[0].invoice if paid_events else None
         self.checks.require(
-            paid_event_invoice is not None and paid_event_invoice.is_paid,
+            paid_event_invoice is not None and InvoiceChecker().is_paid(paid_event_invoice),
             message="events.list: no parsed invoice.paid",
         )
         return len(event_page.items)
@@ -174,9 +177,10 @@ class SyncSdkClientChecks:
     def check_unknown_invoice(self, unknown_invoice_id: str) -> None:
         try:
             self.client.invoices.get(unknown_invoice_id)
-        except PayNotFoundError as error:
+        except httpx.HTTPStatusError as error:
             self.checks.require(
-                error.status_code == 404 and bool(error.code) and bool(error.message), message=f"404 as {error}"
+                error.response.status_code == 404 and error.response.json()["detail"] == "invoice_not_found",
+                message=f"404 as {error.response.text}",
             )
         else:
-            raise AssertionError(f"reading {unknown_invoice_id} did not raise PayNotFoundError")
+            raise AssertionError(f"reading {unknown_invoice_id} did not raise HTTPStatusError")

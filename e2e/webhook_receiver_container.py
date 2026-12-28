@@ -10,7 +10,7 @@ import time
 from command_runner import CommandRunner
 from flow_log import FlowLog
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from stack_addresses import StackAddresses
 
 
@@ -26,7 +26,7 @@ class WebhookReceiverContainer:
         self.url = f"http://{self.container_name}:8080{self.path}"
         self.runner = runner
         self.log = log
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def start(self, *, receiver_environment: Mapping[str, str]) -> None:
         """In a container on the stack's egress network (the api's way out), configured by ``receiver_environment`` (the

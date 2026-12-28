@@ -5,15 +5,16 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { FieldLabel } from "@/components/ui/field"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
-import type { AccountWebhookDelivery } from "@/lib/api_types"
+import type { AccountWebhookDelivery, AccountWebhookFailureReason } from "@/lib/api_types"
 import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import { formatShortTime } from "@/lib/time_formatting"
 
-const failureReasonDescriptions: Record<string, string> = {
+// `http_status` reads as the answer's status; a Discord message's own reasons never reach this list.
+const failureReasonDescriptions: Partial<Record<AccountWebhookFailureReason, string>> = {
   timeout: "no answer in 15 s",
   connection_failed: "couldn't connect",
   unresolvable_host: "the host name doesn't resolve",
-  refused_address: "the host isn't on the public internet",
+  address_not_public: "the host isn't on the public internet",
   no_webhook: "the webhook was removed",
   receiver_gone: "your server answered 410 Gone",
 }

@@ -8,7 +8,7 @@ import time
 
 from eth_account import Account
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from settlement_records import SettlementRecords
 from stack_accounts import DEV_ADDRESSES
 from watcher_container import WatcherContainer
@@ -32,7 +32,7 @@ class OperatorSafetyNetScenarios:
         self.environment = stack.environment
         self.watcher = WatcherContainer(stack)
         self.records = SettlementRecords(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.reverting_sweep_payer = stack.accounts.create()
         self.out_of_gas_payer = stack.accounts.create()
         self.lost_invoice_payer = stack.accounts.create()
@@ -114,18 +114,17 @@ class OperatorSafetyNetScenarios:
             exit_code == 0, message=f"reconcile after the sweep by hand exited {exit_code}: {cleaned_output[-1500:]}"
         )
         container_id = (await self.compose.run("ps", "-q", "watcher")).strip()
-        process_id = (await self.runner.run(["docker", "inspect", "--format", "{{.State.Pid}}", container_id])).strip()
         self.checks.require(
             await self.watcher.read_health(container_id) == "healthy",
             message="the watcher was not healthy before the freeze",
         )
-        await self.runner.run(["kill", "-STOP", process_id])
+        await self.runner.run(["docker", "kill", "--signal", "STOP", container_id])
         try:
             seconds_to_unhealthy = await self.watcher.wait_for_health(
                 container_id, status="unhealthy", timeout_seconds=180
             )
         finally:
-            await self.runner.run(["kill", "-CONT", process_id])
+            await self.runner.run(["docker", "kill", "--signal", "CONT", container_id])
         seconds_to_healthy = await self.watcher.wait_for_health(container_id, status="healthy", timeout_seconds=60)
         return {
             "invoice_id": invoice_id,
@@ -167,11 +166,10 @@ class OperatorSafetyNetScenarios:
             await asyncio.sleep(20)  # ten ticks without gas
             invoice = await self.api.read_invoice(invoice_id)
             self.checks.require(not invoice["is_sweep_blocked"], message="a sweep without gas blocked the invoice")
-            # A node's estimate skips the gas balance check, so the attempt is signed and stored ("broadcast"); the
-            # send is refused and retried each pass. Nothing is mined and nothing fails.
+            # Nothing is signed: a nonce taken now would block the key, its own top-up included, until this sweep mines.
             self.checks.require(
                 all(
-                    sweep["status"] in {"pending", "broadcast"} and sweep["transaction_hash"] is None
+                    sweep["status"] == "pending" and sweep["transaction_hash"] is None
                     for sweep in self.documents.read_objects(invoice, "sweeps")
                 ),
                 message=f"sweeps without gas: {invoice['sweeps']}",

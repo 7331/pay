@@ -1,26 +1,18 @@
-"""The static deposit addresses' reconcile checks (PLAN.md section 17), read only, as ``monero_reconciliation.py`` is
-for Monero; ``ReconciliationService`` runs them.
-
-- ``find_static_deposit_sweep_findings`` (in the outgoing operations check, so the watcher alerts them): a static
-  sweep unresolved past the stuck age (``operation_stuck``) and an address whose sweep failed (``sweep_blocked``,
-  alert kind ``sweep_failed``), each naming ``sweep-static-deposit-address``.
-- ``check_static_deposit_balances`` (``reconcile`` only, it reads every address): every static deposit address at the
-  finalized block; one holding at least a minimum sweep with no sweep under way (in a coin its sweeps move: not one
-  ``--skip-token`` left out), or whose balance could not be read.
-  These findings have no alert kind.
-"""
+"""What ``reconcile`` checks on static deposit addresses: sweeps that are stuck or failed, and money left on an address
+with no sweep under way. The watcher alerts only the sweeps, since reading every balance is too much for it."""
 
 from datetime import datetime, timedelta
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+import httpx
+
+from app.infrastructure.evm_rpc_api.client import EVMRPCClient
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, Multicall3Result
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.payments.chain_watcher.holdings_describer import HoldingsDescriber
 from app.payments.chain_watcher.models import ReconciliationCheckResult, ReconciliationFinding
 from app.payments.chains.asset_facts_service import AssetFactsService
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.operator_key_assets import OperatorKeyAssetsService
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
@@ -42,7 +34,7 @@ class StaticDepositReconciliationService:
 
     async def find_static_deposit_sweep_findings(
         self,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         *,
         now: datetime,
         stuck_after: timedelta,
@@ -97,9 +89,9 @@ class StaticDepositReconciliationService:
 
     async def check_static_deposit_balances(
         self,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         *,
-        rpc_client: EvmRpcClient,
+        rpc_client: EVMRPCClient,
         chain_unreadable_finding: ReconciliationFinding,
     ) -> ReconciliationCheckResult:
         """Every static deposit address at the finalized block: one holding at least a minimum sweep with no sweep under
@@ -123,16 +115,14 @@ class StaticDepositReconciliationService:
             for asset in chain.assets
         ]
 
-        async def read_finalized_balances(endpoint: EvmRpcEndpoint) -> tuple[BlockHeads, list[Multicall3Result]]:
+        async def read_finalized_balances(endpoint: EVMRPCEndpoint) -> tuple[BlockHeads, list[Multicall3Result]]:
             # Heads and balances from one endpoint: another may not know the pinned block hash.
             block_heads = await endpoint.read_block_heads()
             return block_heads, await endpoint.aggregate3(calls, block_hash=block_heads.finalized.hash)
 
         try:
             block_heads, results = await rpc_client.call_with_failover(read_finalized_balances)
-        except ConnectionError as error:
-            if not EvmRpcFailureReader().is_unavailable_or_reverted(error):
-                raise
+        except httpx.HTTPError:
             return ReconciliationCheckResult(
                 check_name="static_deposit_balances",
                 summary=f"{len(static_deposits)} static deposit addresses, balances not readable",

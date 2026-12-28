@@ -9,6 +9,7 @@ import { listOfferedSymbols } from "@/lib/payment_options"
 import { formatClockTime, formatDayHeading } from "@/lib/time_formatting"
 import { describeInvoiceAmount } from "@/pages/account_activity/invoice_descriptions"
 import { InvoiceStatusBadge } from "@/pages/account_activity/invoice_status_badge"
+import { ListLoadProblem } from "@/pages/account_activity/list_load_problem"
 import { LoadOlderButton } from "@/pages/account_activity/load_older_button"
 
 // An invoice the payer has not picked a coin for names its accepted coins up to this many, else how many.
@@ -49,8 +50,9 @@ export function AccountInvoiceList({
   paymentLinks: AccountPaymentLink[]
   onOpenInvoice(invoiceId: string): void
 }) {
-  if (invoiceList.loadError) return <p className="py-6 text-center text-sm text-destructive">Can't load invoices: {invoiceList.loadError}</p>
+  const loadProblem = <ListLoadProblem listName="invoices" list={invoiceList} />
   if (invoiceList.rows === null) {
+    if (invoiceList.loadError) return loadProblem
     return (
       <div className="mt-2 flex flex-col gap-2">
         {[0, 1, 2].map((placeholderIndex) => (
@@ -61,16 +63,20 @@ export function AccountInvoiceList({
   }
   if (invoiceList.rows.length === 0) {
     return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyTitle>No invoices yet</EmptyTitle>
-        </EmptyHeader>
-      </Empty>
+      <>
+        {loadProblem}
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>No invoices yet</EmptyTitle>
+          </EmptyHeader>
+        </Empty>
+      </>
     )
   }
   const paymentLinkById = new Map(paymentLinks.map((paymentLink) => [paymentLink.id, paymentLink]))
   return (
     <>
+      {loadProblem}
       <div id="invoice_list">
         {groupInvoicesByDay(invoiceList.rows).map((dayGroup) => (
           <section key={dayGroup.dayKey}>

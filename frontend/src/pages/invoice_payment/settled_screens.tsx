@@ -17,9 +17,11 @@ import type { PublicInvoice } from "@/lib/api_types"
 import { describePayerError } from "@/lib/payer_errors"
 import { readPayerStrings } from "@/lib/payer_language"
 import { readUsualFinalityMinutes } from "@/lib/payment_options"
+import { sumSeenAmount } from "@/lib/seen_amount"
 import { publicInvoiceApiPath } from "@/hooks/use_invoice_polling"
 import type { InvoicePageActions } from "@/pages/invoice_payment/invoice_page_actions"
 import { invoiceWasRefunded } from "@/pages/invoice_payment/invoice_refund_rules"
+import { RefundMessageLine, RefundRequestButton } from "@/pages/invoice_payment/refund_request_button"
 import {
   InvoiceContextLine,
   InvoiceFlagLines,
@@ -41,23 +43,13 @@ import {
   describeRefundUnderwayLine,
   invoiceIsOnMonero,
   describeUnderpaidRefundLine,
-  sumReceivedAndPendingAmount,
 } from "@/pages/invoice_payment/invoice_view_rules"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
 import { cn } from "@/lib/class_names"
 
-function RefundMessageLine({ pageActions }: { pageActions: InvoicePageActions }) {
-  if (!pageActions.refundMessage) return null
-  return (
-    <p data-testid="invoice_refund_message" role="status" className={pageActions.refundMessage.tone === "error" ? "text-center text-sm break-words text-destructive" : "text-center text-sm break-words text-muted-foreground"}>
-      {pageActions.refundMessage.text}
-    </p>
-  )
-}
-
 export function InvoiceConfirmingScreen({ invoice }: { invoice: PublicInvoice }) {
   const assetSymbol = invoice.asset?.symbol ?? ""
-  const amountSeen = sumReceivedAndPendingAmount(invoice)
+  const amountSeen = sumSeenAmount(invoice) ?? invoice.amount_due ?? "0"
   if (invoiceIsOnMonero(invoice)) return <MoneroConfirmingScreen invoice={invoice} amountSeen={amountSeen} />
   // From the chain's own `expected_finality_seconds`: a few seconds on Polygon, about 15 minutes on Arbitrum.
   const usualFinalityMinutes = readUsualFinalityMinutes(invoice.chain)
@@ -86,9 +78,9 @@ export function InvoiceConfirmingScreen({ invoice }: { invoice: PublicInvoice })
   )
 }
 
-// An XMR payment on its way (PLAN.md section 14): "Seen" while it sits in the pool (its amount is not on the wire, so
-// the ring holds an eye), then "Confirming 3 of 10" with the arc that far round and the amount credited so far. About
-// 20 minutes in all, so the line says roughly how long is left and the seller's contact stays in reach.
+// An XMR payment on its way: "Seen" while it sits in the pool (its amount is not on the wire, so the ring holds an eye),
+// then "Confirming 3 of 10" with the arc that far round and the amount credited so far. About 20 minutes in all, so the
+// line says roughly how long is left and the seller's contact stays in reach.
 function MoneroConfirmingScreen({ invoice, amountSeen }: { invoice: PublicInvoice; amountSeen: string }) {
   const assetSymbol = invoice.asset?.symbol ?? ""
   const confirmationProgress = describeMoneroConfirmationProgress(invoice)
@@ -121,7 +113,7 @@ function MoneroConfirmingScreen({ invoice, amountSeen }: { invoice: PublicInvoic
 
 // Paid (an overpay too): what arrived and the note, one sentence on the extra or on a partial the receiver accepted,
 // and one quiet link to the payment on the explorer. "Back to shop" goes to the seller's `success_url`, else its
-// `return_url` (2026-10-21).
+// `return_url`.
 export function InvoicePaidScreen({ invoice, pageActions }: { invoice: PublicInvoice; pageActions: InvoicePageActions }) {
   const latestPayment = invoice.payments.at(-1)
   const extraOutcome = describeExtraOutcome(invoice)
@@ -133,8 +125,8 @@ export function InvoicePaidScreen({ invoice, pageActions }: { invoice: PublicInv
       footer={
         shopUrlAfterPayment || invoice.refund_offer.is_available ? (
           <>
-            <RefundMessageLine pageActions={pageActions} />
-            {invoice.refund_offer.is_available ? pageActions.renderRefundRequestButton(shopUrlAfterPayment ? "secondary" : "default") : null}
+            <RefundMessageLine refundRequest={pageActions.refundRequest} />
+            {invoice.refund_offer.is_available ? <RefundRequestButton invoiceUrl={invoice.url} refundRequest={pageActions.refundRequest} variant={shopUrlAfterPayment ? "secondary" : "default"} /> : null}
             {shopUrlAfterPayment ? (
               <Button id="return_to_shop_link" asChild className={cn(primaryActionButtonClassName, "w-full")}>
                 <a href={shopUrlAfterPayment} rel="noopener">
@@ -205,10 +197,10 @@ export function InvoiceClosedScreen({ invoice, pageActions }: { invoice: PublicI
     <PageColumn
       topBar={<InvoiceTopBar />}
       footer={
-        pageActions.refundMessage || invoice.refund_offer.is_available ? (
+        pageActions.refundRequest.message || invoice.refund_offer.is_available ? (
           <>
-            <RefundMessageLine pageActions={pageActions} />
-            {invoice.refund_offer.is_available ? pageActions.renderRefundRequestButton("default") : null}
+            <RefundMessageLine refundRequest={pageActions.refundRequest} />
+            {invoice.refund_offer.is_available ? <RefundRequestButton invoiceUrl={invoice.url} refundRequest={pageActions.refundRequest} variant="default" /> : null}
           </>
         ) : undefined
       }
@@ -233,7 +225,7 @@ export function InvoiceClosedScreen({ invoice, pageActions }: { invoice: PublicI
   )
 }
 
-// What happens to an underpaid amount whose price ran out, from the API's refund offer (PLAN.md sections 4 and 6).
+// What happens to an underpaid amount whose price ran out, from the API's refund offer.
 function describePriceLapsedNextStep(invoice: PublicInvoice): string {
   const payerStrings = readPayerStrings()
   if (invoice.refund_offer.is_available) return payerStrings.priceLapsedNextStepRefreshOrGetBack
@@ -277,11 +269,11 @@ export function InvoicePriceLapsedScreen({
               <AlertDescription>{errorMessage}</AlertDescription>
             </Alert>
           ) : null}
-          <RefundMessageLine pageActions={pageActions} />
+          <RefundMessageLine refundRequest={pageActions.refundRequest} />
           <Button id="refresh_price_button" className={cn(primaryActionButtonClassName, "w-full")} disabled={isRefreshing} onClick={() => void refreshQuote()}>
             {isRefreshing ? <Spinner /> : <RefreshCw />} {payerStrings.refreshPrice}
           </Button>
-          {invoice.refund_offer.is_available ? pageActions.renderRefundRequestButton("secondary") : null}
+          {invoice.refund_offer.is_available ? <RefundRequestButton invoiceUrl={invoice.url} refundRequest={pageActions.refundRequest} variant="secondary" /> : null}
         </>
       }
     >

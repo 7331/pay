@@ -41,7 +41,7 @@ class AccountWebhookFailureReason(StrEnum):
     CONNECTION_FAILED = "connection_failed"
     UNRESOLVABLE_HOST = "unresolvable_host"
     # The host resolved to a loopback, private, link-local or other non-global address (SSRF guard).
-    REFUSED_ADDRESS = "refused_address"
+    ADDRESS_NOT_PUBLIC = "address_not_public"
     # The account removed its webhook (or Discord webhook) while this was pending.
     NO_WEBHOOK = "no_webhook"
     # Discord answered 429: retried after its `retry_after`, outside the retry schedule, until the schedule's span
@@ -51,7 +51,7 @@ class AccountWebhookFailureReason(StrEnum):
     # thread) was deleted in Discord or its token is wrong. Nothing more is sent to it until the account sets a Discord webhook again.
     DISCORD_WEBHOOK_DELETED = "discord_webhook_deleted"
     # Discord answered 400 to this message's body: never retried, so it can't hold the account's later messages.
-    DISCORD_REFUSED_MESSAGE = "discord_refused_message"
+    DISCORD_MESSAGE_INVALID = "discord_message_invalid"
     # Discord answered JSON code 220001: the webhook's channel is a forum or media channel, which takes a message only
     # into a thread (`thread_id` in the pasted URL). Never retried, like any other 400.
     DISCORD_THREAD_REQUIRED = "discord_thread_required"
@@ -90,3 +90,24 @@ class WebhookTestEventType(StrEnum):
     DEPOSIT_ADDRESS_STRAY_PAYMENT = StaticDepositAddressEventType.STRAY_PAYMENT.value
     DEPOSIT_ADDRESS_SWEPT = StaticDepositAddressEventType.SWEPT.value
     DEPOSIT_ADDRESS_SWEEP_FAILED = StaticDepositAddressEventType.SWEEP_FAILED.value
+
+
+class AccountWebhookErrorCode(StrEnum):
+    """Why a request about an account webhook fails: the answer's ``detail``."""
+
+    # Setting a Discord webhook another account already has: Discord limits per webhook (2026-10-13).
+    DISCORD_WEBHOOK_IN_USE = "discord_webhook_in_use"
+    # A test message while the account has no Discord webhook, or one Discord deleted.
+    DISCORD_WEBHOOK_NOT_SET = "discord_webhook_not_set"
+    # Not https://discord.com/api/webhooks/<id>/<token>, optionally with ?thread_id=<thread id>.
+    DISCORD_WEBHOOK_URL_INVALID = "discord_webhook_url_invalid"
+    # No sample exists for that event type.
+    EVENT_TYPE_NOT_SUPPORTED = "event_type_not_supported"
+    # Setting the alert reminder cadence on an account that is not the operator's: no other gets alerts.
+    NOT_OPERATOR_ACCOUNT = "not_operator_account"
+    WEBHOOK_DELIVERY_NOT_FOUND = "webhook_delivery_not_found"
+    # A test event or resend while the receiver's 410 Gone keeps the webhook disabled; setting the URL again turns it
+    # back on.
+    WEBHOOK_DISABLED = "webhook_disabled"
+    # A secret rotation or test event while the account has no webhook.
+    WEBHOOK_NOT_SET = "webhook_not_set"

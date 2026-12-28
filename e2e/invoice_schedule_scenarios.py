@@ -10,7 +10,7 @@ after its own and alone with ``--scenario scenario_invoice_schedules``:
   the period's invoice and move on, still one invoice and one event.
 - The invoice is paid on the fork until paid and swept. The next period, moved due, makes the second invoice.
 - Pause: a period moved due while paused makes nothing; resume bills from the next period still to come, not the one
-  missed; cancel ends it, and a resume after is 409.
+  missed; cancel ends it, and a resume after is 400.
 - A schedule with ``ends_after_invoice_count`` 1 makes its invoice at once and completes.
 - The docs' example responses for the schedule routes are captured, anonymised and compared with the committed file
   (or written with ``PAY_E2E_WRITE_DOCS_RESPONSES=1``), as merchant_operations_scenarios.py does for its keys.
@@ -27,7 +27,7 @@ from flow_command import Scenarios
 from fork_stack import ForkStack
 from gateway_api import SCENARIO_TIMEOUT_SECONDS
 from invoice_schedules import InvoiceSchedules
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from webhook_signature_check import WebhookSignatureCheck
 
 # The watcher's schedule pass runs every 15 s (backend/app/payments/invoice_schedules/runner_service.py): two passes.
@@ -42,7 +42,7 @@ class InvoiceScheduleScenarios:
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
         self.checks = stack.checks
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
 
     def scenarios(self) -> Scenarios:
@@ -79,7 +79,7 @@ class InvoiceScheduleScenarios:
         order_id_prefix = f"plan-{secrets.token_hex(4)}"
         invoice_schedule = await self.create_daily_schedule(schedules, order_id_prefix=order_id_prefix)
         schedule_id = str(invoice_schedule["id"])
-        await self.check_refusals(schedules, order_id_prefix=order_id_prefix)
+        await self.check_request_errors(schedules, order_id_prefix=order_id_prefix)
         self.checks.require(await schedules.list_invoices(schedule_id) == [], message="an invoice before the start")
 
         await schedules.move_back(schedule_id, order_id_prefix=order_id_prefix, days=1)
@@ -112,7 +112,9 @@ class InvoiceScheduleScenarios:
         action_captures = await self.check_pause_resume_and_cancel(
             schedules, schedule_id=schedule_id, order_id_prefix=order_id_prefix
         )
-        await self.check_remade_schedule_refused(schedules, schedule_id=schedule_id, order_id_prefix=order_id_prefix)
+        await self.check_remade_schedule_is_rejected(
+            schedules, schedule_id=schedule_id, order_id_prefix=order_id_prefix
+        )
         return action_captures, {
             "daily_schedule_id": schedule_id,
             "invoice_ids": [invoice["id"] for invoice in invoices],
@@ -145,12 +147,12 @@ class InvoiceScheduleScenarios:
         )
         return invoice_schedule
 
-    async def check_refusals(self, schedules: InvoiceSchedules, *, order_id_prefix: str) -> None:
+    async def check_request_errors(self, schedules: InvoiceSchedules, *, order_id_prefix: str) -> None:
         taken_reply = await schedules.post(
             amount="5", accepted_assets=schedules.usdc_on_fork, interval="weekly", order_id_prefix=order_id_prefix
         )
         self.checks.require(
-            taken_reply.status_code == 409 and taken_reply.json()["code"] == "order_id_prefix_taken",
+            taken_reply.status_code == 400 and taken_reply.json()["detail"] == "order_id_prefix_used_by_schedule",
             message=f"repeated prefix: {taken_reply.status_code} {taken_reply.text[:200]}",
         )
         two_ends_reply = await schedules.post(
@@ -167,7 +169,7 @@ class InvoiceScheduleScenarios:
             f"{schedules.url}/sch_{'1' * 22}", headers=schedules.bearer_headers
         )
         self.checks.require(
-            unknown_reply.status_code == 404 and unknown_reply.json()["code"] == "schedule_not_found",
+            unknown_reply.status_code == 404 and unknown_reply.json()["detail"] == "schedule_not_found",
             message=f"unknown schedule: {unknown_reply.status_code}",
         )
 
@@ -294,14 +296,14 @@ class InvoiceScheduleScenarios:
         self.checks.require(
             cancelled["status"] == "cancelled" and cancelled["ended_at"] is not None, message=f"cancelled {cancelled}"
         )
-        refused_resume = await schedules.post_action(schedule_id, action="resume", expected_status=409)
+        resume_error = await schedules.post_action(schedule_id, action="resume", expected_status=400)
         self.checks.require(
-            refused_resume["code"] == "schedule_state_conflict", message=f"resume after cancel {refused_resume}"
+            resume_error["detail"] == "schedule_cancelled", message=f"resume after cancel {resume_error}"
         )
         await schedules.post_action(schedule_id, action="cancel")
         return {"pause_schedule": paused, "resume_schedule": resumed, "cancel_schedule": cancelled}
 
-    async def check_remade_schedule_refused(
+    async def check_remade_schedule_is_rejected(
         self, schedules: InvoiceSchedules, *, schedule_id: str, order_id_prefix: str
     ) -> None:
         # Remade with the cancelled one's prefix, its first period on a day the cancelled one billed: that order id is
@@ -315,7 +317,7 @@ class InvoiceScheduleScenarios:
             starts_at=str(newest_billed_invoice["schedule_period_start"]),
         )
         self.checks.require(
-            remade_reply.status_code == 409 and remade_reply.json()["code"] == "order_id_prefix_taken",
+            remade_reply.status_code == 400 and remade_reply.json()["detail"] == "order_id_prefix_used_by_invoice",
             message=f"remade on a billed day: {remade_reply.status_code} {remade_reply.text[:200]}",
         )
 

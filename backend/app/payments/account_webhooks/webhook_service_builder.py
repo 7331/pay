@@ -7,7 +7,7 @@ from app.payments.chains.service import ChainsService
 
 class AccountWebhookServiceBuilder:
     """Makes the webhook service on a session with the process's settings: the invoices domain, below this one, gets
-    ``build_account_webhook_service`` as its ``InvoiceCallbackUrlCheck``."""
+    ``build_account_webhook_service`` as its ``InvoiceCallbackURLCheck``."""
 
     def __init__(
         self,

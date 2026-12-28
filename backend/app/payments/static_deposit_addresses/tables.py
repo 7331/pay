@@ -1,8 +1,5 @@
-"""Static deposit addresses and the money each received (PLAN.md section 17; migration 0033).
-
-Amounts are base units of the payment's asset (``BaseUnits``, numeric(78,0)); USD values are numeric(20,2), the
-price kept with 18 decimals.
-"""
+"""Static deposit addresses and the money each received (PLAN.md section 17). Amounts are in the coin's base units, USD
+values have 2 decimals and prices 18."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -26,7 +23,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, BaseUnits
-from app.shared.identifiers import PublicIdGenerator
+from app.shared.identifiers import PublicIDGenerator
 
 ADDRESS_LENGTH = 42
 HASH_LENGTH = 66
@@ -90,10 +87,9 @@ STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX = "sdp_"
 
 
 class StaticDepositPayment(Base):
-    """One rise in what an address received in one coin, or one Transfer log of it. ``transaction_hash`` and
-    ``sender`` are None for money no Transfer log explained (a native payment, a contract's internal transfer, a log
-    read that failed). ``credited`` rows are the account's payments; the others are wrong-coin money, swept all the
-    same."""
+    """One payment into a static address, or a rise in its balance that no Transfer log explains, which has no
+    ``transaction_hash`` and no ``sender``. A row that is not ``credited`` is money in the wrong coin, which is swept
+    all the same."""
 
     __tablename__ = "static_deposit_payments"
     __table_args__ = (
@@ -112,7 +108,7 @@ class StaticDepositPayment(Base):
     # The payment's id on the wire (`sdp_...`, migration 0038); the integer key stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: PublicIdGenerator().generate_public_id(STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX),
+        default=lambda: PublicIDGenerator().generate_public_id(STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX),
         server_default=text(f"generate_public_id('{STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX}')"),
     )
     static_deposit_address_id: Mapped[str] = mapped_column(ForeignKey("static_deposit_addresses.id"))

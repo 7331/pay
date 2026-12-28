@@ -1,9 +1,22 @@
 """Queries for account_webhook_endpoints, account_discord_webhooks and account_webhook_deliveries; no decisions."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import ColumnElement, DateTime, ScalarSelect, case, delete, func, or_, select, true, update
+from sqlalchemy import (
+    ColumnElement,
+    DateTime,
+    ScalarSelect,
+    and_,
+    case,
+    delete,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -148,11 +161,9 @@ class AccountWebhookRepository:
         encrypted_discord_webhook_token: bytes,
         discord_thread_id: str | None,
     ) -> None:
-        """Sets or replaces the account's Discord webhook; a replaced one counts as not deleted in Discord. The row's
-        ``created_at`` stays: events after the first set are sent. Another webhook drops the old one's hold (its rate
-        limit or a failed message's retry), so the account's messages may go now; a pass that has them out keeps its
-        lease. Raises IntegrityError on ``uq_account_discord_webhooks_discord_webhook_id`` when another account has
-        that webhook."""
+        """Sets or replaces the account's Discord webhook. Replacing it drops the old one's wait (its rate limit or a
+        failed message's retry), so the messages go to the new one now, but a pass that is sending keeps its lease.
+        Raises ``IntegrityError`` when another account has that webhook."""
         statement = insert(AccountDiscordWebhook).values(
             account_id=account_id,
             discord_webhook_id=discord_webhook_id,
@@ -341,27 +352,51 @@ class AccountWebhookRepository:
             )
         )
 
-    async def claim_due_webhook_deliveries(self, *, limit: int, lease: timedelta) -> list[AccountWebhookDelivery]:
-        """Takes up to ``limit`` pending webhook and invoice callback deliveries (both signed Standard Webhooks) that are
-        due, oldest due first, and pushes each one's
-        ``next_attempt_at`` out by ``lease`` while its attempt is out (``FOR UPDATE SKIP LOCKED``: a second API takes
-        others). An attempt whose outcome is never recorded (a crash) is due again when the lease ends."""
+    async def claim_due_webhook_deliveries(
+        self, *, limit: int, limit_per_account: int, attempts_out_by_account_id: Mapping[int, int], lease: timedelta
+    ) -> list[AccountWebhookDelivery]:
+        """Takes due webhook and invoice callback deliveries, every account's oldest before anyone's second, and never so
+        many of one account that it has more than ``limit_per_account`` out. Each is leased while its attempt is out, so
+        one whose outcome is never recorded (a crash) is due again when the lease ends."""
+        if limit <= 0:
+            return []
         now = func.clock_timestamp(type_=DateTime(timezone=True))
+        is_due_webhook = and_(
+            AccountWebhookDelivery.receiver_kind.in_(
+                [
+                    AccountWebhookReceiverKind.STANDARD_WEBHOOK.value,
+                    AccountWebhookReceiverKind.INVOICE_CALLBACK.value,
+                ]
+            ),
+            AccountWebhookDelivery.status == AccountWebhookDeliveryStatus.PENDING.value,
+            AccountWebhookDelivery.next_attempt_at <= now,
+        )
+        place_in_account = (
+            func.row_number()
+            .over(
+                partition_by=AccountWebhookDelivery.account_id,
+                order_by=(AccountWebhookDelivery.next_attempt_at, AccountWebhookDelivery.id),
+            )
+            .label("place_in_account")
+        )
+        ranked_deliveries = (
+            select(AccountWebhookDelivery.id, AccountWebhookDelivery.account_id, place_in_account)
+            .where(is_due_webhook)
+            .subquery()
+        )
+        attempts_out = (
+            case(dict(attempts_out_by_account_id), value=ranked_deliveries.c.account_id, else_=0)
+            if attempts_out_by_account_id
+            else literal(0)
+        )
         due_delivery_ids = (
             select(AccountWebhookDelivery.id)
-            .where(
-                AccountWebhookDelivery.receiver_kind.in_(
-                    [
-                        AccountWebhookReceiverKind.STANDARD_WEBHOOK.value,
-                        AccountWebhookReceiverKind.INVOICE_CALLBACK.value,
-                    ]
-                ),
-                AccountWebhookDelivery.status == AccountWebhookDeliveryStatus.PENDING.value,
-                AccountWebhookDelivery.next_attempt_at <= now,
-            )
-            .order_by(AccountWebhookDelivery.next_attempt_at)
+            .join(ranked_deliveries, ranked_deliveries.c.id == AccountWebhookDelivery.id)
+            # Checked again on the row itself: another process may have taken it since it was ranked.
+            .where(is_due_webhook, ranked_deliveries.c.place_in_account + attempts_out <= limit_per_account)
+            .order_by(ranked_deliveries.c.place_in_account, AccountWebhookDelivery.next_attempt_at)
             .limit(limit)
-            .with_for_update(skip_locked=True)
+            .with_for_update(skip_locked=True, of=AccountWebhookDelivery)
             .scalar_subquery()
         )
         return await self.lease_deliveries(due_delivery_ids, now=now, lease=lease)
@@ -369,13 +404,9 @@ class AccountWebhookRepository:
     async def claim_due_discord_deliveries(
         self, *, limit: int, messages_per_account: int, lease: timedelta
     ) -> tuple[list[AccountWebhookDelivery], dict[int, datetime]]:
-        """Takes up to ``limit`` due Discord messages, at most ``messages_per_account`` of each account, from accounts
-        whose sends are neither held (``next_discord_send_at``) nor leased to another pass, the least recently sent
-        accounts first (``next_discord_send_at`` is when a pass last ended theirs) and each account's in event order;
-        leases those accounts for ``lease`` (``discord_send_lease_ends_at``). The webhook rows are locked ``FOR UPDATE
-        SKIP LOCKED`` while claiming, so two passes never take the same account's messages. Answers the messages by
-        id and each account's lease end, which its outcomes must still match to be recorded. A crash leaves the leases
-        to run out."""
+        """Takes due messages of accounts that are not waiting and that no other pass is sending for, the least recently
+        sent account first. Each account is leased until the time returned for it, so two passes never send one
+        account's messages, and after a crash the lease just runs out."""
         now = func.clock_timestamp(type_=DateTime(timezone=True))
         due_discord_delivery_exists = (
             select(AccountWebhookDelivery.id)

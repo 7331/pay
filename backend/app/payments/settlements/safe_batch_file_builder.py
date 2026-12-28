@@ -11,7 +11,7 @@ from pydantic import JsonValue
 from pydantic_core import to_json
 
 from app.infrastructure.safe_api.models import SafeCall
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 
 TRANSACTION_BUILDER_VERSION = "1.18.0"
 
@@ -20,7 +20,7 @@ class SafeBatchFileBuilder:
     """Builds the batch file the owner loads in the Safe app to sign the treasury's setup calls."""
 
     def build_batch(
-        self, calls: list[SafeCall], *, chain: EvmChainConfiguration, safe_address: str
+        self, calls: list[SafeCall], *, chain: EVMChainConfiguration, safe_address: str
     ) -> dict[str, JsonValue]:
         """A batch file the Safe app's Transaction Builder loads, its ``meta.checksum`` as ``calculateChecksum`` makes it
         (keccak of the batch serialized with ``meta.name`` null)."""

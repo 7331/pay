@@ -11,11 +11,9 @@ import {
 } from "@/pages/account_activity/invoice_descriptions"
 
 // Whether this page can pop a notification itself. The constructor exists on Android Chrome and Samsung Internet but
-// always throws a TypeError there, and on iOS it works only in a home-screen web app (MDN browser-compat-data,
-// api.Notification.Notification, https://developer.mozilla.org/en-US/docs/Web/API/Notification/Notification#browser_compatibility),
-// so the bell would ask for a permission that never pops anything. Probed only before permission is granted: then the
-// constructor checks permission in parallel and just fires `error`, showing nothing (WHATWG Notifications, "new
-// Notification(title, options)" steps 1 and 5, https://notifications.spec.whatwg.org/#dom-notification-notification).
+// always throws a TypeError there, so the bell would ask for a permission that never pops anything
+// (https://developer.mozilla.org/en-US/docs/Web/API/Notification/Notification#browser_compatibility). Probed only before
+// permission is granted: the constructor then shows nothing.
 export function readNotificationPermission(): NotificationPermission | "unsupported" {
   if (!("Notification" in window)) return "unsupported"
   if (Notification.permission === "default") {

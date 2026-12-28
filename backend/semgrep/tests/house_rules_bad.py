@@ -13,7 +13,7 @@ import aiohttp
 import requests
 from pydantic import BaseModel
 
-from app.lifespan.resources import ApiResources
+from app.lifespan.resources import APIResources
 from app.payments.invoices.models import Invoice
 
 
@@ -31,8 +31,11 @@ class BadRuntimeProtocol(Protocol):
     value: int
 
 
+class BadApiName: ...
+
+
 class BadResourceService:
-    def __init__(self, resources: ApiResources) -> None:
+    def __init__(self, resources: APIResources) -> None:
         self.resources = resources
 
 
@@ -64,8 +67,8 @@ def bad_exception_translation(exc: Exception) -> None:
     raise ValueError(str(exc))
 
 
-def bad_refusal_translation(exc: Exception) -> None:
-    raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=str(exc))
+def bad_http_error_translation(exc: Exception) -> None:
+    raise HTTPException(status_code=400, detail=str(exc))
 
 
 def bad_app_state(request) -> None:

@@ -1,7 +1,7 @@
-// `/settings`' "Passkeys" row (count) and its sheet (2026-10-11, rows 2026-10-14): the list with the one this session
-// signed in with marked, rename (a step in the same sheet), add, and delete after an AlertDialog; the last one cannot
-// go. Adding and deleting each ask one of the account's passkeys first (a fresh passkey check), so a stolen session
-// can't swap the owner's passkeys for its own; the sheet stays open while that prompt is up.
+// `/settings`' "Passkeys" row (count) and its sheet: the list with the one this session signed in with marked, rename
+// (a step in the same sheet), add, and delete after an AlertDialog; the last one cannot go. Adding and deleting each
+// ask one of the account's passkeys first (a fresh passkey check), so a stolen session can't swap the owner's passkeys
+// for its own; the sheet stays open while that prompt is up.
 import { ArrowLeft, Fingerprint, KeyRound, Pencil, Plus, Trash2 } from "lucide-react"
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { toast } from "sonner"
@@ -231,6 +231,8 @@ export function AccountPasskeySettings() {
   )
 }
 
+const maximumPasskeyNameLength = 100
+
 function PasskeyRenameForm({ renamedPasskey, onDone }: { renamedPasskey: AccountPasskey; onDone(passkeyWasRenamed: boolean): void }) {
   const [labelText, setLabelText] = useState(renamedPasskey.label)
   const [renameError, setRenameError] = useState("")
@@ -241,6 +243,10 @@ function PasskeyRenameForm({ renamedPasskey, onDone }: { renamedPasskey: Account
     const trimmedLabel = labelText.trim()
     if (!trimmedLabel) {
       setRenameError("Give it a name, like “Phone” or “Work laptop”.")
+      return
+    }
+    if (trimmedLabel.length > maximumPasskeyNameLength) {
+      setRenameError(`At most ${maximumPasskeyNameLength} characters.`)
       return
     }
     setIsRenaming(true)
@@ -260,7 +266,6 @@ function PasskeyRenameForm({ renamedPasskey, onDone }: { renamedPasskey: Account
         <FieldLabel htmlFor="settings_passkey_label_input">Name</FieldLabel>
         <Input
           id="settings_passkey_label_input"
-          maxLength={100}
           autoComplete="off"
           value={labelText}
           aria-invalid={Boolean(renameError)}

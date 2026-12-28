@@ -4,7 +4,7 @@ import asyncio
 import time
 
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from settlement_records import SettlementRecords
 from watcher_container import WatcherContainer
 
@@ -27,10 +27,11 @@ class DeferredRefundScenarios:
         self.compose = stack.compose
         self.watcher = WatcherContainer(stack)
         self.records = SettlementRecords(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.stray_payer = stack.accounts.create()
         self.overpaying_payer = stack.accounts.create()
         self.unseen_payer = stack.accounts.create()
+        self.late_found_payer = stack.accounts.create()
 
     def are_stray_payments_final(self, invoice: dict[str, object]) -> bool:
         stray_payments = self.documents.read_objects(invoice, "stray_payments")
@@ -126,8 +127,9 @@ class DeferredRefundScenarios:
             )
             warned_invoice_ids = {
                 record["invoice_id"]
-                for record in await self.watcher.read_log_records(operation="invoice_auto_refund_deferred")
-                if record.get("level") == "WARNING"
+                for record in await self.watcher.read_log_records(
+                    message="Automatic refund not decided for want of a price; the watcher decides it again every tick"
+                )
             }
             self.checks.require(
                 {stray_invoice_id, overpay_invoice_id} <= warned_invoice_ids,
@@ -166,11 +168,9 @@ class DeferredRefundScenarios:
                 await self.records.read_invoice_flag(invoice_id, condition="automatic_refund_deferred_since IS NULL"),
                 message=f"{invoice_id}: still marked deferred after its refund",
             )
-        decided_records = [
-            record
-            for record in await self.watcher.read_log_records(operation="invoice_auto_refund_deferred")
-            if record.get("level") == "INFO"
-        ]
+        decided_records = await self.watcher.read_log_records(
+            message="Deferred automatic refund decided once a price was readable"
+        )
         return {
             "stray_invoice": stray_invoice_id,
             "overpay_invoice": overpay_invoice_id,
@@ -252,3 +252,59 @@ class DeferredRefundScenarios:
         )
         return {"invoice_id": invoice_id, "transaction_hash": transaction_hash, "stray_rows": stray_rows,
                 "refunds": invoice["refunds"], "refunded_wei": refunded_wei}  # fmt: skip
+
+    async def scenario_payment_credited_before_its_sender_is_found(self) -> dict[str, object]:
+        """A native payment made while the watcher was down, under more blocks than one tick reads: the invoice is credited
+        first, later ticks find the sender, and the overpaid part then goes back to them once."""
+        payer = self.late_found_payer.address
+        invoice = await self.api.create_invoice(
+            amount="1",
+            currency="USD",
+            asset_symbols=[self.network.native_symbol],
+            destination_address=self.stack.operator_destination_address,
+            note="e2e sender found after the credit",
+        )
+        invoice_id = str(invoice["id"])
+        # The fork's block times trail the wall clock: start the quote earlier so it values the payment.
+        await self.database.run_sql(
+            f"UPDATE price_quotes SET created_at = now() - interval '10 minutes' WHERE invoice_id = '{invoice_id}'",  # noqa: S608
+        )
+        paid_wei = self.chain.to_base_units(str(invoice["amount_due"]), decimals=18) + 20 * self.network.native_unit_wei
+        await asyncio.sleep(3)  # the watcher reads the new deposit once before it stops
+        await self.watcher.stop()
+        try:
+            transaction_hash = await self.chain.send_transaction(
+                sender=payer, to=str(invoice["deposit_address"]), value_wei=paid_wei
+            )
+            await self.chain.wait_for_receipt(transaction_hash)
+            payer_balance = await self.chain.read_native_balance(payer)
+            # Inside the blocks the watcher looks back over, but more than the 50 one tick reads.
+            await self.chain.call("anvil_mine", hex(self.network.native_attribution_window_blocks - 50))
+        finally:
+            await self.watcher.start()
+        invoice = await self.api.wait_for_invoice(
+            invoice_id, description="final overpay refund", condition=self.api.is_last_refund_final
+        )
+        await asyncio.sleep(5)  # a few more ticks: no second refund
+        invoice = await self.api.read_invoice(invoice_id)
+        self.checks.require(invoice["status"] == "overpaid", message=f"status {invoice['status']}, expected overpaid")
+        payments = self.documents.read_objects(invoice, "payments")
+        self.checks.require(
+            len(payments) == 1
+            and payments[0]["from_address"] == payer
+            and payments[0]["transaction_hash"] == transaction_hash,
+            message=f"payments {payments}, expected the one the payer sent",
+        )
+        refunded_wei = await self.chain.read_native_balance(payer) - payer_balance
+        refund_wei = self.chain.to_base_units(
+            str(self.documents.read_value(invoice, "refunds", 0, "amount")), decimals=18
+        )
+        self.checks.require(
+            refunded_wei == refund_wei
+            and 19 * self.network.native_unit_wei < refund_wei < 21 * self.network.native_unit_wei,
+            message=f"payer got {refunded_wei} wei back, the refund says {refund_wei}",
+        )
+        self.checks.require(
+            await self.records.count_operations(invoice_id, kind="refund") == 1, message="not exactly one refund"
+        )
+        return {"invoice_id": invoice_id, "transaction_hash": transaction_hash, "refunded_wei": refunded_wei}

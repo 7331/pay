@@ -1,7 +1,7 @@
 """The sample events of "Send test event", for merchant_operations_scenarios.py."""
 
 from fork_stack import ForkStack, MerchantAccount
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from webhook_signature_check import WebhookSignatureCheck
 
 SAMPLE_EVENT_TYPES = [
@@ -27,7 +27,7 @@ class SampleWebhookEvents:
         self.checks = stack.checks
         self.webhook_receiver = stack.webhook_receiver
         self.merchant = merchant
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def send(self) -> dict[str, object]:
         """Every sample event type, then an unknown one (400); returns the first delivery view."""

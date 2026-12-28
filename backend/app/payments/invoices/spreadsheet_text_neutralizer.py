@@ -8,17 +8,13 @@ FORMULA_AFTER_SEMICOLON_PATTERN = re.compile(rf";(\s*)(?=[=+\-@{FULL_WIDTH_FORMU
 
 
 class SpreadsheetTextNeutralizer:
-    """Keeps text a person typed from running as a spreadsheet formula.
-
-    Text a person typed (note, order id) gets a leading ``'`` when it, or what follows its leading whitespace, starts
-    with ``=``, ``+``, ``-``, ``@``, a tab, CR or LF or the full-width forms of the first four (U+FF1D, U+FF0B, U+FF0D,
-    U+FF20); and a ``'`` goes after any ``;`` (and the whitespace after it) that one of those eight signs follows, so a
-    sheet that splits on ``;`` runs no formula either (OWASP's trigger list,
-    https://owasp.org/www-community/attacks/CSV_Injection). OWASP notes Excel may still run one after a save and reopen.
-    """
+    """Keeps typed text (a note, an order id) from running as a spreadsheet formula by putting ``'`` in front of it, and
+    after a ``;`` too, because some sheets split there. The characters are OWASP's
+    (https://owasp.org/www-community/attacks/CSV_Injection), which warns that Excel may still run one after a save and
+    reopen."""
 
     def neutralize_formula_text(self, text: str | None) -> str:
-        """Typed text as a spreadsheet shows it, never run: see the class docstring for the rule."""
+        """Typed text as a spreadsheet shows it, never run."""
         if not text:
             return ""
         # A sheet opened with ``;`` as its separator splits here; each piece must not start a formula either.

@@ -1,35 +1,19 @@
-"""OperatorKeyService: operator key states on one session (2026-10-13; PLAN.md section 5, operator keys).
-
-- A configured key gets its ``operator_key_states`` row (``active``) when the watcher first sees it, and its
-  ``operator_nonces`` row is then made or moved up to its ``latest`` transaction count, the highest any endpoint
-  answers (never down): what the key did before this system first saw it is adopted, not taken as a leak. A row older
-  than the state row counts too: main's allocator before 2026-10-13 absorbed by-hand sends at ``pending``, so the
-  refund key's row can be behind.
-- Leak: a key whose nonce (at ``latest``, or ``pending`` when the runner is about to sign) is past what the allocator
-  handed out (``operator_nonces.next_nonce``) was used elsewhere. It is frozen: it never signs and gets no work again,
-  and its in-flight operations end by the existing nonce-taken-elsewhere path. Only the owner's ``operator
-  unfreeze-key`` makes it active again, moving its ``next_nonce`` up to the chain's pending count so it is not frozen
-  again for the nonces it used meanwhile. That CLI (and ``retire-key``) first refuses a frozen key with a nonce it
-  was handed but never used (``abandoned_nonce_service.py``).
-- ``operator retire-key``: no new work; once it has no active operation the watcher sends what it holds back to the
-  treasury Safe (``operator_key_maintenance_service.py``).
-"""
+"""Tracks each operator key as active, frozen or retired (PLAN.md section 5.1). A key whose nonce on chain is past what
+we handed out was used somewhere else, so it is frozen and never signs again until the owner unfreezes it. What a key
+did before we first saw it is not a leak, so a new key starts at its current nonce."""
 
 from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
 from app.payments.settlements.enums import OperatorKeyRole, OperatorKeyStatus
-from app.payments.settlements.models import OperatorKeyStatusChanged
 from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyStateValue
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OperatorKeyState, OperatorNonce
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 NEW_KEY_REASON = "configured key first seen"
 
@@ -53,9 +37,8 @@ class OperatorKeyService:
     async def ensure_key_states(
         self, chain_key: str, *, addresses: OperatorKeyAddresses, latest_nonce_by_address: dict[str, int]
     ) -> list[OperatorKeyStateValue]:
-        """A row for every configured key; a key seen for the first time is adopted at its ``latest`` count (module
-        docstring). Every row of the chain, configured or not, comes back. A configured key's role follows the
-        configuration."""
+        """Adds a row for every configured key, starting a new one at its ``latest`` nonce, and returns every key of the
+        chain, configured or not. A configured key's role follows the configuration."""
         now = datetime.now(UTC)
         for address in self.operator_key_facts_service.list_all_addresses(addresses):
             role = self.operator_key_facts_service.find_role(addresses, address=address) or OperatorKeyRole.SWEEPER
@@ -132,24 +115,71 @@ class OperatorKeyService:
         await self.change_status(key_state, status=OperatorKeyStatus.FROZEN, reason=reason)
         return True
 
-    async def retire_key(self, chain_key: str, *, operator_address: str) -> OperatorKeyStateValue:
+    async def lock_if_frozen(self, chain_key: str, *, operator_address: str) -> bool:
+        """True when the key is frozen; it then stays so until this transaction ends."""
+        key_state = await self.repository.find_operator_key_state(
+            chain_key, operator_address=operator_address, lock=True
+        )
+        return key_state is not None and key_state.status == OperatorKeyStatus.FROZEN
+
+    async def find_abandoned_nonces(
+        self, chain_key: str, *, operator_address: str, latest_transaction_count: int
+    ) -> list[int]:
+        """Nonces the key was given but never used, which hold up every later one. ``latest_transaction_count`` must be
+        read before this, so a nonce handed out between the two reads is in the rows read."""
+        next_nonces = await self.repository.read_next_nonces(chain_key, operator_addresses=[operator_address])
+        held_nonces = await self.repository.list_active_operation_nonces(chain_key, operator_address=operator_address)
+        return [
+            nonce
+            for nonce in range(latest_transaction_count, next_nonces.get(operator_address, 0))
+            if nonce not in held_nonces
+        ]
+
+    async def raise_if_nonces_are_abandoned(
+        self, chain_key: str, *, operator_address: str, latest_transaction_count: int
+    ) -> None:
+        """A key may sign again (unfrozen, or retired for its returns) only with no nonce gap before its next one."""
+        abandoned_nonces = await self.find_abandoned_nonces(
+            chain_key, operator_address=operator_address, latest_transaction_count=latest_transaction_count
+        )
+        if not abandoned_nonces:
+            return
+        raise ValueError(
+            f"nonces {', '.join(str(nonce) for nonce in abandoned_nonces)} of {operator_address} were handed out but "
+            "never used (its sweeps or top-ups ended while it was frozen); every later transaction would wait behind "
+            f"them. Fill them first: `operator fill-abandoned-nonces --chain {chain_key} --address "
+            f"{operator_address}`, then run this again"
+        )
+
+    async def retire_key(
+        self, chain_key: str, *, operator_address: str, latest_transaction_count: int
+    ) -> OperatorKeyStateValue:
         key_state = await self.lock_key_state(chain_key, operator_address=operator_address)
         if key_state.status == OperatorKeyStatus.RETIRED:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.OPERATOR_KEY_STATUS_CONFLICT, message="that key is already retired"
-            )
+            raise ValueError("that key is already retired")
+        await self.raise_if_nonces_are_abandoned(
+            chain_key, operator_address=operator_address, latest_transaction_count=latest_transaction_count
+        )
         await self.change_status(key_state, status=OperatorKeyStatus.RETIRED, reason="retired by the owner")
         return self.build_key_state_value(key_state)
 
     async def unfreeze_key(
-        self, chain_key: str, *, operator_address: str, reason: str, pending_transaction_count: int
+        self,
+        chain_key: str,
+        *,
+        operator_address: str,
+        reason: str,
+        latest_transaction_count: int,
+        pending_transaction_count: int,
     ) -> OperatorKeyStateValue:
-        """``active`` again, its allocator row moved up to the chain's pending count (the nonces used elsewhere)."""
+        """``active`` again, its allocator row moved up to the chain's pending count (the nonces used elsewhere). The
+        nonces are checked with the key's row locked, so the watcher gives none up in between."""
         key_state = await self.lock_key_state(chain_key, operator_address=operator_address)
         if key_state.status != OperatorKeyStatus.FROZEN:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.OPERATOR_KEY_STATUS_CONFLICT, message=f"that key is {key_state.status.value}, not frozen"
-            )
+            raise ValueError(f"that key is {key_state.status.value}, not frozen")
+        await self.raise_if_nonces_are_abandoned(
+            chain_key, operator_address=operator_address, latest_transaction_count=latest_transaction_count
+        )
         nonce_row = await self.repository.lock_operator_nonce(chain_key, operator_address=operator_address)
         if nonce_row is None:
             await self.repository.insert_operator_nonce(
@@ -167,9 +197,7 @@ class OperatorKeyService:
             chain_key, operator_address=operator_address, lock=True
         )
         if key_state is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.OPERATOR_KEY_NOT_FOUND, message=f"no operator key {operator_address} on {chain_key}"
-            )
+            raise ValueError(f"no operator key {operator_address} on {chain_key}")
         return key_state
 
     async def change_status(self, key_state: OperatorKeyState, *, status: OperatorKeyStatus, reason: str) -> None:
@@ -178,13 +206,12 @@ class OperatorKeyService:
         key_state.reason = reason[:200]
         key_state.changed_at = datetime.now(UTC)
         await self.repository.session.flush()
-        logger.emit(
-            OperatorKeyStatusChanged(
-                chain_key=key_state.chain_key,
-                key_id=key_state.id,
-                operator_address=key_state.operator_address,
-                previous_status=previous_status.value,
-                status=status.value,
-                reason=key_state.reason,
-            ),
+        logger.warning(
+            "An operator key changed status",
+            chain_key=key_state.chain_key,
+            key_id=key_state.id,
+            operator_address=key_state.operator_address,
+            previous_status=previous_status.value,
+            status=status.value,
+            reason=key_state.reason,
         )

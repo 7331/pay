@@ -1,10 +1,11 @@
+from http import HTTPStatus
 import re
 from urllib.parse import quote, urlsplit
 
-from app.payments.accounts.enums import SupportContactKind
+from fastapi import HTTPException
+
+from app.payments.accounts.enums import AccountErrorCode, SupportContactKind
 from app.payments.accounts.models import SellerSupportContact
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
 
 SUPPORT_CONTACT_MAXIMUM_LENGTH = 200
 # A Telegram username: 5 to 32 of a-z, 0-9 and _.
@@ -14,10 +15,6 @@ TELEGRAM_HANDLE_PATTERN = re.compile(r"@([A-Za-z0-9_]{5,32})")
 EMAIL_ADDRESS_PATTERN = re.compile(
     r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
-)
-SUPPORT_CONTACT_REFUSAL = (
-    "support_contact: an email address, a Telegram handle like @name (5 to 32 letters, digits or _), "
-    "or an https:// link"
 )
 
 
@@ -72,5 +69,5 @@ class SupportContactParser:
             len(trimmed_support_contact) > SUPPORT_CONTACT_MAXIMUM_LENGTH
             or self.parse_support_contact(trimmed_support_contact) is None
         ):
-            raise ApiRefusalBuilder().build(ApiErrorCode.VALIDATION_ERROR, message=SUPPORT_CONTACT_REFUSAL)
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.SUPPORT_CONTACT_INVALID)
         return trimmed_support_contact

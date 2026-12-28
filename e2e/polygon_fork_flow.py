@@ -90,9 +90,13 @@ those with refunds: those pay the operator's own address, the only receiver the 
 33. The shapes a client is most likely to get wrong: before the payer's pick an invoice names no network, no coin and
     no deposit, only its ``payment_options``; a quantity link answers no invoices, its own list route pages them by
     ``next_cursor``; a request field the API does not take is refused by its name, never ignored.
+34. A top-up mined before an underpaid invoice's ``underpaid_open_until`` but final only after it: the invoice stays
+    open until the top-up is final, then it is paid, with nothing flagged late.
+35. A native payment made while the watcher is down, under more blocks than one tick reads: credited at once, its sender
+    found by later ticks, and the overpaid part refunded to them once.
 
-Where they are: `invoice_payment_scenarios.py` (1-5, 12, 13), `payment_finality_scenarios.py` (6, 14, 15),
-`refund_scenarios.py` (7-9, 11), `operator_safety_net_scenarios.py` (0, 10, 21), `deferred_refund_scenarios.py` (16, 17),
+Where they are: `invoice_payment_scenarios.py` (1-5, 12, 13), `payment_finality_scenarios.py` (6, 14, 15, 34),
+`refund_scenarios.py` (7-9, 11), `operator_safety_net_scenarios.py` (0, 10, 21), `deferred_refund_scenarios.py` (16, 17, 35),
 `failed_resolve_scenarios.py` (18-20), `api_token_webhook_scenarios.py` (22), `discord_message_scenarios.py` (23),
 `frozen_token_scenarios.py` (24), `invoice_api_scenarios.py` (25, 33), `invoice_callback_scenarios.py` (26) and the
 modules named above. This file puts them in order.
@@ -104,14 +108,14 @@ goes to the scratch folder; the stack is removed at the end unless --keep-stack.
 
 import sys
 
-from api_token_webhook_scenarios import ApiTokenWebhookScenarios
+from api_token_webhook_scenarios import APITokenWebhookScenarios
 from deferred_refund_scenarios import DeferredRefundScenarios
 from discord_message_scenarios import DiscordMessageScenarios
 from failed_resolve_scenarios import FailedResolveScenarios
 from flow_command import FlowCommand, Scenarios
 from fork_stack import ForkStack
 from frozen_token_scenarios import FrozenTokenScenarios
-from invoice_api_scenarios import InvoiceApiScenarios
+from invoice_api_scenarios import InvoiceAPIScenarios
 from invoice_callback_scenarios import InvoiceCallbackScenarios
 from invoice_payment_scenarios import InvoicePaymentScenarios
 from invoice_schedule_scenarios import InvoiceScheduleScenarios
@@ -135,10 +139,10 @@ class PolygonForkScenarios:
         self.refunds = RefundScenarios(stack)
         self.deferred_refunds = DeferredRefundScenarios(stack)
         self.failed_resolves = FailedResolveScenarios(stack)
-        self.api_token_webhook = ApiTokenWebhookScenarios(stack)
+        self.api_token_webhook = APITokenWebhookScenarios(stack)
         self.discord_messages = DiscordMessageScenarios(stack)
         self.frozen_token = FrozenTokenScenarios(stack)
-        self.invoice_api = InvoiceApiScenarios(stack)
+        self.invoice_api = InvoiceAPIScenarios(stack)
         self.invoice_callback = InvoiceCallbackScenarios(stack)
         self.operator_keys = OperatorKeyScenarios(stack)
         self.merchant_operations = MerchantOperationsScenarios(stack)
@@ -163,8 +167,10 @@ class PolygonForkScenarios:
             "scenario_accept_partial_after_a_third_party_sweep": self.payments.scenario_accept_partial_after_a_third_party_sweep,
             "scenario_paid_inside_the_quote_final_after_it": self.payment_finality.scenario_paid_inside_the_quote_final_after_it,
             "scenario_token_payment_reorged_to_another_log_index": self.payment_finality.scenario_token_payment_reorged_to_another_log_index,
+            "scenario_top_up_final_after_the_deadline": self.payment_finality.scenario_top_up_final_after_the_deadline,
             "scenario_refunds_wait_for_a_price_then_go_once": self.deferred_refunds.scenario_refunds_wait_for_a_price_then_go_once,
             "scenario_stray_payment_past_the_block_scan_then_attributed": self.deferred_refunds.scenario_stray_payment_past_the_block_scan_then_attributed,
+            "scenario_payment_credited_before_its_sender_is_found": self.deferred_refunds.scenario_payment_credited_before_its_sender_is_found,
             "scenario_refund_final_applied_once_after_a_failed_resolve": self.failed_resolves.scenario_refund_final_applied_once_after_a_failed_resolve,
             "scenario_refund_needs_owner_applied_once_after_a_failed_resolve": self.failed_resolves.scenario_refund_needs_owner_applied_once_after_a_failed_resolve,
             "scenario_sweep_failure_applied_once_after_a_failed_resolve": self.failed_resolves.scenario_sweep_failure_applied_once_after_a_failed_resolve,

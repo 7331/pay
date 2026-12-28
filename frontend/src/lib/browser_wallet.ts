@@ -1,6 +1,8 @@
 // The browser wallet (EIP-1193 `window.ethereum`, https://eips.ethereum.org/EIPS/eip-1193): paying an invoice's
 // remainder and signing a refund request with `personal_sign` (EIP-191). Only the payer's pages use it, so its
 // sentences are in the payer's language.
+import * as z from "zod/mini"
+
 import { addressPattern, convertDecimalToBaseUnits } from "@/lib/amount_formatting"
 import { findApiError } from "@/lib/api_client"
 import type { InvoiceChain, PublicInvoice } from "@/lib/api_types"
@@ -11,10 +13,18 @@ interface Eip1193Provider {
   request(arguments_: { method: string; params?: unknown[] }): Promise<unknown>
 }
 
-interface WalletError {
-  code?: number
-  message?: string
-}
+const nestedErrorSchema = z.optional(z.unknown())
+// Wallets nest the provider error (MetaMask under `data.originalError`, ethers under `info.error`, others as `cause` or
+// `error`), and none promises a shape: a field of another type reads as missing.
+const walletErrorSchema = z.object({
+  code: z.catch(z.optional(z.union([z.number(), z.string()])), undefined),
+  message: z.catch(z.optional(z.string()), undefined),
+  cause: nestedErrorSchema,
+  error: nestedErrorSchema,
+  originalError: nestedErrorSchema,
+  data: nestedErrorSchema,
+  info: nestedErrorSchema,
+})
 
 declare global {
   interface Window {
@@ -34,9 +44,10 @@ function requireBrowserWallet(): Eip1193Provider {
 }
 
 export async function requestWalletAccount(): Promise<string> {
-  const accounts = (await requireBrowserWallet().request({ method: "eth_requestAccounts" })) as string[] | null
-  if (!accounts || accounts.length === 0) throw new Error(readPayerStrings().walletSharedNoAccount)
-  return accounts[0]
+  const accounts = z.array(z.string()).safeParse(await requireBrowserWallet().request({ method: "eth_requestAccounts" })).data ?? []
+  const [firstAccount] = accounts
+  if (firstAccount === undefined) throw new Error(readPayerStrings().walletSharedNoAccount)
+  return firstAccount
 }
 
 async function switchWalletToChain(chain: InvoiceChain): Promise<void> {
@@ -46,7 +57,7 @@ async function switchWalletToChain(chain: InvoiceChain): Promise<void> {
   try {
     await requireBrowserWallet().request({ method: "wallet_switchEthereumChain", params: [{ chainId: chainIdHex }] })
   } catch (switchError) {
-    if ((switchError as WalletError).code === 4902) {
+    if (collectWalletErrorCodesAndMessages(switchError).codes.includes(4902)) {
       throw new Error(readPayerStrings().walletDoesNotKnowChain(chain.name, chain.evm_chain_id))
     }
     throw switchError
@@ -62,12 +73,13 @@ function buildErc20TransferData(recipientAddress: string, baseUnits: bigint): st
   return erc20TransferSelector + padTo32Bytes(recipientAddress.slice(2)) + padTo32Bytes(baseUnits.toString(16))
 }
 
-// Sends `amount_remaining` of the invoice's asset to its deposit address (native or ERC-20); returns the tx hash.
-export async function sendInvoicePaymentFromWallet(invoice: PublicInvoice): Promise<string> {
-  if (!invoice.chain || !invoice.asset || !invoice.amount_remaining || !addressPattern.test(invoice.deposit_address ?? "")) {
+// Sends `amount_remaining` of the invoice's asset to its deposit address (native or ERC-20); returns the tx hash. Null
+// when the wallet sent it but answered no hash: throwing then would invite a second payment.
+export async function sendInvoicePaymentFromWallet(invoice: PublicInvoice): Promise<string | null> {
+  const depositAddress = invoice.deposit_address
+  if (!invoice.chain || !invoice.asset || !invoice.amount_remaining || !depositAddress || !addressPattern.test(depositAddress)) {
     throw new Error(readPayerStrings().noDepositAddressYet)
   }
-  const depositAddress = invoice.deposit_address as string
   const sendingAccount = await requestWalletAccount()
   await switchWalletToChain(invoice.chain)
   const baseUnits = convertDecimalToBaseUnits(invoice.amount_remaining, invoice.asset.decimals)
@@ -75,7 +87,9 @@ export async function sendInvoicePaymentFromWallet(invoice: PublicInvoice): Prom
   const transaction = invoice.asset.token_address
     ? { from: sendingAccount, to: invoice.asset.token_address, data: buildErc20TransferData(depositAddress, baseUnits) }
     : { from: sendingAccount, to: depositAddress, value: `0x${baseUnits.toString(16)}` }
-  return (await requireBrowserWallet().request({ method: "eth_sendTransaction", params: [transaction] })) as string
+  const transactionHash = z.string().safeParse(await requireBrowserWallet().request({ method: "eth_sendTransaction", params: [transaction] }))
+  if (!transactionHash.success) console.error("The wallet sent the payment without a transaction hash.", transactionHash.error.issues)
+  return transactionHash.data ?? null
 }
 
 function encodeTextAsHex(text: string): string {
@@ -84,14 +98,14 @@ function encodeTextAsHex(text: string): string {
 
 // personal_sign takes the message as hex-encoded UTF-8; wallets show it as the original text.
 export async function signTextWithWallet(messageText: string, account: string): Promise<string> {
-  return (await requireBrowserWallet().request({
-    method: "personal_sign",
-    params: [encodeTextAsHex(messageText), account],
-  })) as string
+  const signature = z.string().safeParse(
+    await requireBrowserWallet().request({ method: "personal_sign", params: [encodeTextAsHex(messageText), account] }),
+  )
+  if (!signature.success) throw new Error(readPayerStrings().walletReportedError, { cause: signature.error })
+  return signature.data
 }
 
-// Wallets nest the provider error (MetaMask under `data.originalError`, ethers under `info.error`, others as `cause`
-// or `error`); this walks the chain and keeps every code and message it finds.
+// Every code and message in a wallet's error and the errors nested in it, outermost first.
 function collectWalletErrorCodesAndMessages(walletError: unknown): { codes: (number | string)[]; messages: string[] } {
   const codes: (number | string)[] = []
   const messages: string[] = []
@@ -99,14 +113,13 @@ function collectWalletErrorCodesAndMessages(walletError: unknown): { codes: (num
   const errorsToVisit: unknown[] = [walletError]
   while (errorsToVisit.length > 0 && seenErrors.size < 10) {
     const nestedError = errorsToVisit.shift()
-    if (!nestedError || typeof nestedError !== "object" || seenErrors.has(nestedError)) continue
+    const parsedError = walletErrorSchema.safeParse(nestedError)
+    if (!parsedError.success || seenErrors.has(nestedError)) continue
     seenErrors.add(nestedError)
-    const fields = nestedError as WalletError & Record<string, unknown>
-    if (typeof fields.code === "number" || typeof fields.code === "string") codes.push(fields.code)
-    if (typeof fields.message === "string") messages.push(fields.message)
-    const nestedData = fields.data as Record<string, unknown> | undefined
-    const nestedInfo = fields.info as Record<string, unknown> | undefined
-    errorsToVisit.push(fields.cause, fields.error, nestedData, nestedData?.originalError, nestedInfo?.error)
+    const { code, message, cause, error, originalError, data, info } = parsedError.data
+    if (code !== undefined) codes.push(code)
+    if (message !== undefined) messages.push(message)
+    errorsToVisit.push(cause, error, originalError, data, info)
   }
   return { codes, messages }
 }
@@ -114,9 +127,9 @@ function collectWalletErrorCodesAndMessages(walletError: unknown): { codes: (num
 // Plain sentences for the codes a payer meets: EIP-1193's 4001/4100/4200/4900/4901
 // (https://eips.ethereum.org/EIPS/eip-1193#provider-errors), EIP-1474's -32002 "Resource unavailable" (MetaMask's
 // "request already pending"), and 4902, MetaMask's unknown chain on wallet_switchEthereumChain (EIP-3326 names no
-// code; checked 2026-10-11). Anything else keeps the wallet's own message, cut short; the page wraps it.
+// code). Anything else keeps the wallet's own message, cut short; the page wraps it.
 export function describeWalletError(walletError: unknown): string {
-  // The refund request's API refusals reach here too; they get the API's sentences.
+  // The refund request's API errors reach here too; they get the API's sentences.
   if (findApiError(walletError)) return describePayerError(walletError)
   const payerStrings = readPayerStrings()
   const { codes, messages } = collectWalletErrorCodesAndMessages(walletError)

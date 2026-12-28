@@ -1,23 +1,15 @@
-"""One transaction hash as the chain shows it, read once and shared by the operator's
-``record-stray-payment-from-transaction`` (INC-001) and the payer's "I paid" check.
-
-Every endpoint of the chain is asked in turn until one knows the hash (a public node may not have seen another's
-pending transaction). On the endpoint that knows it: ``eth_getTransactionByHash`` (null when unknown, ``blockNumber``
-null while pending), ``eth_getTransactionReceipt`` (``status`` 1 success, 0 failure), both heads and the receipt's
-block header, so finality is judged on one node's view
-(https://ethereum.org/en/developers/docs/apis/json-rpc/#eth_gettransactionbyhash and #eth_gettransactionreceipt).
-A transaction is final when its block is at or below the finalized head and that height still holds its block.
-"""
+"""What the chain shows of one transaction hash. Every node is asked until one knows it, since a public node may not
+have seen another's pending transaction, and whether it is final is judged on that one node's view."""
 
 import re
 
 from eth_utils import to_checksum_address
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.evm_rpc_api.client import EVMRPCClient
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import LogEntry, MinedTransaction, PendingTransaction
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.enums import ChainTransactionState
 from app.payments.invoices.models import ChainTransactionReading, TransactionTransfer
 from app.payments.settlements.moved_amount_reader import TRANSFER_TOPIC
@@ -30,7 +22,7 @@ ERC20_TRANSFER_TOPIC_COUNT = 3
 
 
 class ChainTransactionReader:
-    """Reads one transaction hash over a chain's endpoints (module docstring)."""
+    """Reads one transaction hash over a chain's nodes."""
 
     def normalize_transaction_hash(self, text: str) -> str | None:
         """The hash in lowercase, or None when the text is not an EVM transaction hash."""
@@ -40,7 +32,7 @@ class ChainTransactionReader:
         return candidate.lower()
 
     async def read_transaction_on_endpoint(
-        self, endpoint: EvmRpcEndpoint, *, transaction_hash: str, chain: EvmChainConfiguration
+        self, endpoint: EVMRPCEndpoint, *, transaction_hash: str, chain: EVMChainConfiguration
     ) -> ChainTransactionReading | None:
         """What one endpoint shows of the hash; None when it does not know it, so the next endpoint is asked."""
         transaction = await endpoint.read_transaction_by_hash(transaction_hash)
@@ -56,11 +48,11 @@ class ChainTransactionReader:
 
     async def read_mined_transaction_on_endpoint(
         self,
-        endpoint: EvmRpcEndpoint,
+        endpoint: EVMRPCEndpoint,
         *,
         transaction_hash: str,
         transaction: MinedTransaction,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
     ) -> ChainTransactionReading:
         """A transaction in a block: its receipt's outcome, whether its block is final, and its transfers."""
         (receipt,) = await endpoint.read_transaction_receipts([transaction_hash])
@@ -86,7 +78,7 @@ class ChainTransactionReader:
         )
 
     def list_transaction_transfers(
-        self, transaction: MinedTransaction, *, logs: list[LogEntry], chain: EvmChainConfiguration
+        self, transaction: MinedTransaction, *, logs: list[LogEntry], chain: EVMChainConfiguration
     ) -> list[TransactionTransfer]:
         """The transaction's own native value, then every ERC-20 Transfer log with a value, listed token or not. A
         contract's internal native transfers do not show here (no trace API on public endpoints)."""
@@ -124,7 +116,7 @@ class ChainTransactionReader:
         return transfers
 
     async def read_chain_transaction(
-        self, transaction_hash: str, *, rpc_client: EvmRpcClient, chain: EvmChainConfiguration
+        self, transaction_hash: str, *, rpc_client: EVMRPCClient, chain: EVMChainConfiguration
     ) -> ChainTransactionReading:
         """The hash on the first endpoint that knows it; ``unknown`` when none does. Raises (``unavailable``)
         only when no endpoint answered at all."""

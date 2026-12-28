@@ -1,10 +1,5 @@
-"""Read the server's WAL archiver state over an ordinary session: no host or container access (2026-10-12).
-
-``pg_stat_archiver`` is readable by any role. The waiting segments come from ``pg_ls_archive_statusdir()``, "restricted
-to superusers and members of the ``pg_monitor`` role by default"
-(https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADMIN-GENFILE-TABLE); the compose stacks connect as
-the image's superuser, and another role gets ``None`` instead of an error that would abort the caller's transaction.
-"""
+"""Reads how Postgres's backup archiving is doing, over an ordinary session. Listing the waiting segments needs the
+``pg_monitor`` role; without it you get ``None``, because an error would abort your transaction."""
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession

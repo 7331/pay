@@ -1,19 +1,13 @@
-"""AccountPreferencesService: what an account saves for its invoices, read back for sessions, API tokens, invoice
-creation and payer pages (PLAN.md section 7).
-
-- Accepted coins: each enabled chain's starting ticks, the saved ones the chain still lists, else
-  its defaults; XMR only on a chain where the account has an active Monero wallet.
-- Confirmations before final: a count per enabled Monero chain, else the chain's default.
-- Payment window and accepted shortfall: per enabled chain, what the account's invoices take when their maker sets
-  none, else the server's default (``chains/invoice_payment_terms.py``).
-- The support contact is an email address, a Telegram handle or an https link; payer pages link it.
-"""
+"""What an account saves for its invoices: starting coins, payment window, accepted shortfall, Monero confirmations and
+the support contact (PLAN.md section 7). What you never set falls back to the chain's or the server's default."""
 
 from decimal import Decimal
+from http import HTTPStatus
 
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
-from app.payments.accounts import models
 from app.payments.accounts.account_access_updater import AccountAccessUpdater
 from app.payments.accounts.models import (
     AccountAccess,
@@ -25,14 +19,13 @@ from app.payments.accounts.repository import AccountRepository
 from app.payments.accounts.support_contact_parser import SupportContactParser
 from app.payments.chains.accuracy_percent_formatter import AccuracyPercentFormatter
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets.active_wallet_chains_service import ActiveMoneroWalletChainsService
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
+from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class AccountPreferencesService:
@@ -143,9 +136,8 @@ class AccountPreferencesService:
             chain = self.chains_service.get_chain(chain_key)
             match chain:
                 case MoneroChainConfiguration() if chain.key not in account_access.accepted_asset_symbols_by_chain:
-                    raise ApiRefusalBuilder().build(
-                        ApiErrorCode.VALIDATION_ERROR,
-                        message=f"chain_settings.{chain_key}.accepted_assets: set a Monero wallet in settings first",
+                    raise HTTPException(
+                        status_code=HTTPStatus.BAD_REQUEST, detail=MoneroWalletErrorCode.MONERO_WALLET_MISSING
                     )
                 case _:
                     pass
@@ -153,19 +145,16 @@ class AccountPreferencesService:
                 self.chains_service.get_asset(chain.key, symbol=asset_symbol)
             normalized_symbols = ChainFactsService().order_accepted_asset_symbols(chain, asset_symbols=asset_symbols)
             if not normalized_symbols:
-                raise ApiRefusalBuilder().build(
-                    ApiErrorCode.VALIDATION_ERROR,
-                    message=f"chain_settings.{chain_key}.accepted_assets: tick at least one coin",
-                )
+                raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.NO_ASSET_PICKED)
             normalized_by_chain[chain.key] = normalized_symbols
         if normalized_by_chain:
             await self.repository.merge_accepted_asset_symbols(
                 account_access.account_id, accepted_asset_symbols_by_chain=normalized_by_chain
             )
-            logger.emit(
-                models.AccountAcceptedAssetsSaved(
-                    account_id=account_access.account_id, chain_keys=sorted(normalized_by_chain)
-                ),
+            logger.info(
+                "Account's starting coins saved",
+                account_id=account_access.account_id,
+                chain_keys=sorted(normalized_by_chain),
             )
         return {**account_access.accepted_asset_symbols_by_chain, **normalized_by_chain}
 
@@ -192,18 +181,17 @@ class AccountPreferencesService:
                 case MoneroChainConfiguration():
                     normalized_by_chain[chain.key] = confirmations_final
                 case _:
-                    raise ApiRefusalBuilder().build(
-                        ApiErrorCode.VALIDATION_ERROR,
-                        message=f"chain_settings.{chain_key}.required_confirmations: only a Monero chain takes a count",
+                    raise HTTPException(
+                        status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED
                     )
         if normalized_by_chain:
             await self.repository.merge_confirmations_final_by_chain(
                 account_access.account_id, confirmations_final_by_chain=normalized_by_chain
             )
-            logger.emit(
-                models.AccountConfirmationsFinalSaved(
-                    account_id=account_access.account_id, chain_keys=sorted(normalized_by_chain)
-                ),
+            logger.info(
+                "Account's confirmations before an XMR payment counts final saved",
+                account_id=account_access.account_id,
+                chain_keys=sorted(normalized_by_chain),
             )
         saved_by_chain = await self.repository.find_confirmations_final_by_chain(account_access.account_id)
         return self.resolve_confirmations_final_by_chain(saved_by_chain=saved_by_chain)
@@ -245,11 +233,10 @@ class AccountPreferencesService:
                 invoice_lifetime_seconds_by_chain=invoice_lifetime_seconds_by_chain,
                 accuracy_percent_by_chain=normalized_accuracy_percent_by_chain,
             )
-            logger.emit(
-                models.AccountInvoicePaymentTermsSaved(
-                    account_id=account_access.account_id,
-                    chain_keys=sorted({*invoice_lifetime_seconds_by_chain, *normalized_accuracy_percent_by_chain}),
-                ),
+            logger.info(
+                "Account's per-chain payment window and accepted shortfall saved",
+                account_id=account_access.account_id,
+                chain_keys=sorted({*invoice_lifetime_seconds_by_chain, *normalized_accuracy_percent_by_chain}),
             )
         (
             saved_lifetime_seconds_by_chain,
@@ -281,10 +268,10 @@ class AccountPreferencesService:
         await self.repository.update_support_contact(
             account_access.account_id, support_contact=normalized_support_contact
         )
-        logger.emit(
-            models.AccountSupportContactSaved(
-                account_id=account_access.account_id, support_contact_set=normalized_support_contact is not None
-            ),
+        logger.info(
+            "Account's support contact saved",
+            account_id=account_access.account_id,
+            support_contact_set=normalized_support_contact is not None,
         )
         return normalized_support_contact
 

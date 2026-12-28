@@ -10,7 +10,7 @@ from flow_command import Scenarios
 from fork_chains import ForkChain
 from fork_stack import ForkStack
 import httpx
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from network_choice import NetworkChoice
 
 # Without a live price the quote refuses, so a chain's feed is read independently over the endpoints the API uses.
@@ -31,7 +31,7 @@ class NetworkQuoteScenarios:
         self.polygon = stack.chains.polygon
         self.arbitrum = stack.chains.arbitrum
         self.choice = NetworkChoice(stack)
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     def scenarios(self) -> Scenarios:
         return {

@@ -26,6 +26,9 @@ dev = [
 requires = ["uv_build>=0.13.0,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv.build-backend]
+module-root = ""
+
 [tool.uv]
 # A prerelease only where this file names one (as backend/).
 prerelease = "explicit"
@@ -57,9 +60,6 @@ max-positional-args = 1
 [tool.ruff.lint.isort]
 known-first-party = ["pay_7331"]
 force-sort-within-sections = true
-
-[tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["F401"]
 
 [tool.ruff.format]
 quote-style = "double"

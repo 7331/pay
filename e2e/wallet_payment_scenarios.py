@@ -8,7 +8,7 @@ from fork_stack import ForkStack
 from front_page_form import AccountFormEntry, FrontPageForm
 from gateway_pages import GatewayPages
 from injected_browser_wallet import InjectedBrowserWallet
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from page_amounts import PageAmounts
 from payer_page_steps import PayerPageSteps
 from playwright.async_api import Browser, expect
@@ -29,7 +29,7 @@ class WalletPaymentScenarios:
         self.public_base_url = stack.addresses.public_base_url
         self.pages = GatewayPages()
         self.amounts = PageAmounts()
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
         self.usdc_payer = stack.accounts.create()

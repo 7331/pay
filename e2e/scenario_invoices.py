@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime
 
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 
 
 class ScenarioInvoices:
@@ -13,7 +13,7 @@ class ScenarioInvoices:
     def __init__(self, stack: ForkStack) -> None:
         self.api = stack.api
         self.database = stack.database
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def create_within_write_budget(
         self, *, amount: str, currency: str, asset_symbols: list[str], **fields: object

@@ -1,9 +1,6 @@
-// The account sheet on every account page (PLAN.md section 10), opened from the top bar's "Sign in" or "@username": a
-// Drawer on a phone, a Dialog on a wide screen (shadcn's responsive pattern, https://ui.shadcn.com/docs/components/drawer).
-// Signed out it is passkey first: "Sign in with passkey", and under it "New here?", which shows the sign-up form
-// (username, payout address starting from the receiver typed on `/`, "Create account with passkey"); a sign-in or
-// sign-up closes it. Signed in it says who and offers "Sign out"; Activity and Settings sit in the bottom tab bar
-// (components/account_tab_bar.tsx). A passkey and its HttpOnly session cookie are the only way in.
+// The account sheet on every account page, opened from the top bar's "Sign in" or "@username". Signed out it is passkey
+// first, with the sign-up form under "New here?"; signed in it says who and offers "Sign out". A passkey and its
+// HttpOnly session cookie are the only way in.
 import { Fingerprint, LogOut } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
 import { useState, type FormEvent, type ReactNode } from "react"
@@ -20,6 +17,7 @@ import { useAccountSession } from "@/hooks/use_account_session"
 import { useMediaQuery } from "@/hooks/use_media_query"
 import { addressPattern, shortenHexString } from "@/lib/amount_formatting"
 import { sessionHasEnded } from "@/lib/api_client"
+import type { AccountSession } from "@/lib/api_types"
 import {
   defaultPasskeyLabel,
   describePasskeyError,
@@ -100,7 +98,7 @@ function PasskeySignInOrSignUp() {
 
   async function runPasskeyStep(
     passkeyStepName: "sign_in" | "sign_up",
-    passkeyStep: () => Promise<Awaited<ReturnType<typeof signInWithPasskey>>>,
+    passkeyStep: () => Promise<AccountSession>,
   ) {
     setPasskeyErrorMessage("")
     setOpenPasskeyStep(passkeyStepName)
@@ -120,7 +118,7 @@ function PasskeySignInOrSignUp() {
     submitEvent.stopPropagation()
     const trimmedUsername = username.trim()
     const trimmedPayoutAddress = payoutAddress.trim()
-    // A wrong value shows under its own field; only an API refusal shows by the button.
+    // A wrong value shows under its own field; only an API error shows by the button.
     const nextUsernameError = usernamePattern.test(trimmedUsername) ? "" : "Pick a username of 3 to 20 letters, digits or _."
     const nextPayoutAddressError = addressPattern.test(trimmedPayoutAddress)
       ? ""
@@ -131,7 +129,7 @@ function PasskeySignInOrSignUp() {
       document.getElementById(nextUsernameError ? "sign_up_username_input" : "sign_up_payout_address_input")?.focus()
       return
     }
-    void runPasskeyStep("sign_up", () => signUpWithPasskey(trimmedUsername, trimmedPayoutAddress, defaultPasskeyLabel()))
+    void runPasskeyStep("sign_up", () => signUpWithPasskey({ username: trimmedUsername, payoutAddress: trimmedPayoutAddress, passkeyLabel: defaultPasskeyLabel() }))
   }
 
   const passkeyButtonContent = (passkeyStepName: "sign_in" | "sign_up", idleText: string) => (
@@ -174,7 +172,6 @@ function PasskeySignInOrSignUp() {
                     <InputGroupAddon className="pl-3.5 text-base">@</InputGroupAddon>
                     <InputGroupInput
                       id="sign_up_username_input"
-                      maxLength={20}
                       autoComplete="username"
                       spellCheck={false}
                       autoCapitalize="off"

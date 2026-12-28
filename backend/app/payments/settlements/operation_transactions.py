@@ -1,41 +1,17 @@
-"""What each outgoing operation's transaction is (PLAN.md section 5, step 6).
-
-Split from ``runner_service.py`` (2026-10-13), which decides when to sign, send, bump and resolve. Its fees are in
-``operation_fee_service.py``, its gas limit in ``operation_gas_service.py``. Per kind:
-
-- sweep: the factory's ``sweepToDestination`` for the deposit, listing only the tokens it holds at ``latest`` and
-  none the owner skipped (``sweep-invoice --skip-token``). The contract always forwards the native coin.
-- refund: the refund key's own native coin or token ``transfer`` to the recorded sender.
-- top_up: ``executeAllowanceTransfer`` of the amount from the treasury Safe to the key topped up (its
-  ``recipient_address``, the module's delegate), never with a relayer payment. Sent by that key itself, with no
-  signature; or, when it holds too little gas for its own top-up (2026-10-13), by another operator key (the
-  operation's ``operator_address``) carrying the delegate's signature over the module's transfer hash at its
-  allowance nonce read at ``latest`` when its first attempt is signed. Its replacements resend that first call
-  (``OperationAttemptSigner.read_stored_call``), never a new signature: the signature does not bind who sends it, so
-  one at a newer nonce would let the first attempt's call, executed by anyone, and the replacement both pay the key.
-  The Safe is the one the top-up was made for and must still be the configured one, and the delegate a configured
-  operator key.
-- treasury_return: a retired key's native coin or token ``transfer`` to the treasury Safe. Its recipient must be the
-  configured treasury Safe when it is signed, or it is refused: the only path money leaves a key for anywhere but a
-  sweep, refund or top-up target. A native return's amount is fixed when it is made, as the key's balance less a gas
-  reserve sized from the node's estimate at that moment (``OperationGasService.compute_treasury_return_gas_reserve``),
-  and never changes: the first attempt is signed only if the balance pays amount and its gas limit at the fee cap, and
-  a replacement (same nonce, same call, a fresh estimate) only if it still does, else the newest attempt is rebroadcast
-  (``attempt_replacement.py``). So whichever attempt mines moves exactly the recorded amount to the Safe.
-- treasury_safe_creation: the refund key calls SafeProxyFactory ``createProxyWithNonce`` with a SafeL2 ``setup``
-  of one owner, threshold 1 and the fallback handler (``treasury create-safe``).
-"""
+"""Builds the transaction of each outgoing operation (PLAN.md sections 5 and 5.1). The signature on a top-up another key
+sends does not say who may send it, so a replacement always resends the first call, because a new signature could pay
+the key twice. A treasury return goes only to the configured Safe, with the amount fixed when it was made."""
 
 from eth_abi import encode
 from eth_typing import Hash32
 from eth_utils import function_signature_to_4byte_selector
 
-from app.infrastructure.deposit_factory_api.client import DepositFactoryApiClient
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
+from app.infrastructure.deposit_factory_api.client import DepositFactoryAPIClient
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
-from app.infrastructure.safe_api.client import SafeApiClient
+from app.infrastructure.safe_api.client import SafeAPIClient
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import EvmChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.enums import OperationKind, OperatorKeyStatus
 from app.payments.settlements.models import (
     OPERATOR_KEY_RETIRED_FAILURE_REASON,
@@ -54,26 +30,22 @@ class OperationTransactionBuilder:
     def __init__(
         self,
         *,
-        factory_clients: dict[str, DepositFactoryApiClient],
+        factory_clients: dict[str, DepositFactoryAPIClient],
         operator_key_rings: dict[str, OperatorKeyRing],
     ) -> None:
         self.factory_clients = factory_clients
-        # A top-up sent for another key signs with that key's account (module docstring).
+        # A top-up sent for another key signs with that key's account, the module's delegate.
         self.operator_key_rings = operator_key_rings
         self.multicall3_codec = Multicall3Codec()
-        self.safe_api_client = SafeApiClient()
+        self.safe_api_client = SafeAPIClient()
         self.pass_reader = SettlementPassReader()
 
     async def read_held_token_addresses(
-        self, operation: OutgoingOperation, *, chain: EvmChainConfiguration, endpoint: EvmRpcEndpoint
+        self, operation: OutgoingOperation, *, chain: EVMChainConfiguration, endpoint: EVMRPCEndpoint
     ) -> list[str]:
-        """The configured tokens the sweep's deposit holds at ``latest`` (a token whose balance read fails counts as
-        held). A sweep lists only these: the contract calls every listed token and one failing call reverts the whole
-        sweep, so an unrelated token can never block a deposit, and an empty token costs no gas
-        (2026-10-11, when the list grew to 9 tokens). A token that arrives later is a stray the rescan sweeps. The
-        operation's ``skipped_token_addresses`` are never listed: the owner leaves out a token whose transfer reverts
-        (USDC's ``notBlacklisted`` on the deposit or destination, a paused token) so the rest of the deposit moves
-        (``sweep-invoice --skip-token``, 2026-10-13)."""
+        """The tokens a sweep lists: those its deposit holds, without the ones the owner skipped (``--skip-token``). One
+        token that cannot move reverts the whole sweep, so an unrelated or empty one is never listed. A token whose
+        balance cannot be read counts as held."""
         listable_token_addresses = [
             token_address
             for token_address in ChainFactsService().list_token_addresses(chain)
@@ -95,7 +67,7 @@ class OperationTransactionBuilder:
         ]
 
     async def transaction_call_of(
-        self, operation: OutgoingOperation, *, chain: EvmChainConfiguration, endpoint: EvmRpcEndpoint
+        self, operation: OutgoingOperation, *, chain: EVMChainConfiguration, endpoint: EVMRPCEndpoint
     ) -> tuple[str, bytes, int] | None:
         """Target, calldata and value of the operation's transaction. None for a key operation whose treasury
         is no longer the configured one."""
@@ -129,9 +101,9 @@ class OperationTransactionBuilder:
                 return chain.treasury.safe_proxy_factory_address, call_data, 0
 
     async def top_up_call_of(
-        self, operation: OutgoingOperation, *, chain: EvmChainConfiguration, endpoint: EvmRpcEndpoint
+        self, operation: OutgoingOperation, *, chain: EVMChainConfiguration, endpoint: EVMRPCEndpoint
     ) -> tuple[str, bytes, int] | None:
-        """The top-up's ``executeAllowanceTransfer`` (module docstring): no signature when the key tops itself up,
+        """The top-up's ``executeAllowanceTransfer``: no signature when the key tops itself up,
         else its delegate signature at the allowance nonce read now. None when its treasury Safe or the key it tops up
         is not configured."""
         treasury = chain.treasury
@@ -191,7 +163,7 @@ class OperationTransactionBuilder:
         return int.from_bytes(operation.invoice_salt, "big")
 
     def build_treasury_safe_creation_call_data(
-        self, chain: EvmChainConfiguration, *, owner_address: str, salt_nonce: int
+        self, chain: EVMChainConfiguration, *, owner_address: str, salt_nonce: int
     ) -> bytes:
         return self.safe_api_client.encode_create_proxy_with_nonce(
             singleton_address=chain.treasury.safe_singleton_address,
@@ -212,7 +184,7 @@ class OperationTransactionBuilder:
         )
         return operation.token_address, call_data, 0
 
-    def find_key_operation_refusal(
+    def find_key_operation_failure_reason(
         self, operation: OutgoingOperation, *, ring: OperatorKeyRing, readings: SettlementPassReadings
     ) -> str | None:
         """Why the key of a top-up or treasury return cannot sign it (it then fails before any nonce is spent); None

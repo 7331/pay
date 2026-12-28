@@ -1,6 +1,6 @@
-// One `/settings` row (2026-10-14): the setting's name, its current value on the right, and a tap that opens its sheet.
-// Rows sit in a bordered ItemGroup; each draws its own divider below, since the Item's transparent border would hide
-// the group's `divide-y`.
+// One `/settings` row: the setting's name, its current value on the right, and a tap that opens its sheet. Rows sit in
+// a bordered ItemGroup; each draws its own divider below, since the Item's transparent border would hide the group's
+// `divide-y`.
 import { ChevronRight } from "lucide-react"
 import type { ReactNode } from "react"
 

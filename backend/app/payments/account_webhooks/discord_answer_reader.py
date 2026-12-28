@@ -116,7 +116,7 @@ class DiscordAnswerReader:
         elif status_code == BAD_REQUEST_STATUS and discord_error_code == DISCORD_THREAD_REQUIRED_CODE:
             failure_reason = AccountWebhookFailureReason.DISCORD_THREAD_REQUIRED
         elif status_code == BAD_REQUEST_STATUS:
-            failure_reason = AccountWebhookFailureReason.DISCORD_REFUSED_MESSAGE
+            failure_reason = AccountWebhookFailureReason.DISCORD_MESSAGE_INVALID
         else:
             failure_reason = AccountWebhookFailureReason.HTTP_STATUS
         return DiscordMessageAnswer(

@@ -34,15 +34,15 @@ class PolygonLiveInvoicePayment:
     async def run(self, arguments: list[str]) -> int:
         """The process's exit code."""
         if len(arguments) not in {2, 3}:
-            self.log.print_refusal("usage: pay_invoice <invoice id> <amount> [symbol, default USDC]")
+            self.log.print_error("usage: pay_invoice <invoice id> <amount> [symbol, default USDC]")
             return 2
         invoice_id, amount_text, *symbol_argument = arguments
         if not re.fullmatch(r"\d+(\.\d+)?", amount_text):
-            self.log.print_refusal(f"{amount_text}: the amount is a plain decimal, e.g. 0.50")
+            self.log.print_error(f"{amount_text}: the amount is a plain decimal, e.g. 0.50")
             return 2
         refusal = await self.live.operator.prepare_nonces()
         if refusal is not None:
-            self.log.print_refusal(f"{refusal}; not starting")
+            self.log.print_error(f"{refusal}; not starting")
             return 2
         symbol = (symbol_argument or ["USDC"])[0].upper()
         try:

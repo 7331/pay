@@ -1,8 +1,5 @@
-"""The pages from the frontend's Vite build, frontend/dist (PLAN.md sections 7 and 10): every page route (``/``,
-``/i/{anything}``, ``/l/{anything}``, ``/new``, ``/activity``, ``/settings``, ``/docs``, ``/enroll-passkey``) answers the one ``index.html`` and the app routes on the
-client; any other path outside ``/api`` and ``/static`` answers it too, with 404, so the app's own not-found page shows
-instead of JSON. ``/static/`` serves the build's assets and public files (Vite ``base: "/static/"``). The pages fetch
-the JSON API."""
+"""Answers every page with the app's one ``index.html``, and the app picks the page in the browser. An unknown path gets
+it too, with a 404 status, so you see our not-found page and not JSON."""
 
 from fastapi import APIRouter
 from fastapi.responses import Response

@@ -8,27 +8,28 @@ refund here too, from the CLI (PLAN.md section 6).
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 import secrets
 
 from eth_account import Account
 from eth_account.messages import encode_defunct
 from eth_utils import to_checksum_address
+from fastapi import HTTPException
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
-from app.infrastructure.evm_rpc_api.client import EvmRpcClient
-from app.infrastructure.evm_rpc_api.endpoint import EvmRpcEndpoint
-from app.infrastructure.evm_rpc_api.failure_reader import EvmRpcFailureReader
+from app.infrastructure.evm_rpc_api.client import EVMRPCClient
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, MinedTransaction, NativeTransfer, TransactionReceipt
-from app.payments.chains.models import AssetConfiguration, EvmChainConfiguration
-from app.payments.settlements.enums import OperationKind, OperationStatus
+from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
+from app.payments.settlements.enums import OperationKind, OperationStatus, SettlementErrorCode
 from app.payments.settlements.models import (
     OperationCount,
     OperationValue,
     RefundNeedingOwner,
     RefundOfferDraft,
     RefundOfferValue,
-    RefundSettledByOwner,
-    SettlementOutcome,
     UnresolvedStaticDepositSweep,
 )
 from app.payments.settlements.moved_amount_reader import MovedAmountReader
@@ -37,12 +38,9 @@ from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation, RefundOffer
-from app.shared.api_refusal_builder import ApiRefusalBuilder
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-from app.shared.enums import ApiErrorCode
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 REFUND_OFFER_LIFETIME = timedelta(minutes=15)
 # The refunds the owner may end by hand: an unproven end, and one waiting for float that may never be sendable (a
@@ -240,7 +238,7 @@ class SettlementService:
         self,
         *,
         public_base_url: str,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         invoice_id: str,
         deposit_address: str,
         asset: AssetConfiguration,
@@ -271,8 +269,8 @@ class SettlementService:
         try:
             return to_checksum_address(Account.recover_message(encode_defunct(text=message), signature=signature))
         except Exception as error:  # eth-account raises several errors for a malformed signature
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_SIGNATURE_INVALID, message="the signature could not be read"
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST, detail=SettlementErrorCode.REFUND_SIGNATURE_INVALID
             ) from error
 
     async def create_refund_offers(
@@ -280,7 +278,7 @@ class SettlementService:
         invoice_id: str,
         *,
         public_base_url: str,
-        chain: EvmChainConfiguration,
+        chain: EVMChainConfiguration,
         deposit_address: str,
         asset: AssetConfiguration,
         drafts: list[RefundOfferDraft],
@@ -336,23 +334,15 @@ class SettlementService:
         transaction. The caller rechecks the refundable amount and records the refund in the same transaction."""
         refund_offer = await self.repository.find_refund_offer(nonce, invoice_id=invoice_id)
         if refund_offer is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_OFFER_NOT_FOUND, message="no refund offer with that nonce"
-            )
+            raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=SettlementErrorCode.REFUND_OFFER_NOT_FOUND)
         signer_address = self.recover_personal_sign_signer(refund_offer.message, signature=signature)
         if signer_address != refund_offer.sender_address:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_SIGNATURE_INVALID,
-                message="the signature is not from the address that sent the payment",
-            )
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SettlementErrorCode.REFUND_SIGNATURE_INVALID)
         consumed = await self.repository.consume_refund_offer(
             nonce, invoice_id=invoice_id, consumed_at=datetime.now(UTC)
         )
         if consumed is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_OFFER_USED,
-                message="this refund offer was already used or has expired; ask for a new one",
-            )
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SettlementErrorCode.REFUND_OFFER_USED)
         return self.build_refund_offer_value(consumed)
 
     # The owner's settling of an unproven refund end (PLAN.md section 6)
@@ -391,98 +381,92 @@ class SettlementService:
             or operation.kind != OperationKind.REFUND
             or operation.status not in OWNER_SETTLEABLE_REFUND_STATUSES
         ):
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_NOT_NEEDING_OWNER,
-                message=f"operation {operation_id} is not a refund waiting for the owner or for float",
-            )
+            raise ValueError(f"operation {operation_id} is not a refund waiting for the owner or for float")
         return operation
 
     async def mark_refund_paid_by_owner(
-        self, operation_id: int, *, transaction_hash: str, rpc_clients: dict[str, EvmRpcClient]
-    ) -> SettlementOutcome:
+        self, operation_id: int, *, transaction_hash: str, rpc_clients: dict[str, EVMRPCClient]
+    ) -> OperationValue:
         """``final`` with the transaction the owner found, once the chain shows it succeeded, is finalized and moved
         exactly the reserved amount to the recorded recipient. Any sender will do (the owner may have paid it from
-        another wallet); one transaction settles one operation."""
+        another wallet), but not a transfer from before the refund existed; one transaction settles one operation."""
         operation = await self.lock_refund_needing_owner(operation_id)
         settled_elsewhere = await self.repository.find_operation_by_transaction_hash(transaction_hash)
         if settled_elsewhere is not None and settled_elsewhere.id != operation.id:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_PAYMENT_NOT_PROVEN, message="that transaction already settles another operation"
-            )
+            raise ValueError("that transaction already settles another operation")
+        attempt = await self.repository.find_attempt_by_transaction_hash(transaction_hash)
+        if attempt is not None and attempt.operation_id != operation.id:
+            raise ValueError(f"that transaction was sent for operation {attempt.operation_id}, not for this refund")
         rpc_client = rpc_clients[operation.chain_key]
 
         async def read_payment(
-            endpoint: EvmRpcEndpoint,
+            endpoint: EVMRPCEndpoint,
         ) -> tuple[TransactionReceipt | None, NativeTransfer | None, BlockHeads]:
             (receipt,) = await endpoint.read_transaction_receipts([transaction_hash])
             return receipt, await endpoint.read_mined_transaction(transaction_hash), await endpoint.read_block_heads()
 
         receipt, transaction, block_heads = await rpc_client.call_with_failover(read_payment)
         if receipt is None or transaction is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_PAYMENT_NOT_PROVEN, message="the chain does not show that transaction as mined"
-            )
+            raise ValueError("the chain does not show that transaction as mined")
         if not receipt.succeeded:
-            raise ApiRefusalBuilder().build(ApiErrorCode.REFUND_PAYMENT_NOT_PROVEN, message="that transaction reverted")
+            raise ValueError("that transaction reverted")
         if receipt.block_number > block_heads.finalized.number:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_PAYMENT_NOT_PROVEN,
-                message="that transaction is not finalized yet; try again in a minute",
-            )
+            raise ValueError("that transaction is not finalized yet; try again in a minute")
         moved = self.moved_amount_reader.read_moved_by_other_transaction(
             operation, transaction=transaction, receipt=receipt
         )
         if moved != operation.amount_base_units:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_PAYMENT_NOT_PROVEN,
-                message=f"that transaction moved {moved} base units to {operation.recipient_address}, "
-                f"not the {operation.amount_base_units} reserved",
+            raise ValueError(
+                f"that transaction moved {moved} base units to {operation.recipient_address}, "
+                f"not the {operation.amount_base_units} reserved"
             )
+        # An attempt of the refund's own was signed after it was recorded, whatever the two clocks say.
+        if attempt is None:
+            payment_block_number = receipt.block_number
+            (payment_block,) = await rpc_client.call_with_failover(
+                lambda endpoint: endpoint.read_block_heads_by_number([payment_block_number])
+            )
+            if payment_block.timestamp < int(operation.created_at.timestamp()):
+                raise ValueError(
+                    f"that transaction is older than this refund, which was recorded {operation.created_at.isoformat()}"
+                )
         operation.status = OperationStatus.FINAL
         operation.transaction_hash = receipt.transaction_hash
         operation.block_number = receipt.block_number
         operation.block_hash = receipt.block_hash
         operation.moved_base_units = moved
         await self.repository.session.flush()
-        logger.emit(
-            RefundSettledByOwner(
-                operation_id=operation.id,
-                status=operation.status.value,
-                transaction_hash=receipt.transaction_hash,
-                nonce_taken_by_transaction_hash=None,
-            ),
+        logger.warning(
+            "A needs_owner refund was settled by the owner",
+            operation_id=operation.id,
+            status=operation.status.value,
+            transaction_hash=receipt.transaction_hash,
+            nonce_taken_by_transaction_hash=None,
         )
-        return SettlementOutcome(operation=self.operation_value_builder.build_operation_value(operation))
+        return self.operation_value_builder.build_operation_value(operation)
 
     async def mark_refund_unpaid_by_owner(
         self,
         operation_id: int,
         *,
         nonce_taking_transaction_hash: str | None,
-        rpc_clients: dict[str, EvmRpcClient],
-    ) -> SettlementOutcome:
-        """``failed``, which frees the reserved amount so the sender can ask again.
-
-        A refund that signed an attempt needs positive proof that its nonce went to another transaction (see
-        ``prove_nonce_taken_by_other_transaction``): a pruned endpoint shows no receipt for an old transaction, so "no
-        endpoint shows a receipt" alone could free an amount that was paid (2026-10-09). A ``waiting_for_float``
-        refund that never signed one used no nonce, so nothing can mine and it is freed without proof; the row lock
-        keeps the watcher from signing one meanwhile (it rechecks the status under the same lock). The older checks
-        stay as extra guards: refused while the nonce is unused or any endpoint shows a receipt for an attempt."""
+        rpc_clients: dict[str, EVMRPCClient],
+    ) -> OperationValue:
+        """Marks the refund failed, so its sender can ask again. Once it signed an attempt you must name the transaction
+        that took its nonce, because nodes forget old transactions and a missing receipt proves nothing. A refund that
+        never signed used no nonce and needs no proof, and the row lock keeps the watcher from signing one meanwhile."""
         operation = await self.lock_refund_needing_owner(operation_id)
         rpc_client = rpc_clients[operation.chain_key]
         attempt_hashes = [attempt.transaction_hash for attempt in await self.repository.list_attempts(operation.id)]
         if operation.nonce is None and not attempt_hashes:
             if nonce_taking_transaction_hash is not None:
-                raise ApiRefusalBuilder().build(
-                    ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                    message="this refund never signed an attempt, so it used no nonce; run mark-unpaid without --nonce-taken-by",
+                raise ValueError(
+                    "this refund never signed an attempt, so it used no nonce; run mark-unpaid without --nonce-taken-by"
                 )
         elif nonce_taking_transaction_hash is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                message=f"this refund signed attempts at nonce {operation.nonce}; pass --nonce-taken-by with the finalized "
-                "operator transaction that used that nonce",
+            raise ValueError(
+                f"this refund signed attempts at nonce {operation.nonce}; pass --nonce-taken-by with the finalized "
+                "operator transaction that used that nonce"
             )
         else:
             await self.prove_nonce_taken_by_other_transaction(
@@ -496,45 +480,37 @@ class SettlementService:
                 lambda endpoint: endpoint.read_transaction_count(operation.operator_address, block_tag="latest")
             )
             if latest_nonce <= operation.nonce:
-                raise ApiRefusalBuilder().build(
-                    ApiErrorCode.REFUND_ATTEMPT_MINED,
-                    message=f"nonce {operation.nonce} is not used yet; an attempt may still mine",
-                )
+                raise ValueError(f"nonce {operation.nonce} is not used yet; an attempt may still mine")
         # An endpoint that does not answer is no proof the refund did not pay, so it is skipped and two must answer
         # (one on a one-endpoint chain), the runner's rule; a dead endpoint no longer blocks it (2026-10-09, live).
         endpoints_without_receipt = 0
         for endpoint in rpc_client.endpoints if attempt_hashes else []:
             try:
                 receipts = await endpoint.read_transaction_receipts(attempt_hashes)
-            except ConnectionError as error:
-                if not EvmRpcFailureReader().is_unavailable(error):
-                    raise
+            except httpx.HTTPError:
                 continue
             for receipt in receipts:
                 if receipt is not None:
-                    raise ApiRefusalBuilder().build(
-                        ApiErrorCode.REFUND_ATTEMPT_MINED,
-                        message=f"attempt {receipt.transaction_hash} mined in block {receipt.block_number}; "
-                        "settle it with mark-paid",
+                    raise ValueError(
+                        f"attempt {receipt.transaction_hash} mined in block {receipt.block_number}; "
+                        "settle it with mark-paid"
                     )
             endpoints_without_receipt += 1
         if attempt_hashes and endpoints_without_receipt < min(2, len(rpc_client.endpoints)):
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                message=f"only {endpoints_without_receipt} RPC endpoints answered the receipt check; try again in a minute",
+            raise ValueError(
+                f"only {endpoints_without_receipt} RPC endpoints answered the receipt check; try again in a minute"
             )
         operation.status = OperationStatus.FAILED
         operation.failure_reason = "owner_marked_unpaid"
         await self.repository.session.flush()
-        logger.emit(
-            RefundSettledByOwner(
-                operation_id=operation.id,
-                status=operation.status.value,
-                transaction_hash=None,
-                nonce_taken_by_transaction_hash=nonce_taking_transaction_hash,
-            ),
+        logger.warning(
+            "A needs_owner refund was settled by the owner",
+            operation_id=operation.id,
+            status=operation.status.value,
+            transaction_hash=None,
+            nonce_taken_by_transaction_hash=nonce_taking_transaction_hash,
         )
-        return SettlementOutcome(operation=self.operation_value_builder.build_operation_value(operation))
+        return self.operation_value_builder.build_operation_value(operation)
 
     async def prove_nonce_taken_by_other_transaction(
         self,
@@ -542,60 +518,46 @@ class SettlementService:
         *,
         transaction_hash: str,
         attempt_hashes: list[str],
-        rpc_client: EvmRpcClient,
+        rpc_client: EVMRPCClient,
     ) -> None:
-        """Refuse unless the chain shows a finalized transaction from the operator at the refund's nonce that is none
-        of its attempts. Every attempt shares that nonce, so once another transaction holds it at a finalized block,
-        no attempt can ever mine (2026-10-09). Reverted is fine (the nonce is used either way); moving anything to the
-        recipient is not, since that may be the owner's own payment of this refund (mark-paid settles that)."""
+        """Raises unless a finalized transaction from the operator took the refund's nonce and is none of its attempts,
+        because then no attempt can ever be mined. That transaction may have reverted, but it must not have paid the
+        recipient, since that could be the owner's own payment of this refund."""
         if operation.nonce is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                message="this refund has signed attempts but no recorded nonce; settle it by hand",
-            )
+            raise ValueError("this refund has signed attempts but no recorded nonce; settle it by hand")
         if transaction_hash in attempt_hashes:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                message="that is one of this refund's own attempts; name the other transaction that took its nonce",
+            raise ValueError(
+                "that is one of this refund's own attempts; name the other transaction that took its nonce"
             )
 
         async def read_nonce_taking_transaction(
-            endpoint: EvmRpcEndpoint,
+            endpoint: EVMRPCEndpoint,
         ) -> tuple[MinedTransaction | None, TransactionReceipt | None, BlockHeads]:
             (receipt,) = await endpoint.read_transaction_receipts([transaction_hash])
             return await endpoint.read_mined_transaction(transaction_hash), receipt, await endpoint.read_block_heads()
 
         transaction, receipt, block_heads = await rpc_client.call_with_failover(read_nonce_taking_transaction)
         if transaction is None or receipt is None:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                message="the chain does not show that transaction as mined (an endpoint may have pruned an old one)",
+            raise ValueError(
+                "the chain does not show that transaction as mined (an endpoint may have pruned an old one)"
             )
         if transaction.transaction_hash.lower() in attempt_hashes:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN, message="that is one of this refund's own attempts"
-            )
+            raise ValueError("that is one of this refund's own attempts")
         if transaction.sender != operation.operator_address:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                message=f"that transaction was sent by {transaction.sender}, not the operator {operation.operator_address}",
+            raise ValueError(
+                f"that transaction was sent by {transaction.sender}, not the operator {operation.operator_address}"
             )
         if transaction.nonce != operation.nonce:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                message=f"that transaction has nonce {transaction.nonce}, not the refund's nonce {operation.nonce}",
+            raise ValueError(
+                f"that transaction has nonce {transaction.nonce}, not the refund's nonce {operation.nonce}"
             )
         if transaction.block_number > block_heads.finalized.number:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                message="that transaction is not finalized yet; try again in a minute",
-            )
+            raise ValueError("that transaction is not finalized yet; try again in a minute")
         moved = self.moved_amount_reader.read_moved_by_other_transaction(
             operation, transaction=transaction, receipt=receipt
         )
         if moved > 0:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.REFUND_UNPAID_NOT_PROVEN,
-                message=f"that transaction moved {moved} base units to {operation.recipient_address}; if it paid this refund, "
-                "settle it with mark-paid",
+            raise ValueError(
+                f"that transaction moved {moved} base units to {operation.recipient_address}; if it paid this refund, "
+                "settle it with mark-paid"
             )

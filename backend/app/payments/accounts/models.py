@@ -1,15 +1,11 @@
 """What the account service takes and returns.
 
 Wire bodies of the account, passkey and session routes (PLAN.md section 7.1).
-
-Typed log records of accounts, passkeys and sessions. Ids only: never a username, an address, a token, a
-credential or a client IP.
 """
 
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
-import logging
 from typing import Annotated, Protocol
 
 from pydantic import AliasPath, BaseModel, ConfigDict, Field, JsonValue, SecretStr, StrictStr
@@ -17,8 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts.enums import SupportContactKind
 from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
-from app.shared.logging import LogEvent
-from app.shared.models import ApiRequest, ApiResponse, SingleLineText
+from app.shared.models import APIRequest, APIResponse, SingleLineText
 
 # `__Host-`: the browser takes it only with Secure, Path=/ and no Domain, so no subdomain can set or shadow it
 # (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes).
@@ -33,7 +28,7 @@ class GatewayDepositAddressChecker(Protocol):
 
 
 # Makes the checker on a session. Built in the static deposit addresses domain and handed down by app/lifespan, as the
-# domains below it cannot import it. A plain Callable, as ``InvoiceCallbackUrlCheck``: InvoiceWiring (a pydantic model)
+# domains below it cannot import it. A plain Callable, as ``InvoiceCallbackURLCheck``: InvoiceWiring (a pydantic model)
 # holds it.
 GatewayDepositAddressCheck = Callable[[AsyncSession], GatewayDepositAddressChecker]
 
@@ -69,7 +64,7 @@ class AccountAccess(BaseModel):
     support_contact: str | None
 
 
-class AccountApiTokenAccess(BaseModel):
+class AccountAPITokenAccess(BaseModel):
     """The account a bearer API token stands for. Only the routes an account's server calls take
     it: its invoices, its quantity links, its invoice and deposit address events (2026-10-21) and its static
     deposit addresses (PLAN.md section 17); never a route that changes where money
@@ -84,7 +79,7 @@ class AccountApiTokenAccess(BaseModel):
     accepted_asset_symbols_by_chain: dict[str, list[str]]
 
 
-class AccountApiTokenSummary(BaseModel):
+class AccountAPITokenSummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     # `tok_...`: the id the API sends; the integer one stays internal.
@@ -94,12 +89,12 @@ class AccountApiTokenSummary(BaseModel):
     last_used_at: datetime | None
 
 
-class CreatedAccountApiToken(BaseModel):
+class CreatedAccountAPIToken(BaseModel):
     """A token just made: the plaintext goes out once in this answer and is never stored."""
 
     model_config = ConfigDict(frozen=True)
 
-    summary: AccountApiTokenSummary
+    summary: AccountAPITokenSummary
     token: SecretStr
 
 
@@ -192,13 +187,13 @@ class PasskeyEnrollment(BaseModel):
 ADDRESS_PATTERN = r"^0x[0-9a-fA-F]{40}$"
 
 
-class SignUpOptionsRequest(ApiRequest):
+class SignUpOptionsRequest(APIRequest):
     # 3 to 20 of a-z, 0-9 and _, any case (stored lowercased).
     username: str = Field(min_length=3, max_length=20, pattern=r"^[A-Za-z0-9_]+$")
     payout_address: str = Field(pattern=ADDRESS_PATTERN)
 
 
-class PasskeyCredentialRequest(ApiRequest):
+class PasskeyCredentialRequest(APIRequest):
     """Sign-up and adding a passkey: the new passkey's name and `credential.toJSON()` of what
     navigator.credentials.create() returned."""
 
@@ -206,7 +201,7 @@ class PasskeyCredentialRequest(ApiRequest):
     credential: dict[str, JsonValue]
 
 
-class PasskeyEnrollmentOptionsRequest(ApiRequest):
+class PasskeyEnrollmentOptionsRequest(APIRequest):
     """The token from an enrollment link's fragment (`/enroll-passkey#<token>`)."""
 
     token: str = Field(min_length=1, max_length=128)
@@ -218,12 +213,12 @@ class EnrollPasskeyRequest(PasskeyCredentialRequest):
     token: str = Field(min_length=1, max_length=128)
 
 
-class SignInWithPasskeyRequest(ApiRequest):
+class SignInWithPasskeyRequest(APIRequest):
     # `credential.toJSON()` of the PublicKeyCredential that navigator.credentials.get() returned.
     credential: dict[str, JsonValue]
 
 
-class AccountPasskeyResponse(ApiResponse):
+class AccountPasskeyResponse(APIResponse):
     # `pk_...`
     id: str
     label: str
@@ -233,7 +228,7 @@ class AccountPasskeyResponse(ApiResponse):
     is_current_session: bool
 
 
-class FreshPasskeyCheckRequest(ApiRequest):
+class FreshPasskeyCheckRequest(APIRequest):
     """`credential.toJSON()` of what navigator.credentials.get() returned for a fresh passkey check's options:
     `POST /account/passkeys/registration-options` (from `POST /account/passkeys/addition-options`) and
     `POST /account/passkeys/{id}/deletion` (from `POST /account/passkeys/{id}/deletion-options`)."""
@@ -241,19 +236,19 @@ class FreshPasskeyCheckRequest(ApiRequest):
     credential: dict[str, JsonValue]
 
 
-class RenameAccountPasskeyRequest(ApiRequest):
+class RenameAccountPasskeyRequest(APIRequest):
     """PATCH /account/passkeys/{id}: the passkey's new name."""
 
     label: SingleLineText = Field(min_length=1, max_length=100)
 
 
-class AccountPasskeyListResponse(ApiResponse):
+class AccountPasskeyListResponse(APIResponse):
     items: list[AccountPasskeyResponse]
     # Always null: an account's passkeys come in one page.
     next_cursor: str | None = None
 
 
-class AccountChainSettingsResponse(ApiResponse):
+class AccountChainSettingsResponse(APIResponse):
     """What the account's invoices take on one network when their maker names nothing else. A null
     ``underpayment_tolerance_percent``, ``invoice_lifetime_seconds`` or, on a Monero network, ``required_confirmations``
     stands at the server's default, which ``GET /chains`` lists per network. ``required_confirmations`` is always null on
@@ -270,7 +265,7 @@ class AccountChainSettingsResponse(ApiResponse):
     required_confirmations: int | None
 
 
-class AccountSessionResponse(ApiResponse):
+class AccountSessionResponse(APIResponse):
     username: str
     payout_address: str
     # Every enabled network, by chain id (`polygon`).
@@ -288,7 +283,7 @@ AcceptedAssetSymbols = Annotated[
 RequiredConfirmations = Annotated[int, Field(ge=1, le=100)]
 
 
-class AccountChainSettingsRequest(ApiRequest):
+class AccountChainSettingsRequest(APIRequest):
     """One network's settings: a field left out keeps its saved value, and null clears it back to the server's default.
     ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is refused, null too."""
 
@@ -304,7 +299,7 @@ class AccountChainSettingsRequest(ApiRequest):
     required_confirmations: RequiredConfirmations | None = None
 
 
-class UpdateAccountRequest(ApiRequest):
+class UpdateAccountRequest(APIRequest):
     """PATCH /account: only the fields sent change."""
 
     # By chain id (`polygon`), enabled networks only. A network left out keeps its settings.
@@ -314,13 +309,13 @@ class UpdateAccountRequest(ApiRequest):
     support_contact: SingleLineText | None = Field(default=None, max_length=200)
 
 
-class PayoutAddressChangeOptionsRequest(ApiRequest):
+class PayoutAddressChangeOptionsRequest(APIRequest):
     """POST /account/payout-address/change-options: the address the passkey check will approve."""
 
     payout_address: str = Field(pattern=ADDRESS_PATTERN)
 
 
-class CreateApiTokenRequest(ApiRequest):
+class CreateAPITokenRequest(APIRequest):
     """POST /account/api-tokens: the token's name and `credential.toJSON()` of the PublicKeyCredential that
     navigator.credentials.get() returned for `POST /account/api-tokens/creation-options`."""
 
@@ -328,7 +323,7 @@ class CreateApiTokenRequest(ApiRequest):
     credential: dict[str, JsonValue]
 
 
-class AccountApiTokenResponse(ApiResponse):
+class AccountAPITokenResponse(APIResponse):
     # `tok_...`
     id: str
     name: str
@@ -336,138 +331,20 @@ class AccountApiTokenResponse(ApiResponse):
     last_used_at: datetime | None
 
 
-class CreatedAccountApiTokenResponse(AccountApiTokenResponse):
+class CreatedAccountAPITokenResponse(AccountAPITokenResponse):
     # `pay_tok_...`: in this answer only; it is never shown again.
     token: str
 
 
-class AccountApiTokenListResponse(ApiResponse):
-    items: list[AccountApiTokenResponse]
+class AccountAPITokenListResponse(APIResponse):
+    items: list[AccountAPITokenResponse]
     # Always null: an account's API tokens come in one page.
     next_cursor: str | None = None
 
 
-class ChangePayoutAddressRequest(ApiRequest):
+class ChangePayoutAddressRequest(APIRequest):
     """PUT /account/payout-address: the same address and `credential.toJSON()` of the PublicKeyCredential
     that navigator.credentials.get() returned for those options."""
 
     payout_address: str = Field(pattern=ADDRESS_PATTERN)
     credential: dict[str, JsonValue]
-
-
-class AccountCreated(LogEvent):
-    message = "Account created with its first passkey"
-    operation = "account_sign_up"
-    account_id: int
-    account_passkey_id: int
-
-
-class AccountPasskeyAdded(LogEvent):
-    message = "Passkey added to an account"
-    operation = "account_passkey_registration"
-    account_id: int
-    account_passkey_id: int
-
-
-class AccountPasskeyDeleted(LogEvent):
-    message = "Account passkey deleted; its sessions ended"
-    operation = "account_passkey_deletion"
-    account_id: int
-    account_passkey_id: int
-
-
-class AccountAcceptedAssetsSaved(LogEvent):
-    message = "Account's starting coins saved"
-    operation = "account_settings"
-    account_id: int
-    chain_keys: list[str]
-
-
-class AccountConfirmationsFinalSaved(LogEvent):
-    message = "Account's confirmations before an XMR payment counts final saved"
-    operation = "account_settings"
-    account_id: int
-    chain_keys: list[str]
-
-
-class AccountInvoicePaymentTermsSaved(LogEvent):
-    message = "Account's per-chain payment window and accepted shortfall saved"
-    operation = "account_settings"
-    account_id: int
-    chain_keys: list[str]
-
-
-class AccountPayoutAddressChanged(LogEvent):
-    message = "Account's payout address changed after a fresh passkey check"
-    operation = "account_payout_address_change"
-    account_id: int
-    account_passkey_id: int
-
-
-class AccountSupportContactSaved(LogEvent):
-    message = "Account's support contact saved"
-    operation = "account_settings"
-    account_id: int
-    # Whether one is set now (False: cleared); never the contact itself.
-    support_contact_set: bool
-
-
-class AccountSignedInWithPasskey(LogEvent):
-    message = "Account signed in with a passkey"
-    operation = "account_sign_in"
-    account_id: int
-    account_passkey_id: int
-    account_session_id: int
-
-
-class PasskeyCeremonyRefused(LogEvent):
-    level = logging.WARNING
-    message = "A sign-up, passkey registration, sign-in or fresh passkey check was refused"
-    operation = "account_sign_in"
-    ceremony: str
-    # The refusal's error code (`passkey_response_invalid`, `passkey_challenge_expired`, `username_taken`, ...).
-    reason: str
-
-
-class AccountApiTokenCreated(LogEvent):
-    message = "API token created after a fresh passkey check"
-    operation = "account_api_token"
-    account_id: int
-    account_api_token_id: int
-    account_passkey_id: int
-
-
-class AccountApiTokenRevoked(LogEvent):
-    message = "API token revoked"
-    operation = "account_api_token"
-    account_id: int
-    account_api_token_id: int
-
-
-class AccountApiTokenRefused(LogEvent):
-    level = logging.WARNING
-    message = "A bearer request carried an API token that is malformed, unknown or revoked"
-    operation = "account_api_token"
-    # `malformed` or `unknown` (a revoked token is unknown); never the token or its hash.
-    reason: str
-
-
-class AccountSignedOut(LogEvent):
-    message = "Account signed out"
-    operation = "account_sign_out"
-    account_session_id: int
-
-
-class PasskeyEnrollmentLinkMinted(LogEvent):
-    message = "Operator minted a one-time passkey enrollment link"
-    operation = "account_passkey_enrollment"
-    account_id: int
-    passkey_enrollment_link_id: int
-
-
-class AccountPasskeyEnrolledByLink(LogEvent):
-    message = "Passkey added to an account through a one-time enrollment link"
-    operation = "account_passkey_enrollment"
-    account_id: int
-    account_passkey_id: int
-    passkey_enrollment_link_id: int

@@ -1,33 +1,7 @@
-"""AccountEventStreamService: the SSE stream's source (PLAN.md section 8.1), one shared poller per API process.
-
-A connection subscribes (an in-process queue for its account), reads its backlog on its own short transactions, then
-only waits on its queue. ``poll_subscribed_account_events``, run in the API's own loops every
-``POLL_INTERVAL_SECONDS``, is the one reader of new rows: one short transaction re-checks every subscribed session
-at once and reads the new rows of every subscribed account, which it hands to their queues. So the queries no longer
-grow with the open pages, and a process with no open stream makes none (the pass waits for a first subscriber).
-
-Polling, not Postgres LISTEN/NOTIFY: NOTIFY reaches only a session listening at that moment and is not stored for one
-that is not (https://www.postgresql.org/docs/current/sql-notify.html), so a dropped listener connection would need
-this same catch-up read anyway; psycopg wants that listener on its own autocommit connection outside SQLAlchemy's
-pool (https://www.psycopg.org/psycopg3/docs/advanced/async.html#asynchronous-notifications); the watcher's inserts
-would need a trigger (a migration); and a full notification queue makes the NOTIFYing transaction fail at commit,
-which here would be the watcher's payment steps. One indexed read every 2 s per process is simpler and costs little.
-
-Ordering and the late commit (unchanged from the per-connection poll this replaces): ids are taken at insert and
-committed later, so a lower id can appear after a higher one was sent. The poller reads past its cursor plus every
-row made in the last ``LATE_COMMIT_WINDOW`` and skips ids it already handed out; each connection again skips ids it
-sent and anything at or below its own cursor older than the window, so it sends what its own poll would have, in id
-order per read, without duplicates, with one difference accepted (audit, 2026-10-13): the poller's cursor is
-shared by every subscribed account, so a row committed more than ``LATE_COMMIT_WINDOW`` after its insert, below an id another
-account already moved the cursor past, is not streamed (the page shows it on its next load). Watcher transactions
-end within the 90 s tick timeout and API ones within a request, so none should lag that long. Handoff: a connection subscribes before its backlog read, so a row committed
-after that read is found by a later poll and queued, and one committed before it is in the backlog (and if queued too,
-skipped as sent). A poller that wakes from idle starts its cursor at the newest id: older rows are in the backlogs.
-
-A slow page: each queue holds ``SUBSCRIPTION_QUEUE_EVENT_COUNT`` events (``stream_subscription.py``); one that is
-full is closed and dropped, so it neither blocks the others nor grows, and its page reconnects with ``Last-Event-ID`` and reads what it missed as
-backlog. A sign-out, an expiry or a deleted passkey ends the stream at the next poll, as before.
-"""
+"""Feeds every open event stream of this process from one shared poller (PLAN.md section 8.1). We poll because Postgres
+loses a NOTIFY while nobody listens, so the same catch-up read would be needed anyway
+(https://www.postgresql.org/docs/current/sql-notify.html). An event can be saved after one with a higher id, so each
+read goes back ``LATE_COMMIT_WINDOW`` and skips what was already sent."""
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
@@ -35,12 +9,12 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
+import structlog
 
 from app.payments.account_events.account_event_presenter import AccountEventPresenter
 from app.payments.account_events.models import (
     AccountEventResponse,
     AccountEventsCaughtUpResponse,
-    AccountEventStreamSubscriberDropped,
     StreamedAccountEvent,
 )
 from app.payments.account_events.repository import AccountEventRepository
@@ -49,9 +23,8 @@ from app.payments.account_events.stream_subscription import AccountEventSubscrip
 from app.payments.account_events.tables import AccountEvent
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # About one watcher tick (chains.toml `poll_interval_seconds`).
 POLL_INTERVAL_SECONDS = 2.0
@@ -162,10 +135,10 @@ class AccountEventStreamService:
         for subscription in list(self.subscriptions_by_account_id.get(account_id, ())):
             if not subscription.queue_account_event(account_event):
                 self.unsubscribe(subscription)
-                logger.emit(
-                    AccountEventStreamSubscriberDropped(
-                        account_id=account_id, queued_event_count=subscription.queue.qsize()
-                    ),
+                logger.warning(
+                    "An event stream fell too far behind and was closed; its page reconnects with Last-Event-ID",
+                    account_id=account_id,
+                    queued_event_count=subscription.queue.qsize(),
                 )
 
     async def read_account_events_after(

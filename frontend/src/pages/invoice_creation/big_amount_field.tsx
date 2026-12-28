@@ -129,8 +129,7 @@ export function BigAmountField({
           </span>
         ) : null}
         {/* The field always holds the real amount: a count frame written into a focused input moves the caret and
-            drops a selection. While counting, the field's text is transparent under a span that shows the frames
-            (2026-10-12). */}
+            drops a selection. While counting, the field's text is transparent under a span that shows the frames. */}
         <span className="relative inline-flex">
           <input
             id="amount_input"

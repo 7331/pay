@@ -1,15 +1,11 @@
-// One of the account's invoices in an overlay: what it is, the link, and what the account may do with it (PLAN.md
-// section 7): copy or share the link while a payer can still pay, cancel while nothing arrived, accept an underpayment
-// as paid, or refund a sender the API offers, each refund and the cancel after a confirm. Money in a coin the invoice
-// did not ask for shows as its own block with what becomes of it; it goes back by itself where the rules
-// allow, so there is nothing to tap. A bottom Drawer on a phone, a
-// Dialog from 768 px like the account sheet (shadcn's responsive pattern, https://ui.shadcn.com/docs/components/drawer).
+// One of the account's invoices in an overlay: what it is, the link, and what the account may do with it, each refund
+// and the cancel after a confirm. Money in a coin the invoice did not ask for goes back by itself where the rules allow,
+// so its block has nothing to tap.
 import { Ban, Check, CheckCheck, CircleAlert, Copy, ExternalLink, Share, Undo2 } from "lucide-react"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { toast } from "sonner"
 
 import { OneLineLinkText } from "@/components/one_line_link_text"
-import { copyTextToClipboard } from "@/components/tap_to_copy_button"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,17 +22,18 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
+import { useLinkSharing } from "@/hooks/use_link_sharing"
 import { useMediaQuery } from "@/hooks/use_media_query"
 import { formatDecimalForDisplay, shortenHexString } from "@/lib/amount_formatting"
 import { describeError, fetchApiJson } from "@/lib/api_client"
 import type { AccountInvoice } from "@/lib/api_types"
+import { sumSeenAmount } from "@/lib/seen_amount"
 import { formatLocalDateTime } from "@/lib/time_formatting"
 import { cn } from "@/lib/class_names"
 import {
   describeInvoiceAmount,
   describeSettleWithPayerLine,
   describeStrayHandlingForAccount,
-  sumSeenAmount,
 } from "@/pages/account_activity/invoice_descriptions"
 import { InvoiceStatusBadge } from "@/pages/account_activity/invoice_status_badge"
 import { listRefundsUnderway } from "@/pages/invoice_payment/invoice_refund_rules"
@@ -102,39 +99,11 @@ export function InvoiceActionsOverlay({
 
 function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice; onInvoiceChange(nextInvoice: AccountInvoice): void }) {
   const [busyAction, setBusyAction] = useState("")
-  const [linkWasCopied, setLinkWasCopied] = useState(false)
-  const copiedResetTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(copiedResetTimer.current), [])
-  const browserCanShare = typeof navigator.share === "function"
   const amountText = describeInvoiceAmount(invoice)
+  const { browserCanShare, copyFeedback, copyButtonText, copyLink, shareLink } = useLinkSharing({ linkUrl: invoice.url, amountText })
   const assetSymbol = invoice.asset?.symbol ?? ""
 
-  async function copyInvoiceLink() {
-    try {
-      await copyTextToClipboard(invoice.url)
-    } catch {
-      toast.error("Couldn't copy: select the link and copy it.")
-      return
-    }
-    setLinkWasCopied(true)
-    window.clearTimeout(copiedResetTimer.current)
-    copiedResetTimer.current = window.setTimeout(() => setLinkWasCopied(false), 1600)
-  }
-
-  // The Web Share API where the browser has it (phones), else a copy.
-  async function shareInvoiceLink() {
-    if (!browserCanShare) {
-      await copyInvoiceLink()
-      return
-    }
-    try {
-      await navigator.share({ title: `Pay ${amountText}`, url: invoice.url })
-    } catch (shareError) {
-      if ((shareError as Error).name !== "AbortError") await copyInvoiceLink()
-    }
-  }
-
-  async function runInvoiceAction(actionName: string, path: string, body: unknown, successText: string) {
+  async function runInvoiceAction(actionName: string, { path, body, successText }: { path: string; body?: unknown; successText: string }) {
     setBusyAction(actionName)
     try {
       const nextInvoice = await fetchApiJson<AccountInvoice>(`/api/v1/invoices/${encodeURIComponent(invoice.id)}${path}`, { method: "POST", body })
@@ -162,22 +131,22 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
     : `${formatDecimalForDisplay(seenAmount)} of ${formatDecimalForDisplay(invoice.amount_due ?? "0")} ${assetSymbol}`
 
   const copyLinkButton = (
-    <Button id="copy_invoice_link_button" variant="secondary" className={cn(touchTargetButtonClassName, "w-full")} onClick={() => void copyInvoiceLink()}>
-      {linkWasCopied ? <Check /> : <Copy />} {linkWasCopied ? "Copied" : "Copy link"}
+    <Button id="copy_invoice_link_button" variant="secondary" className={cn(touchTargetButtonClassName, "w-full")} onClick={() => void copyLink()}>
+      {copyFeedback === "copied" ? <Check /> : <Copy />} {copyButtonText}
     </Button>
   )
-  const shareLinkButton = (primary: boolean) => (
+  const renderShareLinkButton = (variant: "default" | "secondary") => (
     <Button
       id="share_invoice_link_button"
-      variant={primary ? "default" : "secondary"}
-      className={cn(primary ? primaryActionButtonClassName : touchTargetButtonClassName, "w-full")}
-      onClick={() => void shareInvoiceLink()}
+      variant={variant}
+      className={cn(variant === "default" ? primaryActionButtonClassName : touchTargetButtonClassName, "w-full")}
+      onClick={() => void shareLink()}
     >
-      {browserCanShare ? <Share /> : <Copy />} {browserCanShare ? "Share link" : "Copy link"}
+      {browserCanShare ? <Share /> : <Copy />} {browserCanShare ? "Share link" : copyButtonText}
     </Button>
   )
-  const openInvoiceButton = (primary: boolean) => (
-    <Button id="open_invoice_button" asChild variant={primary ? "default" : "secondary"} className={cn(primary ? primaryActionButtonClassName : touchTargetButtonClassName, "w-full")}>
+  const renderOpenInvoiceButton = (variant: "default" | "secondary") => (
+    <Button id="open_invoice_button" asChild variant={variant} className={cn(variant === "default" ? primaryActionButtonClassName : touchTargetButtonClassName, "w-full")}>
       <a href={`/i/${encodeURIComponent(invoice.id)}`}>
         Open invoice <ExternalLink />
       </a>
@@ -186,7 +155,7 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
 
   // Without the Web Share API "Share link" is only a copy, so it never sits beside "Copy link".
   const firstLinkButton = shareIsPrimary && !browserCanShare ? null : copyLinkButton
-  const secondLinkButton = shareIsPrimary ? openInvoiceButton(false) : linkIsShareable && browserCanShare ? shareLinkButton(false) : null
+  const secondLinkButton = shareIsPrimary ? renderOpenInvoiceButton("secondary") : linkIsShareable && browserCanShare ? renderShareLinkButton("secondary") : null
 
   return (
     <div className="flex flex-col">
@@ -271,12 +240,11 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
                     data-testid="confirm_refund_sender_button"
                     className={touchTargetButtonClassName}
                     onClick={() =>
-                      void runInvoiceAction(
-                        `refund_${refundableSender.from_address}`,
-                        "/refunds",
-                        { to_address: refundableSender.from_address, amount: refundableSender.amount },
-                        "Refund queued.",
-                      )
+                      void runInvoiceAction(`refund_${refundableSender.from_address}`, {
+                        path: "/refunds",
+                        body: { to_address: refundableSender.from_address, amount: refundableSender.amount },
+                        successText: "Refund queued.",
+                      })
                     }
                   >
                     Refund {refundAmountText}
@@ -287,7 +255,7 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
           )
         })}
         {canAcceptPartial ? (
-          <Button variant="secondary" className={cn(touchTargetButtonClassName, "w-full justify-start")} disabled={busyAction !== ""} onClick={() => void runInvoiceAction("accept_partial_payment", "/accept-partial-payment", undefined, "Accepted as paid.")}>
+          <Button variant="secondary" className={cn(touchTargetButtonClassName, "w-full justify-start")} disabled={busyAction !== ""} onClick={() => void runInvoiceAction("accept_partial_payment", { path: "/accept-partial-payment", successText: "Accepted as paid." })}>
             {busyAction === "accept_partial_payment" ? <Spinner /> : <CheckCheck />} Accept what arrived as paid
           </Button>
         ) : null}
@@ -309,7 +277,7 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
                   id="confirm_cancel_invoice_button"
                   variant="destructive"
                   className={touchTargetButtonClassName}
-                  onClick={() => void runInvoiceAction("cancel", "/cancel", undefined, "Invoice cancelled.")}
+                  onClick={() => void runInvoiceAction("cancel", { path: "/cancel", successText: "Invoice cancelled." })}
                 >
                   Cancel invoice
                 </AlertDialogAction>
@@ -318,7 +286,7 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
           </AlertDialog>
         ) : null}
       </div>
-      <div className="mt-4 flex flex-col">{shareIsPrimary ? shareLinkButton(true) : openInvoiceButton(true)}</div>
+      <div className="mt-4 flex flex-col">{shareIsPrimary ? renderShareLinkButton("default") : renderOpenInvoiceButton("default")}</div>
     </div>
   )
 }

@@ -1,7 +1,7 @@
 """The webhook receiver as the fork e2e's accounts use it."""
 
 from fork_stack import ForkStack
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from standardwebhooks import Webhook
 
 DISCORD_DELETED_WEBHOOK_ID = "876543210987654321"
@@ -12,7 +12,7 @@ class SignedWebhookDeliveries:
 
     def __init__(self, stack: ForkStack) -> None:
         self.webhook_receiver = stack.webhook_receiver
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
 
     async def start_receiver(self) -> None:
         """The receiver answering 500 to the first ``invoice.paid`` of each webhook-id; as Discord, 429 once to the first

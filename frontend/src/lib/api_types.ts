@@ -4,56 +4,60 @@
 
 import type { components } from "@/lib/generated/api_schema"
 
-type ApiSchemas = components["schemas"]
+type APISchemas = components["schemas"]
 
-export type InvoiceStatus = ApiSchemas["InvoiceStatus"]
-export type ChainAsset = ApiSchemas["ChainAsset"]
-export type InvoiceChain = ApiSchemas["InvoiceChain"]
-export type ListedChain = ApiSchemas["ListedChainResponse"]
-export type ChainListResponse = ApiSchemas["ChainListResponse"]
+export type InvoiceStatus = APISchemas["InvoiceStatus"]
+export type ChainAsset = APISchemas["ChainAsset"]
+export type InvoiceChain = APISchemas["InvoiceChain"]
+export type ListedChain = APISchemas["ListedChainResponse"]
+export type ChainListResponse = APISchemas["ChainListResponse"]
 
-export type PaymentCheckOutcome = ApiSchemas["PaymentCheckOutcome"]
-export type PaymentCheckResponse = ApiSchemas["PaymentCheckResponse"]
-export type PaymentOption = ApiSchemas["PaymentOption"]
-export type PublicInvoice = ApiSchemas["InvoicePublicResponse"]
-export type AccountInvoice = ApiSchemas["InvoiceAccountResponse"]
+export type PaymentCheckOutcome = APISchemas["PaymentCheckOutcome"]
+export type PaymentCheckResponse = APISchemas["PaymentCheckResponse"]
+export type PaymentOption = APISchemas["PaymentOption"]
+export type PublicInvoice = APISchemas["InvoicePublicResponse"]
+export type AccountInvoice = APISchemas["InvoiceAccountResponse"]
+export type AccountInvoicePage = APISchemas["InvoicePageResponse"]
 
-export type PaymentLinkStatus = ApiSchemas["PaymentLinkStatus"]
-export type PublicPaymentLink = ApiSchemas["PaymentLinkPublicResponse"]
-export type AccountPaymentLink = ApiSchemas["PaymentLinkAccountResponse"]
+export type PaymentLinkStatus = APISchemas["PaymentLinkStatus"]
+export type PublicPaymentLink = APISchemas["PaymentLinkPublicResponse"]
+export type AccountPaymentLink = APISchemas["PaymentLinkAccountResponse"]
 
-export type ScheduleStatus = ApiSchemas["ScheduleStatus"]
-export type ScheduleInterval = ApiSchemas["ScheduleInterval"]
-export type AccountSchedule = ApiSchemas["ScheduleResponse"]
+export type ScheduleStatus = APISchemas["ScheduleStatus"]
+export type ScheduleInterval = APISchemas["ScheduleInterval"]
+export type AccountSchedule = APISchemas["ScheduleResponse"]
 
-export type RefundOfferList = ApiSchemas["RefundOfferListResponse"]
-export type AccountSession = ApiSchemas["AccountSessionResponse"]
-export type AccountChainSettings = ApiSchemas["AccountChainSettingsResponse"]
-export type UpdateAccountRequest = ApiSchemas["UpdateAccountRequest"]
-export type AccountPasskey = ApiSchemas["AccountPasskeyResponse"]
-export type AccountPasskeyList = ApiSchemas["AccountPasskeyListResponse"]
-export type AccountApiToken = ApiSchemas["AccountApiTokenResponse"]
-export type AccountApiTokenList = ApiSchemas["AccountApiTokenListResponse"]
-export type CreatedAccountApiToken = ApiSchemas["CreatedAccountApiTokenResponse"]
-export type AccountWebhookDelivery = ApiSchemas["AccountWebhookDeliveryResponse"]
-export type WebhookTestEventType = ApiSchemas["WebhookTestEventType"]
-export type AccountWebhook = ApiSchemas["AccountWebhookResponse"]
-export type ChangedAccountWebhook = ApiSchemas["ChangedAccountWebhookResponse"]
-export type AccountDiscordWebhook = ApiSchemas["AccountDiscordWebhookResponse"]
+export type RefundOfferList = APISchemas["RefundOfferListResponse"]
+export type AccountSession = APISchemas["AccountSessionResponse"]
+export type AccountChainSettings = APISchemas["AccountChainSettingsResponse"]
+export type UpdateAccountRequest = APISchemas["UpdateAccountRequest"]
+export type AccountPasskey = APISchemas["AccountPasskeyResponse"]
+export type AccountPasskeyList = APISchemas["AccountPasskeyListResponse"]
+export type AccountAPIToken = APISchemas["AccountAPITokenResponse"]
+export type AccountAPITokenList = APISchemas["AccountAPITokenListResponse"]
+export type CreatedAccountAPIToken = APISchemas["CreatedAccountAPITokenResponse"]
+export type AccountWebhookDelivery = APISchemas["AccountWebhookDeliveryResponse"]
+export type WebhookTestEventType = APISchemas["WebhookTestEventType"]
+export type AccountWebhook = APISchemas["AccountWebhookResponse"]
+export type ChangedAccountWebhook = APISchemas["ChangedAccountWebhookResponse"]
+export type AccountDiscordWebhook = APISchemas["AccountDiscordWebhookResponse"]
 
-export type DepositAddressPayment = ApiSchemas["DepositAddressPayment"]
-export type DepositAddress = ApiSchemas["DepositAddressResponse"]
+export type DepositAddressPayment = APISchemas["DepositAddressPayment"]
+export type DepositAddress = APISchemas["DepositAddressResponse"]
 
-export type MoneroChainSummary = ApiSchemas["MoneroChainSummary"]
-export type AccountMoneroWallet = ApiSchemas["MoneroWallet"]
-export type AccountMoneroWalletSettings = ApiSchemas["MoneroWalletSettingsResponse"]
+export type MoneroChainSummary = APISchemas["MoneroChainSummary"]
+export type AccountMoneroWallet = APISchemas["MoneroWallet"]
+export type AccountMoneroWalletSettings = APISchemas["MoneroWalletSettingsResponse"]
+
+export type AccountWebhookFailureReason = APISchemas["AccountWebhookFailureReason"]
+export type OperationStatus = APISchemas["OperationStatus"]
 
 // Account events. The OpenAPI document types every event's `data` as any JSON; these narrow it by `type`, as the
 // backend's AccountEventType documents each payload, so a page can switch on `type` and read `data`.
-type AccountEventType = ApiSchemas["AccountEventType"]
+type AccountEventType = APISchemas["AccountEventType"]
 
 type AccountEventWithData<EventType extends AccountEventType, InvoiceId extends string | null, EventData> = Omit<
-  ApiSchemas["AccountEventResponse"],
+  APISchemas["AccountEventResponse"],
   "type" | "invoice_id" | "data"
 > & { type: EventType; invoice_id: InvoiceId; data: EventData }
 
@@ -92,7 +96,7 @@ type PasskeyAccountEvent = AccountEventWithData<
 >
 
 // Something the operator must look at, only on the operator's own account; a reminder carries when the problem first
-// opened (both missing on alerts before 2026-10-18); chain_id is null on the host's backup alerts.
+// opened (older alerts carry neither field); chain_id is null on the host's backup alerts.
 export type OperatorAlertAccountEvent = AccountEventWithData<
   "operator.alert",
   null,

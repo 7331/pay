@@ -1,34 +1,23 @@
-"""``AccountAccessDependency``: the route needs a signed-in account, by passkey session cookie (PLAN.md section 7).
-``OptionalAccountAccessDependency``: the signed-in account if the cookie holds a live session, else None (public
-invoice creation). ``AccountSessionTokenDependency``: the cookie's token, if any. ``AccountServiceDependency``: the
-request-scoped AccountService. ``AccountPreferencesServiceDependency``: the account's saved coins, confirmation counts
-and support contact. ``PasskeyEnrollmentLinkServiceDependency``: the enrollment link service (2026-10-15).
-``AccountPasskeyServiceDependency``: the signed-in account's own passkeys. ``AccountSessionPresenterDependency``: the
-account as the session and settings routes answer it.
-``AccountOrApiTokenAccessDependency``: a bearer API token or else the cookie, on the
-routes an account's own server calls (invoices 2026-10-12; the CSV export, cancel, accept-partial, quantity links
-and the event list 2026-10-21; static deposit addresses, PLAN.md section 17; app/rate_limit_middleware.py lists the
-same routes)."""
+"""Who is asking: a signed-in account by its cookie, or on some routes an API token. A route that takes
+``AccountOrAPITokenAccessDependency`` must also be in ``app/rate_limit_middleware.py``, which counts a token's requests
+by account."""
 
 from http import HTTPStatus
 from typing import Annotated
 
-from fastapi import Depends, Request, Security
+from fastapi import Depends, HTTPException, Request, Security
 from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import SecretStr
-from starlette.exceptions import HTTPException
 
 from app.lifespan.dependencies import DatabaseSession, ResourcesDependency
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
 from app.payments.accounts.account_session_presenter import AccountSessionPresenter
-from app.payments.accounts.api_token_service import AccountApiTokenService
-from app.payments.accounts.bearer_api_token_reader import BearerApiTokenReader
-from app.payments.accounts.models import ACCOUNT_SESSION_COOKIE_NAME, AccountAccess, AccountApiTokenAccess
+from app.payments.accounts.api_token_service import AccountAPITokenService
+from app.payments.accounts.bearer_api_token_reader import BearerAPITokenReader
+from app.payments.accounts.models import ACCOUNT_SESSION_COOKIE_NAME, AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.passkey_enrollment_link_service import PasskeyEnrollmentLinkService
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.service import AccountService
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.api_refusal_reader import ApiRefusalReader
 
 # A session refusal (no cookie, or a dead session) on a route that takes only the session cookie. A 401 must carry a
 # challenge (RFC 9110 section 15.5.2, https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2); no registered scheme
@@ -129,13 +118,14 @@ async def require_account_access(
         return await account_service.authenticate_account(
             session_token, request_method=request.method, origin_header=request.headers.get("origin")
         )
-    except HTTPException as session_refusal:
-        if session_refusal.status_code != HTTPStatus.UNAUTHORIZED:
+    except HTTPException as session_error:
+        if session_error.status_code != HTTPStatus.UNAUTHORIZED:
             raise
-        api_refusal = ApiRefusalReader().read_api_refusal(session_refusal)
-        raise ApiRefusalBuilder().build(
-            api_refusal.code, message=api_refusal.message, authentication_challenge=SESSION_COOKIE_CHALLENGE
-        ) from session_refusal
+        raise HTTPException(
+            status_code=session_error.status_code,
+            detail=session_error.detail,
+            headers={"WWW-Authenticate": SESSION_COOKIE_CHALLENGE},
+        ) from session_error
 
 
 AccountAccessDependency = Annotated[AccountAccess, Depends(require_account_access)]
@@ -157,15 +147,15 @@ OptionalAccountAccessDependency = Annotated[AccountAccess | None, Depends(find_o
 
 def get_account_api_token_service(
     session: DatabaseSession, *, resources: ResourcesDependency
-) -> AccountApiTokenService:
-    return AccountApiTokenService(
+) -> AccountAPITokenService:
+    return AccountAPITokenService(
         session,
         public_base_url=resources.invoice_wiring.public_base_url,
         chains_service=resources.chains_service,
     )
 
 
-AccountApiTokenServiceDependency = Annotated[AccountApiTokenService, Depends(get_account_api_token_service)]
+AccountAPITokenServiceDependency = Annotated[AccountAPITokenService, Depends(get_account_api_token_service)]
 
 
 async def require_account_or_api_token_access(
@@ -173,9 +163,9 @@ async def require_account_or_api_token_access(
     *,
     session_token: AccountSessionTokenDependency,
     account_service: AccountServiceDependency,
-    account_api_token_service: AccountApiTokenServiceDependency,
+    account_api_token_service: AccountAPITokenServiceDependency,
     bearer_credentials: Annotated[HTTPAuthorizationCredentials | None, Security(api_token_bearer_scheme)],
-) -> AccountAccess | AccountApiTokenAccess:
+) -> AccountAccess | AccountAPITokenAccess:
     """The routes an account's server may call: ``Authorization: Bearer pay_tok_...``
     when sent (then the token alone decides, cookie or not), else the session cookie as on every account route. A
     cookie refusal here also says ``WWW-Authenticate: Bearer``, since these routes take a bearer token."""
@@ -184,22 +174,23 @@ async def require_account_or_api_token_access(
     else:
         # HTTPBearer returns None for a bare "Bearer" with no token too; that is still a bearer attempt, refused as
         # 401 api_token_invalid, never handed on to the cookie.
-        api_token = BearerApiTokenReader().read_bearer_api_token(request.headers.get("authorization"))
+        api_token = BearerAPITokenReader().read_bearer_api_token(request.headers.get("authorization"))
     if api_token is not None:
         return await account_api_token_service.authenticate_api_token(api_token)
     try:
         return await account_service.authenticate_account(
             session_token, request_method=request.method, origin_header=request.headers.get("origin")
         )
-    except HTTPException as cookie_refusal:
-        if cookie_refusal.status_code != HTTPStatus.UNAUTHORIZED:
+    except HTTPException as cookie_error:
+        if cookie_error.status_code != HTTPStatus.UNAUTHORIZED:
             raise
-        api_refusal = ApiRefusalReader().read_api_refusal(cookie_refusal)
-        raise ApiRefusalBuilder().build(
-            api_refusal.code, message=api_refusal.message, authentication_challenge=BEARER_CHALLENGE
-        ) from cookie_refusal
+        raise HTTPException(
+            status_code=cookie_error.status_code,
+            detail=cookie_error.detail,
+            headers={"WWW-Authenticate": BEARER_CHALLENGE},
+        ) from cookie_error
 
 
-AccountOrApiTokenAccessDependency = Annotated[
-    AccountAccess | AccountApiTokenAccess, Depends(require_account_or_api_token_access)
+AccountOrAPITokenAccessDependency = Annotated[
+    AccountAccess | AccountAPITokenAccess, Depends(require_account_or_api_token_access)
 ]

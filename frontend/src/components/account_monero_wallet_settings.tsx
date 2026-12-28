@@ -1,15 +1,11 @@
-// One Monero chain's "Wallet" row and its sheet (PLAN.md section 14, 2026-10-14), inside that chain's section of
-// `/settings`' "Coins and networks" sheet (account_chain_settings_sheet.tsx), which shows it only for an enabled Monero
-// chain: the receiver's own wallet, which XMR links pay at a fresh subaddress each. Setting or changing it asks for a
-// fresh passkey check bound to that wallet, like the payout address. The private view key lives only in the form's
-// state while it is open (a masked text field that no password manager offers to save) and goes to the API once; the
-// API never sends it back. The sheet also says to use a dedicated wallet, that payments land in account 1, and how to
-// widen the wallet's lookahead, with "I set it". It opens on top of that sheet (a nested Drawer on a phone).
-import { ArrowLeft, Fingerprint } from "lucide-react"
+// One Monero chain's "Wallet" row and its sheet, inside the "Coins and networks" sheet: the receiver's own wallet, which
+// XMR links pay at a fresh subaddress each. Setting it asks for a fresh passkey check bound to that wallet. The private
+// view key lives only in the open form's state and goes to the API once; the API never sends it back.
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { toast } from "sonner"
 
 import { AccountSettingsRow } from "@/components/account_settings_row"
+import { PasskeyConfirmButtons } from "@/components/passkey_confirm_buttons"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { TapToCopyButton } from "@/components/tap_to_copy_button"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -22,7 +18,7 @@ import { useAccountSession } from "@/hooks/use_account_session"
 import { shortenMoneroAddress } from "@/lib/amount_formatting"
 import { describeError, findApiError, sessionHasEnded } from "@/lib/api_client"
 import type { AccountMoneroWalletSettings as AccountMoneroWalletSettingsResponse, MoneroChainSummary } from "@/lib/api_types"
-import { primaryActionButtonClassName, touchTargetButtonClassName } from "@/lib/button_size_class_names"
+import { touchTargetButtonClassName } from "@/lib/button_size_class_names"
 import {
   confirmMoneroLookahead,
   describeMoneroAddressProblem,
@@ -163,7 +159,7 @@ export function AccountMoneroWalletSettings({ moneroChainId }: { moneroChainId: 
                   </>
                 )}
                 {/* wallet2 applies a wider lookahead at once only from v0.18.4.1, and can miss two payments past the
-                    lookahead in one refresh batch (PLAN.md section 14). */}
+                    lookahead in one refresh batch. */}
                 <p id="settings_monero_wallet_version_note" className="text-sm text-muted-foreground">
                   Use Monero wallet v0.18.4.1 or newer. If a paid invoice doesn't show in your wallet, run{" "}
                   <code className="font-mono">rescan_bc</code> in it.
@@ -245,7 +241,11 @@ function MoneroWalletForm({
     if (nextAddressError || nextViewKeyError) return
     changePasskeyPromptState(true)
     try {
-      const updatedWalletSettings = await setAccountMoneroWalletWithPasskey(moneroChain.id, trimmedAddress, trimmedViewKey)
+      const updatedWalletSettings = await setAccountMoneroWalletWithPasskey({
+        chainId: moneroChain.id,
+        primaryAddress: trimmedAddress,
+        privateViewKey: trimmedViewKey,
+      })
       changePasskeyPromptState(false)
       setTypedViewKey("")
       onSaved(updatedWalletSettings)
@@ -273,7 +273,6 @@ function MoneroWalletForm({
           <FieldLabel htmlFor="settings_monero_address_input">Primary address</FieldLabel>
           <Input
             id="settings_monero_address_input"
-            maxLength={106}
             autoComplete="off"
             spellCheck={false}
             autoCapitalize="off"
@@ -300,7 +299,6 @@ function MoneroWalletForm({
           <Input
             id="settings_monero_view_key_input"
             type="text"
-            maxLength={64}
             autoComplete="off"
             autoCorrect="off"
             autoCapitalize="off"
@@ -333,18 +331,7 @@ function MoneroWalletForm({
           <AlertDescription>{saveError}</AlertDescription>
         </Alert>
       ) : null}
-      <Button
-        id="settings_confirm_monero_wallet_button"
-        type="submit"
-        className={cn(primaryActionButtonClassName, "mt-6 w-full")}
-        disabled={passkeyPromptIsOpen}
-      >
-        {passkeyPromptIsOpen ? <Spinner /> : <Fingerprint />}
-        {passkeyPromptIsOpen ? "Waiting for your passkey…" : "Confirm with passkey"}
-      </Button>
-      <Button type="button" variant="ghost" className={cn(touchTargetButtonClassName, "mt-2 w-full")} disabled={passkeyPromptIsOpen} onClick={onBack}>
-        <ArrowLeft /> Back
-      </Button>
+      <PasskeyConfirmButtons confirmButtonId="settings_confirm_monero_wallet_button" passkeyPromptIsOpen={passkeyPromptIsOpen} onBack={onBack} />
     </form>
   )
 }

@@ -1,6 +1,6 @@
 // Holds who is signed in for every page. The cookie is HttpOnly, so the app learns it from
 // GET /api/v1/sessions/current once at start and after every sign-in, sign-up or sign-out.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { AccountSessionContext } from "@/hooks/use_account_session"
 import type { AccountSession } from "@/lib/api_types"
@@ -13,18 +13,58 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
   const [accountSheetStartsOnSignUp, setAccountSheetStartsOnSignUp] = useState(false)
   const [signUpPayoutAddressSuggestion, setSignUpPayoutAddressSuggestion] = useState("")
 
-  // The state changes in the promise callbacks, once the server answers, never synchronously in the effect below.
-  const refreshAccountSession = useCallback(
-    () =>
-      readCurrentAccountSession()
-        .then(setAccountSession, () => setAccountSession(null))
-        .finally(() => setSessionIsLoading(false)),
-    [],
+  // Reads are numbered as they leave: one that left before the newest known session (a later read's, or a sign-in's,
+  // sign-out's or save's) is older than it and is dropped.
+  const newestReadNumber = useRef(0)
+  const newestKnownReadNumber = useRef(0)
+
+  const applyAccountSession = useCallback((nextAccountSession: AccountSession | null) => {
+    setAccountSession(nextAccountSession)
+    // The address typed before signing in is this account's now, never the next sign-up's.
+    if (nextAccountSession) setSignUpPayoutAddressSuggestion("")
+  }, [])
+
+  const changeAccountSession = useCallback(
+    (nextAccountSession: AccountSession | null) => {
+      newestKnownReadNumber.current = newestReadNumber.current
+      applyAccountSession(nextAccountSession)
+    },
+    [applyAccountSession],
   )
+
+  // The state changes in the promise callbacks, once the server answers, never synchronously in the effect below.
+  const refreshAccountSession = useCallback(() => {
+    newestReadNumber.current += 1
+    const readNumber = newestReadNumber.current
+    return readCurrentAccountSession()
+      .then(
+        (currentAccountSession) => {
+          if (readNumber <= newestKnownReadNumber.current) return
+          newestKnownReadNumber.current = readNumber
+          applyAccountSession(currentAccountSession)
+        },
+        (readFailure: unknown) => {
+          // Only the API's own "signed out" signs the page out; without an answer it keeps the session it has.
+          console.warn("Couldn't read the current session.", readFailure)
+        },
+      )
+      .finally(() => setSessionIsLoading(false))
+  }, [applyAccountSession])
 
   useEffect(() => {
     void refreshAccountSession()
   }, [refreshAccountSession])
+
+  // Another tab may have signed in as someone else: the cookie is shared, so this page would act for that account.
+  const isSignedIn = accountSession !== null
+  useEffect(() => {
+    if (!isSignedIn) return
+    function refreshWhenShown() {
+      if (document.visibilityState === "visible") void refreshAccountSession()
+    }
+    document.addEventListener("visibilitychange", refreshWhenShown)
+    return () => document.removeEventListener("visibilitychange", refreshWhenShown)
+  }, [isSignedIn, refreshAccountSession])
 
   const changeAccountSheetIsOpen = useCallback((isOpen: boolean) => {
     setAccountSheetIsOpen(isOpen)
@@ -39,7 +79,7 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
     () => ({
       accountSession,
       sessionIsLoading,
-      setAccountSession,
+      setAccountSession: changeAccountSession,
       refreshAccountSession,
       accountSheetIsOpen,
       setAccountSheetIsOpen: changeAccountSheetIsOpen,
@@ -51,6 +91,7 @@ export function AccountSessionProvider({ children }: { children: ReactNode }) {
     [
       accountSession,
       sessionIsLoading,
+      changeAccountSession,
       refreshAccountSession,
       accountSheetIsOpen,
       changeAccountSheetIsOpen,

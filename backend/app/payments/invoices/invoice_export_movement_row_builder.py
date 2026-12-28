@@ -1,6 +1,6 @@
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import ChainConfiguration
-from app.payments.invoices.csv_time_formatter import CsvTimeFormatter
+from app.payments.invoices.csv_time_formatter import CSVTimeFormatter
 from app.payments.invoices.tables import DepositSweepEvent
 from app.payments.settlements.enums import OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
@@ -14,7 +14,7 @@ class InvoiceExportMovementRowBuilder:
     def __init__(self) -> None:
         self.chain_facts_service = ChainFactsService()
         self.operation_facts_service = OperationFactsService()
-        self.csv_time_formatter = CsvTimeFormatter()
+        self.csv_time_formatter = CSVTimeFormatter()
         self.decimal_amount_formatter = DecimalAmountFormatter()
 
     def build_sweep_rows(

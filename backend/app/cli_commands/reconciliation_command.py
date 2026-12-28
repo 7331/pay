@@ -2,12 +2,12 @@ import typer
 
 from app.cli_commands.operator_key_report_formatter import OperatorKeyReportFormatter
 from app.cli_commands.operator_key_report_reader import OperatorKeyReportReader
-from app.lifespan.cli_resources_opener import CliResourcesOpener
+from app.lifespan.cli_resources_opener import CLIResourcesOpener
 from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chain_watcher.monero_reconciliation import MoneroReconciliationService
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
-from app.payments.chains.models import EvmChainConfiguration, MoneroChainConfiguration
+from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 
 
 class ReconciliationCommand:
@@ -17,7 +17,7 @@ class ReconciliationCommand:
         """Print every check's summary and findings; True when nothing needs the operator."""
         operator_key_report = None
         async with (
-            CliResourcesOpener().open_cli_invoice_resources() as resources,
+            CLIResourcesOpener().open_cli_invoice_resources() as resources,
             resources.database.session_factory() as session,
         ):
             chain = resources.invoice_wiring.chains_service.get_chain(chain_key)
@@ -34,7 +34,7 @@ class ReconciliationCommand:
                             sidecar_is_configured=resources.invoice_wiring.monero_sidecar_is_configured,
                         ).check_monero_scanner(chain),
                     )
-                case EvmChainConfiguration() if chain.key in resources.invoice_wiring.operator_key_addresses:
+                case EVMChainConfiguration() if chain.key in resources.invoice_wiring.operator_key_addresses:
                     operator_key_report = await OperatorKeyReportReader().read_report(resources, chain=chain)
         for check_result in check_results:
             self.print_check_result(check_result)

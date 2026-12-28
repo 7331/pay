@@ -1,19 +1,12 @@
-"""The payer's "I paid" on an XMR invoice (PLAN.md sections 7.1 and 14).
-
-Without a txid it rereads the invoice's ``monero_payments`` rows: an output credited but not final yet, or a pool
-transaction (also one that just left the pool on its way into a block), is ``payment_confirming``; money already counted is ``payment_counted``; else ``nothing_found``. The
-sidecar scans every block and the pool on its own, so there is nothing to fetch.
-
-With a txid (64 hex, no ``0x``) the sidecar fetches the transaction, decodes its outputs with the invoice wallet's view
-key (no tx key needed) and checks it on a second operator (``MoneroScannerReader.check_transaction``). The answer is
-mapped onto the EVM outcomes and recorded nowhere: the sidecar writes the rows it finds and the watcher credits them,
-so this check never credits an invoice. "Counted" is said only when this invoice counted an output of that txid at
-final, at the confirmed tip the watcher stored (``latest_reading_block_number``), the same tip its final counting
-read; money after the invoice closed is ``payment_after_close``.
-"""
+"""The payer's "I paid" on an XMR invoice (PLAN.md section 14). Without a transaction id we look at the rows the scanner
+already found, and with one the scanner checks that transaction. This never credits the invoice: the scanner writes the
+row and the watcher credits it."""
 
 from datetime import UTC, datetime
+from http import HTTPStatus
 import re
+
+from fastapi import HTTPException
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroTransactionCheck, MoneroTransactionCheckOutcome
@@ -24,8 +17,7 @@ from app.payments.invoices.monero_payment_rules import MoneroPaymentRules
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
 from app.payments.monero_wallets.models import MoneroScannerReader
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
+from app.shared.enums import RequestErrorCode
 
 MONERO_TXID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 SIDECAR_OUTCOMES = {
@@ -36,7 +28,7 @@ SIDECAR_OUTCOMES = {
 
 
 class MoneroPaymentChecks:
-    """The payer's "I paid" on an XMR invoice (module docstring)."""
+    """The payer's "I paid" on an XMR invoice."""
 
     def __init__(self, *, repository: InvoiceRepository, scanner_reader: MoneroScannerReader) -> None:
         self.repository = repository
@@ -95,15 +87,14 @@ class MoneroPaymentChecks:
         """The sidecar's check of one txid against the invoice wallet; a sidecar or node failure is unavailable."""
         match await self.scanner_reader.check_transaction(chain.key, txid=txid, invoice_id=invoice.id):
             case MoneroSidecarFailureKind():
-                raise ApiRefusalBuilder().build(
-                    ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE,
-                    message="the Monero scanner is not available right now; try again later",
+                raise HTTPException(
+                    status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE
                 )
             case MoneroTransactionCheck() as transaction_check:
                 pass
         if transaction_check.outcome == MoneroTransactionCheckOutcome.UNAVAILABLE:
-            raise ApiRefusalBuilder().build(
-                ApiErrorCode.MONERO_SIDECAR_UNAVAILABLE, message="no Monero node answered; try again in a minute"
+            raise HTTPException(
+                status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE
             )
         return transaction_check
 

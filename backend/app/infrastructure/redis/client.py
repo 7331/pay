@@ -8,11 +8,9 @@ from redis.asyncio import BlockingConnectionPool, Redis
 from redis.asyncio.retry import Retry
 from redis.backoff import EqualJitterBackoff
 from redis.exceptions import ConnectionError as RedisConnectionError
+import structlog
 
-from app.infrastructure.redis.models import RedisClosed, RedisInitialized
-from app.shared.logging import EventLogger
-
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class RedisClient:
@@ -39,8 +37,8 @@ class RedisClient:
 
     async def initialize(self) -> None:
         await self.client.ping()
-        logger.emit(RedisInitialized())
+        logger.info("Redis initialized")
 
     async def close(self) -> None:
         await self.client.aclose()
-        logger.emit(RedisClosed())
+        logger.info("Redis closed")

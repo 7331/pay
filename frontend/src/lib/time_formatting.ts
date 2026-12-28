@@ -1,5 +1,7 @@
+import { readServerTimeMilliseconds } from "@/lib/server_clock"
+
 export function millisecondsUntil(isoTimestamp: string): number {
-  return new Date(isoTimestamp).getTime() - Date.now()
+  return new Date(isoTimestamp).getTime() - readServerTimeMilliseconds()
 }
 
 // 754000 ms reads "12:34"; over an hour reads "1:02:03".

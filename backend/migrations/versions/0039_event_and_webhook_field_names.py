@@ -35,7 +35,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 type JsonValue = dict[str, "JsonValue"] | list["JsonValue"] | str | int | float | bool | None
-type JsonObject = dict[str, JsonValue]
+type JSONObject = dict[str, JsonValue]
 
 INVOICE_EVENT_TYPE_PREFIXES = ("invoice.", "refund.", "schedule.")
 OLD_DEPOSIT_ADDRESS_EVENT_TYPE_PREFIX = "static_address."
@@ -51,12 +51,12 @@ EXPECTED_FINALITY_SECONDS_BY_CHAIN = {
 }
 
 
-def refuse_unknown_keys(leftover: JsonObject, *, what: str) -> None:
+def refuse_unknown_keys(leftover: JSONObject, *, what: str) -> None:
     if leftover:
         raise RuntimeError(f"a stored {what} has keys this revision does not know: {sorted(leftover)}")
 
 
-def convert_chain(old_chain: JsonObject) -> JsonObject:
+def convert_chain(old_chain: JSONObject) -> JSONObject:
     chain = dict(old_chain)
     chain_id = chain.pop("key")
     kind = chain.pop("kind", "evm")
@@ -76,7 +76,7 @@ def convert_chain(old_chain: JsonObject) -> JsonObject:
     return new_chain
 
 
-def convert_payment_option(old_option: JsonObject) -> JsonObject:
+def convert_payment_option(old_option: JSONObject) -> JSONObject:
     option = dict(old_option)
     new_option = {
         "chain": convert_chain(option.pop("chain")),
@@ -87,7 +87,7 @@ def convert_payment_option(old_option: JsonObject) -> JsonObject:
     return new_option
 
 
-def convert_payment(old_payment: JsonObject) -> JsonObject:
+def convert_payment(old_payment: JSONObject) -> JSONObject:
     payment = dict(old_payment)
     new_payment = {
         "transaction_hash": payment.pop("tx_hash"),
@@ -100,7 +100,7 @@ def convert_payment(old_payment: JsonObject) -> JsonObject:
     return new_payment
 
 
-def convert_stray_payment(old_stray_payment: JsonObject) -> JsonObject:
+def convert_stray_payment(old_stray_payment: JSONObject) -> JSONObject:
     stray_payment = dict(old_stray_payment)
     new_stray_payment = {
         "asset_symbol": stray_payment.pop("asset_symbol"),
@@ -116,7 +116,7 @@ def convert_stray_payment(old_stray_payment: JsonObject) -> JsonObject:
     return new_stray_payment
 
 
-def convert_sweep(old_sweep: JsonObject) -> JsonObject:
+def convert_sweep(old_sweep: JSONObject) -> JSONObject:
     sweep = dict(old_sweep)
     new_sweep = {
         "transaction_hash": sweep.pop("tx_hash"),
@@ -128,7 +128,7 @@ def convert_sweep(old_sweep: JsonObject) -> JsonObject:
     return new_sweep
 
 
-def convert_refund(old_refund: JsonObject) -> JsonObject:
+def convert_refund(old_refund: JSONObject) -> JSONObject:
     refund = dict(old_refund)
     new_refund = {
         "transaction_hash": refund.pop("tx_hash"),
@@ -141,7 +141,7 @@ def convert_refund(old_refund: JsonObject) -> JsonObject:
     return new_refund
 
 
-def convert_refund_offer(old_refund_offer: JsonObject) -> JsonObject:
+def convert_refund_offer(old_refund_offer: JSONObject) -> JSONObject:
     refund_offer = dict(old_refund_offer)
     new_refund_offer = {
         "is_available": refund_offer.pop("available"),
@@ -159,25 +159,28 @@ def format_coin_amount(base_units: int, *, decimals: int) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def convert_price(old_invoice: JsonObject, *, coin_price_base_units: int | None) -> JsonObject:
+def convert_price(old_invoice: JSONObject, *, coin_priced_invoice: sa.Row | None) -> JSONObject:
     fiat = old_invoice["fiat"]
     if fiat["currency"] is not None:
         return {"amount": fiat["amount"], "currency": fiat["currency"]}
     asset = old_invoice["asset"]
+    if asset is None:
+        # Its coin was taken out of the configuration before the event: the decimals are unknown, so the amount is too.
+        return {"amount": None, "currency": coin_priced_invoice.asset_symbol if coin_priced_invoice else ""}
     if not old_invoice["partial"]:
         return {"amount": old_invoice["amount_due"], "currency": asset["symbol"]}
-    if coin_price_base_units is None:
+    if coin_priced_invoice is None:
         raise RuntimeError(f"nothing says what coin-priced invoice {old_invoice['id']} asked")
     return {
-        "amount": format_coin_amount(coin_price_base_units, decimals=asset["decimals"]),
+        "amount": format_coin_amount(int(coin_priced_invoice.crypto_amount_base_units), decimals=asset["decimals"]),
         "currency": asset["symbol"],
     }
 
 
-def convert_invoice(old_invoice: JsonObject, *, coin_price_base_units: int | None) -> JsonObject:
-    """``coin_price_base_units`` is the invoice row's, for a coin-priced invoice whose partial payment was accepted."""
+def convert_invoice(old_invoice: JSONObject, *, coin_priced_invoice: sa.Row | None) -> JSONObject:
+    """``coin_priced_invoice`` is the row's coin and amount asked, when it was priced in a coin."""
     invoice = dict(old_invoice)
-    price = convert_price(old_invoice, coin_price_base_units=coin_price_base_units)
+    price = convert_price(old_invoice, coin_priced_invoice=coin_priced_invoice)
     fiat = invoice.pop("fiat")
     chain = convert_chain(invoice.pop("chain"))
     asset = invoice.pop("asset")
@@ -243,7 +246,7 @@ def convert_invoice(old_invoice: JsonObject, *, coin_price_base_units: int | Non
     return new_invoice
 
 
-def convert_deposit_address_payment(old_payment: JsonObject) -> JsonObject:
+def convert_deposit_address_payment(old_payment: JSONObject) -> JSONObject:
     payment = dict(old_payment)
     new_payment = {
         "id": payment.pop("id"),
@@ -262,7 +265,7 @@ def convert_deposit_address_payment(old_payment: JsonObject) -> JsonObject:
     return new_payment
 
 
-def convert_deposit_address(old_deposit_address: JsonObject) -> JsonObject:
+def convert_deposit_address(old_deposit_address: JSONObject) -> JSONObject:
     deposit_address = dict(old_deposit_address)
     new_deposit_address = {
         "id": deposit_address.pop("id"),
@@ -282,7 +285,7 @@ def convert_deposit_address(old_deposit_address: JsonObject) -> JsonObject:
     return new_deposit_address
 
 
-def convert_deposit_address_event(old_data: JsonObject) -> JsonObject:
+def convert_deposit_address_event(old_data: JSONObject) -> JSONObject:
     data = dict(old_data)
     new_data = {"deposit_address": convert_deposit_address(data.pop("static_deposit_address"))}
     if "payment" in data:
@@ -300,14 +303,10 @@ def convert_event_type(event_type: str) -> str:
     return event_type
 
 
-def convert_event_data(
-    event_type: str, *, data: JsonValue, coin_price_base_units_by_invoice: dict[str, int]
-) -> JsonValue:
+def convert_event_data(event_type: str, *, data: JsonValue, coin_priced_invoices: dict[str, sa.Row]) -> JsonValue:
     """``event_type`` is the stored, old one."""
     if event_type.startswith(INVOICE_EVENT_TYPE_PREFIXES):
-        return {
-            "invoice": convert_invoice(data, coin_price_base_units=coin_price_base_units_by_invoice.get(data["id"]))
-        }
+        return {"invoice": convert_invoice(data, coin_priced_invoice=coin_priced_invoices.get(data["id"]))}
     if event_type.startswith(OLD_DEPOSIT_ADDRESS_EVENT_TYPE_PREFIX):
         return convert_deposit_address_event(data)
     if data is not None and "chain_key" in data:
@@ -315,7 +314,7 @@ def convert_event_data(
     return data
 
 
-def convert_webhook_body(body: str, *, coin_price_base_units_by_invoice: dict[str, int]) -> str:
+def convert_webhook_body(body: str, *, coin_priced_invoices: dict[str, sa.Row]) -> str:
     old_body = json.loads(body)
     new_body = {
         "type": convert_event_type(old_body["type"]),
@@ -323,7 +322,7 @@ def convert_webhook_body(body: str, *, coin_price_base_units_by_invoice: dict[st
         "data": convert_event_data(
             old_body["type"],
             data=old_body["data"],
-            coin_price_base_units_by_invoice=coin_price_base_units_by_invoice,
+            coin_priced_invoices=coin_priced_invoices,
         ),
     }
     if "test" in old_body:
@@ -336,10 +335,13 @@ def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute("LOCK TABLE account_events, account_webhook_deliveries IN ACCESS EXCLUSIVE MODE")
     connection = op.get_bind()
-    coin_price_base_units_by_invoice = {
-        invoice_id: int(base_units)
-        for invoice_id, base_units in connection.execute(
-            sa.text("SELECT id, crypto_amount_base_units FROM invoices WHERE crypto_amount_base_units IS NOT NULL")
+    coin_priced_invoices = {
+        invoice.id: invoice
+        for invoice in connection.execute(
+            sa.text(
+                "SELECT id, asset_symbol, crypto_amount_base_units FROM invoices"
+                " WHERE crypto_amount_base_units IS NOT NULL"
+            )
         )
     }
     events = connection.execute(sa.text("SELECT id, event_type, data FROM account_events ORDER BY id")).all()
@@ -354,7 +356,7 @@ def upgrade() -> None:
                         convert_event_data(
                             event.event_type,
                             data=event.data,
-                            coin_price_base_units_by_invoice=coin_price_base_units_by_invoice,
+                            coin_priced_invoices=coin_priced_invoices,
                         )
                     ),
                 }
@@ -373,9 +375,7 @@ def upgrade() -> None:
                     "event_type": convert_event_type(delivery.event_type),
                     "body": delivery.body
                     if delivery.receiver_kind == "discord"
-                    else convert_webhook_body(
-                        delivery.body, coin_price_base_units_by_invoice=coin_price_base_units_by_invoice
-                    ),
+                    else convert_webhook_body(delivery.body, coin_priced_invoices=coin_priced_invoices),
                 }
                 for delivery in deliveries
             ],

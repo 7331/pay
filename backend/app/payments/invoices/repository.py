@@ -91,30 +91,37 @@ class InvoiceRepository:
         return (await self.session.scalar(select(func.count()).where(Invoice.deposit_address == address)) or 0) > 0
 
     async def lock_account_invoice_creation(self, account_id: int) -> None:
-        """Serialize one account's API-token invoice creations until the transaction ends: the per-account cap holds
-        in a burst, and a repeated ``order_id`` finds the first invoice instead of hitting the unique constraint."""
+        """Serialize one account's invoice creations until the transaction ends: the per-account cap holds in a burst,
+        and a repeated ``order_id`` finds the first invoice instead of hitting the unique constraint."""
         await self.session.execute(
             select(func.pg_advisory_xact_lock(func.hashtextextended(f"account_invoice_creation:{account_id}", 0)))
         )
 
-    async def count_payment_link_invoices(self, payment_link_ids: list[str]) -> dict[str, tuple[int, int]]:
-        """(slots held, paid) per quantity link. A slot is held by every invoice but one that ended with nothing paid:
-        `expired` or `cancelled` without a late payment."""
+    async def count_payment_link_invoices(self, payment_link_ids: list[str]) -> dict[str, tuple[int, int, int]]:
+        """(slots held, slots held for good, paid) per quantity link. A slot is held by every invoice but one that ended
+        with nothing paid: `expired` or `cancelled` without a late payment. It is held for good once that invoice is
+        paid or closed."""
         if not payment_link_ids:
             return {}
         releases_slot = Invoice.status.in_([InvoiceStatus.EXPIRED, InvoiceStatus.CANCELLED]) & Invoice.late_payment.is_(
             False
         )
+        is_paid = Invoice.status.in_([InvoiceStatus.PAID, InvoiceStatus.OVERPAID])
         rows = await self.session.execute(
             select(
                 Invoice.payment_link_id,
                 func.count().filter(~releases_slot),
-                func.count().filter(Invoice.status.in_([InvoiceStatus.PAID, InvoiceStatus.OVERPAID])),
+                func.count().filter(~releases_slot & (is_paid | Invoice.closed_at.is_not(None))),
+                func.count().filter(is_paid),
             )
             .where(Invoice.payment_link_id.in_(payment_link_ids))
             .group_by(Invoice.payment_link_id)
         )
-        return {payment_link_id: (slots_held, paid) for payment_link_id, slots_held, paid in rows if payment_link_id}
+        return {
+            payment_link_id: (slots_held, slots_held_for_good, paid)
+            for payment_link_id, slots_held, slots_held_for_good, paid in rows
+            if payment_link_id
+        }
 
     async def list_payment_link_invoices_page(
         self, payment_link_id: str, *, account_id: int, after: tuple[datetime, str] | None, limit: int
@@ -162,6 +169,7 @@ class InvoiceRepository:
         *,
         status: InvoiceStatus | None,
         order_id_prefix: str | None,
+        paid_from: datetime | None,
         after: tuple[datetime, str] | None,
         limit: int,
     ) -> list[Invoice]:
@@ -178,6 +186,8 @@ class InvoiceRepository:
             statement = statement.where(Invoice.status == status)
         if order_id_prefix is not None:
             statement = statement.where(Invoice.order_id.startswith(order_id_prefix, autoescape=True))
+        if paid_from is not None:
+            statement = statement.where(Invoice.paid_at >= paid_from)
         if after is not None:
             statement = statement.where(tuple_(Invoice.created_at, Invoice.id) < tuple_(*after))
         return list(await self.session.scalars(statement))

@@ -1,31 +1,14 @@
-"""AccountEventStreamSlotStore: how many event streams one session holds open, across every API process.
-
-The API runs several worker processes (``--workers`` in docker-compose.yml), so an in-process count would let a
-session open that many streams on each; the count lives in Redis instead. Each session has one sorted set whose members
-are its open streams and whose scores are each stream's lease end (milliseconds, Redis server time). Opening a stream
-drops the expired leases, counts the rest and adds its own only below ``MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION``,
-in one Lua call so two opens cannot both take the last slot. An open stream renews its lease every
-``STREAM_SLOT_RENEW_INTERVAL_SECONDS`` and removes it when it ends; a process killed mid-stream leaves a lease that
-lapses within ``STREAM_SLOT_LEASE_SECONDS``, and the key itself expires with its newest lease.
-
-Commands: ``ZREMRANGEBYSCORE`` (https://redis.io/docs/latest/commands/zremrangebyscore/), ``ZCARD``
-(https://redis.io/docs/latest/commands/zcard/), ``ZADD`` (https://redis.io/docs/latest/commands/zadd/), ``ZREM``
-(https://redis.io/docs/latest/commands/zrem/) and ``PEXPIRE`` (https://redis.io/docs/latest/commands/pexpire/), with
-``TIME`` in the script (https://redis.io/docs/latest/develop/programmability/eval-intro/: scripts are replicated as
-their effects, so a script may read the clock).
-
-A Redis error fails open (logged; the stream opens), as the rate limiter does: the cap is an abuse backstop, and a Redis
-outage must not take the activity page down with it.
-"""
+"""Counts how many event streams a session holds open, in Redis because the API runs several worker processes. Each
+stream holds a lease it keeps renewing, so a killed process frees its slots within a minute. When Redis is down the
+stream opens anyway, since the cap only stops abuse and ``/activity`` must keep working."""
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
+import structlog
 
 from app.infrastructure.redis.keys import RedisKeyBuilder
-from app.payments.account_events.models import AccountEventStreamSlotsUnavailable
-from app.shared.logging import EventLogger
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION = 3
 STREAM_SLOT_LEASE_SECONDS = 60
@@ -66,7 +49,9 @@ class AccountEventStreamSlotStore:
         try:
             await self.client.zrem(self.build_stream_slots_key(account_session_id), stream_slot_id)
         except (RedisError, TimeoutError):
-            logger.emit(AccountEventStreamSlotsUnavailable(step="release"))
+            logger.warning(
+                "Could not reach Redis for the event stream slots; the stream opened uncounted", step="release"
+            )
 
     async def run_slot_script(self, account_session_id: int, *, stream_slot_id: str, claim: bool, step: str) -> bool:
         try:
@@ -80,6 +65,6 @@ class AccountEventStreamSlotStore:
                 ],
             )
         except (RedisError, TimeoutError):
-            logger.emit(AccountEventStreamSlotsUnavailable(step=step))
+            logger.warning("Could not reach Redis for the event stream slots; the stream opened uncounted", step=step)
             return True
         return int(slot_held) == 1

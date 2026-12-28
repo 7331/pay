@@ -9,7 +9,7 @@ from fork_stack import ForkStack
 from front_page_form import AccountFormEntry, FrontPageForm
 from gateway_pages import PAGE_STATUS_TIMEOUT_MILLISECONDS, GatewayPages
 from injected_browser_wallet import InjectedBrowserWallet
-from json_documents import JsonDocuments
+from json_documents import JSONDocuments
 from payer_page_steps import PayerPageSteps
 from playwright.async_api import Browser, expect
 
@@ -28,7 +28,7 @@ class RefundPageScenarios:
         self.database = stack.database
         self.public_base_url = stack.addresses.public_base_url
         self.pages = GatewayPages()
-        self.documents = JsonDocuments()
+        self.documents = JSONDocuments()
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
         self.overpaying_payer = stack.accounts.create()
         self.underpaying_payer = stack.accounts.create()
@@ -239,7 +239,7 @@ class RefundPageScenarios:
         await run.take_screenshot(payer_page, moment="payer_underpaid_window_open")
         # The fork cannot wait out a real window; the window ends in the database instead.
         await self.database.run_sql(
-            f"UPDATE invoices SET expires_at = now() - interval '1 second' WHERE id = '{invoice_id}'"  # noqa: S608
+            f"UPDATE invoices SET expires_at = now() - interval '1 day' WHERE id = '{invoice_id}'"  # noqa: S608
         )
         refund_request_button = payer_page.locator("#refund_request_button")
         await expect(refund_request_button).to_have_text("Get my money back", timeout=30_000)

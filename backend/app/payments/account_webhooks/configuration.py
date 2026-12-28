@@ -3,9 +3,12 @@
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.payments.account_webhooks.local_fork_detector import LocalForkDetector
 from app.payments.account_webhooks.models import LocalForkWebhookSwitches
 from app.payments.chains.models import ChainConfiguration
+
+# The anvil forks' chain keys (backend/chains.toml; Polygon's, and Arbitrum One's since 2026-10-14): a test-only switch is
+# read only when every enabled chain is one of them (the two-chain fork stack enables both).
+LOCAL_FORK_CHAIN_KEYS = frozenset({"local_fork", "local_arbitrum_fork"})
 
 
 class AccountWebhookSettings(BaseSettings):
@@ -25,7 +28,8 @@ class AccountWebhookConfigurationReader:
     def read_local_fork_webhook_switches(self, enabled_chains: list[ChainConfiguration]) -> LocalForkWebhookSwitches:
         """The test-only switches when only fork chains are enabled, else both off with neither variable read: private
         hosts stay refused and the stand-in can never take a real account's Discord messages in production."""
-        if not LocalForkDetector().only_local_fork_chains_are_enabled(enabled_chains):
+        enabled_chain_keys = {chain.key for chain in enabled_chains}
+        if not enabled_chain_keys or not enabled_chain_keys <= LOCAL_FORK_CHAIN_KEYS:
             return LocalForkWebhookSwitches(allow_private_hosts=False, e2e_discord_api_base_url="")
         settings = AccountWebhookSettings()
         return LocalForkWebhookSwitches(

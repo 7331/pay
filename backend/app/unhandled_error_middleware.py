@@ -1,22 +1,18 @@
-"""Answer an unhandled error with the one 500 JSON shape, and end it there.
+"""Answers an unhandled error with our one 500 shape and stops it there. Starlette would raise it again after answering,
+and uvicorn then closes the connection, which reset the next visitor's request behind the proxy. An error after the
+response started still goes up, since nothing can be sent by then."""
 
-Starlette's handler for ``Exception`` answers and then re-raises, and uvicorn closes a connection whose app raised
-after its response started: the client's next keep-alive request on it (Caddy's, for a later visitor) was reset. Seen
-in the live e2e (2026-10-09). Pure ASGI, registered inside the request log (``app.main``) so the 500 is logged as a
-request with its correlation id. An error after the response started still goes up, since nothing can be sent then.
-"""
+from http import HTTPStatus
 
 from starlette.requests import Request
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+import structlog
 
-from app.shared.api_refusal_builder import ApiRefusalBuilder
-from app.shared.enums import ApiErrorCode
-from app.shared.error_responder import ErrorResponder
-from app.shared.logging import EventLogger
-from app.shared.models import UnhandledError
+from app.shared.enums import RequestErrorCode
 from app.shared.request import RequestReader
 
-logger = EventLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class UnhandledErrorMiddleware:
@@ -40,7 +36,10 @@ class UnhandledErrorMiddleware:
         except Exception:
             if response_started:
                 raise
-            logger.exception(UnhandledError(route=RequestReader().route_template(Request(scope))))
-            await ErrorResponder().api_refusal_response(
-                ApiRefusalBuilder().build(ApiErrorCode.INTERNAL_ERROR, message="internal server error")
-            )(scope, receive, send)
+            logger.exception("Unhandled error", route=RequestReader().route_template(Request(scope)))
+            response = JSONResponse(
+                {"detail": RequestErrorCode.INTERNAL_ERROR},
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                headers={"Cache-Control": "no-store"},
+            )
+            await response(scope, receive, send)

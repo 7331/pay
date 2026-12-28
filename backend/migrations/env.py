@@ -29,7 +29,16 @@ def run_migrations_on_connection(connection: Connection) -> None:
     # every earlier migration of the run halfway; Alembic recommends this setting for that block
     # (https://alembic.sqlalchemy.org/en/latest/api/runtime.html#alembic.runtime.migration.MigrationContext.autocommit_block,
     # 2026-10-13).
-    context.configure(connection=connection, target_metadata=target_metadata, transaction_per_migration=True)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        transaction_per_migration=True,
+        # Some foreign keys exist only in the database, because the table's domain may not import the one it points to:
+        # autogenerate leaves them alone.
+        include_object=lambda _schema_item, _name, type_, reflected, compare_to: (
+            not (type_ == "foreign_key_constraint" and reflected and compare_to is None)
+        ),
+    )
     with context.begin_transaction():
         context.run_migrations()
 

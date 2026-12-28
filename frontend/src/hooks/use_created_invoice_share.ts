@@ -5,6 +5,7 @@
 import { useCallback } from "react"
 import { useLocation, useNavigate } from "react-router"
 
+import { useAccountSession } from "@/hooks/use_account_session"
 import type { PublicInvoice } from "@/lib/api_types"
 import { listOfferedSymbols } from "@/lib/payment_options"
 
@@ -13,9 +14,11 @@ export interface CreatedInvoiceShare {
   amountText: string
   noteText: string
   // Where the money goes and the coins the payer may use, shown on the overlay so a wrong paste is caught before
-  // sharing; "Make another" carries the receiver back to the form (2026-10-11).
+  // sharing; "Make another" carries the receiver back to the form.
   receiverAddress: string
   acceptedSymbols: string[]
+  // The account that made it, null signed out: only that account's form takes the receiver over.
+  madeByUsername: string | null
   // The form it came from (`/`), where "Make another" goes.
   madeOnPath: string
   // Set once the creator closes the overlay, so a reload shows the payer view with the share icon, not the overlay.
@@ -42,6 +45,7 @@ function isCreatedInvoiceShare(storedShare: unknown): storedShare is CreatedInvo
   const share: Partial<Record<keyof CreatedInvoiceShare, unknown>> = storedShare
   return (
     [share.linkUrl, share.amountText, share.noteText, share.receiverAddress, share.madeOnPath].every((text) => typeof text === "string") &&
+    (share.madeByUsername === null || typeof share.madeByUsername === "string") &&
     Array.isArray(share.acceptedSymbols) &&
     share.acceptedSymbols.every((symbol) => typeof symbol === "string") &&
     typeof share.shareOverlayWasClosed === "boolean"
@@ -56,15 +60,19 @@ export function buildCreatedInvoiceHistoryState(createdInvoiceShare: CreatedInvo
 // address; a plain visit or Back gets a fresh form.
 interface MakeAnotherInvoiceHistoryState {
   receiverAddressForNextInvoice: string
+  madeByUsername: string | null
 }
 
-export function buildMakeAnotherInvoiceHistoryState(receiverAddress: string): MakeAnotherInvoiceHistoryState {
-  return { receiverAddressForNextInvoice: receiverAddress }
+export function buildMakeAnotherInvoiceHistoryState({ receiverAddress, madeByUsername }: CreatedInvoiceShare): MakeAnotherInvoiceHistoryState {
+  return { receiverAddressForNextInvoice: receiverAddress, madeByUsername }
 }
 
-export function readReceiverAddressForNextInvoice(historyState: unknown): string | null {
+// Null for another account's form: its links must not pay the previous account's receiver.
+export function readReceiverAddressForNextInvoice(historyState: unknown, username: string | null): string | null {
   if (historyState === null || typeof historyState !== "object" || !("receiverAddressForNextInvoice" in historyState)) return null
   const { receiverAddressForNextInvoice } = historyState
+  const madeByUsername = "madeByUsername" in historyState ? historyState.madeByUsername : null
+  if (madeByUsername !== null && madeByUsername !== username) return null
   return typeof receiverAddressForNextInvoice === "string" && receiverAddressForNextInvoice ? receiverAddressForNextInvoice : null
 }
 
@@ -72,6 +80,7 @@ export function readReceiverAddressForNextInvoice(historyState: unknown): string
 export function useNavigateToCreatedInvoice() {
   const navigate = useNavigate()
   const { pathname: madeOnPath } = useLocation()
+  const madeByUsername = useAccountSession().accountSession?.username ?? null
   return useCallback(
     (
       createdInvoice: PublicInvoice,
@@ -84,11 +93,12 @@ export function useNavigateToCreatedInvoice() {
         noteText,
         receiverAddress,
         acceptedSymbols: listOfferedSymbols(createdInvoice),
+        madeByUsername,
         madeOnPath,
         shareOverlayWasClosed: false,
       }
       return navigate(invoicePagePath, { state: buildCreatedInvoiceHistoryState(createdInvoiceShare) })
     },
-    [navigate, madeOnPath],
+    [navigate, madeByUsername, madeOnPath],
   )
 }

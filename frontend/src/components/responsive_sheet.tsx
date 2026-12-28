@@ -1,10 +1,7 @@
-// A Drawer on a phone, a Dialog from 768 px (shadcn's responsive pattern, https://ui.shadcn.com/docs/components/drawer),
-// controlled by the caller, with its own title for screen readers. `/settings` opens one per row, `/` uses it for the
-// accepted coins and the invoice options. The description is one short line, only where it says what happens before
-// the user acts; without one the content drops `aria-describedby`, as Radix asks
+// A Drawer on a phone, a Dialog from 768 px (shadcn's responsive pattern, https://ui.shadcn.com/docs/components/drawer).
+// Without a description the content drops `aria-describedby`, as Radix asks
 // (https://www.radix-ui.com/primitives/docs/components/dialog#description). No sheet is ever wider than the screen: the
-// Dialog's one grid column is `minmax(0, 1fr)` and the Drawer's scroll area `min-w-0`, so a wide child shrinks or wraps
-// instead of widening the sheet (an iOS date field once did, temporal_input.tsx), and neither scrolls sideways.
+// Drawer's scroll area is `min-w-0`, so a wide child (an iOS date field, temporal_input.tsx) shrinks instead.
 import type { ReactNode } from "react"
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
