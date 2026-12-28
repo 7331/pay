@@ -27,6 +27,7 @@ from app.payments.chain_watcher.tables import CursorStream
 from app.payments.chain_watcher.wal_archiving_check_service import WalArchivingCheckService
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
@@ -303,8 +304,10 @@ class ReconciliationService:
 
     async def check_operator_float(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         # Refunds are paid by the refund key alone; the sweepers' gas is the operator key check's.
-        key_addresses = self.wiring.operator_key_addresses.get(chain.key)
-        operator_address = key_addresses.refund_key_address if key_addresses is not None else None
+        key_addresses = self.wiring.operator_key_addresses.get(chain.key, {})
+        operator_address = next(
+            (address for address, role in key_addresses.items() if role == OperatorKeyRole.REFUND), None
+        )
         needed_by_symbol: dict[str, int] = {}
         waiting_count_by_symbol: dict[str, int] = {}
         for refund in await self.settlement_service.list_refunds_needing_owner():

@@ -1,6 +1,7 @@
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.settlements.configuration import SettlementConfigurationReader
-from app.payments.settlements.operator_keys import OperatorKeyAddresses, OperatorKeyRing
+from app.payments.settlements.operator_keys import OperatorKeyRing
 
 
 class OperatorKeyRingReader:
@@ -19,5 +20,7 @@ class OperatorKeyRingReader:
                     continue
         return operator_key_rings
 
-    def collect_key_addresses(self, operator_key_rings: dict[str, OperatorKeyRing]) -> dict[str, OperatorKeyAddresses]:
+    def collect_key_addresses(
+        self, operator_key_rings: dict[str, OperatorKeyRing]
+    ) -> dict[str, dict[str, OperatorKeyRole]]:
         return {chain_key: key_ring.addresses for chain_key, key_ring in operator_key_rings.items()}

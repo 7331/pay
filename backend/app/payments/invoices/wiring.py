@@ -8,10 +8,10 @@ from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.ip_api.client import IPAPIClient
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.payments.accounts.models import GatewayDepositAddressCheck
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceSettings
 from app.payments.invoices.models import InvoiceCallbackURLCheck
-from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 
 
@@ -29,8 +29,8 @@ class InvoiceWiring(BaseModel):
     monero_sidecar: MoneroSidecarAPIClient
     # Whether ``PAY_MONERO_SIDECAR_URL`` is set: with none, Monero chains are left idle on purpose.
     monero_sidecar_is_configured: bool
-    # Each chain's refund and sweeper key addresses (no keys); chains with no refund key are absent.
-    operator_key_addresses: dict[str, OperatorKeyAddresses]
+    # Each chain's refund and sweeper key addresses with their roles (no keys); chains with no refund key are absent.
+    operator_key_addresses: dict[str, dict[str, OperatorKeyRole]]
     invoice_settings: InvoiceSettings
     screening_settings: ScreeningSettings
     public_base_url: str

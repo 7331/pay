@@ -11,11 +11,11 @@ from app.infrastructure.ip_api.configuration import IPAPISettings
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.payments.account_webhooks.webhook_service_builder import AccountWebhookServiceBuilder
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import ChainConfiguration
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 from app.payments.static_deposit_addresses.gateway_deposit_address_service import GatewayDepositAddressService
 
@@ -83,7 +83,7 @@ class InvoiceWiringOpener:
         exit_stack: AsyncExitStack,
         *,
         enabled_chains: list[ChainConfiguration],
-        operator_key_addresses: dict[str, OperatorKeyAddresses],
+        operator_key_addresses: dict[str, dict[str, OperatorKeyRole]],
         webhook_allow_private_hosts: bool,
         application_settings: ApplicationSettings | None,
     ) -> InvoiceWiring:

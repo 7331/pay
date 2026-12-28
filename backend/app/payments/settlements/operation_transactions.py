@@ -12,13 +12,8 @@ from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.infrastructure.safe_api.client import SafeAPIClient
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.settlements.enums import OperationKind, OperatorKeyStatus
-from app.payments.settlements.models import (
-    OPERATOR_KEY_RETIRED_FAILURE_REASON,
-    OPERATOR_KEY_UNUSABLE_FAILURE_REASON,
-    TOP_UP_RECIPIENT_UNUSABLE_FAILURE_REASON,
-    SettlementPassReadings,
-)
+from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperatorKeyStatus
+from app.payments.settlements.models import SettlementPassReadings
 from app.payments.settlements.operator_keys import OperatorKeyRing
 from app.payments.settlements.pass_readings import SettlementPassReader
 from app.payments.settlements.tables import OutgoingOperation
@@ -186,17 +181,17 @@ class OperationTransactionBuilder:
 
     def find_key_operation_failure_reason(
         self, operation: OutgoingOperation, *, ring: OperatorKeyRing, readings: SettlementPassReadings
-    ) -> str | None:
+    ) -> OperationFailureReason | None:
         """Why the key of a top-up or treasury return cannot sign it (it then fails before any nonce is spent); None
         when it can."""
         status = self.pass_reader.get_key_status(readings, address=operation.operator_address)
         if ring.find_account(operation.operator_address) is None or status == OperatorKeyStatus.FROZEN:
-            return OPERATOR_KEY_UNUSABLE_FAILURE_REASON
+            return OperationFailureReason.OPERATOR_KEY_UNUSABLE
         if operation.kind != OperationKind.TOP_UP:
             return None
         if status != OperatorKeyStatus.ACTIVE:
             # A retired key takes in nothing more: what it holds is going back to the treasury.
-            return OPERATOR_KEY_RETIRED_FAILURE_REASON
+            return OperationFailureReason.OPERATOR_KEY_RETIRED
         recipient_address = operation.recipient_address or ""
         if recipient_address != operation.operator_address and (
             ring.find_account(recipient_address) is None
@@ -204,5 +199,5 @@ class OperationTransactionBuilder:
         ):
             # Sent for another key (operator_key_maintenance_service.py): that key must be active too, so no allowance
             # flows into a frozen or retired one.
-            return TOP_UP_RECIPIENT_UNUSABLE_FAILURE_REASON
+            return OperationFailureReason.TOP_UP_RECIPIENT_UNUSABLE
         return None

@@ -5,7 +5,6 @@ a frozen key may have leaked."""
 from eth_account.signers.local import LocalAccount
 from eth_typing import HexStr
 import httpx
-from pydantic import BaseModel, ConfigDict
 import structlog
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
@@ -14,20 +13,13 @@ from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
+from app.payments.settlements.models import AbandonedNonceFill
 from app.payments.settlements.operation_fee_service import OperationFeeService
 from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.repository import SettlementRepository
 
 logger = structlog.get_logger(__name__)
-
-
-class AbandonedNonceFill(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    nonce: int
-    transaction_hash: str
-    accepting_endpoints: int
 
 
 class AbandonedNonceService:

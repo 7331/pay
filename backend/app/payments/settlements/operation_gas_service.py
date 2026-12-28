@@ -2,7 +2,7 @@ from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.settlements.operation_facts_service import OperationFactsService
+from app.payments.settlements.enums import DEPOSIT_SWEEP_KINDS
 from app.payments.settlements.tables import OutgoingOperation
 
 GAS_LIMIT_MARGIN_NUMERATOR = 5
@@ -28,7 +28,6 @@ class OperationGasService:
 
     def __init__(self) -> None:
         self.chain_facts_service = ChainFactsService()
-        self.operation_facts_service = OperationFactsService()
 
     def compute_native_transfer_gas_limit(self, estimated_gas: int) -> int:
         """21,000 for a plain native transfer, else the node's estimate with a margin. On a rollup the estimate also
@@ -79,6 +78,6 @@ class OperationGasService:
         if call_data == b"":
             return self.compute_native_transfer_gas_limit(estimated_gas)
         gas_limit = estimated_gas * GAS_LIMIT_MARGIN_NUMERATOR // GAS_LIMIT_MARGIN_DENOMINATOR + GAS_LIMIT_MARGIN_FLAT
-        if self.operation_facts_service.is_deposit_sweep(operation.kind):
+        if operation.kind in DEPOSIT_SWEEP_KINDS:
             gas_limit += SWEEP_GAS_HEADROOM_PER_ASSET * (len(self.chain_facts_service.list_token_addresses(chain)) + 1)
         return gas_limit

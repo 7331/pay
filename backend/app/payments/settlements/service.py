@@ -22,20 +22,19 @@ import structlog
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, MinedTransaction, NativeTransfer, TransactionReceipt
+from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
-from app.payments.settlements.enums import OperationKind, OperationStatus, SettlementErrorCode
+from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus, SettlementErrorCode
 from app.payments.settlements.models import (
     OperationCount,
     OperationValue,
     RefundNeedingOwner,
-    RefundOfferDraft,
     RefundOfferValue,
     UnresolvedStaticDepositSweep,
 )
 from app.payments.settlements.moved_amount_reader import MovedAmountReader
 from app.payments.settlements.operation_value_builder import OperationValueBuilder
 from app.payments.settlements.operator_key_service import OperatorKeyService
-from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation, RefundOffer
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
@@ -52,22 +51,25 @@ REFUND_OFFER_REUSE_MINIMUM_REMAINING = timedelta(minutes=5)
 
 
 class SettlementService:
-    def __init__(self, session: AsyncSession, *, operator_key_addresses: dict[str, OperatorKeyAddresses]) -> None:
+    def __init__(self, session: AsyncSession, *, operator_key_addresses: dict[str, dict[str, OperatorKeyRole]]) -> None:
         self.repository = SettlementRepository(session=session)
         self.operator_key_service = OperatorKeyService(session)
         self.operation_value_builder = OperationValueBuilder()
         self.moved_amount_reader = MovedAmountReader()
-        # The operator keys per chain key; only the addresses are needed here (the watcher alone signs).
+        # Each chain's operator keys, address to role (the watcher alone signs).
         self.operator_key_addresses = operator_key_addresses
 
     async def choose_sweep_key_address(self, chain_key: str) -> str:
-        """The sweeper a new sweep goes to (``OperatorKeyFactsService.choose_sweep_key_address``). The zero address when
+        """The sweeper a new sweep goes to (``OperatorKeyService.choose_sweep_key_address``). The zero address when
         this process has no key for the chain or none is usable: the runner then picks one when it signs."""
-        addresses = self.operator_key_addresses.get(chain_key)
-        if addresses is None:
+        if (addresses := self.operator_key_addresses.get(chain_key)) is None:
             return ZERO_ADDRESS
-        chosen = await self.operator_key_service.choose_sweep_key_address(chain_key, addresses=addresses)
-        return chosen or ZERO_ADDRESS
+        chosen_address = await self.operator_key_service.choose_sweep_key_address(
+            chain_key,
+            addresses=addresses,
+            unusable_addresses=await self.operator_key_service.find_unusable_addresses(chain_key),
+        )
+        return chosen_address or ZERO_ADDRESS
 
     async def request_sweep(
         self,
@@ -134,9 +136,10 @@ class SettlementService:
             return set()
         return await self.repository.list_static_deposit_address_ids_with_active_sweep(static_deposit_address_ids)
 
-    def refund_key_address_of(self, chain_key: str) -> str:
-        addresses = self.operator_key_addresses.get(chain_key)
-        return addresses.refund_key_address if addresses is not None else ZERO_ADDRESS
+    def get_refund_key_address(self, chain_key: str) -> str:
+        """The zero address when this process has no key for the chain."""
+        addresses = self.operator_key_addresses.get(chain_key, {})
+        return next((address for address, role in addresses.items() if role == OperatorKeyRole.REFUND), ZERO_ADDRESS)
 
     async def has_active_sweep(self, invoice_id: str) -> bool:
         return await self.repository.find_active_operation(invoice_id, kind=OperationKind.SWEEP) is not None
@@ -164,7 +167,7 @@ class SettlementService:
                 status=OperationStatus.PENDING,
                 invoice_id=invoice_id,
                 chain_key=chain_key,
-                operator_address=self.refund_key_address_of(chain_key),
+                operator_address=self.get_refund_key_address(chain_key),
                 recipient_address=recipient_address,
                 asset_symbol=asset.symbol,
                 token_address=asset.token_address,
@@ -280,7 +283,7 @@ class SettlementService:
         chain: EVMChainConfiguration,
         deposit_address: str,
         asset: AssetConfiguration,
-        drafts: list[RefundOfferDraft],
+        amount_by_sender: dict[str, int],
     ) -> list[RefundOfferValue]:
         """The sender's live offer while it has time left and the amount still holds, else a new one; a live offer is
         never deleted, so another caller cannot void the one a payer is signing. Two live offers
@@ -288,16 +291,14 @@ class SettlementService:
         now = datetime.now(UTC)
         expires_at = (now + REFUND_OFFER_LIFETIME).replace(microsecond=0)
         offers: list[RefundOfferValue] = []
-        for draft in drafts:
-            await self.repository.delete_expired_unconsumed_offers(
-                invoice_id, sender_address=draft.sender_address, now=now
-            )
+        for sender_address, amount_base_units in amount_by_sender.items():
+            await self.repository.delete_expired_unconsumed_offers(invoice_id, sender_address=sender_address, now=now)
             live_offer = await self.repository.find_newest_live_offer(
-                invoice_id, sender_address=draft.sender_address, now=now
+                invoice_id, sender_address=sender_address, now=now
             )
             if (
                 live_offer is not None
-                and live_offer.amount_base_units == draft.amount_base_units
+                and live_offer.amount_base_units == amount_base_units
                 and live_offer.asset_symbol == asset.symbol
                 and live_offer.expires_at - now >= REFUND_OFFER_REUSE_MINIMUM_REMAINING
             ):
@@ -308,17 +309,17 @@ class SettlementService:
                 RefundOffer(
                     invoice_id=invoice_id,
                     nonce=nonce,
-                    sender_address=draft.sender_address,
+                    sender_address=sender_address,
                     asset_symbol=asset.symbol,
-                    amount_base_units=draft.amount_base_units,
+                    amount_base_units=amount_base_units,
                     message=self.build_refund_message(
                         public_base_url=public_base_url,
                         chain=chain,
                         invoice_id=invoice_id,
                         deposit_address=deposit_address,
                         asset=asset,
-                        amount_base_units=draft.amount_base_units,
-                        recipient_address=draft.sender_address,
+                        amount_base_units=amount_base_units,
+                        recipient_address=sender_address,
                         nonce=nonce,
                         expires_at=expires_at,
                     ),
@@ -354,11 +355,11 @@ class SettlementService:
             for operation in await self.repository.list_operations_with_status(status, kind=OperationKind.REFUND)
         ]
         for operation in operations:
-            attempts = await self.repository.list_attempts(operation.id)
+            attempts = await self.repository.list_attempts_of_operations([operation.id])
             refunds.append(
                 RefundNeedingOwner(
                     operation_id=operation.id,
-                    # A refund always has its invoice (``OperationFactsService.has_invoice``).
+                    # A refund always has its invoice.
                     invoice_id=operation.invoice_id or "",
                     status=operation.status.value,
                     chain_key=operation.chain_key,
@@ -374,7 +375,7 @@ class SettlementService:
         return refunds
 
     async def lock_refund_needing_owner(self, operation_id: int) -> OutgoingOperation:
-        operation = await self.repository.find_operation(operation_id, lock=True)
+        operation = await self.repository.find_and_lock_operation(operation_id)
         if (
             operation is None
             or operation.kind != OperationKind.REFUND
@@ -456,7 +457,9 @@ class SettlementService:
         never signed used no nonce and needs no proof, and the row lock keeps the watcher from signing one meanwhile."""
         operation = await self.lock_refund_needing_owner(operation_id)
         rpc_client = rpc_clients[operation.chain_key]
-        attempt_hashes = [attempt.transaction_hash for attempt in await self.repository.list_attempts(operation.id)]
+        attempt_hashes = [
+            attempt.transaction_hash for attempt in await self.repository.list_attempts_of_operations([operation.id])
+        ]
         if operation.nonce is None and not attempt_hashes:
             if nonce_taking_transaction_hash is not None:
                 raise ValueError(
@@ -500,7 +503,7 @@ class SettlementService:
                 f"only {endpoints_without_receipt} RPC endpoints answered the receipt check; try again in a minute"
             )
         operation.status = OperationStatus.FAILED
-        operation.failure_reason = "owner_marked_unpaid"
+        operation.failure_reason = OperationFailureReason.OWNER_MARKED_UNPAID
         await self.repository.session.flush()
         logger.warning(
             "A needs_owner refund was settled by the owner",

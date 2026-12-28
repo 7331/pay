@@ -50,7 +50,7 @@ class OperatorKeyCommands:
             if ChainFactsService().has_enabled_treasury(chain)
             else "no treasury Safe is configured: move what it holds by hand"
         )
-        typer.echo(f"operator key {key_state.key_id} ({key_state.role.value}) retired; {returns}")
+        typer.echo(f"operator key {key_state.id} ({key_state.role.value}) retired; {returns}")
         if key_state.role == OperatorKeyRole.REFUND:
             typer.echo(
                 f"no refund on {chain.name} is paid until PAY_OPERATOR_PRIVATE_KEY_{chain_key.upper()} is a new key: "
@@ -80,7 +80,7 @@ class OperatorKeyCommands:
                     pending_transaction_count=pending_transaction_count,
                 )
         typer.echo(
-            f"operator key {key_state.key_id} ({key_state.role.value}) active again; "
+            f"operator key {key_state.id} ({key_state.role.value}) active again; "
             f"its next nonce is at least {pending_transaction_count}"
         )
 

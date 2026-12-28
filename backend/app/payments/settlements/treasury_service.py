@@ -8,7 +8,7 @@ from eth_account import Account
 from eth_account.datastructures import SignedTransaction
 from eth_typing import HexStr
 from eth_utils import keccak, to_checksum_address
-from pydantic import BaseModel, ConfigDict, SecretStr
+from pydantic import SecretStr
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
@@ -20,14 +20,17 @@ from app.infrastructure.safe_api.client import DAILY_RESET_MINUTES, SafeAPIClien
 from app.infrastructure.safe_api.models import SafeCall
 from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.models import EVMChainConfiguration, TopUpRule
-from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
-from app.payments.settlements.models import OperatorKeyReport
+from app.payments.chains.enums import OperatorKeyRole
+from app.payments.chains.models import EVMChainConfiguration
+from app.payments.settlements.enums import (
+    OperationKind,
+    OperationStatus,
+    OperatorKeyStatus,
+    TreasurySafeCreationState,
+)
+from app.payments.settlements.models import OperatorKeyReport, SetupExecution, TreasurySafeCreation, TreasuryStatus
 from app.payments.settlements.operation_gas_service import GAS_LIMIT_MARGIN_FLAT
-from app.payments.settlements.operator_key_facts_service import OperatorKeyFactsService
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
-from app.payments.settlements.operator_key_service import OperatorKeyService
-from app.payments.settlements.operator_keys import OperatorKeyAddresses
 from app.payments.settlements.repository import ACTIVE_STATUSES, SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
@@ -36,42 +39,12 @@ SETUP_RECEIPT_WAIT_SECONDS = 120
 SETUP_RECEIPT_POLL_SECONDS = 2
 
 
-class TreasurySafeCreation(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    safe_address: str
-    # "deployed": code at the address already; "recorded": a new operation; "under_way": one already active.
-    state: str
-    operation_id: int | None
-
-
-class TreasuryStatus(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    safe_address: str
-    owners: list[str] | None
-    threshold: int | None
-    module_enabled: bool | None
-    # Key address to whether the Allowance Module lists it as the Safe's delegate (None: unreadable).
-    delegates: dict[str, bool | None]
-    pending_setup_calls: list[str]
-    key_report: OperatorKeyReport
-
-
-class SetupExecution(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    transaction_hash: str | None
-    succeeded: bool
-    call_count: int
-
-
 class TreasuryService:
     def __init__(
         self,
         *,
         chain: EVMChainConfiguration,
-        key_addresses: OperatorKeyAddresses,
+        key_addresses: dict[str, OperatorKeyRole],
         rpc_client: EVMRPCClient,
         session_factory: SessionFactory,
     ) -> None:
@@ -81,7 +54,6 @@ class TreasuryService:
         self.session_factory = session_factory
         self.multicall3_codec = Multicall3Codec()
         self.safe_api_client = SafeAPIClient()
-        self.operator_key_facts_service = OperatorKeyFactsService()
 
     def configured_safe_and_module(self) -> tuple[str, str]:
         treasury = self.chain.treasury
@@ -92,15 +64,11 @@ class TreasuryService:
             )
         return treasury.treasury_safe_address, treasury.allowance_module_address
 
-    def top_up_rules_of_key(self, address: str) -> list[TopUpRule]:
-        role = self.operator_key_facts_service.find_role(self.key_addresses, address=address)
-        return ChainFactsService().list_top_up_rules(self.chain, role=role) if role is not None else []
-
     async def raise_if_owner_is_operator_key(self, owner_address: str) -> None:
         async with self.session_factory() as session:
-            key_states = await OperatorKeyService(session).list_key_states(self.chain.key)
+            key_states = await SettlementRepository(session=session).list_operator_key_states(self.chain.key)
         operator_addresses = {
-            *self.operator_key_facts_service.list_all_addresses(self.key_addresses),
+            *self.key_addresses,
             *(state.operator_address for state in key_states),
         }
         if to_checksum_address(owner_address) in operator_addresses:
@@ -142,27 +110,35 @@ class TreasuryService:
 
         safe_address, deployed = await self.rpc_client.call_with_failover(predict)
         if deployed:
-            return TreasurySafeCreation(safe_address=safe_address, state="deployed", operation_id=None)
+            return TreasurySafeCreation(
+                safe_address=safe_address, state=TreasurySafeCreationState.DEPLOYED, operation_id=None
+            )
         async with self.session_factory() as session, session.begin():
             repository = SettlementRepository(session=session)
             for operation in await repository.list_key_operations(chain.key, statuses=ACTIVE_STATUSES):
                 if operation.kind == OperationKind.TREASURY_SAFE_CREATION and operation.recipient_address == (
                     safe_address
                 ):
-                    return TreasurySafeCreation(safe_address=safe_address, state="under_way", operation_id=operation.id)
+                    return TreasurySafeCreation(
+                        safe_address=safe_address, state=TreasurySafeCreationState.UNDER_WAY, operation_id=operation.id
+                    )
             operation = await repository.insert_operation(
                 OutgoingOperation(
                     kind=OperationKind.TREASURY_SAFE_CREATION,
                     status=OperationStatus.PENDING,
                     invoice_id=None,
                     chain_key=chain.key,
-                    operator_address=self.key_addresses.refund_key_address,
+                    operator_address=next(
+                        address for address, role in self.key_addresses.items() if role == OperatorKeyRole.REFUND
+                    ),
                     destination_address=owner_address,
                     recipient_address=safe_address,
                     invoice_salt=salt_nonce.to_bytes(32, "big"),
                 )
             )
-            return TreasurySafeCreation(safe_address=safe_address, state="recorded", operation_id=operation.id)
+            return TreasurySafeCreation(
+                safe_address=safe_address, state=TreasurySafeCreationState.RECORDED, operation_id=operation.id
+            )
 
     # setup-transactions, execute-setup
 
@@ -171,23 +147,22 @@ class TreasuryService:
         chain = self.chain
         safe_address, module_address = self.configured_safe_and_module()
         async with self.session_factory() as session:
-            key_states = await OperatorKeyService(session).list_key_states(chain.key)
+            key_states = await SettlementRepository(session=session).list_operator_key_states(chain.key)
         status_by_address = {state.operator_address: state.status for state in key_states}
         active_addresses = [
             address
-            for address in self.operator_key_facts_service.list_all_addresses(self.key_addresses)
+            for address in self.key_addresses
             if status_by_address.get(address, OperatorKeyStatus.ACTIVE) == OperatorKeyStatus.ACTIVE
         ]
         removed_addresses = [
             state.operator_address
             for state in key_states
-            if state.status != OperatorKeyStatus.ACTIVE
-            or state.operator_address not in self.operator_key_facts_service.list_all_addresses(self.key_addresses)
+            if state.status != OperatorKeyStatus.ACTIVE or state.operator_address not in self.key_addresses
         ]
         wanted_allowances = [
             (address, asset, AssetFactsService().convert_to_base_units(asset, amount=rule.daily_allowance_amount))
             for address in active_addresses
-            for rule in self.top_up_rules_of_key(address)
+            for rule in ChainFactsService().list_top_up_rules(chain, role=self.key_addresses[address])
             if (asset := ChainFactsService().find_asset(chain, symbol=rule.asset_symbol)) is not None
         ]
         delegate_addresses = [*active_addresses, *removed_addresses]
@@ -337,7 +312,6 @@ class TreasuryService:
 
     async def read_status(self) -> TreasuryStatus:
         safe_address, module_address = self.configured_safe_and_module()
-        addresses = self.operator_key_facts_service.list_all_addresses(self.key_addresses)
 
         async def read(endpoint: EVMRPCEndpoint) -> tuple[list[Multicall3Result], OperatorKeyReport]:
             results = await endpoint.aggregate3(
@@ -353,7 +327,7 @@ class TreasuryService:
                             safe_address=safe_address,
                             delegate_address=address,
                         )
-                        for address in addresses
+                        for address in self.key_addresses
                     ),
                 ],
                 block_hash=None,
@@ -379,7 +353,7 @@ class TreasuryService:
                 address: None
                 if (slot := self.safe_api_client.decode_delegate_slot(result)) is None
                 else slot == address
-                for address, result in zip(addresses, results[3:], strict=True)
+                for address, result in zip(self.key_addresses, results[3:], strict=True)
             },
             pending_setup_calls=[call.description for call in await self.build_setup_calls()],
             key_report=key_report,
