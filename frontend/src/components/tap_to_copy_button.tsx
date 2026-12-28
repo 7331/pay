@@ -23,8 +23,9 @@ export async function copyTextToClipboard(text: string): Promise<void> {
   temporaryTextarea.style.opacity = "0"
   document.body.appendChild(temporaryTextarea)
   temporaryTextarea.select()
-  document.execCommand("copy")
+  const textWasCopied = document.execCommand("copy")
   temporaryTextarea.remove()
+  if (!textWasCopied) throw new Error("The browser refused the copy.")
 }
 
 export function TapToCopyButton({

@@ -125,22 +125,32 @@ function usePaymentCheckNudge(): { paymentCheckNudgeIsShown: boolean; armPayment
 }
 
 function CopyDepositAddressButton({ depositAddress, onCopy }: { depositAddress: string; onCopy(): void }) {
-  const [addressWasCopied, setAddressWasCopied] = useState(false)
+  const [copyFeedback, setCopyFeedback] = useState<"" | "copied" | "copy_failed">("")
+  const payerStrings = readPayerStrings()
   const resetTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(resetTimer.current), [])
 
   async function copyDepositAddress() {
     window.clearTimeout(resetTimer.current)
     onCopy()
-    await copyTextToClipboard(depositAddress)
-    vibrateBriefly()
-    setAddressWasCopied(true)
-    resetTimer.current = window.setTimeout(() => setAddressWasCopied(false), 1600)
+    try {
+      await copyTextToClipboard(depositAddress)
+      vibrateBriefly()
+      setCopyFeedback("copied")
+    } catch {
+      setCopyFeedback("copy_failed")
+    }
+    resetTimer.current = window.setTimeout(() => setCopyFeedback(""), 1600)
   }
 
   return (
     <Button id="copy_address_button" className={cn(primaryActionButtonClassName, "w-full")} onClick={() => void copyDepositAddress()}>
-      <Copy /> {addressWasCopied ? readPayerStrings().addressCopied : readPayerStrings().copyAddress}
+      <Copy />{" "}
+      {copyFeedback === "copied"
+        ? payerStrings.addressCopied
+        : copyFeedback === "copy_failed"
+          ? payerStrings.selectItAndCopyFeedback
+          : payerStrings.copyAddress}
     </Button>
   )
 }
