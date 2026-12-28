@@ -148,9 +148,7 @@ class StaticDepositReconciliationService:
                         asset.symbol
                     ] = balance
         holding_ids = sorted(held_by_static_deposit_address_id)
-        swept_ids = await self.static_deposit_readings_service.list_static_deposit_address_ids_with_active_sweep(
-            holding_ids
-        )
+        swept_ids = await self.settlement_service.list_static_deposit_address_ids_with_active_sweep(holding_ids)
         findings: list[ReconciliationFinding] = []
         for static_deposit_address_id in holding_ids:
             if static_deposit_address_id in swept_ids:
