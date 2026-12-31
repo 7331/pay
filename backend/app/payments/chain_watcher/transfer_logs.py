@@ -5,9 +5,9 @@ from collections.abc import Sequence
 from eth_utils import to_checksum_address
 from pydantic import JsonValue
 
-from app.infrastructure.evm_rpc_api.models import LogEntry, TransactionReceipt
+from app.infrastructure.evm_rpc_api.models import ChainTransfer, LogEntry, TransactionReceipt
 from app.infrastructure.evm_rpc_api.multicall3_codec import TRANSFER_TOPIC
-from app.payments.invoices.models import AttributedPayment, UnfinalPayment, WatchedDeposit
+from app.payments.invoices.models import AttributedPayment, PaymentOnChain, UnfinalPayment, WatchedDeposit
 from app.payments.static_deposit_addresses.models import StaticDepositTransfer
 
 ADDRESSES_PER_LOG_FILTER = 100
@@ -83,6 +83,21 @@ def split_into_payments_and_stray_payments(
         else:
             stray_payments.append(transfer)
     return payments, stray_payments
+
+
+def build_chain_transfer(payment: PaymentOnChain, *, deposit: UnfinalPayment) -> ChainTransfer:
+    """The payment as the transaction shows it, into the row's deposit in the row's coin."""
+    if payment.transaction_hash is None or payment.sender is None:
+        raise ValueError("a payment with no transaction names no transfer")
+    return ChainTransfer(
+        transaction_hash=payment.transaction_hash,
+        block_hash=payment.block_hash,
+        token_address=deposit.token_address,
+        log_index=payment.log_index,
+        sender=payment.sender,
+        recipient=deposit.deposit_address,
+        amount=payment.amount_base_units,
+    )
 
 
 def select_canonical_logs(row: UnfinalPayment, *, receipt: TransactionReceipt) -> list[LogEntry]:

@@ -81,6 +81,22 @@ class TransactionReceipt(BaseModel):
     logs: list[LogEntry]
 
 
+class ChainTransfer(BaseModel):
+    """Money one mined transaction moved, a token's Transfer log or its own native value: what two providers have to
+    show alike."""
+
+    model_config = ConfigDict(frozen=True)
+
+    transaction_hash: str
+    block_hash: str
+    # None for the native coin, whose log index is -1.
+    token_address: str | None
+    log_index: int
+    sender: str
+    recipient: str
+    amount: int
+
+
 class Multicall3Call(BaseModel):
     """One call inside ``aggregate3``; ``allow_failure`` is always on, so one failing call never fails the batch."""
 

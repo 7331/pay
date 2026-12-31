@@ -148,6 +148,7 @@ class MoneroSidecarAPIClient:
                 return MoneroChainHealth(
                     chain_key=chain_entry.chain_key,
                     healthy_operator_count=chain_entry.healthy_operator_count,
+                    trusted_node_is_healthy=chain_entry.trusted_node_is_healthy,
                     tip_height=chain_entry.tip_height,
                     confirmed_tip_height=chain_entry.confirmed_tip_height,
                     scanned_height=chain_entry.scanned_height,

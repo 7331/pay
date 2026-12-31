@@ -13,6 +13,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.infrastructure.evm_rpc_api.client import build_token_transfer
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
@@ -291,8 +292,9 @@ class StaticDepositScanService:
     async def read_balances(
         self, endpoint: EVMRPCEndpoint, *, page: list[ScannedStaticDeposit], block_heads: BlockHeads
     ) -> list[StaticDepositReading]:
-        balances_by_symbol_per_address = await self.holder_balance_reader.read_holder_balances(
+        balances_by_symbol_per_address = await self.holder_balance_reader.read_confirmed_holder_balances(
             endpoint,
+            rpc_client=self.wiring.rpc_clients[self.chain.key],
             holder_addresses=[scanned.deposit_address for scanned in page],
             assets=self.chain.assets,
             block_hash=block_heads.finalized.hash,
@@ -339,6 +341,13 @@ class StaticDepositScanService:
                 from_block=from_block,
                 to_block=finalized_block_number,
             )
+            match read_result:
+                case list() as log_entries:
+                    await self.wiring.rpc_clients[self.chain.key].confirm_transfers(
+                        endpoint, transfers={build_token_transfer(entry) for entry in log_entries}
+                    )
+                case str():
+                    pass
         except httpx.HTTPError as error:
             read_result = type(error).__name__
         match read_result:

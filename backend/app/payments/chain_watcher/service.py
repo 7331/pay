@@ -4,6 +4,7 @@ Balances wait until every past sweep is read, because money already swept out wo
 
 import asyncio
 from datetime import UTC, datetime
+import functools
 from itertools import batched
 
 import httpx
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.evm_rpc_api import multicall3_codec
+from app.infrastructure.evm_rpc_api.client import build_token_transfer
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
@@ -29,6 +31,7 @@ from app.payments.chain_watcher.static_deposit_scan_service import StaticDeposit
 from app.payments.chain_watcher.transfer_logs import (
     ADDRESSES_PER_LOG_FILTER,
     MINIMUM_LOG_RANGE_BLOCKS,
+    build_chain_transfer,
     build_transfer_topics,
     find_canonical_payments,
     list_canonical_senders,
@@ -172,6 +175,9 @@ class ChainWatcherService:
                 last_applied_block_number=last_finalized,
             )
             return True
+        block_heads = await self.rpc_client.agree_on_finalized_block(
+            endpoint, block_heads=block_heads, lowest_block_number=last_finalized
+        )
         swept_caught_up = await self.ingest_deposit_swept_logs(
             endpoint,
             last_block_number=cursors[CursorStream.DEPOSIT_SWEPT_LOGS],
@@ -215,6 +221,7 @@ class ChainWatcherService:
             )
         native_attribution = await self.native_attribution_service.attribute_native_payments(
             endpoint,
+            rpc_client=self.rpc_client,
             chain=self.chain,
             watched=watched,
             balances=balances,
@@ -309,6 +316,18 @@ class ChainWatcherService:
                 )
                 continue
             self.widen_log_range_after_clean_read()
+            if events:
+                # A sweep adds to what its deposit received, so an invented one would pay an invoice.
+                transaction_hashes = sorted({event.transaction_hash for event in events})
+                await self.rpc_client.confirm_answer(
+                    endpoint,
+                    answer=events,
+                    read=functools.partial(
+                        self.factory_client.read_deposit_swept_events_of_transactions,
+                        transaction_hashes=transaction_hashes,
+                    ),
+                    subject="sweeps",
+                )
             async with self.session_factory() as session, session.begin():
                 await self.readings_on(session).record_deposit_sweep_events(self.chain.key, events=events)
                 await ChainWatcherRepository(session=session).write_cursor(
@@ -398,6 +417,14 @@ class ChainWatcherService:
             self.widen_log_range_after_clean_read()
             watched_transfers = select_watched_transfers(
                 log_entries, deposit_by_address=deposit_by_address, asset_symbol_by_token=asset_symbol_by_token
+            )
+            await self.rpc_client.confirm_transfers(
+                endpoint,
+                transfers={
+                    build_token_transfer(entry)
+                    for _, entry in watched_transfers
+                    if entry.block_number <= finalized_block_number
+                },
             )
             if watched_transfers:
                 # A log entry has no block time (`blockTimestamp` is optional in the execution-apis Log schema), so the
@@ -520,6 +547,9 @@ class ChainWatcherService:
             multicall3_codec.encode_native_balance_call(deposit.deposit_address) for deposit in token_deposits
         ]
         finalized_results = await endpoint.aggregate3(own_asset_calls, block_hash=block_heads.finalized.hash)
+        await self.rpc_client.confirm_balances(
+            endpoint, calls=own_asset_calls, results=finalized_results, block_hash=block_heads.finalized.hash
+        )
         latest_all_results = await endpoint.aggregate3(
             own_asset_calls + native_calls, block_hash=block_heads.latest.hash
         )
@@ -631,7 +661,56 @@ class ChainWatcherService:
             endpoint=endpoint,
             finalized_number=finalized_number,
         )
-        return confirmed, canonical_transactions, rows_off_chain
+        return *await self.keep_confirmed(
+            endpoint, unfinal=unfinal, confirmed=confirmed, canonical_transactions=canonical_transactions
+        ), rows_off_chain
+
+    async def keep_confirmed(
+        self,
+        endpoint: EVMRPCEndpoint,
+        *,
+        unfinal: list[UnfinalPayment],
+        confirmed: dict[int, BlockHead],
+        canonical_transactions: list[CanonicalTransactionPayments],
+    ) -> tuple[dict[int, BlockHead], list[CanonicalTransactionPayments]]:
+        """What a second provider shows too. The rest stays not final, so it is never counted or refunded, and one
+        invented payment cannot stop the chain's other ones."""
+        # A row without a transaction names no sender, and one whose coin left chains.toml no token: nothing to compare.
+        transfer_by_payment_id = {
+            row.payment_id: build_chain_transfer(row, deposit=row)
+            for row in unfinal
+            if row.payment_id in confirmed and row.transaction_hash is not None and row.asset_is_listed
+        }
+        row_by_transaction = {(row.invoice_id, row.asset_symbol, row.transaction_hash): row for row in unfinal}
+        transfers_by_transaction = [
+            (
+                transaction,
+                {
+                    build_chain_transfer(
+                        payment,
+                        deposit=row_by_transaction[
+                            transaction.invoice_id, transaction.asset_symbol, transaction.transaction_hash
+                        ],
+                    )
+                    for payment in transaction.payments
+                },
+            )
+            for transaction in canonical_transactions
+        ]
+        shown_twice = await self.rpc_client.find_confirmed_transfers(
+            endpoint,
+            transfers=set(transfer_by_payment_id.values()).union(
+                *(transfers for _, transfers in transfers_by_transaction)
+            ),
+        )
+        return (
+            {
+                payment_id: head
+                for payment_id, head in confirmed.items()
+                if payment_id not in transfer_by_payment_id or transfer_by_payment_id[payment_id] in shown_twice
+            },
+            [transaction for transaction, transfers in transfers_by_transaction if transfers <= shown_twice],
+        )
 
     async def read_moved_transactions(
         self,

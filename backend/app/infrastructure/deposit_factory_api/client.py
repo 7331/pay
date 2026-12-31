@@ -98,7 +98,22 @@ class DepositFactoryAPIClient:
         log_entries = await endpoint.read_logs(
             addresses=[self.factory_address], topics=[DEPOSIT_SWEPT_TOPIC], from_block=from_block, to_block=to_block
         )
-        if log_entries is None:
-            return None
-        events = [self.decode_deposit_swept(log_entry) for log_entry in log_entries]
-        return [event for event in events if event is not None]
+        return None if log_entries is None else self.list_deposit_swept(log_entries)
+
+    async def read_deposit_swept_events_of_transactions(
+        self, endpoint: EVMRPCEndpoint, *, transaction_hashes: Sequence[str]
+    ) -> list[DepositSweptEvent]:
+        """The same events from the transactions' receipts, which every node serves whatever its log limits."""
+        receipts = await endpoint.read_transaction_receipts(transaction_hashes)
+        return self.list_deposit_swept(
+            [log_entry for receipt in receipts if receipt is not None for log_entry in receipt.logs]
+        )
+
+    def list_deposit_swept(self, log_entries: Sequence[LogEntry]) -> list[DepositSweptEvent]:
+        """In chain order, each once."""
+        events = {
+            (event.block_number, event.log_index): event
+            for log_entry in log_entries
+            if (event := self.decode_deposit_swept(log_entry)) is not None
+        }
+        return [events[position] for position in sorted(events)]

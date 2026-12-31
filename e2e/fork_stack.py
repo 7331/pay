@@ -113,7 +113,11 @@ class StackEnvironmentFile:
         }
         for chain in self.chains.enabled:
             suffix = chain.chain_key.upper()
-            settings[f"PAY_RPC_URLS_{suffix}"] = f"http://{chain.anvil_service}:8545"
+            # The one anvil as its service and as its container: two public providers, so every flow needs both to agree.
+            settings[f"PAY_RPC_URLS_{suffix}"] = (
+                f"http://{chain.anvil_service}:8545,"
+                f"http://{self.addresses.compose_project}-{chain.anvil_service}-1:8545"
+            )
             settings[f"PAY_FACTORY_ADDRESS_{suffix}"] = ""
             settings[f"PAY_OPERATOR_PRIVATE_KEY_{suffix}"] = DEV_PRIVATE_KEYS[0]
             settings[f"PAY_SWEEPER_PRIVATE_KEYS_{suffix}"] = ",".join(

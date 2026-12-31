@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+import ipaddress
 from itertools import batched, count
 import ssl
 import time
@@ -127,11 +128,26 @@ RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE: dict[JsonValue, int] = {
 }
 
 
+def find_rpc_provider(rpc_url: str) -> str:
+    """Who runs the node, as far as its URL says: the last two labels of its host, or the whole of an IP address. Two
+    companies under one public suffix (``co.uk``) count as one, which only asks for one more provider."""
+    host = httpx.URL(rpc_url).host
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return ".".join(host.lower().split(".")[-2:])
+
+
 class EVMRPCEndpoint:
     """One JSON-RPC endpoint. Every method is one request or one batch request."""
 
-    def __init__(self, rpc_url: str, *, chain_id: int, http_client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self, rpc_url: str, *, chain_id: int, is_trusted: bool = False, http_client: httpx.AsyncClient | None = None
+    ) -> None:
         self.rpc_url = rpc_url
+        # A trusted node's word is enough; any other one's needs a second provider (``EVMRPCClient``).
+        self.is_trusted = is_trusted
+        self.provider = find_rpc_provider(rpc_url)
         self.chain_id = chain_id
         self.chain_id_is_verified = False
         self.host = httpx.URL(rpc_url).host
@@ -328,13 +344,17 @@ class EVMRPCEndpoint:
         return self.read_result(method, reply=await self.request(method, parameters=parameters))
 
     async def call_method_batch(self, method: str, *, parameter_lists: Sequence[list[JsonValue]]) -> list[object]:
-        """One JSON-RPC batch per ``json_rpc_batch_size`` requests of the same method; results in request order.
+        """One JSON-RPC batch per ``json_rpc_batch_size`` requests of the same method; results in request order. A
+        single request goes out alone, since Pocket's portal answers a batch of one without its list (2026-12-31).
         Any entry's error fails the whole call (the tick retries on the next endpoint): a batch answers each entry on
         its own (Tenderly: "If a particular request fails, the batch request still returns a 200 OK HTTP status",
         https://docs.tenderly.co/node-rpc/overview), so a rate-limited entry next to good ones (QuickNode's -32007,
         2026-10-13) is never taken as data."""
         results: list[object] = []
         for chunk in batched(parameter_lists, self.json_rpc_batch_size, strict=False):
+            if len(chunk) == 1:
+                results.append(await self.call_method(method, parameters=chunk[0]))
+                continue
             requests = [self.build_request(method, parameters=parameters) for parameters in chunk]
             reply = await self.send(f"{method} batch", payload=list(requests))
             if (replies := reply_parser.read_batch_replies(reply)) is None:

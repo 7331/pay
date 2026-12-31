@@ -101,7 +101,11 @@ class ChainConfiguration(BaseModel):
 class EVMChainConfiguration(ChainConfiguration):
     kind: ChainKind = ChainKind.EVM
     chain_id: int
+    # Nodes anyone may run: no payment counts on one provider's word, so at least two providers unless a node below is
+    # trusted.
     rpc_urls: list[str]
+    # The operator's own nodes, asked first and believed alone.
+    trusted_rpc_urls: list[str] = []
     finality_tag: str
     # The rescan's two tiers (chain_watcher/rescan_service.py, 2026-10-13): deposits whose invoice is younger than
     # `recent_deposit_window_seconds` or not closed yet are reread every `rescan_interval_seconds`, every other one
@@ -133,12 +137,14 @@ class EVMChainConfiguration(ChainConfiguration):
 
 
 class MoneroNodeConfiguration(BaseModel):
-    """One restricted-RPC node. Two nodes of one ``operator`` count once toward the cross-check."""
+    """One restricted-RPC node. Two nodes of one ``operator`` count once toward the cross-check, and a trusted one, the
+    operator's own, is enough alone."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     url: str
     operator: str
+    is_trusted: bool = False
 
 
 class MoneroChainConfiguration(ChainConfiguration):

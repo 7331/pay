@@ -19,13 +19,15 @@ class MoneroWalletCheckResult(BaseModel):
 
 class MoneroChainHealthEntry(BaseModel):
     """One chain of the scanner's ``GET /healthz``. ``confirmed_tip_height`` is the lower of
-    our node's tip and another operator's, so one node's tip never makes money final. Both tips are null before the
+    our node's tip and a confirming node's, so one public node's tip never makes money final. Both tips are null before the
     first completed tick, and the confirmed one also when no other operator answered."""
 
     model_config = ConfigDict(frozen=True)
 
     chain_key: str
     healthy_operator_count: int
+    # A trusted node confirms payments alone, so with a healthy one a single operator is enough.
+    trusted_node_is_healthy: bool = False
     tip_height: int | None
     confirmed_tip_height: int | None
     scanned_height: int | None

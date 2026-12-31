@@ -3,6 +3,7 @@ import asyncio
 import httpx
 import structlog
 
+from app.infrastructure.evm_rpc_api.client import EVMRPCClient, build_native_transfer
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHead, BlockHeads, BlockTransactions, NativeTransfer
 from app.payments.chain_watcher.models import NativeAttribution
@@ -38,6 +39,7 @@ class NativeAttributionService:
         self,
         endpoint: EVMRPCEndpoint,
         *,
+        rpc_client: EVMRPCClient,
         chain: EVMChainConfiguration,
         watched: list[WatchedDeposit],
         balances: list[DepositBalances],
@@ -80,10 +82,18 @@ class NativeAttributionService:
             selected_ranges, key=lambda scan_range: scan_range.last_block_number - scan_range.next_block_number
         )
         new_payments, new_blocks_were_read = await self.read_next_blocks(
-            endpoint, ranges=new_ranges, native_symbol=native_symbol
+            endpoint,
+            rpc_client=rpc_client,
+            ranges=new_ranges,
+            native_symbol=native_symbol,
+            finalized_block_number=block_heads.finalized.number,
         )
         late_payments, late_blocks_were_read = await self.read_next_blocks(
-            endpoint, ranges=unfinished_ranges, native_symbol=native_symbol
+            endpoint,
+            rpc_client=rpc_client,
+            ranges=unfinished_ranges,
+            native_symbol=native_symbol,
+            finalized_block_number=block_heads.finalized.number,
         )
         oldest_useful_block = block_heads.finalized.number - ChainFactsService().count_blocks_in_seconds(
             chain, seconds=NATIVE_ATTRIBUTION_GIVE_UP_SECONDS
@@ -121,7 +131,13 @@ class NativeAttributionService:
         return block_numbers
 
     async def read_next_blocks(
-        self, endpoint: EVMRPCEndpoint, *, ranges: list[NativeSenderScan], native_symbol: str
+        self,
+        endpoint: EVMRPCEndpoint,
+        *,
+        rpc_client: EVMRPCClient,
+        ranges: list[NativeSenderScan],
+        native_symbol: str,
+        finalized_block_number: int,
     ) -> tuple[list[AttributedPayment], bool]:
         """The payments into the deposits in the next blocks of the ranges, which then start past those blocks. False
         when the node does not serve the blocks, the receipts and the senders' code in time: the money is credited all
@@ -133,6 +149,14 @@ class NativeAttributionService:
                 blocks = await endpoint.read_blocks_with_transactions(sorted(block_numbers))
                 transfers = await self.keep_succeeded_native_transfers(
                     endpoint, transfers=self.list_native_transfers_into_ranges(blocks, ranges=ranges)
+                )
+                await rpc_client.confirm_transfers(
+                    endpoint,
+                    transfers={
+                        build_native_transfer(transfer)
+                        for transfer in transfers
+                        if transfer.block_number <= finalized_block_number
+                    },
                 )
                 senders_with_code = (
                     await endpoint.read_addresses_with_code(sorted({transfer.sender for transfer in transfers}))

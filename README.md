@@ -27,8 +27,9 @@ docker compose down -v                # stop it and delete its data
 
 No network is on yet, so nobody can make an invoice. Turn on the ones you want with `PAY_ENABLED_CHAINS` in `.env`, say
 `polygon`, `arbitrum` or both. Each needs an operator key (`PAY_OPERATOR_PRIVATE_KEY_<CHAIN>`), and one without a contract
-in `backend/chains.toml` needs `PAY_FACTORY_ADDRESS_<CHAIN>` too. Public RPCs are set already; `PAY_RPC_URLS_<CHAIN>`
-replaces them with your own.
+in `backend/chains.toml` needs `PAY_FACTORY_ADDRESS_<CHAIN>` too. Public nodes are set already, and
+money counts once two of their providers agree. Your own node goes in `PAY_TRUSTED_RPC_URLS_<CHAIN>` and is believed
+alone.
 
 To see real payments on a local copy of Polygon, install [Foundry](https://getfoundry.sh/) and
 [uv](https://docs.astral.sh/uv/) and run:

@@ -1,7 +1,9 @@
 """backend/chains.toml plus the per-deployment overrides: ``PAY_ENABLED_CHAINS``, ``PAY_RPC_URLS_<CHAIN>``,
-``PAY_PRICE_RPC_URLS_<CHAIN>``, ``PAY_FACTORY_ADDRESS_<CHAIN>``, ``PAY_TREASURY_SAFE_ADDRESS_<CHAIN>`` and ``PAY_MONERO_NODES_<CHAIN>``."""
+``PAY_TRUSTED_RPC_URLS_<CHAIN>``, ``PAY_PRICE_RPC_URLS_<CHAIN>``, ``PAY_FACTORY_ADDRESS_<CHAIN>``,
+``PAY_TREASURY_SAFE_ADDRESS_<CHAIN>``, ``PAY_MONERO_NODES_<CHAIN>`` and ``PAY_TRUSTED_MONERO_NODE_URLS_<CHAIN>``."""
 
 from decimal import Decimal
+import ipaddress
 from pathlib import Path
 import tomllib
 from urllib.parse import urlparse
@@ -10,6 +12,7 @@ from eth_utils import is_address, to_checksum_address
 from pydantic import Field, TypeAdapter, ValidationError, create_model
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.infrastructure.evm_rpc_api.endpoint import find_rpc_provider
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.models import (
     AssetConfiguration,
@@ -25,6 +28,9 @@ SUPPORTED_FINALITY_TAG = "finalized"
 MONERO_ASSET_SYMBOL = "XMR"
 MONERO_ASSET_DECIMALS = 12
 MINIMUM_MONERO_NODE_OPERATORS = 2
+MINIMUM_RPC_PROVIDERS = 2
+# The scanner (xmr-scanner/src/configuration.rs) names a trusted node's operator the same.
+TRUSTED_MONERO_NODE_OPERATOR = "trusted"
 
 
 class ChainsSettings(BaseSettings):
@@ -42,10 +48,26 @@ class ChainEnvironmentOverrides(BaseSettings):
     model_config = SettingsConfigDict(case_sensitive=True, extra="ignore")
 
     rpc_urls: str = ""
+    trusted_rpc_urls: str = ""
     price_rpc_urls: str = ""
     factory_address: str = ""
     treasury_safe_address: str = ""
     monero_nodes: str = ""
+    trusted_monero_node_urls: str = ""
+
+
+def is_private_or_encrypted(node_url: str) -> bool:
+    """A trusted node is believed alone, so nobody on the way may change its answers: https, or a host no public
+    network reaches (a private address, or a name without a dot such as a compose service)."""
+    parsed_url = urlparse(node_url)
+    if not parsed_url.hostname:
+        return False
+    if parsed_url.scheme != "http":
+        return parsed_url.scheme == "https"
+    try:
+        return ipaddress.ip_address(parsed_url.hostname).is_private
+    except ValueError:
+        return "." not in parsed_url.hostname
 
 
 class EnabledChainsReader:
@@ -76,6 +98,8 @@ class EnabledChainsReader:
             chain_key, table=table.pop("treasury"), safe_override=overrides.treasury_safe_address
         )
         assets = self.read_assets(chain_key, table=table)
+        if trusted_rpc_urls := self.split_urls(overrides.trusted_rpc_urls):
+            table["trusted_rpc_urls"] = trusted_rpc_urls
         chain = EVMChainConfiguration.model_validate(
             {
                 **table,
@@ -95,6 +119,7 @@ class EnabledChainsReader:
             raise ValueError(
                 f"chains.{chain_key}: seconds_per_block must be above 0 and expected_finality_seconds not below"
             )
+        self.raise_if_nodes_cannot_confirm_money(chain)
         if chain.finality_tag != SUPPORTED_FINALITY_TAG:
             raise ValueError(f"chains.{chain_key}: only finality_tag = {SUPPORTED_FINALITY_TAG!r} is supported")
         if sum(asset.token_address is None for asset in chain.assets) != 1:
@@ -110,19 +135,36 @@ class EnabledChainsReader:
                 )
         return chain
 
+    def raise_if_nodes_cannot_confirm_money(self, chain: EVMChainConfiguration) -> None:
+        variable_name = f"PAY_TRUSTED_RPC_URLS_{chain.key.upper()}"
+        # Named by position, never by text: a URL may carry a key.
+        for position, trusted_rpc_url in enumerate(chain.trusted_rpc_urls, start=1):
+            if not is_private_or_encrypted(trusted_rpc_url):
+                raise ValueError(f"{variable_name}: entry {position} needs https, or a host on a private network")
+        providers = {find_rpc_provider(rpc_url) for rpc_url in chain.rpc_urls}
+        if not chain.trusted_rpc_urls and len(providers) < MINIMUM_RPC_PROVIDERS:
+            raise ValueError(
+                f"chains.{chain.key}: RPC URLs must come from at least {MINIMUM_RPC_PROVIDERS} providers, or name your "
+                f"own node in {variable_name}"
+            )
+
     def read_monero_chain(self, chain_key: str, *, table: dict[str, object]) -> MoneroChainConfiguration:
         nodes_override = self.read_monero_nodes_override(chain_key, network=table.get("network"))
+        trusted_nodes = self.read_trusted_monero_nodes(chain_key)
         chain = MoneroChainConfiguration.model_validate(
             {
                 **table,
                 "key": chain_key,
                 "assets": self.read_assets(chain_key, table=table),
-                "nodes": nodes_override or table["nodes"],
+                "nodes": [
+                    *trusted_nodes,
+                    *(nodes_override or TypeAdapter(list[MoneroNodeConfiguration]).validate_python(table["nodes"])),
+                ],
                 "eur_usd_feed": to_checksum_address(str(table["eur_usd_feed"])),
                 "sequencer_uptime_feed": self.checksum_or_none(table.get("sequencer_uptime_feed")),
             }
         )
-        if len({node.operator for node in chain.nodes}) < MINIMUM_MONERO_NODE_OPERATORS:
+        if not trusted_nodes and len({node.operator for node in chain.nodes}) < MINIMUM_MONERO_NODE_OPERATORS:
             raise ValueError(
                 f"chains.{chain_key}: nodes must come from at least {MINIMUM_MONERO_NODE_OPERATORS} operators"
             )
@@ -212,6 +254,20 @@ class EnabledChainsReader:
             nodes.append(MoneroNodeConfiguration(url=node_url, operator=operator))
         return nodes
 
+    def read_trusted_monero_nodes(self, chain_key: str) -> list[MoneroNodeConfiguration]:
+        """``PAY_TRUSTED_MONERO_NODE_URLS_<CHAIN>``: the operator's own nodes, in failover order before all others."""
+        node_urls = self.split_urls(self.read_environment_overrides(chain_key).trusted_monero_node_urls)
+        for position, node_url in enumerate(node_urls, start=1):
+            if not is_private_or_encrypted(node_url) or urlparse(node_url).query:
+                raise ValueError(
+                    f"PAY_TRUSTED_MONERO_NODE_URLS_{chain_key.upper()}: entry {position} needs https, or a host on a "
+                    "private network, and no query"
+                )
+        return [
+            MoneroNodeConfiguration(url=node_url, operator=TRUSTED_MONERO_NODE_OPERATOR, is_trusted=True)
+            for node_url in node_urls
+        ]
+
     def read_environment_overrides(self, chain_key: str) -> ChainEnvironmentOverrides:
         """The settings class is made per chain, since a setting's variable name is fixed on its class."""
         environment_key = chain_key.upper()
@@ -219,6 +275,7 @@ class EnabledChainsReader:
             ChainEnvironmentOverrides.__name__,
             __base__=ChainEnvironmentOverrides,
             rpc_urls=(str, Field(default="", validation_alias=f"PAY_RPC_URLS_{environment_key}")),
+            trusted_rpc_urls=(str, Field(default="", validation_alias=f"PAY_TRUSTED_RPC_URLS_{environment_key}")),
             price_rpc_urls=(str, Field(default="", validation_alias=f"PAY_PRICE_RPC_URLS_{environment_key}")),
             factory_address=(str, Field(default="", validation_alias=f"PAY_FACTORY_ADDRESS_{environment_key}")),
             treasury_safe_address=(
@@ -226,6 +283,10 @@ class EnabledChainsReader:
                 Field(default="", validation_alias=f"PAY_TREASURY_SAFE_ADDRESS_{environment_key}"),
             ),
             monero_nodes=(str, Field(default="", validation_alias=f"PAY_MONERO_NODES_{environment_key}")),
+            trusted_monero_node_urls=(
+                str,
+                Field(default="", validation_alias=f"PAY_TRUSTED_MONERO_NODE_URLS_{environment_key}"),
+            ),
         )
         return overrides_of_chain()
 

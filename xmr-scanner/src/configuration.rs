@@ -3,10 +3,11 @@
 //! `PAY_MONERO_NODES_<CHAIN>` overrides a chain's `nodes` exactly as `read_monero_nodes_override` in
 //! `backend/app/payments/chains/configuration.py` does: comma-separated `url=operator` pairs, mainnet `https://` only,
 //! stagenet `http://` too, no query; errors name an entry by its position, never its text (a URL may carry
-//! credentials).
+//! credentials). `PAY_TRUSTED_MONERO_NODE_URLS_<CHAIN>` adds the operator's own nodes in front, as
+//! `read_trusted_monero_nodes` does there.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use serde::Deserialize;
 use zeroize::Zeroizing;
@@ -16,6 +17,7 @@ use crate::monero_keys::MoneroNetwork;
 pub const DEFAULT_LISTEN_ADDRESS: &str = "0.0.0.0:8750";
 pub const DEFAULT_CHAINS_TOML_PATH: &str = "/app/chains.toml";
 const MINIMUM_NODE_OPERATORS: usize = 2;
+const TRUSTED_NODE_OPERATOR: &str = "trusted";
 /// A replaced wallet stays watched this long after its last invoice closed, so a late payment is still found (the
 /// Python side's `recent_deposit_window_seconds` default for a Monero chain).
 const DEFAULT_RECENT_DEPOSIT_WINDOW_SECONDS: u64 = 86_400;
@@ -24,6 +26,8 @@ const DEFAULT_RECENT_DEPOSIT_WINDOW_SECONDS: u64 = 86_400;
 pub struct MoneroNodeConfiguration {
     pub url: String,
     pub operator: String,
+    /// The operator's own node: it confirms a payment alone, one it served itself included.
+    pub is_trusted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -145,20 +149,24 @@ fn read_monero_chains(chains_toml_text: &str, chain_keys: &[String]) -> Result<V
         let network = MoneroNetwork::from_name(&chain_table.network)
             .ok_or_else(|| format!("chains.{chain_key}: network must be mainnet or stagenet"))?;
         let nodes_override = read_monero_nodes_override(chain_key, network)?;
-        let nodes = if nodes_override.is_empty() {
+        let public_nodes: Vec<MoneroNodeConfiguration> = if nodes_override.is_empty() {
             chain_table
                 .nodes
                 .into_iter()
                 .map(|node| MoneroNodeConfiguration {
                     url: node.url,
                     operator: node.operator,
+                    is_trusted: false,
                 })
                 .collect()
         } else {
             nodes_override
         };
+        let mut nodes = read_trusted_monero_nodes(chain_key)?;
+        let has_trusted_node = !nodes.is_empty();
+        nodes.extend(public_nodes);
         let operators: BTreeSet<&str> = nodes.iter().map(|node| node.operator.as_str()).collect();
-        if operators.len() < MINIMUM_NODE_OPERATORS {
+        if !has_trusted_node && operators.len() < MINIMUM_NODE_OPERATORS {
             return Err(format!(
                 "chains.{chain_key}: nodes must come from at least {MINIMUM_NODE_OPERATORS} operators"
             ));
@@ -220,7 +228,85 @@ fn read_monero_nodes_override(chain_key: &str, network: MoneroNetwork) -> Result
         nodes.push(MoneroNodeConfiguration {
             url: node_url.to_owned(),
             operator: operator.to_owned(),
+            is_trusted: false,
         });
     }
     Ok(nodes)
+}
+
+fn read_trusted_monero_nodes(chain_key: &str) -> Result<Vec<MoneroNodeConfiguration>, String> {
+    let variable_name = format!("PAY_TRUSTED_MONERO_NODE_URLS_{}", chain_key.to_uppercase());
+    let raw_value = std::env::var(&variable_name).unwrap_or_default();
+    raw_value
+        .split(',')
+        .map(str::trim)
+        .filter(|node_url| !node_url.is_empty())
+        .enumerate()
+        .map(|(index, node_url)| {
+            if !is_private_or_encrypted(node_url) {
+                return Err(format!(
+                    "{variable_name}: entry {} needs https, or a host on a private network, and no query",
+                    index + 1
+                ));
+            }
+            Ok(MoneroNodeConfiguration {
+                url: node_url.to_owned(),
+                operator: TRUSTED_NODE_OPERATOR.to_owned(),
+                is_trusted: true,
+            })
+        })
+        .collect()
+}
+
+/// A trusted node is believed alone, so nobody on the way may change its answers: https, or a host no public network
+/// reaches (a private address, or a name without a dot such as a compose service).
+fn is_private_or_encrypted(node_url: &str) -> bool {
+    let Some((scheme, rest)) = node_url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let host_and_port = authority.rsplit('@').next().unwrap_or("");
+    let host = match host_and_port.strip_prefix('[') {
+        Some(ipv6_and_port) => ipv6_and_port.split(']').next().unwrap_or(""),
+        None => host_and_port.split(':').next().unwrap_or(""),
+    };
+    if host.is_empty() || rest.contains('?') {
+        return false;
+    }
+    match (scheme, host.parse::<IpAddr>()) {
+        ("https", _) => true,
+        ("http", Ok(IpAddr::V4(address))) => address.is_private() || address.is_loopback(),
+        ("http", Ok(IpAddr::V6(address))) => address.is_unique_local() || address.is_loopback(),
+        ("http", Err(_)) => !host.contains('.'),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_private_or_encrypted;
+
+    #[test]
+    fn a_trusted_node_needs_https_or_a_private_host() {
+        for node_url in [
+            "https://node.example.org:18089",
+            "http://monerod:18089",
+            "http://10.0.0.5:18089",
+            "http://user:password@192.168.1.2:18089",
+            "http://[fd00::1]:18089",
+        ] {
+            assert!(is_private_or_encrypted(node_url), "{node_url}");
+        }
+        for node_url in [
+            "http://node.example.org:18089",
+            "http://8.8.8.8:18089",
+            "http://[2001:4860:4860::8888]:18089",
+            "https://node.example.org?key=1",
+            "ftp://monerod",
+            "monerod:18089",
+            "http://",
+        ] {
+            assert!(!is_private_or_encrypted(node_url), "{node_url}");
+        }
+    }
 }

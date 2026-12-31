@@ -261,8 +261,9 @@ class DepositRescanService:
     ) -> dict[str, dict[str, int]]:
         """Each deposit's finalized balance per coin, by invoice id; a coin whose read failed is left out and read again
         next pass."""
-        balances_by_symbol_per_deposit = await self.holder_balance_reader.read_holder_balances(
+        balances_by_symbol_per_deposit = await self.holder_balance_reader.read_confirmed_holder_balances(
             endpoint,
+            rpc_client=self.wiring.rpc_clients[self.chain.key],
             holder_addresses=[deposit.deposit_address for deposit in deposits],
             assets=self.chain.assets,
             block_hash=block_heads.finalized.hash,

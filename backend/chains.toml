@@ -2,8 +2,10 @@
 # `PAY_RPC_URLS_<CHAIN>` (comma separated), `PAY_PRICE_RPC_URLS_<CHAIN>` and `PAY_FACTORY_ADDRESS_<CHAIN>` override
 # `rpc_urls`, `price_rpc_urls` and `factory_address`; nothing else here is environment-specific.
 #
-# Per chain: `chain_id` (an RPC serving another stops the start, or is never used if it was down then), `rpc_urls` in failover order, `explorer_url`,
-# `finality_tag` (only `finalized` is supported), `poll_interval_seconds` (watcher tick), `rescan_interval_seconds`
+# Per chain: `chain_id` (an RPC serving another stops the start, or is never used if it was down then), `rpc_urls` in
+# failover order (public nodes: money counts once two providers show the same, so name at least two),
+# `trusted_rpc_urls` (optional: your own nodes, asked first and believed alone; per deployment
+# `PAY_TRUSTED_RPC_URLS_<CHAIN>`), `explorer_url`, `finality_tag` (only `finalized` is supported), `poll_interval_seconds` (watcher tick), `rescan_interval_seconds`
 # (every recent deposit, all assets: one whose invoice is younger than `recent_deposit_window_seconds` or not closed
 # yet), `old_deposit_rescan_interval_seconds` (every other deposit ever made, all assets), the static deposit scan's
 # `static_deposit_hot_scan_interval_seconds`, `static_deposit_hot_window_seconds` and
@@ -32,7 +34,8 @@
 # It has `name`, `explorer_url`, `poll_interval_seconds` (the scanner's poll), `network` ("mainnet" or "stagenet"),
 # `nodes = [{ url, operator }]` (restricted-RPC nodes in failover order, at least 2 operators: count operators, not
 # hosts; per deployment `PAY_MONERO_NODES_<CHAIN>`, comma-separated `url=operator` pairs with the operator named
-# explicitly, overrides it; mainnet takes https URLs only, stagenet http too), `confirmations_final` (where money moves: mainnet 10, the consensus spend lock;
+# explicitly, overrides it; mainnet takes https URLs only, stagenet http too; your own nodes go in
+# `PAY_TRUSTED_MONERO_NODE_URLS_<CHAIN>`: asked first, believed alone, http allowed on a private network), `confirmations_final` (where money moves: mainnet 10, the consensus spend lock;
 # stagenet 2 for the end-to-end run), the price fields (`maximum_price_age_seconds`, `price_feed_heartbeat_seconds`,
 # `price_rpc_urls`, `price_chain_id`, `price_chain_key`, `eur_usd_feed`) and the one asset XMR (12 decimals, `token_address` empty,
 # `usd_feed` Chainlink XMR/USD on Polygon, read over `price_rpc_urls` as Amoy reads mainnet feeds, with its own
@@ -180,7 +183,7 @@ top_ups = [
 [chains.polygon_amoy]
 name = "Polygon Amoy"
 chain_id = 80002
-rpc_urls = ["https://polygon-amoy-bor-rpc.publicnode.com", "https://polygon-amoy.drpc.org"]
+rpc_urls = ["https://polygon-amoy-bor-rpc.publicnode.com", "https://polygon-amoy.drpc.org", "https://polygon-amoy.gateway.tenderly.co"]
 explorer_url = "https://amoy.polygonscan.com"
 finality_tag = "finalized"
 # Polygon's blocks take about 2 s; `finalized` trails by 2 to 5 s (Heimdall v2 fast finality,
@@ -225,7 +228,8 @@ top_ups = []
 [chains.local_fork]
 name = "Polygon (local fork)"
 chain_id = 137
-rpc_urls = ["http://127.0.0.1:18545"]
+# One anvil under two names, so the second provider's word is asked for here too.
+rpc_urls = ["http://127.0.0.1:18545", "http://localhost:18545"]
 explorer_url = "https://polygonscan.com"
 finality_tag = "finalized"
 # Polygon's 2 s, not the fork's 1 s block time: the end-to-end run sees the same thresholds in blocks.
@@ -325,10 +329,17 @@ top_ups = [
 [chains.arbitrum]
 name = "Arbitrum One"
 chain_id = 42161
+# Money counts once two providers show the same balance at the finalized block, about 14 minutes back, and few free
+# nodes still have that state. Of 14 reads each on 2026-12-31: arb1 14, Pocket 11, Blast 10 (rate limits), dRPC (HTTP
+# 400) and publicnode (HTTP 403, wants a token) none. Those two come last: they still answer the head, and dRPC logs and
+# receipts. Blast's Polygon endpoint is shut down already, so this one may go too. Tenderly, OnFinality, ZAN and
+# 1rpc.io rate limited nearly every read; meowrpc has no eth_call.
 rpc_urls = [
     "https://arb1.arbitrum.io/rpc",
-    "https://arbitrum-one-rpc.publicnode.com",
+    "https://arb-one.api.pocket.network",
+    "https://arbitrum-one.public.blastapi.io",
     "https://arbitrum.drpc.org",
+    "https://arbitrum-one-rpc.publicnode.com",
 ]
 explorer_url = "https://arbiscan.io"
 finality_tag = "finalized"
@@ -390,10 +401,14 @@ top_ups = [
 [chains.arbitrum_sepolia]
 name = "Arbitrum Sepolia"
 chain_id = 421614
+# The first three read balances at the finalized block (14 of 14 each, 2026-12-31), the last two cannot, as on
+# Arbitrum One.
 rpc_urls = [
     "https://sepolia-rollup.arbitrum.io/rpc",
-    "https://arbitrum-sepolia-rpc.publicnode.com",
+    "https://arb-sepolia-testnet.api.pocket.network",
+    "https://arbitrum-sepolia.gateway.tenderly.co",
     "https://arbitrum-sepolia.drpc.org",
+    "https://arbitrum-sepolia-rpc.publicnode.com",
 ]
 explorer_url = "https://sepolia.arbiscan.io"
 finality_tag = "finalized"
@@ -444,7 +459,8 @@ top_ups = []
 [chains.local_arbitrum_fork]
 name = "Arbitrum One (local fork)"
 chain_id = 42161
-rpc_urls = ["http://127.0.0.1:18545"]
+# One anvil under two names, so the second provider's word is asked for here too.
+rpc_urls = ["http://127.0.0.1:18545", "http://localhost:18545"]
 explorer_url = "https://arbiscan.io"
 finality_tag = "finalized"
 # anvil's `--block-time 1`, and `finalized` two blocks behind `latest` (`--slots-in-an-epoch 1`).

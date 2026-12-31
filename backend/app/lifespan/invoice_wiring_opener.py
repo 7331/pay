@@ -67,8 +67,15 @@ class InvoiceWiringOpener:
             base_url=self.monero_sidecar_url if chains_service.monero_chains else "",
         )
 
-    def open_rpc_client(self, exit_stack: AsyncExitStack, *, chain_id: int, rpc_urls: Sequence[str]) -> EVMRPCClient:
-        rpc_client = EVMRPCClient(chain_id=chain_id, rpc_urls=rpc_urls)
+    def open_rpc_client(
+        self,
+        exit_stack: AsyncExitStack,
+        *,
+        chain_id: int,
+        rpc_urls: Sequence[str],
+        trusted_rpc_urls: Sequence[str] = (),
+    ) -> EVMRPCClient:
+        rpc_client = EVMRPCClient(chain_id=chain_id, rpc_urls=rpc_urls, trusted_rpc_urls=trusted_rpc_urls)
         exit_stack.push_async_callback(rpc_client.close)
         return rpc_client
 
@@ -79,7 +86,12 @@ class InvoiceWiringOpener:
         rpc_clients: dict[str, EVMRPCClient] = {}
         chainlink_clients: dict[str, ChainlinkAPIClient] = {}
         for chain in chains_service.evm_chains:
-            rpc_client = self.open_rpc_client(exit_stack, chain_id=chain.chain_id, rpc_urls=chain.rpc_urls)
+            rpc_client = self.open_rpc_client(
+                exit_stack,
+                chain_id=chain.chain_id,
+                rpc_urls=chain.rpc_urls,
+                trusted_rpc_urls=chain.trusted_rpc_urls,
+            )
             rpc_clients[chain.key] = rpc_client
             # An EVM chain prices over its own client unless it names price endpoints (Amoy reads mainnet feeds).
             if chain.price_rpc_urls:
