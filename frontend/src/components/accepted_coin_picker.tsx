@@ -98,7 +98,7 @@ export function AcceptedCoinPicker({
                 >
                   <span className="relative">
                     <CoinLogo
-                      assetSymbol={asset.symbol}
+                      asset={asset}
                       className={cn("size-8 transition-[filter,opacity] duration-200", !isAccepted && "opacity-60 grayscale")}
                     />
                     <AnimatePresence initial={false}>

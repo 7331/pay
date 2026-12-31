@@ -81,7 +81,7 @@ class ChainStatusTests(IsolatedAsyncioTestCase):
                 ),
             ):
                 chain_list = await read_chains("monero").present_chain_list_response(
-                    heartbeat_service=WatcherHeartbeatService(AsyncMock())
+                    heartbeat_service=WatcherHeartbeatService(AsyncMock()), public_base_url="https://pay.example.com"
                 )
                 self.assertEqual([chain.status for chain in chain_list.items], [expected_status])
 

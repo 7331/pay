@@ -337,6 +337,7 @@ class InvoiceService:
                 prices_by_chain=prices_by_chain,
                 fiat_amount=fiat_amount,
                 fiat_currency=fiat_currency,
+                public_base_url=self.wiring.public_base_url,
             ),
         )
 

@@ -71,7 +71,7 @@ def present_public_invoice(snapshot: InvoiceSnapshot) -> InvoicePublicResponse:
         # By the pick itself: a coin the gateway no longer lists still names its network. A network it no longer
         # lists has nothing to show.
         chain=present_chain(chain) if chain is not None and invoice.asset_symbol is not None else None,
-        asset=present_asset(asset) if asset is not None else None,
+        asset=present_asset(asset, public_base_url=snapshot.public_base_url) if asset is not None else None,
         payment_options=present_invoice_payment_options(snapshot),
         deposit_address=invoice.deposit_address if asset is not None and not takes_no_payment else None,
         amount_due=format_optional_base_units(amount_due, asset=asset),
@@ -257,6 +257,7 @@ def present_invoice_payment_options(snapshot: InvoiceSnapshot) -> list[PaymentOp
         prices_by_chain=snapshot.option_prices_by_chain,
         fiat_amount=invoice.fiat_amount,
         fiat_currency=invoice.fiat_currency,
+        public_base_url=snapshot.public_base_url,
     )
 
 
@@ -267,13 +268,14 @@ def present_payment_options(
     prices_by_chain: dict[str, ChainPrices],
     fiat_amount: Decimal,
     fiat_currency: str,
+    public_base_url: str,
 ) -> list[PaymentOption]:
     """One option per offered coin of each chain, in the maker's order, each with its estimate; also a quantity link's.
     ``prices_by_chain`` lacks a chain whose prices could not be read: its options have no amount."""
     return [
         PaymentOption(
             chain=present_chain(chains_by_key[chain_key]),
-            asset=present_asset(asset),
+            asset=present_asset(asset, public_base_url=public_base_url),
             amount=estimate_fiat_amount(
                 fiat_amount, fiat_currency=fiat_currency, asset=asset, prices=prices_by_chain.get(chain_key)
             ),

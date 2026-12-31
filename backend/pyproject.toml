@@ -7,6 +7,8 @@ dependencies = [
     "alembic>=1.20.0",
     # Request correlation ids: its contextvar carries the id app/request_middleware.py mints to every log line.
     "asgi-correlation-id>=5.0.1",
+    # The coins' logos (payments/chains/coin_logo_service.py). Without its `charts` extra, so no matplotlib.
+    "coingecko-mobile-api",
     # Account webhooks: the signing secrets sealed at rest with AES-256-GCM (payments/account_webhooks).
     "cryptography>=50.0.2",
     # ABI encoding and decoding of Multicall3, Chainlink and factory calls.
@@ -60,6 +62,10 @@ dev = [
 package = false
 # A prerelease only where this file names one: uv's default once moved pydantic to a beta.
 prerelease = "explicit"
+
+[tool.uv.sources]
+# Not on PyPI. uv.lock pins the commit; the image build fetches it with git.
+coingecko-mobile-api = { git = "https://github.com/7331/coingecko-mobile-api", rev = "aeeb27f71e5d2ee0c334a02639b92ca33c8ea76f" }
 
 [tool.ruff]
 line-length = 120

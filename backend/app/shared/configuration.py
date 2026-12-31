@@ -16,6 +16,7 @@ RETRY_AFTER_HEADER_NAME = "RetryAfter"
 # On each domain router rather than on an enclosing router, so a matched route's ``path`` is the full template the
 # request log writes (``app.shared.request.route_template``).
 API_PREFIX = "/api/v1"
+COIN_LOGOS_PATH_PREFIX = f"{API_PREFIX}/coin-logos/"
 # What every paged list takes: how many items a page holds, and the ``next_cursor`` of the page before.
 DEFAULT_PAGE_LIMIT = 50
 
