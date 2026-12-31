@@ -10,8 +10,7 @@ use std::time::Duration;
 
 use monero_interface::PrunedTransactionWithPrunableHash;
 use monero_simple_request_rpc::prelude::{
-    InterfaceError, MoneroDaemon, ProvidesBlockchain, ProvidesBlockchainMeta, ProvidesScannableBlocks,
-    ProvidesTransactions, ScannableBlock,
+    InterfaceError, MoneroDaemon, ProvidesBlockchain, ProvidesScannableBlocks, ProvidesTransactions, ScannableBlock,
 };
 use monero_simple_request_rpc::SimpleRequestTransport;
 use monero_wallet::block::Block;
@@ -31,6 +30,7 @@ pub const NODE_PROBE_REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 pub const RESTRICTED_TRANSACTIONS_PER_CALL: usize = 100;
 /// Blocks fetched per `get_blocks.bin` round; well inside the restricted 1,000 headers a call.
 pub const BLOCKS_PER_FETCH: u64 = 100;
+const NODE_INFORMATION_RESPONSE_SIZE_LIMIT: usize = 64 * 1024;
 const POOL_HASHES_RESPONSE_SIZE_LIMIT: usize = 4 * 1024 * 1024;
 const TRANSACTION_SIZE_ESTIMATE: usize = 200 * 1024;
 
@@ -55,6 +55,13 @@ pub struct FetchedTransaction {
     /// The block that includes it; `None` while it is in the pool.
     pub block_height: Option<u64>,
     pub double_spend_seen: bool,
+}
+
+#[derive(Deserialize)]
+struct NodeInformationResponse {
+    /// How many blocks the node has: one more than its tip's height.
+    height: u64,
+    synchronized: bool,
 }
 
 #[derive(Deserialize)]
@@ -272,8 +279,8 @@ impl NodePool {
 
     /// The tip as a node that can confirm `source_operator` sees it (`node_indexes_that_can_confirm`), and that
     /// node's operator: asked in turn until one reports at least `tip_height - 1` (one block of propagation
-    /// delay); when none does, the highest tip any of them reported. A node far behind (monerod's `get_height`
-    /// answers whether or not it is synced) is then passed over as long as another operator's node keeps up. `None`
+    /// delay); when none does, the highest tip any of them reported. A node far behind is then passed over as long as
+    /// another operator's node keeps up. `None`
     /// when no node of another operator answers.
     pub async fn fetch_confirming_tip(&mut self, source_operator: &str, tip_height: u64) -> Option<(u64, String)> {
         let mut highest_other_tip: Option<(u64, String)> = None;
@@ -356,12 +363,26 @@ pub async fn probe_node_tips(
     node_answered
 }
 
+/// The tip of a node that has caught up with the network. One that still syncs (your own does for days) counts as one
+/// that did not answer, so its old tip never holds the scan back.
 pub async fn fetch_tip_height(daemon: DaemonConnection) -> Result<u64, String> {
-    daemon
-        .latest_block_number()
+    let response_text = daemon
+        .rpc_call("get_info", None, NODE_INFORMATION_RESPONSE_SIZE_LIMIT)
         .await
-        .map(|number| number as u64)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    read_synchronized_tip_height(&response_text)
+}
+
+fn read_synchronized_tip_height(response_text: &str) -> Result<u64, String> {
+    let response: NodeInformationResponse =
+        serde_json::from_str(response_text).map_err(|_| "get_info: unexpected JSON".to_owned())?;
+    if !response.synchronized {
+        return Err(format!("the node still syncs, at {} blocks", response.height));
+    }
+    response
+        .height
+        .checked_sub(1)
+        .ok_or_else(|| "get_info: the node has no block".to_owned())
 }
 
 /// Blocks `first_height..=last_height` as pruned data through `get_blocks.bin` (one fetch per block), validated by
@@ -503,7 +524,7 @@ fn read_transaction_entry(
 mod tests {
     use std::time::Duration;
 
-    use super::NodePool;
+    use super::{read_synchronized_tip_height, NodePool};
     use crate::configuration::MoneroNodeConfiguration;
 
     fn build_node_pool(nodes: &[(&str, bool)]) -> NodePool {
@@ -516,6 +537,17 @@ mod tests {
             })
             .collect();
         NodePool::new("monero", &node_configurations, Duration::from_secs(1))
+    }
+
+    #[test]
+    fn a_node_that_still_syncs_has_no_tip() {
+        let read_tip = |height: u64, synchronized: bool| {
+            read_synchronized_tip_height(&format!(r#"{{"height":{height},"synchronized":{synchronized}}}"#))
+        };
+        assert_eq!(read_tip(101, true), Ok(100));
+        assert!(read_tip(101, false).is_err());
+        assert!(read_tip(0, true).is_err());
+        assert!(read_synchronized_tip_height("{}").is_err());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the backend image from this checkout and start the production stack (migrate, then api and watcher, and the
-# Monero sidecar when the env file sets PAY_MONERO_SIDECAR_URL).
+# Monero sidecar when the env file sets PAY_MONERO_SIDECAR_URL, and a Monero node when it names monerod as trusted).
 # Usage: deploy/deploy.sh   (from any directory; settings in PAY_DEPLOY_ENVIRONMENT_FILE, deploy/host_paths.env)
 # No rollback: a bad release is fixed forward with a new commit.
 set -euo pipefail
@@ -40,6 +40,11 @@ if grep -qE '^PAY_MONERO_SIDECAR_URL=("[^"]+"|'"'"'[^'"'"']+'"'"'|[^"'"'"'[:spac
   # The sidecar runs as nonroot and bind-mounts this public configuration read-only. A checkout created under
   # umask 077 otherwise leaves the host file unreadable to it, so its first boot exits before serving health.
   chmod a+r "${repository_root}/backend/chains.toml"
+fi
+# Naming the stack's own Monero node starts it too. It needs a disk with well over 105 GiB free (docker-compose.yml).
+if grep -qE '^PAY_TRUSTED_MONERO_NODE_URLS_MONERO=.*//monerod:' "${environment_file}"; then
+  compose+=(--profile monero-node)
+  services+=(monerod)
 fi
 
 # A backup right before `migrate` is the way back from a migration gone wrong; one right after keeps the weekly
