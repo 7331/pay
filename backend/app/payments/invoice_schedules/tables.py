@@ -12,8 +12,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
-
-ADDRESS_LENGTH = 42
+from app.shared.configuration import EVM_ADDRESS_LENGTH
 
 
 class InvoiceSchedule(Base):
@@ -48,7 +47,7 @@ class InvoiceSchedule(Base):
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
     assets_by_chain: Mapped[dict[str, list[str]] | None] = mapped_column(JSONB)
     # Checked when the schedule was made; a later payout address change does not move it (as a quantity link's).
-    destination_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
+    destination_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH))
     note: Mapped[str] = mapped_column(String(500), server_default=text("''"))
     # "metadata" is reserved on declarative classes; the column keeps the API's name. Copied onto every invoice.
     private_metadata: Mapped[dict[str, JsonValue] | None] = mapped_column("metadata", JSONB)
@@ -73,8 +72,8 @@ class InvoiceSchedule(Base):
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_invoice_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     last_invoice_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The error code of the last failed attempt (``price_unavailable``, ``callback_url_needs_webhook``, ...), cleared by the next
-    # invoice made; failures in a row space the retries out.
+    # The error code of the last failed attempt (``price_unavailable``, ``callback_url_needs_webhook``, ...), cleared by
+    # the next invoice made; failures in a row space the retries out.
     last_failure_code: Mapped[str | None] = mapped_column(String(64))
     last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consecutive_failure_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))

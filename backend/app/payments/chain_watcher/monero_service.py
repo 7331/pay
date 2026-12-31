@@ -13,7 +13,7 @@ from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertReco
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.monero_readings_service import MoneroReadingsService
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 
 logger = structlog.get_logger(__name__)

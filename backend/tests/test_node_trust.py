@@ -9,7 +9,7 @@ import httpx
 from pydantic_core import from_json
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
-from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint, find_rpc_provider
+from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
     BlockHeads,
@@ -19,7 +19,8 @@ from app.infrastructure.evm_rpc_api.models import (
     Multicall3Result,
     TransactionReceipt,
 )
-from app.payments.chains.configuration import EnabledChainsReader
+from app.infrastructure.evm_rpc_api.rpc_provider import find_rpc_provider
+from app.payments.chains.enabled_chains import read_enabled_chains
 from app.payments.chains.models import ChainConfiguration
 from tests.rpc_replies import answer_chain_id
 
@@ -258,7 +259,7 @@ class SingleRequestBatchTests(IsolatedAsyncioTestCase):
 class TrustedNodeConfigurationTests(TestCase):
     def read_chain(self, chain_key: str, **overrides: str) -> ChainConfiguration:
         with patch.dict(os.environ, {"PAY_ENABLED_CHAINS": chain_key, **overrides}, clear=True):
-            (chain,) = EnabledChainsReader().read_enabled_chains()
+            (chain,) = read_enabled_chains()
         return chain
 
     def test_a_provider_is_the_registered_name_or_the_address(self) -> None:

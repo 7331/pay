@@ -9,6 +9,7 @@ from eth_utils import to_checksum_address
 import httpx
 import structlog
 
+from app.infrastructure.evm_rpc_api.configuration import ERC20_TRANSFER_TOPIC_COUNT
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
@@ -24,10 +25,6 @@ from app.infrastructure.evm_rpc_api.models import (
 from app.infrastructure.evm_rpc_api.multicall3_codec import TRANSFER_TOPIC
 
 logger = structlog.get_logger(__name__)
-
-
-# ERC-20 Transfer(address indexed from, address indexed to, uint256 value): three topics. ERC-721's has four.
-ERC20_TRANSFER_TOPIC_COUNT = 3
 
 
 def build_token_transfer(entry: LogEntry) -> ChainTransfer:

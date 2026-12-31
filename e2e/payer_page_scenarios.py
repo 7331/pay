@@ -6,14 +6,19 @@ import re
 
 from browser_pages import (
     ACCOUNT_DESKTOP_VIEWPORT,
-    BROWSER_LOCALE,
     AccountFormEntry,
     BrowserScenarioRun,
     FrontPageForm,
-    GatewayPages,
     InjectedBrowserWallet,
     ScenarioInvoices,
+    decode_qr_code,
+    expect_pay_with_coin_button_text,
+    read_invoice_id,
+    scrolls_sideways,
+    wait_for_status,
 )
+from configuration import BROWSER_LOCALE
+from flow_checks import require
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
 from playwright.async_api import Browser, expect
@@ -60,13 +65,11 @@ class PayerPageScenarios:
     def __init__(self, stack: ForkStack, *, browser: Browser) -> None:
         self.stack = stack
         self.browser = browser
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.native_symbol = self.network.native_symbol
         self.api = stack.api
         self.public_base_url = stack.addresses.public_base_url
-        self.pages = GatewayPages()
         self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
@@ -96,35 +99,31 @@ class PayerPageScenarios:
                 lifetime_minutes=15,
             )
         )
-        invoice_id = self.pages.read_invoice_id(link_url)
-        self.checks.require(
-            link_url == f"{self.public_base_url}/i/{invoice_id}", message=f"account page link {link_url}"
-        )
+        invoice_id = read_invoice_id(link_url)
+        require(link_url == f"{self.public_base_url}/i/{invoice_id}", message=f"account page link {link_url}")
         invoice = await self.api.read_public_invoice(invoice_id)
-        self.checks.require(
-            invoice["price"] == {"amount": "5.00", "currency": "USD"}, message=f"price {invoice['price']}"
-        )
+        require(invoice["price"] == {"amount": "5.00", "currency": "USD"}, message=f"price {invoice['price']}")
         estimated_value = self.documents.read_object(invoice, "estimated_value")
         account_invoice = await self.api.read_invoice(invoice_id)
         lifetime_seconds = self.invoices.measure_lifetime_seconds(account_invoice)
-        self.checks.require(
+        require(
             abs(lifetime_seconds - 15 * 60) < 5,
             message=f"the invoice lives {lifetime_seconds} s, the form asked 15 minutes",
         )
-        self.checks.require(
+        require(
             account_invoice["destination_address"] == destination,
             message=f"destination {account_invoice['destination_address']}",
         )
         wallet = InjectedBrowserWallet(self.chain, account=payer_account)
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(link_url)
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.take_screenshot(payer_page, moment="payer_confirm_coin_network")
         await run.confirm_coin_and_network(payer_page, asset_symbol="USDC")
         # Remembered for this tab: a reload goes straight to the address.
         await payer_page.reload()
         await expect(payer_page.get_by_test_id("invoice_deposit_address")).to_be_visible(timeout=30_000)
-        self.checks.require(
+        require(
             await payer_page.locator("#pay_with_coin_button").count() == 0, message="a reload asked for the coin again"
         )
         await expect(payer_page.get_by_test_id("invoice_note")).to_have_text(note)
@@ -137,20 +136,18 @@ class PayerPageScenarios:
         await expect(fiat_line).to_contain_text(format_fiat(str(estimated_value["eur"]), currency="EUR"))
         await expect(payer_page.get_by_test_id("invoice_deposit_address")).to_have_text(str(invoice["deposit_address"]))
         await expect(payer_page.get_by_test_id("invoice_countdown")).to_have_text(re.compile(r"^1[45]:\d\d$"))
-        self.checks.require(
-            not await self.pages.scrolls_sideways(payer_page), message="the payer page scrolls sideways at 390 px"
-        )
+        require(not await scrolls_sideways(payer_page), message="the payer page scrolls sideways at 390 px")
         qr_image = payer_page.get_by_test_id("invoice_qr_image")
         await expect(qr_image).to_be_visible()
         await payer_page.wait_for_function(
             "image => image.complete && image.naturalWidth > 0", arg=await qr_image.element_handle()
         )
         await run.take_screenshot(payer_page, moment="payer_invoice_open")
-        decoded_payment_uri = await self.pages.decode_qr_code(
+        decoded_payment_uri = await decode_qr_code(
             payer_page.get_by_test_id("invoice_qr"),
             screenshot_path=run.screenshot_folder / f"{run.scenario_name}_payer_qr.png",
         )
-        self.checks.require(
+        require(
             decoded_payment_uri == invoice["payment_uri"],
             message=f"the invoice QR reads {decoded_payment_uri!r}, the API's payment_uri is {invoice['payment_uri']!r}",
         )
@@ -162,16 +159,14 @@ class PayerPageScenarios:
             await expect(payer_page.get_by_test_id("invoice_wallet_message")).to_contain_text(
                 "Sent. This page updates by itself", timeout=30_000
             )
-            self.checks.require(
-                len(wallet.sent_transaction_hashes) == 1, message=f"wallet sent {wallet.sent_transaction_hashes}"
-            )
+            require(len(wallet.sent_transaction_hashes) == 1, message=f"wallet sent {wallet.sent_transaction_hashes}")
             # Sent and not yet seen: the button stays locked, so a second tap cannot pay twice.
             pay_button = payer_page.locator("#pay_with_wallet_button")
             await expect(pay_button).to_be_disabled()
             await expect(pay_button).to_have_text("Waiting for confirmation…")
             await self.chain.call("evm_mine")
             await self.chain.wait_for_receipt(wallet.sent_transaction_hashes[0])
-            await self.pages.wait_for_status(payer_page, title="Confirming", timeout_milliseconds=30_000)
+            await wait_for_status(payer_page, title="Confirming", timeout_milliseconds=30_000)
             # While confirming the API's amount_received is still 0; the page shows the amount seen in payments.
             await expect(payer_page.get_by_test_id("invoice_confirming_amount")).to_contain_text(
                 f"{format_amount(str(invoice['amount_due']))} USDC received"
@@ -179,7 +174,7 @@ class PayerPageScenarios:
             await run.take_screenshot(payer_page, moment="payer_confirming")
         finally:
             await self.chain.call("evm_setIntervalMining", 1)
-        await self.pages.wait_for_status(payer_page, title="Paid")
+        await wait_for_status(payer_page, title="Paid")
         await expect(payer_page.get_by_test_id("invoice_received_amount")).to_have_text(
             f"{format_amount(str(invoice['amount_due']))} USDC"
         )
@@ -189,8 +184,8 @@ class PayerPageScenarios:
         )
         amount_base_units = self.chain.to_base_units(str(invoice["amount_due"]), decimals=6)
         destination_balance = await self.chain.read_usdc_balance(destination)
-        self.checks.require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
-        self.checks.require(
+        require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
+        require(
             destination_balance == amount_base_units,
             message=f"destination holds {destination_balance}, wanted {amount_base_units}",
         )
@@ -214,18 +209,16 @@ class PayerPageScenarios:
                 currency="EUR", amount="3", assets=[self.native_symbol], destination_address=destination, note=note
             )
         )
-        invoice_id = self.pages.read_invoice_id(link_url)
+        invoice_id = read_invoice_id(link_url)
         wallet = InjectedBrowserWallet(self.chain, account=payer_account)
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(link_url)
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.confirm_coin_and_network(payer_page, asset_symbol=self.native_symbol)
         await expect(payer_page.get_by_test_id("invoice_note")).to_have_text(note)
         invoice = await self.api.read_public_invoice(invoice_id)
-        self.checks.require(
-            invoice["price"] == {"amount": "3.00", "currency": "EUR"}, message=f"price {invoice['price']}"
-        )
-        self.checks.require(
+        require(invoice["price"] == {"amount": "3.00", "currency": "EUR"}, message=f"price {invoice['price']}")
+        require(
             self.documents.read_value(invoice, "asset", "symbol") == self.native_symbol,
             message=f"asset {invoice['asset']}",
         )
@@ -239,7 +232,7 @@ class PayerPageScenarios:
         await self.chain.pay_native(
             str(invoice["deposit_address"]), sender=payer_account.address, value_wei=first_payment_wei
         )
-        await self.pages.wait_for_status(payer_page, title="Underpaid")
+        await wait_for_status(payer_page, title="Underpaid")
         invoice = await self.api.read_public_invoice(invoice_id)
         remaining_text = str(invoice["amount_remaining"])
         # The hero is the rest to send, padded to as many places as the amount received beside it; the line says so.
@@ -254,18 +247,16 @@ class PayerPageScenarios:
         )
         await run.take_screenshot(payer_page, moment="payer_underpaid")
         await payer_page.click("#pay_with_wallet_button")
-        await self.pages.wait_for_status(payer_page, title="Paid")
-        self.checks.require(
-            len(wallet.sent_transaction_hashes) == 1, message=f"wallet sent {wallet.sent_transaction_hashes}"
-        )
+        await wait_for_status(payer_page, title="Paid")
+        require(len(wallet.sent_transaction_hashes) == 1, message=f"wallet sent {wallet.sent_transaction_hashes}")
         await run.take_screenshot(payer_page, moment="payer_paid")
         invoice, account_event_types = await self.invoices.wait_for_paid_and_swept(
             invoice_id, expected_event_types={"invoice.underpaid", "invoice.paid", "invoice.swept"}
         )
         remaining_wei = self.chain.to_base_units(remaining_text, decimals=18)
         destination_balance = await self.chain.read_native_balance(destination)
-        self.checks.require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
-        self.checks.require(
+        require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
+        require(
             destination_balance == first_payment_wei + remaining_wei,
             message=f"destination holds {destination_balance} wei, wanted {first_payment_wei + remaining_wei}",
         )
@@ -298,7 +289,7 @@ class PayerPageScenarios:
         wallet = InjectedBrowserWallet(self.chain, account=payer_account)
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(f"{self.public_base_url}/i/{usdc_invoice_id}")
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.take_layout_shots(payer_page, moment="payer_confirm_usdc")
         await run.confirm_coin_and_network(payer_page, asset_symbol="USDC")
         await run.take_layout_shots(payer_page, moment="payer_send_screen")
@@ -356,9 +347,9 @@ class PayerPageScenarios:
             await run.take_screenshot(payer_page, moment="payer_i_paid_wrong_coin_recorded")
             recorded = await self.api.read_public_invoice(usdc_invoice_id)
             stray_payments = self.documents.read_objects(recorded, "stray_payments")
-            self.checks.require(len(stray_payments) == 1, message=f"stray payments after the hash: {stray_payments}")
+            require(len(stray_payments) == 1, message=f"stray payments after the hash: {stray_payments}")
             stray_payment = stray_payments[0]
-            self.checks.require(
+            require(
                 stray_payment["transaction_hash"] == wrong_coin_hash
                 and stray_payment["from_address"] == payer_account.address
                 and stray_payment["asset_symbol"] == self.native_symbol
@@ -366,7 +357,7 @@ class PayerPageScenarios:
                 and stray_payment["refund_handling"] == "automatic",
                 message=f"stray payment {stray_payment}",
             )
-            self.checks.require(
+            require(
                 recorded["status"] == "awaiting_payment" and recorded["amount_received"] == "0",
                 message=f"the hash check credited the invoice: {recorded['status']} {recorded['amount_received']}",
             )
@@ -375,7 +366,7 @@ class PayerPageScenarios:
                 f"{self.api.url}/public/invoices/{usdc_invoice_id}/payment-checks",
                 json={"transaction_hash": wrong_coin_hash},
             )
-            self.checks.require(
+            require(
                 repeat_reply.status_code == 200
                 and repeat_reply.json()["outcome"] == "wrong_coin_recorded"
                 and len(repeat_reply.json()["invoice"]["stray_payments"]) == 1,
@@ -394,16 +385,14 @@ class PayerPageScenarios:
             description=f"final automatic refund of the {self.native_symbol} the hash check recorded",
         )
         pol_refunds = self.invoices.list_refunds(refunded_invoice, asset_symbol=self.native_symbol)
-        self.checks.require(
+        require(
             len(pol_refunds) == 1
             and pol_refunds[0]["amount"] == "30"
             and pol_refunds[0]["to_address"] == payer_account.address,
             message=f"{self.native_symbol} refunds {pol_refunds}",
         )
         refunded_wei = await self.chain.read_native_balance(payer_account.address) - payer_balance_before_refund
-        self.checks.require(
-            refunded_wei == stray_wei, message=f"the payer got {refunded_wei} wei back, sent {stray_wei}"
-        )
+        require(refunded_wei == stray_wei, message=f"the payer got {refunded_wei} wei back, sent {stray_wei}")
         await expect(payer_page.get_by_test_id("invoice_stray_payment_line")).to_have_text(
             f"We got 30.00 {self.native_symbol}. This link takes USDC only, so it was sent back to the address it came from.",
             timeout=60_000,
@@ -431,8 +420,8 @@ class PayerPageScenarios:
         wallet = InjectedBrowserWallet(self.chain, account=self.checking_payer)
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(f"{self.public_base_url}/i/{pol_invoice_id}")
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
-        await self.pages.expect_pay_with_coin_button_text(
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await expect_pay_with_coin_button_text(
             payer_page, asset_symbol=self.native_symbol, chain_name=self.network.display_name
         )
         await run.take_screenshot(payer_page, moment="payer_confirm_pol")
@@ -460,7 +449,7 @@ class PayerPageScenarios:
             await expect(payer_page.get_by_test_id("payment_check_sheet")).to_have_count(0, timeout=10_000)
         finally:
             await self.unpause_watcher()
-        await self.pages.wait_for_status(payer_page, title="Paid")
+        await wait_for_status(payer_page, title="Paid")
         await payer_page.context.close()
         return pol_invoice_id, payment_hash, found_message
 
@@ -473,7 +462,7 @@ class PayerPageScenarios:
         )
         desktop_page = run.watch_page(await desktop_context.new_page())
         await desktop_page.goto(f"{self.public_base_url}/i/{invoice_id}")
-        await self.pages.wait_for_status(desktop_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(desktop_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.take_screenshot(desktop_page, moment="desktop_confirm_usdc")
         await run.confirm_coin_and_network(desktop_page, asset_symbol="USDC")
         await desktop_page.click("#i_paid_button")
@@ -485,7 +474,7 @@ class PayerPageScenarios:
         await desktop_context.close()
         dark_page = await run.open_phone_page(color_scheme="dark")
         await dark_page.goto(f"{self.public_base_url}/i/{invoice_id}")
-        await self.pages.wait_for_status(dark_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(dark_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.take_screenshot(dark_page, moment="payer_confirm_usdc_dark")
         await dark_page.context.close()
 
@@ -522,19 +511,15 @@ class PayerPageScenarios:
         wallet = InjectedBrowserWallet(self.chain, account=payer_account)
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(f"{self.public_base_url}/i/{pol_invoice_id}")
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.confirm_coin_and_network(payer_page, asset_symbol=self.native_symbol)
         nudge_line = payer_page.get_by_test_id("payment_check_nudge")
         await run.hide_and_show_page(payer_page)
-        self.checks.require(
-            await nudge_line.count() == 0, message="the nudge showed without a copy or a wallet hand-off"
-        )
+        require(await nudge_line.count() == 0, message="the nudge showed without a copy or a wallet hand-off")
         await payer_page.get_by_test_id("invoice_address_copy").click()
         await run.hide_and_show_page(payer_page)
         await expect(nudge_line).to_have_text("Sent it? Tap “I've paid” and we'll look for it.")
-        self.checks.require(
-            await payer_page.locator("#i_paid_button").count() == 1, message="the nudge added a second I've paid"
-        )
+        require(await payer_page.locator("#i_paid_button").count() == 1, message="the nudge added a second I've paid")
         await run.take_screenshot(payer_page, moment="payer_i_paid_nudge")
         await run.take_layout_shots(payer_page, moment="payer_i_paid_nudge")
 
@@ -557,11 +542,9 @@ class PayerPageScenarios:
             )
             on_its_way_message = await wallet_message.inner_text()
             await expect(payer_page.get_by_test_id("invoice_qr_lock_overlay")).to_be_visible()
-            self.checks.require(
-                await nudge_line.count() == 0, message="the nudge shows while the wallet send is locked"
-            )
+            require(await nudge_line.count() == 0, message="the nudge shows while the wallet send is locked")
             unseen = await self.api.read_public_invoice(pol_invoice_id)
-            self.checks.require(
+            require(
                 unseen["status"] == "awaiting_payment" and not unseen["payments"],
                 message=f"the paused watcher counted it already: {unseen['status']} {unseen['payments']}",
             )
@@ -575,12 +558,10 @@ class PayerPageScenarios:
             await expect(pay_button).to_be_disabled()
         finally:
             await self.unpause_watcher()
-        await self.pages.wait_for_status(payer_page, title="Paid")
+        await wait_for_status(payer_page, title="Paid")
         paid_invoice = await self.api.read_public_invoice(pol_invoice_id)
-        self.checks.require(
-            len(wallet.sent_transaction_hashes) == 1, message=f"the wallet sent {wallet.sent_transaction_hashes}"
-        )
-        self.checks.require(
+        require(len(wallet.sent_transaction_hashes) == 1, message=f"the wallet sent {wallet.sent_transaction_hashes}")
+        require(
             paid_invoice["status"] == "paid" and len(self.documents.read_list(paid_invoice, "payments")) == 1,
             message=f"paid once? {paid_invoice['status']}, payments {paid_invoice['payments']}",
         )
@@ -601,13 +582,11 @@ class PayerPageScenarios:
         wallet = InjectedBrowserWallet(self.chain, account=self.failing_payer, fixed_gas=120_000)
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(f"{self.public_base_url}/i/{usdc_invoice_id}")
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.confirm_coin_and_network(payer_page, asset_symbol="USDC")
         reverted_hash = await run.pay_with_wallet_and_wait_for_lock(payer_page, wallet=wallet)
         reverted_status = (await self.chain.wait_for_any_receipt(reverted_hash))["status"]
-        self.checks.require(
-            reverted_status == "0x0", message=f"the uncovered USDC transfer mined with status {reverted_status}"
-        )
+        require(reverted_status == "0x0", message=f"the uncovered USDC transfer mined with status {reverted_status}")
         await payer_page.reload()
         wallet_message = payer_page.get_by_test_id("invoice_wallet_message")
         await expect(wallet_message).to_have_text(
@@ -618,7 +597,7 @@ class PayerPageScenarios:
         pay_button = payer_page.locator("#pay_with_wallet_button")
         await expect(pay_button).to_have_text("Pay with wallet")
         await expect(pay_button).to_be_enabled()
-        self.checks.require(
+        require(
             await payer_page.get_by_test_id("invoice_qr_lock_overlay").count() == 0,
             message="the QR stays dimmed after a failed send",
         )
@@ -642,7 +621,7 @@ class PayerPageScenarios:
         )
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(f"{self.public_base_url}/i/{other_invoice_id}")
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.confirm_coin_and_network(payer_page, asset_symbol=self.native_symbol)
         elsewhere_hash = await run.pay_with_wallet_and_wait_for_lock(payer_page, wallet=wallet)
         await self.chain.wait_for_receipt(elsewhere_hash)
@@ -657,8 +636,8 @@ class PayerPageScenarios:
         await expect(pay_button).to_have_text("Pay with wallet")
         await expect(pay_button).to_be_enabled()
         await run.take_screenshot(payer_page, moment="payer_reloaded_other_address")
-        self.checks.require(
-            not await self.pages.scrolls_sideways(payer_page),
+        require(
+            not await scrolls_sideways(payer_page),
             message="the other-address line scrolls sideways at 390 px",
         )
         await payer_page.context.close()

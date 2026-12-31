@@ -9,22 +9,11 @@ from redis.exceptions import RedisError
 import structlog
 
 from app.infrastructure.redis.client import build_redis_key
+from app.payments.chains.configuration import CHAIN_DELAYED_AFTER_SECONDS
 from app.payments.chains.enums import ChainStatus
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 
 logger = structlog.get_logger(__name__)
-
-# A tick runs every poll interval (1-2 s) and gives up after TICK_TIMEOUT_SECONDS (90 s); a minute with no completed
-# tick means every endpoint is failing or the loop is stuck.
-WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS = 60
-# When the operator is alerted and payers are told: twice the container healthcheck's limit, so a deploy that recreates
-# the watcher (about a minute with its lock and RPC checks) does neither, and a watcher down for two minutes does both.
-CHAIN_DELAYED_AFTER_SECONDS = 120
-# The watcher counts as healthy on a Monero chain while the sidecar answered within this many poll intervals.
-MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS = 3
-# Long past the healthcheck's limit, so `reconcile` can still say how long ago the last tick was. Then the key expires,
-# so a watcher that stops leaves nothing behind.
-WATCHER_HEARTBEAT_TTL_SECONDS = 900
 
 
 class WatcherHeartbeatService:
@@ -51,7 +40,9 @@ class WatcherHeartbeatService:
                 self.build_heartbeat_key(chain_key),
                 # Unix seconds, wall clock: other processes read it.
                 str(datetime.now(UTC).timestamp()),
-                ex=WATCHER_HEARTBEAT_TTL_SECONDS,
+                # Long past the healthcheck's limit, so `reconcile` can still say how long ago the last tick was. Then
+                # the key expires, so a watcher that stops leaves nothing behind.
+                ex=900,
             )
         except RedisError:
             logger.warning(

@@ -5,12 +5,11 @@ from http import HTTPStatus
 
 from fastapi import HTTPException
 
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import find_asset, list_default_accepted_asset_symbols, takes_invoices
+from app.payments.chains.configuration import DEFAULT_ACCURACY_PERCENT, DEFAULT_INVOICE_LIFETIME_SECONDS
 from app.payments.chains.enums import ChainErrorCode, ChainStatus
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import (
-    DEFAULT_ACCURACY_PERCENT,
-    DEFAULT_INVOICE_LIFETIME_SECONDS,
     AssetConfiguration,
     ChainAsset,
     ChainConfiguration,
@@ -20,10 +19,7 @@ from app.payments.chains.models import (
     ListedChainResponse,
     MoneroChainConfiguration,
 )
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
-
-# Monero's target block time: 2 minutes.
-MONERO_SECONDS_PER_BLOCK = 120
+from app.shared.decimal_amount_formatter import format_decimal_text
 
 
 def convert_to_base_units(asset: AssetConfiguration, *, amount: Decimal) -> int:
@@ -59,7 +55,8 @@ def present_chain(chain: ChainConfiguration) -> InvoiceChain:
             required_confirmations = None
         case MoneroChainConfiguration():
             evm_chain_id = None
-            expected_finality_seconds = chain.confirmations_final * MONERO_SECONDS_PER_BLOCK
+            # Monero's target block time: 2 minutes.
+            expected_finality_seconds = chain.confirmations_final * 120
             required_confirmations = chain.confirmations_final
         case _:
             raise NotImplementedError
@@ -86,9 +83,9 @@ def present_listed_chain(chain: ChainConfiguration, *, status: ChainStatus | Non
         required_confirmations=presented.required_confirmations,
         status=status,
         assets=[present_asset(asset) for asset in chain.assets],
-        default_accepted_assets=ChainFactsService().list_default_accepted_asset_symbols(chain),
+        default_accepted_assets=list_default_accepted_asset_symbols(chain),
         default_invoice_lifetime_seconds=DEFAULT_INVOICE_LIFETIME_SECONDS,
-        default_underpayment_tolerance_percent=DecimalAmountFormatter().format_decimal_text(DEFAULT_ACCURACY_PERCENT),
+        default_underpayment_tolerance_percent=format_decimal_text(DEFAULT_ACCURACY_PERCENT),
     )
 
 
@@ -97,7 +94,6 @@ class ChainsService:
     switched off, whose old invoices still show their coin and amounts."""
 
     def __init__(self, *, chains: list[ChainConfiguration], switched_off_chains: list[ChainConfiguration]) -> None:
-        self.chain_facts_service = ChainFactsService()
         self.chains_by_key = {chain.key: chain for chain in chains}
         self.switched_off_chains_by_key = {chain.key: chain for chain in switched_off_chains}
         self.chains = list(self.chains_by_key.values())
@@ -139,7 +135,7 @@ class ChainsService:
                 raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED)
 
     def get_asset(self, chain_key: str, *, symbol: str) -> AssetConfiguration:
-        if (asset := self.chain_facts_service.find_asset(self.get_chain(chain_key), symbol=symbol)) is None:
+        if (asset := find_asset(self.get_chain(chain_key), symbol=symbol)) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.ASSET_NOT_SUPPORTED)
         return asset
 
@@ -151,7 +147,7 @@ class ChainsService:
             listed_chains = [
                 (chain, task_group.create_task(heartbeat_service.find_chain_status(chain.key)))
                 for chain in self.chains
-                if self.chain_facts_service.takes_invoices(chain)
+                if takes_invoices(chain)
             ]
         return ChainListResponse(
             items=[present_listed_chain(chain, status=status_read.result()) for chain, status_read in listed_chains],

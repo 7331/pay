@@ -19,9 +19,10 @@ import re
 import secrets
 import time
 
+from configuration import SCENARIO_TIMEOUT_SECONDS
 from eth_account import Account
+from flow_checks import require, wait_until
 from fork_stack import ForkStack
-from gateway_api import SCENARIO_TIMEOUT_SECONDS
 from json_documents import JSONDocuments
 
 # The domain prefix in backend/app/payments/static_deposit_addresses/service.py.
@@ -29,9 +30,6 @@ STATIC_DEPOSIT_SALT_DOMAIN = b"pay-7331 static deposit address v1\x00"
 STATIC_DEPOSIT_ADDRESS_ID_PATTERN = re.compile(r"sda_[1-9A-HJ-NP-Za-km-z]{22}")
 # Older than the hot window (chains.toml's default ``static_deposit_hot_window_seconds``, one day).
 COLD_TIER_AGE = timedelta(days=2)
-# The second payment is read by a cold pass, so the address's last receipt is at most this old afterwards.
-RECENT_RECEIPT_AGE = timedelta(minutes=10)
-DOCUMENTED_CUSTOMER_REFERENCE = "customer-77"
 
 
 class StaticDepositAddresses:
@@ -39,7 +37,6 @@ class StaticDepositAddresses:
 
     def __init__(self, stack: ForkStack, *, bearer_headers: dict[str, str]) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.bearer_headers = bearer_headers
         self.url = f"{stack.api.url}/deposit-addresses"
 
@@ -51,9 +48,7 @@ class StaticDepositAddresses:
             reply = await self.stack.http_client.get(
                 f"{self.url}/{static_deposit_address_id}", headers=self.bearer_headers
             )
-            self.checks.require(
-                reply.status_code == 200, message=f"static address read: {reply.status_code} {reply.text[:200]}"
-            )
+            require(reply.status_code == 200, message=f"static address read: {reply.status_code} {reply.text[:200]}")
             if condition(static_deposit_address := reply.json()):
                 return static_deposit_address
             if time.monotonic() > deadline:
@@ -67,11 +62,11 @@ class StaticDepositAddresses:
         network = self.stack.chain.network
         create_reply = await self.stack.http_client.post(
             self.url,
-            json={"customer_reference": DOCUMENTED_CUSTOMER_REFERENCE, "chain_id": network.chain_key,
+            json={"customer_reference": "customer-77", "chain_id": network.chain_key,
                   "asset_symbols": ["USDC"]},
             headers=self.bearer_headers,
         )  # fmt: skip
-        self.checks.require(
+        require(
             create_reply.status_code == 201,
             message=f"docs static create: {create_reply.status_code} {create_reply.text[:200]}",
         )
@@ -87,7 +82,7 @@ class StaticDepositAddresses:
         list_reply = await self.stack.http_client.get(
             self.url, params={"customer_reference_prefix": "customer-"}, headers=self.bearer_headers
         )
-        self.checks.require(
+        require(
             list_reply.status_code == 200, message=f"docs static list: {list_reply.status_code} {list_reply.text[:200]}"
         )
         return {
@@ -102,7 +97,6 @@ class StaticDepositAddressScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.database = stack.database
         self.network = stack.chain.network
         self.documents = JSONDocuments()
@@ -138,7 +132,7 @@ class StaticDepositAddressScenarios:
                 condition=lambda address: address["payment_count"] == 1,
             )
             payment = self.documents.read_object(credited, "payments", 0)
-            self.checks.require(
+            require(
                 payment["is_credited"] is True
                 and payment["amount"] == "5"
                 and payment["value_usd"] == "5.00"
@@ -157,7 +151,7 @@ class StaticDepositAddressScenarios:
             )
             await self.check_token_events(static_deposit_address_id, bearer_headers=bearer_headers)
             await self.move_to_cold_tier(static_deposit_address_id)
-            self.checks.require(
+            require(
                 datetime.now(UTC) - await self.read_last_received_at(static_deposit_address_id) > COLD_TIER_AGE / 2,
                 message="the address did not move to the cold tier",
             )
@@ -170,7 +164,7 @@ class StaticDepositAddressScenarios:
                 condition=lambda address: address["payment_count"] == 2,
             )
             cold_payment = self.documents.read_object(after_cold_payment, "payments", 0)
-            self.checks.require(
+            require(
                 cold_payment["is_credited"] is True
                 and cold_payment["value_usd"] == "2.00"
                 and str(cold_payment["transaction_hash"]).lower() == cold_payment_hash.lower()
@@ -179,8 +173,9 @@ class StaticDepositAddressScenarios:
                 f"total_received_usd {after_cold_payment['total_received_usd']}",
             )
             last_received_age = datetime.now(UTC) - await self.read_last_received_at(static_deposit_address_id)
-            self.checks.require(
-                last_received_age < RECENT_RECEIPT_AGE,
+            require(
+                # The second payment is read by a cold pass, so the address's last receipt is at most this old afterwards.
+                last_received_age < timedelta(minutes=10),
                 message=f"last_received_at is {last_received_age} old after a payment: the address is not hot again",
             )
             await self.wait_for_usdc_balance(
@@ -192,7 +187,7 @@ class StaticDepositAddressScenarios:
             payment_received_events = await self.count_events(
                 static_deposit_address_id, event_type="deposit_address.payment_received"
             )
-            self.checks.require(
+            require(
                 payment_received_events == 2, message=f"{payment_received_events} payment_received events, expected 2"
             )
             records = await webhook_receiver.read_records()
@@ -221,20 +216,20 @@ class StaticDepositAddressScenarios:
             "asset_symbols": ["USDC"],
         }
         first_reply = await self.stack.http_client.post(url, json=creation_fields, headers=bearer_headers)
-        self.checks.require(
+        require(
             first_reply.status_code == 201,
             message=f"static address create: {first_reply.status_code} {first_reply.text}",
         )
         static_deposit_address = first_reply.json()
         static_deposit_address_id = self.check_address_id(str(static_deposit_address["id"]))
         repeat_reply = await self.stack.http_client.post(url, json=creation_fields, headers=bearer_headers)
-        self.checks.require(
+        require(
             repeat_reply.status_code == 201
             and repeat_reply.json()["id"] == static_deposit_address_id
             and repeat_reply.json()["address"] == static_deposit_address["address"],
             message=f"repeated create: {repeat_reply.status_code} {repeat_reply.text[:200]}, expected the same address",
         )
-        self.checks.require(
+        require(
             static_deposit_address["destination_address"] == payout_address
             and static_deposit_address["asset_symbols"] == ["USDC"]
             and static_deposit_address["payments"] == [],
@@ -244,9 +239,7 @@ class StaticDepositAddressScenarios:
             url, params={"customer_reference_prefix": customer_reference[:12]}, headers=bearer_headers
         )
         listed = list_reply.json()
-        self.checks.require(
-            [row["id"] for row in listed["items"]] == [static_deposit_address_id], message=f"prefix list: {listed}"
-        )
+        require([row["id"] for row in listed["items"]] == [static_deposit_address_id], message=f"prefix list: {listed}")
         account_id = int(
             await self.database.run_sql(
                 "SELECT account_id FROM static_deposit_addresses "  # noqa: S608
@@ -263,7 +256,7 @@ class StaticDepositAddressScenarios:
             chain_key=self.network.chain_key,
             customer_reference=customer_reference,
         )
-        self.checks.require(
+        require(
             stored_salt_hex == expected_salt_hex,
             message="the stored salt is not the domain-separated HMAC of (account, chain, customer reference)",
         )
@@ -285,7 +278,7 @@ class StaticDepositAddressScenarios:
         return static_deposit_address_id
 
     async def wait_for_usdc_balance(self, address: str, *, base_units: int, description: str) -> None:
-        await self.checks.wait_until(
+        await wait_until(
             lambda: self.stack.chain.read_usdc_balance(address),
             condition=lambda balance: balance == base_units,
             description=f"{description} ({base_units} USDC base units)",
@@ -303,7 +296,7 @@ class StaticDepositAddressScenarios:
         )
 
     async def wait_for_events(self, static_deposit_address_id: str, *, event_type: str, count: int) -> None:
-        await self.checks.wait_until(
+        await wait_until(
             lambda: self.count_events(static_deposit_address_id, event_type=event_type),
             condition=lambda recorded: recorded >= count,
             description=f"{count} {event_type} of {static_deposit_address_id}",
@@ -333,7 +326,7 @@ class StaticDepositAddressScenarios:
         self.stack.webhook_receiver.check_signatures([received_record], webhook_secret=webhook_secret)
         webhook_data = self.documents.read_object(self.stack.webhook_receiver.read_body(received_record), "data")
         payment = self.documents.read_object(webhook_data, "payment")
-        self.checks.require(
+        require(
             self.documents.read_value(webhook_data, "deposit_address", "id") == static_deposit_address_id
             and payment["value_usd"] == "5.00"
             and str(payment["transaction_hash"]).lower() == payment_hash.lower(),
@@ -345,7 +338,7 @@ class StaticDepositAddressScenarios:
         events_reply = await self.stack.http_client.get(
             f"{self.stack.api.url}/events", params={"limit": 200}, headers=bearer_headers
         )
-        self.checks.require(
+        require(
             events_reply.status_code == 200,
             message=f"token events: {events_reply.status_code} {events_reply.text[:200]}",
         )
@@ -354,7 +347,7 @@ class StaticDepositAddressScenarios:
             for event in events_reply.json()["items"]
             if event["invoice_id"] is None and str(event["type"]).startswith("deposit_address.")
         ]
-        self.checks.require(
+        require(
             any(
                 event["type"] == "deposit_address.payment_received"
                 and event["data"]["deposit_address"]["id"] == static_deposit_address_id

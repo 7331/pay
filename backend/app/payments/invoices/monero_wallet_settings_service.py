@@ -19,7 +19,7 @@ from app.payments.invoices.models import (
     MoneroWalletSettingsResponse,
 )
 from app.payments.invoices.repository import InvoiceRepository
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.monero_wallets.models import MoneroWalletValue
 from app.payments.monero_wallets.service import MoneroWalletService
 

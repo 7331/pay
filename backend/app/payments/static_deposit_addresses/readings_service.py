@@ -11,10 +11,11 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.payments.chains.chain_facts_service import find_asset
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.chains.service import select_sweepable_balances
 from app.payments.invoices.service import InvoiceService
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.price_quotes.models import ChainPrices
 from app.payments.settlements.enums import OperationFailureReason, OperationStatus
 from app.payments.settlements.models import StaticDepositSweep
@@ -30,10 +31,6 @@ from app.payments.static_deposit_addresses.service import StaticDepositAddressSe
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
 
 logger = structlog.get_logger(__name__)
-
-# A payment row no Transfer log explains.
-UNATTRIBUTED_LOG_INDEX = -1
-CENT = Decimal("0.01")
 
 
 class StaticDepositReadingsService:
@@ -246,7 +243,7 @@ class StaticDepositReadingsService:
         self, amount_base_units: int, *, asset: AssetConfiguration, asset_price_usd: Decimal
     ) -> Decimal:
         return (Decimal(amount_base_units).scaleb(-asset.decimals) * asset_price_usd).quantize(
-            CENT, rounding=ROUND_HALF_UP
+            Decimal("0.01"), rounding=ROUND_HALF_UP
         )
 
     async def record_rise(
@@ -287,7 +284,8 @@ class StaticDepositReadingsService:
                     credited=uncredited_reason is None,
                     uncredited_reason=uncredited_reason.value if uncredited_reason is not None else None,
                     transaction_hash=transfer.transaction_hash if transfer is not None else None,
-                    log_index=transfer.log_index if transfer is not None else UNATTRIBUTED_LOG_INDEX,
+                    # A payment row no Transfer log explains.
+                    log_index=transfer.log_index if transfer is not None else -1,
                     sender=transfer.sender if transfer is not None else None,
                     block_number=transfer.block_number if transfer is not None else finalized_block_number,
                 )
@@ -413,7 +411,7 @@ class StaticDepositReadingsService:
         chain = self.chains_service.get_evm_chain(row.chain_key)
         skipped_assets = []
         for symbol in skipped_asset_symbols:
-            if (asset := self.chains_service.chain_facts_service.find_asset(chain, symbol=symbol)) is None:
+            if (asset := find_asset(chain, symbol=symbol)) is None:
                 raise ValueError(f"skip-token: {chain.key} has no asset {symbol!r}")
             skipped_assets.append(asset)
         if any(asset.token_address is None for asset in skipped_assets):

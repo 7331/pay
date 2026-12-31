@@ -3,13 +3,11 @@
 import asyncio
 
 from eth_account import Account
+from flow_checks import require, wait_until
 from fork_chains import ALWAYS_REVERTING_CODE
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
 from refund_scenarios import InvoiceRefunds
-
-# The price cache's 30 s lifetime (payments/price_quotes) plus a margin: after it no copy of a good price is left.
-PRICE_CACHE_SECONDS = 35
 
 
 class LateSettlementScenarios:
@@ -19,7 +17,6 @@ class LateSettlementScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.api = stack.api
@@ -76,7 +73,8 @@ class LateSettlementScenarios:
         original_feed_code = str(await self.chain.call("eth_getCode", self.network.native_usd_feed_address, "latest"))
         await self.chain.call("anvil_setCode", self.network.native_usd_feed_address, ALWAYS_REVERTING_CODE)
         try:
-            await asyncio.sleep(PRICE_CACHE_SECONDS)
+            # The price cache's 30 s lifetime (payments/price_quotes) plus a margin: after it no copy of a good price is left.
+            await asyncio.sleep(35)
             await self.chain.pay_native(str(stray_invoice["deposit_address"]), sender=stray_payer, value_wei=stray_wei)
             await self.chain.pay_native(
                 str(overpay_invoice["deposit_address"]), sender=overpay_payer, value_wei=overpay_wei
@@ -89,7 +87,7 @@ class LateSettlementScenarios:
             await self.api.wait_for_invoice(
                 overpay_invoice_id, description="overpaid and swept", condition=self.api.is_last_sweep_final
             )
-            await self.checks.wait_until(
+            await wait_until(
                 lambda: self.database.read_invoice_flag(overpay_invoice_id, condition="closed_at IS NOT NULL"),
                 description="close of the overpaid invoice after its sweep",
                 timeout_seconds=30,
@@ -98,27 +96,25 @@ class LateSettlementScenarios:
             await asyncio.sleep(5)  # a few more ticks: nothing may fire while no price is readable
             stray_invoice = await self.api.read_invoice(stray_invoice_id)
             overpay_invoice = await self.api.read_invoice(overpay_invoice_id)
-            self.checks.require(
+            require(
                 overpay_invoice["status"] == "overpaid",
                 message=f"status {overpay_invoice['status']}, expected overpaid",
             )
             for invoice_id in (stray_invoice_id, overpay_invoice_id):
-                self.checks.require(
+                require(
                     await self.database.count_operations(invoice_id, kind="refund") == 0,
                     message=f"{invoice_id}: a refund without a price",
                 )
-                self.checks.require(
+                require(
                     await self.database.read_invoice_flag(
                         invoice_id, condition="automatic_refund_deferred_since IS NOT NULL"
                     ),
                     message=f"{invoice_id}: no deferral recorded",
                 )
             stray_handling = self.documents.read_value(stray_invoice, "stray_payments", 0, "refund_handling")
-            self.checks.require(
-                stray_handling == "automatic", message=f"stray refund_handling {stray_handling} without a price"
-            )
+            require(stray_handling == "automatic", message=f"stray refund_handling {stray_handling} without a price")
             offer_reason = self.documents.read_value(overpay_invoice, "refund_offer", "unavailable_reason")
-            self.checks.require(
+            require(
                 offer_reason == "refund_in_progress",
                 message=f"overpay refund_offer.unavailable_reason {offer_reason} without a price",
             )
@@ -128,7 +124,7 @@ class LateSettlementScenarios:
                     message="Automatic refund not decided for want of a price; the watcher decides it again every tick"
                 )
             }
-            self.checks.require(
+            require(
                 {stray_invoice_id, overpay_invoice_id} <= warned_invoice_ids,
                 message=f"no WARNING deferral logged for both invoices; warned for {warned_invoice_ids}",
             )
@@ -145,23 +141,23 @@ class LateSettlementScenarios:
         await asyncio.sleep(5)  # a few more ticks: the per-tick pass must not send a second refund
         stray_refunded_wei = await self.chain.read_native_balance(stray_payer) - stray_payer_balance
         overpay_refunded_wei = await self.chain.read_native_balance(overpay_payer) - overpay_payer_balance
-        self.checks.require(
+        require(
             stray_refunded_wei == stray_wei,
             message=f"stray payer got {stray_refunded_wei} wei back, expected {stray_wei}",
         )
         overpay_refund_amount = str(self.documents.read_value(overpay_invoice, "refunds", 0, "amount"))
         overpay_refund_wei = self.chain.to_base_units(overpay_refund_amount, decimals=18)
-        self.checks.require(
+        require(
             overpay_refunded_wei == overpay_refund_wei
             and 19 * self.network.native_unit_wei < overpay_refund_wei < 21 * self.network.native_unit_wei,
             message=f"overpay payer got {overpay_refunded_wei} wei back, the refund says {overpay_refund_wei}",
         )
         for invoice_id in (stray_invoice_id, overpay_invoice_id):
-            self.checks.require(
+            require(
                 await self.database.count_operations(invoice_id, kind="refund") == 1,
                 message=f"{invoice_id}: not exactly one refund",
             )
-            self.checks.require(
+            require(
                 await self.database.read_invoice_flag(invoice_id, condition="automatic_refund_deferred_since IS NULL"),
                 message=f"{invoice_id}: still marked deferred after its refund",
             )
@@ -208,7 +204,7 @@ class LateSettlementScenarios:
             condition=self.are_stray_payments_final,
         )
         stray_rows = self.documents.read_objects(invoice, "stray_payments")
-        self.checks.require(
+        require(
             len(stray_rows) == 1
             and stray_rows[0]["from_address"] is None
             and stray_rows[0]["refund_handling"] == "owner_settles",
@@ -216,7 +212,7 @@ class LateSettlementScenarios:
         )
         await self.database.wait_for_account_events(invoice_id, expected_types={"invoice.stray_payment"})
         await asyncio.sleep(5)  # a few more ticks: nothing goes to an unknown sender
-        self.checks.require(
+        require(
             await self.database.count_operations(invoice_id, kind="refund") == 0,
             message="a refund for money with no sender",
         )
@@ -225,15 +221,13 @@ class LateSettlementScenarios:
         exit_code, output = await self.compose.run_operator_cli(
             "record-stray-payment-from-transaction", transaction_hash, "--chain", self.network.chain_key
         )
-        self.checks.require(
-            exit_code == 0, message=f"record-stray-payment-from-transaction exited {exit_code}: {output[-500:]}"
-        )
+        require(exit_code == 0, message=f"record-stray-payment-from-transaction exited {exit_code}: {output[-500:]}")
         invoice = await self.api.wait_for_invoice(
             invoice_id, description="final stray refund", condition=self.api.is_last_refund_final
         )
         await asyncio.sleep(5)  # a few more ticks: no second refund
         stray_rows = self.documents.read_objects(await self.api.read_invoice(invoice_id), "stray_payments")
-        self.checks.require(
+        require(
             len(stray_rows) == 1
             and stray_rows[0]["from_address"] == payer
             and stray_rows[0]["transaction_hash"] == transaction_hash
@@ -241,12 +235,8 @@ class LateSettlementScenarios:
             message=f"stray rows {stray_rows}, expected only the attributed one",
         )
         refunded_wei = await self.chain.read_native_balance(payer) - payer_balance
-        self.checks.require(
-            refunded_wei == stray_wei, message=f"payer got {refunded_wei} wei back, expected {stray_wei}"
-        )
-        self.checks.require(
-            await self.database.count_operations(invoice_id, kind="refund") == 1, message="not exactly one refund"
-        )
+        require(refunded_wei == stray_wei, message=f"payer got {refunded_wei} wei back, expected {stray_wei}")
+        require(await self.database.count_operations(invoice_id, kind="refund") == 1, message="not exactly one refund")
         return {"invoice_id": invoice_id, "transaction_hash": transaction_hash, "stray_rows": stray_rows,
                 "refunds": invoice["refunds"], "refunded_wei": refunded_wei}  # fmt: skip
 
@@ -284,9 +274,9 @@ class LateSettlementScenarios:
         )
         await asyncio.sleep(5)  # a few more ticks: no second refund
         invoice = await self.api.read_invoice(invoice_id)
-        self.checks.require(invoice["status"] == "overpaid", message=f"status {invoice['status']}, expected overpaid")
+        require(invoice["status"] == "overpaid", message=f"status {invoice['status']}, expected overpaid")
         payments = self.documents.read_objects(invoice, "payments")
-        self.checks.require(
+        require(
             len(payments) == 1
             and payments[0]["from_address"] == payer
             and payments[0]["transaction_hash"] == transaction_hash,
@@ -296,14 +286,12 @@ class LateSettlementScenarios:
         refund_wei = self.chain.to_base_units(
             str(self.documents.read_value(invoice, "refunds", 0, "amount")), decimals=18
         )
-        self.checks.require(
+        require(
             refunded_wei == refund_wei
             and 19 * self.network.native_unit_wei < refund_wei < 21 * self.network.native_unit_wei,
             message=f"payer got {refunded_wei} wei back, the refund says {refund_wei}",
         )
-        self.checks.require(
-            await self.database.count_operations(invoice_id, kind="refund") == 1, message="not exactly one refund"
-        )
+        require(await self.database.count_operations(invoice_id, kind="refund") == 1, message="not exactly one refund")
         return {"invoice_id": invoice_id, "transaction_hash": transaction_hash, "refunded_wei": refunded_wei}
 
     async def scenario_refund_final_applied_once_after_a_failed_resolve(self) -> dict[str, object]:
@@ -327,11 +315,11 @@ class LateSettlementScenarios:
             failures = await self.watcher.wait_for_injected_resolve_failure(operation_id, timeout_seconds=180)
             await asyncio.sleep(4)  # a few more failing passes
             status_while_failing = await self.database.read_operation_status(operation_id)
-            self.checks.require(
+            require(
                 status_while_failing == "mined",
                 message=f"refund {operation_id} is {status_while_failing} while its resolve fails",
             )
-            self.checks.require(
+            require(
                 await self.database.count_account_events(invoice_id, event_type="invoice.refunded") == 0,
                 message="invoice.refunded recorded while the refund's resolve rolled back",
             )
@@ -347,12 +335,10 @@ class LateSettlementScenarios:
         await self.database.wait_for_account_events(invoice_id, expected_types={"invoice.refunded"})
         await asyncio.sleep(5)  # a few more ticks: nothing applied twice
         refunded_events = await self.database.count_account_events(invoice_id, event_type="invoice.refunded")
-        self.checks.require(refunded_events == 1, message=f"invoice.refunded recorded {refunded_events} times")
-        self.checks.require(
-            await self.database.count_operations(invoice_id, kind="refund") == 1, message="not exactly one refund"
-        )
+        require(refunded_events == 1, message=f"invoice.refunded recorded {refunded_events} times")
+        require(await self.database.count_operations(invoice_id, kind="refund") == 1, message="not exactly one refund")
         refunded_wei = await self.chain.read_native_balance(payer) - payer_balance_before
-        self.checks.require(
+        require(
             refunded_wei == 38 * self.network.native_unit_wei,
             message=f"payer got {refunded_wei} wei back, expected 38 {self.network.native_symbol}",
         )
@@ -381,11 +367,11 @@ class LateSettlementScenarios:
             failures = await self.watcher.wait_for_injected_resolve_failure(operation_id, timeout_seconds=60)
             await asyncio.sleep(4)
             status_while_failing = await self.database.read_operation_status(operation_id)
-            self.checks.require(
+            require(
                 status_while_failing == "broadcast",
                 message=f"refund {operation_id} is {status_while_failing} while its resolve fails",
             )
-            self.checks.require(
+            require(
                 await self.database.count_account_events(invoice_id, event_type="refund.needs_owner") == 0,
                 message="refund.needs_owner recorded while the refund's resolve rolled back",
             )
@@ -399,12 +385,12 @@ class LateSettlementScenarios:
         await self.database.wait_for_account_events(invoice_id, expected_types={"refund.needs_owner"})
         await asyncio.sleep(5)
         needs_owner_events = await self.database.count_account_events(invoice_id, event_type="refund.needs_owner")
-        self.checks.require(needs_owner_events == 1, message=f"refund.needs_owner recorded {needs_owner_events} times")
+        require(needs_owner_events == 1, message=f"refund.needs_owner recorded {needs_owner_events} times")
         # Free the reserved amount, so the float is whole for what follows.
         exit_code, output = await self.compose.run_operator_cli(
             "refunds", "mark-unpaid", operation_id, "--nonce-taken-by", abandoned.nonce_taking_hash
         )
-        self.checks.require(exit_code == 0 and "is now failed" in output, message=f"mark-unpaid: {output[-400:]}")
+        require(exit_code == 0 and "is now failed" in output, message=f"mark-unpaid: {output[-400:]}")
         return {
             "invoice_id": invoice_id,
             "operation_id": operation_id,
@@ -437,22 +423,22 @@ class LateSettlementScenarios:
             failures = await self.watcher.wait_for_injected_resolve_failure(operation_id, timeout_seconds=180)
             await asyncio.sleep(4)
             status_while_failing = await self.database.read_operation_status(operation_id)
-            self.checks.require(
+            require(
                 status_while_failing == "pending",
                 message=f"sweep {operation_id} is {status_while_failing} while its resolve fails",
             )
-            self.checks.require(
+            require(
                 not await self.database.read_invoice_flag(invoice_id, condition="sweep_blocked"),
                 message="sweep_blocked set on a rollback",
             )
-            self.checks.require(
+            require(
                 await self.database.count_account_events(invoice_id, event_type="invoice.sweep_failed") == 0,
                 message="invoice.sweep_failed recorded while the sweep's resolve rolled back",
             )
         finally:
             await self.watcher.restart_without_resolve_failures()
 
-        await self.checks.wait_until(
+        await wait_until(
             lambda: self.database.read_operation_status(operation_id),
             condition=lambda status: status == "failed",
             description=f"failed sweep {operation_id} after the restart",
@@ -461,16 +447,14 @@ class LateSettlementScenarios:
         )
         await self.database.wait_for_account_events(invoice_id, expected_types={"invoice.sweep_failed"})
         await asyncio.sleep(5)  # a few more ticks: blocked, so no second sweep and no second event
-        self.checks.require(
+        require(
             await self.database.read_invoice_flag(invoice_id, condition="sweep_blocked"),
             message="the failed sweep left sweep_blocked unset",
         )
         sweep_failed_events = await self.database.count_account_events(invoice_id, event_type="invoice.sweep_failed")
-        self.checks.require(
-            sweep_failed_events == 1, message=f"invoice.sweep_failed recorded {sweep_failed_events} times"
-        )
+        require(sweep_failed_events == 1, message=f"invoice.sweep_failed recorded {sweep_failed_events} times")
         sweep_count = await self.database.count_operations(invoice_id, kind="sweep")
-        self.checks.require(sweep_count == 1, message=f"{sweep_count} sweeps recorded for a blocked invoice")
+        require(sweep_count == 1, message=f"{sweep_count} sweeps recorded for a blocked invoice")
         return {
             "invoice_id": invoice_id,
             "operation_id": operation_id,

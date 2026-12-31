@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-import ipaddress
+from http import HTTPStatus
 from itertools import batched, count
 import ssl
 import time
@@ -21,6 +21,7 @@ from pydantic_core import from_json, to_json
 import structlog
 
 from app.infrastructure.evm_rpc_api import reply_parser
+from app.infrastructure.evm_rpc_api.configuration import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
@@ -33,16 +34,14 @@ from app.infrastructure.evm_rpc_api.models import (
     Multicall3Result,
     TransactionReceipt,
 )
-from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_ADDRESS, MULTICALL3_CHUNK_SIZE
+from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_ADDRESS
+from app.infrastructure.evm_rpc_api.rpc_provider import find_rpc_provider
 
 logger = structlog.get_logger(__name__)
 
 # Mints and burns name it in a Transfer's `from` or `to` (EIP-20, https://eips.ethereum.org/EIPS/eip-20); no key signs
 # for it and tokens revert a transfer to it.
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
-# Requests per JSON-RPC batch on an endpoint whose host `JSON_RPC_BATCH_SIZE_BY_HOST` does not name (publicnode,
-# Tenderly and Pocket answered 50 with no error entry, 2026-10-13); public endpoints reject very large batches.
-DEFAULT_JSON_RPC_BATCH_SIZE = 50
 # Smaller batches where a host caps them, matched on the URL's host or any subdomain of it, so a keyed URL of the same
 # provider added later gets the same cap (2026-10-13):
 # - dRPC's free plan: "Batch requests are limited to 3 items to prevent bypassing rate limits"
@@ -55,19 +54,8 @@ AGGREGATE3_SELECTOR = function_signature_to_4byte_selector("aggregate3((address,
 # Node answers to a send that mean "this exact transaction, or one at its nonce, is already in": not a failure, the
 # receipt reconciliation decides what mined.
 ALREADY_SUBMITTED_MARKERS = ("already known", "known transaction", "nonce too low", "already imported")
-# Rate limiting (2026-10-14). HTTP 429 Too Many Requests (https://www.rfc-editor.org/rfc/rfc6585#section-4) may carry
-# Retry-After as seconds or an HTTP-date (https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3), and so may a 503.
-HTTP_STATUS_TOO_MANY_REQUESTS = 429
-HTTP_STATUS_SERVICE_UNAVAILABLE = 503
-# A Retry-After further out than this is capped: the endpoint is tried again then and can set itself aside anew.
-MAXIMUM_RATE_LIMIT_PAUSE_SECONDS = 600
 # The whole exchange, connecting and the reply's body included; httpx bounds each step of it by the same.
 REQUEST_TIMEOUT_SECONDS = 30.0
-# One connection per request: a public endpoint closes idle ones at times of its own, and a request sent on a
-# connection being closed fails.
-CONNECTION_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=0)
-# httpx raises once it has followed more than this, so the tenth redirect fails.
-MAXIMUM_REDIRECTS = 9
 REQUEST_HEADERS = {
     "Connection": "close",
     "Content-Type": "application/json",
@@ -75,9 +63,8 @@ REQUEST_HEADERS = {
     "User-Agent": "web3.py/8.0.0/web3.providers.rpc.async_rpc.AsyncHTTPProvider",
 }
 REVERT_MARKERS = ("revert", "execution reverted", "invalid opcode")
-INSUFFICIENT_FUNDS_MARKER = "insufficient funds"
-# How nodes reject an eth_getLogs, matched in the lowercased JSON-RPC error message (measured 2026-10-12 on the endpoints
-# chains.toml lists; the execution-apis spec leaves limits and their errors to each node). History first:
+# How nodes reject an eth_getLogs, matched in the lowercased JSON-RPC error message (measured 2026-10-12 on the
+# endpoints chains.toml lists; the execution-apis spec leaves limits and their errors to each node). History first:
 # publicnode's archive error names no range, and a narrower range never passes it.
 LOG_HISTORY_MISSING_MARKERS = (
     "archive requests require",  # publicnode: logs past its history, 98 blocks to over 100,000 back (HTTP 403)
@@ -128,16 +115,6 @@ RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE: dict[JsonValue, int] = {
 }
 
 
-def find_rpc_provider(rpc_url: str) -> str:
-    """Who runs the node, as far as its URL says: the last two labels of its host, or the whole of an IP address. Two
-    companies under one public suffix (``co.uk``) count as one, which only asks for one more provider."""
-    host = httpx.URL(rpc_url).host
-    try:
-        return str(ipaddress.ip_address(host))
-    except ValueError:
-        return ".".join(host.lower().split(".")[-2:])
-
-
 class EVMRPCEndpoint:
     """One JSON-RPC endpoint. Every method is one request or one batch request."""
 
@@ -160,9 +137,12 @@ class EVMRPCEndpoint:
             if http_client is not None
             else httpx.AsyncClient(
                 timeout=REQUEST_TIMEOUT_SECONDS,
-                limits=CONNECTION_LIMITS,
+                # One connection per request: a public endpoint closes idle ones at times of its own, and a request sent
+                # on a connection being closed fails.
+                limits=httpx.Limits(max_connections=100, max_keepalive_connections=0),
                 follow_redirects=True,
-                max_redirects=MAXIMUM_REDIRECTS,
+                # httpx raises once it has followed more than this, so the tenth redirect fails.
+                max_redirects=9,
                 trust_env=False,
                 verify=ssl.create_default_context(),
             )
@@ -172,11 +152,13 @@ class EVMRPCEndpoint:
 
     def find_json_rpc_batch_size(self) -> int:
         """The batch size of ``rpc_url``: ``JSON_RPC_BATCH_SIZE_BY_HOST`` for its host or a subdomain of one, else
-        ``DEFAULT_JSON_RPC_BATCH_SIZE``."""
+        50."""
         for capped_host, batch_size in JSON_RPC_BATCH_SIZE_BY_HOST.items():
             if self.host == capped_host or self.host.endswith("." + capped_host):
                 return batch_size
-        return DEFAULT_JSON_RPC_BATCH_SIZE
+        # Requests per JSON-RPC batch on an endpoint whose host `JSON_RPC_BATCH_SIZE_BY_HOST` does not name (publicnode,
+        # Tenderly and Pocket answered 50 with no error entry, 2026-10-13); public endpoints reject very large batches.
+        return 50
 
     def is_rate_limited(self) -> bool:
         return time.monotonic() < self.rate_limited_until
@@ -187,7 +169,7 @@ class EVMRPCEndpoint:
 
     def compute_rate_limit_pause_seconds(self, retry_after: str | None, *, default_pause_seconds: int) -> int:
         """How long to set an endpoint aside: its ``Retry-After`` (delay seconds or an HTTP-date) within
-        ``MAXIMUM_RATE_LIMIT_PAUSE_SECONDS``, else ``default_pause_seconds``."""
+        ten minutes, else ``default_pause_seconds``."""
         if not retry_after:
             return default_pause_seconds
         text = retry_after.strip()
@@ -199,7 +181,8 @@ class EVMRPCEndpoint:
                 seconds = int((parsedate_to_datetime(text) - datetime.now(UTC)).total_seconds())
             except (TypeError, ValueError):
                 return default_pause_seconds
-        return max(1, min(seconds, MAXIMUM_RATE_LIMIT_PAUSE_SECONDS))
+        # A Retry-After further out than this is capped: the endpoint is tried again then and can set itself aside anew.
+        return max(1, min(seconds, 600))
 
     def set_aside_for_rate_limit(
         self, *, retry_after: str | None, default_pause_seconds: int = DEFAULT_RATE_LIMIT_PAUSE_SECONDS
@@ -215,8 +198,11 @@ class EVMRPCEndpoint:
 
     def set_aside_if_rate_limited(self, status_code: int, *, retry_after: str | None) -> bool:
         """True for a 429, or a 503 with Retry-After: the endpoint then gets no request until its pause ends."""
-        rate_limited = status_code == HTTP_STATUS_TOO_MANY_REQUESTS or (
-            status_code == HTTP_STATUS_SERVICE_UNAVAILABLE and retry_after is not None
+        # Rate limiting (2026-10-14). HTTP 429 Too Many Requests (https://www.rfc-editor.org/rfc/rfc6585#section-4) may
+        # carry Retry-After as seconds or an HTTP-date (https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3), and so
+        # may a 503.
+        rate_limited = status_code == HTTPStatus.TOO_MANY_REQUESTS or (
+            status_code == HTTPStatus.SERVICE_UNAVAILABLE and retry_after is not None
         )
         if rate_limited:
             self.set_aside_for_rate_limit(retry_after=retry_after)
@@ -230,7 +216,7 @@ class EVMRPCEndpoint:
         return error
 
     def is_insufficient_funds(self, error: JSONRPCError) -> bool:
-        return INSUFFICIENT_FUNDS_MARKER in error.message
+        return "insufficient funds" in error.message
 
     def find_gas_estimate_problem(self, error: JSONRPCError) -> GasEstimateProblem | None:
         if error.code in RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE:

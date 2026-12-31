@@ -28,16 +28,16 @@ from decimal import Decimal
 import secrets
 import sys
 
+from configuration import SCENARIO_TIMEOUT_SECONDS
 from eth_account import Account
-from flow_checks import FlowChecks
+from flow_checks import require, wait_until
 from flow_command import FlowCommand, Scenarios
 from fork_stack import ForkStack, MerchantAccount
-from gateway_api import SCENARIO_TIMEOUT_SECONDS
 import httpx
 from json_documents import JSONDocuments
 from pay_7331.async_client import AsyncPayClient
 from pay_7331.client import PayClient
-from pay_7331.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import is_paid
 from pay_7331.models import Invoice, WebhookEvent
 from pay_7331.webhook_verifier import WebhookVerifier
 import uvloop
@@ -55,11 +55,10 @@ class SyncSDKClientChecks:
         self.client = client
         self.chain_key = chain_key
         self.usdc_on_fork = {chain_key: ["USDC"]}
-        self.checks = FlowChecks()
 
     def check_chains_and_rates(self) -> None:
         chains = self.client.chains.list().items
-        self.checks.require(
+        require(
             any(chain.id == self.chain_key and chain.assets for chain in chains),
             message="chains.list: no fork chain",
         )
@@ -68,7 +67,7 @@ class SyncSDKClientChecks:
             for rate in self.client.rates.list().items
             if (rate.chain_id, rate.asset_symbol) == (self.chain_key, "USDC")
         ]
-        self.checks.require([rate.usd for rate in usdc_rates] == [Decimal(1)], message=f"USDC rate {usdc_rates}")
+        require([rate.usd for rate in usdc_rates] == [Decimal(1)], message=f"USDC rate {usdc_rates}")
 
     def create_order_invoice(self, order_id: str, *, callback_url: str) -> Invoice:
         return self.client.invoices.create(
@@ -85,26 +84,24 @@ class SyncSDKClientChecks:
     def check_order_invoice(self, order_id: str, *, unknown_order_id: str, callback_url: str) -> Invoice:
         """Created, read, found by its order id, and given back by a repeated create; the invoice as created."""
         invoice = self.create_order_invoice(order_id, callback_url=callback_url)
-        self.checks.require(
+        require(
             invoice.status == "awaiting_payment"
             and self.is_decimal(invoice.amount_due)
             and invoice.metadata == {"customer_id": 77}
             and invoice.callback_url == callback_url,
             message=f"created invoice {invoice.status} {invoice.amount_due!r} {invoice.metadata}",
         )
-        self.checks.require(
+        require(
             self.client.invoices.get(invoice.id) == invoice, message="invoices.get differs from the created invoice"
         )
         found_invoice = self.client.invoices.find_by_order_id(order_id)
-        self.checks.require(
-            found_invoice is not None and found_invoice.id == invoice.id, message="order lookup missed the invoice"
-        )
-        self.checks.require(
+        require(found_invoice is not None and found_invoice.id == invoice.id, message="order lookup missed the invoice")
+        require(
             self.client.invoices.find_by_order_id(unknown_order_id) is None,
             message="unknown order id found something",
         )
         repeated_invoice = self.create_order_invoice(order_id, callback_url=callback_url)
-        self.checks.require(repeated_invoice.id == invoice.id, message="a repeated order_id made a second invoice")
+        require(repeated_invoice.id == invoice.id, message="a repeated order_id made a second invoice")
         return invoice
 
     def is_decimal(self, amount: object) -> bool:
@@ -117,14 +114,12 @@ class SyncSDKClientChecks:
     def check_csv_export(self, invoice_id: str, *, async_csv_bytes: bytes) -> bytes:
         """The same bytes as the async client's, the invoice's rows present."""
         csv_bytes = b"".join(self.client.invoices.export_csv())
-        self.checks.require(len(csv_bytes) > 0, message="invoices.export_csv gave nothing")
-        self.checks.require(csv_bytes == async_csv_bytes, message="the async CSV differs from the sync CSV")
+        require(len(csv_bytes) > 0, message="invoices.export_csv gave nothing")
+        require(csv_bytes == async_csv_bytes, message="the async CSV differs from the sync CSV")
         csv_lines = csv_bytes.decode().splitlines()
-        self.checks.require(
-            csv_lines[0].startswith("row_kind,occurred_at,invoice_id"), message=f"CSV header {csv_lines[0][:80]}"
-        )
+        require(csv_lines[0].startswith("row_kind,occurred_at,invoice_id"), message=f"CSV header {csv_lines[0][:80]}")
         invoice_row_kinds = sorted(line.split(",")[0] for line in csv_lines[1:] if f",{invoice_id}," in line)
-        self.checks.require(
+        require(
             invoice_row_kinds == ["invoice", "payment", "sweep"],
             message=f"CSV rows of the invoice {invoice_row_kinds}",
         )
@@ -135,19 +130,15 @@ class SyncSDKClientChecks:
         payment_link = self.client.payment_links.create(
             price={"amount": "2", "currency": "USD"}, quantity=2, accepted_assets=self.usdc_on_fork, note="SDK e2e link"
         )
-        self.checks.require(
-            payment_link.status == "open" and payment_link.slots_left == 2, message=f"link {payment_link.status}"
-        )
-        self.checks.require(
+        require(payment_link.status == "open" and payment_link.slots_left == 2, message=f"link {payment_link.status}")
+        require(
             payment_link.id in {link.id for link in self.client.payment_links.iterate()},
             message="payment_links missed it",
         )
-        self.checks.require(self.client.payment_links.get(payment_link.id).quantity == 2, message="payment_links.get")
-        self.checks.require(
-            self.client.payment_links.list_invoices(payment_link.id).items == [], message="a new link has invoices"
-        )
+        require(self.client.payment_links.get(payment_link.id).quantity == 2, message="payment_links.get")
+        require(self.client.payment_links.list_invoices(payment_link.id).items == [], message="a new link has invoices")
         closed_link = self.client.payment_links.close(payment_link.id)
-        self.checks.require(
+        require(
             closed_link.status == "closed" and closed_link.closed_at is not None,
             message=f"closed {closed_link.status}",
         )
@@ -162,18 +153,18 @@ class SyncSDKClientChecks:
         repeated_address = self.client.deposit_addresses.create(
             customer_reference=customer_reference, chain_id=self.chain_key, asset_symbols=["USDC"]
         )
-        self.checks.require(
+        require(
             repeated_address.id == deposit_address.id, message="a repeated customer_reference made a second address"
         )
         read_address = self.client.deposit_addresses.get(deposit_address.id)
-        self.checks.require(
+        require(
             read_address.address == deposit_address.address and read_address.payments == [],
             message="deposit_addresses.get",
         )
         listed_ids = [
             address.id for address in self.client.deposit_addresses.iterate(customer_reference_prefix=reference_prefix)
         ]
-        self.checks.require(listed_ids == [deposit_address.id], message=f"deposit addresses by prefix {listed_ids}")
+        require(listed_ids == [deposit_address.id], message=f"deposit addresses by prefix {listed_ids}")
         return deposit_address.id
 
     def check_schedule(self) -> str:
@@ -184,7 +175,7 @@ class SyncSDKClientChecks:
             starts_at=datetime.now(UTC) + timedelta(days=1),
             accepted_assets=self.usdc_on_fork,
         )
-        self.checks.require(
+        require(
             self.client.schedules.list_invoices(schedule.id).items == [], message="a schedule billed before its start"
         )
         schedule_statuses = [
@@ -193,7 +184,7 @@ class SyncSDKClientChecks:
             self.client.schedules.resume(schedule.id).status,
             self.client.schedules.cancel(schedule.id).status,
         ]
-        self.checks.require(
+        require(
             schedule_statuses == ["active", "paused", "active", "cancelled"], message=f"schedule {schedule_statuses}"
         )
         return schedule.id
@@ -204,10 +195,10 @@ class SyncSDKClientChecks:
         paid_events = [
             event for event in event_page.items if (event.invoice_id, event.type) == (invoice_id, "invoice.paid")
         ]
-        self.checks.require(bool(paid_events), message="events.list: no invoice.paid")
+        require(bool(paid_events), message="events.list: no invoice.paid")
         paid_event_invoice = paid_events[0].invoice
-        self.checks.require(
-            paid_event_invoice is not None and InvoiceChecker().is_paid(paid_event_invoice),
+        require(
+            paid_event_invoice is not None and is_paid(paid_event_invoice),
             message="events.list: no parsed invoice.paid",
         )
         return len(event_page.items)
@@ -216,7 +207,7 @@ class SyncSDKClientChecks:
         try:
             self.client.invoices.get(unknown_invoice_id)
         except httpx.HTTPStatusError as error:
-            self.checks.require(
+            require(
                 error.response.status_code == 404 and error.response.json()["detail"] == "invoice_not_found",
                 message=f"404 as {error.response.text}",
             )
@@ -229,13 +220,12 @@ class AsyncSDKClientChecks:
 
     def __init__(self, async_client: AsyncPayClient) -> None:
         self.async_client = async_client
-        self.checks = FlowChecks()
 
     async def wait_until_paid_and_swept(self, invoice_id: str) -> Invoice:
-        return await self.checks.wait_until(
+        return await wait_until(
             lambda: self.async_client.invoices.get(invoice_id),
             condition=lambda invoice: (
-                InvoiceChecker().is_paid(invoice) and bool(invoice.sweeps) and invoice.sweeps[-1].status == "final"
+                is_paid(invoice) and bool(invoice.sweeps) and invoice.sweeps[-1].status == "final"
             ),
             description=f"paid and swept {invoice_id}",
             timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
@@ -244,27 +234,27 @@ class AsyncSDKClientChecks:
 
     async def check_order_lookups(self, invoice_id: str, *, order_id: str, order_id_prefix: str) -> None:
         found_invoice = await self.async_client.invoices.find_by_order_id(order_id)
-        self.checks.require(
+        require(
             found_invoice is not None and found_invoice.id == invoice_id,
             message="async order lookup missed the invoice",
         )
         prefixed_ids = [
             invoice.id async for invoice in self.async_client.invoices.iterate(order_id_prefix=order_id_prefix)
         ]
-        self.checks.require(prefixed_ids == [invoice_id], message=f"async prefix iteration gave {prefixed_ids}")
+        require(prefixed_ids == [invoice_id], message=f"async prefix iteration gave {prefixed_ids}")
 
     async def export_csv(self) -> bytes:
         return b"".join([chunk async for chunk in self.async_client.invoices.export_csv()])
 
     async def check_paid_event(self, invoice_id: str) -> None:
         events = [(event.invoice_id, event.type) async for event in self.async_client.events.iterate(page_size=10)]
-        self.checks.require((invoice_id, "invoice.paid") in events, message=f"async events {events}")
+        require((invoice_id, "invoice.paid") in events, message=f"async events {events}")
 
     async def check_unknown_invoice(self, unknown_invoice_id: str) -> None:
         try:
             await self.async_client.invoices.get(unknown_invoice_id)
         except httpx.HTTPStatusError as error:
-            self.checks.require(
+            require(
                 error.response.status_code == 404 and error.response.json()["detail"] == "invoice_not_found",
                 message=f"async 404 as {error.response.text}",
             )
@@ -277,7 +267,6 @@ class SDKWebhookChecks:
 
     def __init__(self, stack: ForkStack, *, merchant: MerchantAccount) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.webhook_receiver = stack.webhook_receiver
         self.merchant = merchant
         self.documents = JSONDocuments()
@@ -297,12 +286,12 @@ class SDKWebhookChecks:
         for record in paid_records:
             if (event := self.verify_record(record, accept_tests=False)) is None:
                 raise AssertionError("the SDK did not verify the real invoice.paid delivery")
-            self.checks.require(
+            require(
                 not event.is_test
                 and not event.id.startswith("test_")
                 and event.invoice is not None
                 and event.invoice.id == invoice_id
-                and InvoiceChecker().is_paid(event.invoice),
+                and is_paid(event.invoice),
                 message=f"delivery {event.id} did not confirm payment for {invoice_id}",
             )
         self.check_forgeries_are_rejected(paid_records[0])
@@ -316,7 +305,7 @@ class SDKWebhookChecks:
             json={"event_type": "invoice.paid"},
             headers=self.merchant.session_headers,
         )
-        self.checks.require(reply.status_code == 202, message=f"test event: {reply.status_code} {reply.text[:200]}")
+        require(reply.status_code == 202, message=f"test event: {reply.status_code} {reply.text[:200]}")
         records = await self.webhook_receiver.wait_for_records(
             description="the test delivery", condition=lambda records: bool(self.select_test_records(records))
         )
@@ -324,7 +313,7 @@ class SDKWebhookChecks:
         event = self.verify_record(test_record, accept_tests=True)
         if event is None or not event.is_test or not event.id.startswith("test_") or event.invoice is None:
             raise AssertionError(f"test delivery parsed as {event}")
-        self.checks.require(
+        require(
             self.verify_record(test_record, accept_tests=False) is None,
             message="a test delivery passed with accept_tests=False",
         )
@@ -337,7 +326,7 @@ class SDKWebhookChecks:
         """A changed body and another secret both answer None."""
         tampered_record = {**record, "body": f"{record['body']} "}
         other_secret = "whsec_" + base64.b64encode(secrets.token_bytes(32)).decode()
-        self.checks.require(
+        require(
             self.verify_record(tampered_record, accept_tests=True) is None
             and self.verify_record(record, accept_tests=True, webhook_secret=other_secret) is None,
             message="WebhookVerifier accepted a tampered body or a wrong secret",
@@ -358,7 +347,6 @@ class PythonSDKScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.payer = stack.accounts.create()
         self.api_origin = stack.addresses.api_url.removesuffix("/api/v1")
 
@@ -388,7 +376,7 @@ class PythonSDKScenarios:
                 paid_invoice, async_csv_bytes = await self.run_async_client_steps(
                     merchant.api_token, invoice_id=invoice.id, order_id=order_id, order_id_prefix=order_id_prefix
                 )
-                self.checks.require(
+                require(
                     paid_invoice.amount_received == invoice.amount_due,
                     message=f"received {paid_invoice.amount_received}",
                 )
@@ -417,7 +405,7 @@ class PythonSDKScenarios:
 
     async def pay_invoice_on_fork(self, invoice: Invoice) -> None:
         chain = self.stack.chain
-        self.checks.require(
+        require(
             invoice.deposit_address is not None and invoice.amount_due is not None,
             message="invoice has no deposit or amount",
         )
@@ -445,7 +433,7 @@ class PythonSDKScenarios:
                 unknown_token_client.invoices.get(invoice_id)
             except httpx.HTTPStatusError as error:
                 error_code = error.response.json()["detail"]
-                self.checks.require(
+                require(
                     error.response.status_code == 401 and error_code == "api_token_invalid",
                     message=f"bad token as {error_code}",
                 )

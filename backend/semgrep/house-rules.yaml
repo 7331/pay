@@ -10,7 +10,7 @@
 # a directory scan anchors a leading `/` at the git root.
 #
 # Paths: the logging setup is app/shared/logging_configurator.py; the Resources
-# classes are app/lifespan/resources.py's. Each "existing violations" list names files that predate its rule. Those
+# classes are app/lifespan/models.py's. Each "existing violations" list names files that predate its rule. Those
 # lists only shrink: a file is removed in the change that fixes it, never added.
 # Run: `uvx pre-commit run --hook-stage pre-push --all-files backend-house-rules`.
 
@@ -68,7 +68,7 @@ rules:
   - id: services-never-keep-process-resources
     languages: [python]
     severity: ERROR
-    message: Services retain explicit collaborators, never a process's resources (app/lifespan/resources.py).
+    message: Services retain explicit collaborators, never a process's resources (app/lifespan/models.py).
     patterns:
       - pattern-inside: |
           class $C:
@@ -262,7 +262,7 @@ rules:
     paths:
       exclude:
         # existing violations at the port (2026-10-21); this list only shrinks
-        - app/config.py
+        - app/shared/configuration.py
         - app/payments/accounts/models.py
     pattern-either:
       - pattern: typing.Literal[..., "$FIRST", ..., "$SECOND", ...]

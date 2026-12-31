@@ -4,12 +4,11 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import time
 
-from flow_checks import FlowChecks
+from configuration import SCENARIO_TIMEOUT_SECONDS
+from flow_checks import require
 from flow_command import FlowLog
 from fork_chains import ForkChain
 import httpx
-
-SCENARIO_TIMEOUT_SECONDS = 180
 
 
 class GatewayAPI:
@@ -30,7 +29,6 @@ class GatewayAPI:
         self.http_client = http_client
         self.forget_rate_limit_budgets = forget_rate_limit_budgets
         self.log = log
-        self.checks = FlowChecks()
         self.account_headers: dict[str, str] = {}
 
     async def create_invoice(
@@ -59,9 +57,7 @@ class GatewayAPI:
     async def read_payment_link(self, payment_link_id: str) -> dict[str, object]:
         """The account's view of its quantity link."""
         reply = await self.http_client.get(f"{self.url}/payment-links/{payment_link_id}", headers=self.account_headers)
-        self.checks.require(
-            reply.status_code == 200, message=f"read {payment_link_id}: {reply.status_code} {reply.text}"
-        )
+        require(reply.status_code == 200, message=f"read {payment_link_id}: {reply.status_code} {reply.text}")
         return reply.json()
 
     async def read_list_pages(
@@ -75,22 +71,20 @@ class GatewayAPI:
         for page_number in range(1, page_count + 1):
             query: dict[str, str | int] = {"limit": limit} if cursor is None else {"limit": limit, "cursor": cursor}
             reply = await self.http_client.get(f"{self.url}{path}", params=query, headers=headers)
-            self.checks.require(
+            require(
                 reply.status_code == 200, message=f"{path} page {page_number}: {reply.status_code} {reply.text[:200]}"
             )
             page = reply.json()
-            self.checks.require(set(page) == {"items", "next_cursor"}, message=f"{path} answers {sorted(page)}")
+            require(set(page) == {"items", "next_cursor"}, message=f"{path} answers {sorted(page)}")
             items += page["items"]
             if (cursor := page["next_cursor"]) is None:
                 break
-            self.checks.require(
+            require(
                 len(page["items"]) == limit,
                 message=f"{path} page {page_number} holds {len(page['items'])} of {limit} items",
             )
         item_ids = [str(item["id"]) for item in items]
-        self.checks.require(
-            len(set(item_ids)) == len(item_ids), message=f"{path} lists an item on two pages: {item_ids}"
-        )
+        require(len(set(item_ids)) == len(item_ids), message=f"{path} lists an item on two pages: {item_ids}")
         return items
 
     async def read_invoice(self, invoice_id: str, *, headers: dict[str, str] | None = None) -> dict[str, object]:
@@ -98,7 +92,7 @@ class GatewayAPI:
         reply = await self.http_client.get(
             f"{self.url}/invoices/{invoice_id}", headers=self.account_headers if headers is None else headers
         )
-        self.checks.require(reply.status_code == 200, message=f"read {invoice_id}: {reply.status_code} {reply.text}")
+        require(reply.status_code == 200, message=f"read {invoice_id}: {reply.status_code} {reply.text}")
         return reply.json()
 
     async def read_public_invoice(self, invoice_id: str) -> dict[str, object]:
@@ -152,7 +146,7 @@ class GatewayAPI:
         """The answer to a request. Public writes are 10 a minute per network: a 429 is sent again on a full budget."""
         if (reply := await self.http_client.request(method, url, headers=headers, json=json)).status_code != 429:
             return reply
-        self.checks.require("retry-after" in reply.headers, message=f"{method} {url}: a 429 without Retry-After")
+        require("retry-after" in reply.headers, message=f"{method} {url}: a 429 without Retry-After")
         self.log.write("rate_limited", url=url, retry_after_seconds=reply.headers["retry-after"])
         await self.forget_rate_limit_budgets()
         return await self.http_client.request(method, url, headers=headers, json=json)

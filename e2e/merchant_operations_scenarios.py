@@ -32,6 +32,7 @@ import secrets
 
 from docs_responses import DocsResponses
 from eth_account import Account
+from flow_checks import require
 from fork_stack import ForkStack, MerchantAccount
 import httpx
 from json_documents import JSONDocuments
@@ -62,8 +63,6 @@ SAMPLE_STATUS_BY_EVENT_TYPE = {
     "invoice.swept": "paid", "invoice.sweep_failed": "paid", "invoice.late_payment": "expired",
     "invoice.stray_payment": "awaiting_payment", "schedule.invoice_created": "awaiting_payment",
 }  # fmt: skip
-# The docs show the first events of the token's event page, as they show the first CSV rows.
-DOCUMENTED_EVENT_COUNT = 2
 
 
 class InvoiceExportCheck:
@@ -71,7 +70,6 @@ class InvoiceExportCheck:
 
     def __init__(self, stack: ForkStack, *, bearer_headers: dict[str, str]) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.documents = JSONDocuments()
         self.bearer_headers = bearer_headers
         self.url = f"{stack.api.url}/invoices/export.csv"
@@ -82,7 +80,7 @@ class InvoiceExportCheck:
         """The CSV by token and by session, its header and the paid invoice's rows; returns the token's CSV."""
         csv_text = await self.read_csv_by_token_and_session(session_headers)
         header, rows = self.read_rows(csv_text)
-        self.checks.require(header == INVOICE_EXPORT_COLUMNS, message=f"CSV header {header}")
+        require(header == INVOICE_EXPORT_COLUMNS, message=f"CSV header {header}")
         self.check_paid_invoice_rows(rows, invoice=paid_invoice, payer_address=payer_address)
         self.check_formula_invoice_row(rows, paid_invoice_id=str(paid_invoice["id"]))
         await self.check_empty_window()
@@ -90,22 +88,18 @@ class InvoiceExportCheck:
 
     async def read_csv_by_token_and_session(self, session_headers: dict[str, str]) -> str:
         token_reply = await self.stack.http_client.get(self.url, headers=self.bearer_headers)
-        self.checks.require(
+        require(
             token_reply.status_code == 200,
             message=f"export by token: {token_reply.status_code} {token_reply.text[:200]}",
         )
-        self.checks.require(
+        require(
             token_reply.headers["content-type"].startswith("text/csv"),
             message=f"export content-type {token_reply.headers['content-type']}",
         )
-        self.checks.require(
-            "attachment" in token_reply.headers["content-disposition"], message="export is not an attachment"
-        )
+        require("attachment" in token_reply.headers["content-disposition"], message="export is not an attachment")
         session_reply = await self.stack.http_client.get(self.url, headers=session_headers)
-        self.checks.require(session_reply.status_code == 200, message=f"export by session: {session_reply.status_code}")
-        self.checks.require(
-            session_reply.text == token_reply.text, message="the session's CSV differs from the token's"
-        )
+        require(session_reply.status_code == 200, message=f"export by session: {session_reply.status_code}")
+        require(session_reply.text == token_reply.text, message="the session's CSV differs from the token's")
         return token_reply.text
 
     def read_rows(self, csv_text: str) -> tuple[list[str], list[dict[str, str]]]:
@@ -120,11 +114,9 @@ class InvoiceExportCheck:
         for row in rows:
             if row["invoice_id"] == invoice["id"]:
                 rows_by_kind.setdefault(row["row_kind"], []).append(row)
-        self.checks.require(
-            sorted(rows_by_kind) == ["invoice", "payment", "sweep"], message=f"row kinds {sorted(rows_by_kind)}"
-        )
+        require(sorted(rows_by_kind) == ["invoice", "payment", "sweep"], message=f"row kinds {sorted(rows_by_kind)}")
         invoice_row = rows_by_kind["invoice"][0]
-        self.checks.require(
+        require(
             invoice_row["invoice_status"] == "paid"
             and invoice_row["amount_due"] == invoice["amount_due"]
             and invoice_row["amount_received"] == invoice["amount_received"]
@@ -140,7 +132,7 @@ class InvoiceExportCheck:
         )
         payment_row = rows_by_kind["payment"][0]
         payment = self.documents.read_object(invoice, "payments", 0)
-        self.checks.require(
+        require(
             payment_row["row_status"] == "final"
             and payment_row["row_asset_symbol"] == "USDC"
             and payment_row["row_amount"] == invoice["amount_due"]
@@ -153,7 +145,7 @@ class InvoiceExportCheck:
             message=f"payment row {payment_row}",
         )
         sweep_row = rows_by_kind["sweep"][0]
-        self.checks.require(
+        require(
             sweep_row["row_status"] == "final"
             and sweep_row["row_amount"] == invoice["amount_due"]
             and sweep_row["to_address"] == invoice["destination_address"]
@@ -166,11 +158,9 @@ class InvoiceExportCheck:
             row for row in rows if row["row_kind"] == "invoice" and row["invoice_id"] != paid_invoice_id
         ]
         formula_notes = [row["note"] for row in other_invoice_rows]
-        self.checks.require(
-            formula_notes == [NEUTRALIZED_FORMULA_NOTE], message=f"formula note exported as {formula_notes}"
-        )
+        require(formula_notes == [NEUTRALIZED_FORMULA_NOTE], message=f"formula note exported as {formula_notes}")
         # Its payer has picked no coin yet: the price is known, the network and the coin are blank.
-        self.checks.require(
+        require(
             other_invoice_rows[0]["price_amount"] == "1.00"
             and other_invoice_rows[0]["chain_id"] == ""
             and other_invoice_rows[0]["asset_symbol"] == "",
@@ -183,7 +173,7 @@ class InvoiceExportCheck:
         empty_reply = await self.stack.http_client.get(
             self.url, params={"created_from": future}, headers=self.bearer_headers
         )
-        self.checks.require(
+        require(
             empty_reply.status_code == 200 and self.read_rows(empty_reply.text)[1] == [],
             message=f"export from tomorrow: {empty_reply.status_code} {empty_reply.text[:200]}",
         )
@@ -194,7 +184,6 @@ class SampleWebhookEvents:
 
     def __init__(self, stack: ForkStack, *, merchant: MerchantAccount) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.webhook_receiver = stack.webhook_receiver
         self.merchant = merchant
         self.documents = JSONDocuments()
@@ -207,16 +196,14 @@ class SampleWebhookEvents:
             reply = await self.stack.api.send_respecting_rate_limit(
                 url, method="POST", json={"event_type": event_type}, headers=self.merchant.session_headers
             )
-            self.checks.require(
+            require(
                 reply.status_code == 202, message=f"test event {event_type}: {reply.status_code} {reply.text[:200]}"
             )
             first_delivery = first_delivery or reply.json()
         unknown_reply = await self.stack.api.send_respecting_rate_limit(
             url, method="POST", json={"event_type": "invoice.unknown"}, headers=self.merchant.session_headers
         )
-        self.checks.require(
-            unknown_reply.status_code == 400, message=f"unknown test event type: {unknown_reply.status_code}"
-        )
+        require(unknown_reply.status_code == 400, message=f"unknown test event type: {unknown_reply.status_code}")
         return first_delivery
 
     async def check_deliveries(self, real_invoice_id: str) -> dict[str, dict[str, object]]:
@@ -230,10 +217,10 @@ class SampleWebhookEvents:
             ),
         )
         sample_bodies = self.read_signed_sample_bodies(records, real_invoice_id=real_invoice_id)
-        self.checks.require(
+        require(
             sorted(sample_bodies) == sorted(SAMPLE_EVENT_TYPES), message=f"samples received: {sorted(sample_bodies)}"
         )
-        self.checks.require(
+        require(
             sample_bodies["webhook.test"]["data"] == {"message": "A test event from pay-7331."},
             message=f"webhook.test data {sample_bodies['webhook.test']['data']}",
         )
@@ -260,13 +247,13 @@ class SampleWebhookEvents:
             webhook_id = str(self.documents.read_value(record, "headers", "webhook-id"))
             if self.read_record_invoice_id(record) == real_invoice_id:
                 data = self.documents.read_object(body, "data")
-                self.checks.require(set(data) == {"invoice"}, message=f"the real {body['type']} holds {sorted(data)}")
-                self.checks.require(
+                require(set(data) == {"invoice"}, message=f"the real {body['type']} holds {sorted(data)}")
+                require(
                     "is_test" not in body and not webhook_id.startswith("test_"),
                     message=f"the real {body['type']} is marked as a test",
                 )
                 continue
-            self.checks.require(
+            require(
                 body.get("is_test") is True and webhook_id.startswith("test_"),
                 message=f"sample {body['type']}: is_test {body.get('is_test')}, webhook-id {webhook_id}",
             )
@@ -276,9 +263,9 @@ class SampleWebhookEvents:
     async def check_invoice_samples(self, sample_bodies: dict[str, dict[str, object]]) -> None:
         for event_type, expected_status in SAMPLE_STATUS_BY_EVENT_TYPE.items():
             data = self.documents.read_object(sample_bodies, event_type, "data")
-            self.checks.require(set(data) == {"invoice"}, message=f"sample {event_type} holds {sorted(data)}")
+            require(set(data) == {"invoice"}, message=f"sample {event_type} holds {sorted(data)}")
             sample_invoice = self.documents.read_object(data, "invoice")
-            self.checks.require(
+            require(
                 sample_invoice["status"] == expected_status
                 and self.documents.read_value(sample_invoice, "metadata", "test") is True
                 and str(sample_invoice["id"]).startswith("inv_Test"),
@@ -287,12 +274,12 @@ class SampleWebhookEvents:
         # As a real paid invoice: its payment URI asks for nothing more. A late payment lists no payment row of its own,
         # only the sweep the rescan asked for.
         paid_sample = self.documents.read_object(sample_bodies, "invoice.paid", "data", "invoice")
-        self.checks.require(
+        require(
             str(paid_sample["payment_uri"]).endswith("&uint256=0") and paid_sample["amount_remaining"] == "0",
             message=f"paid sample payment_uri {paid_sample['payment_uri']}",
         )
         late_sample = self.documents.read_object(sample_bodies, "invoice.late_payment", "data", "invoice")
-        self.checks.require(
+        require(
             late_sample["has_late_payment"] is True
             and late_sample["payments"] == []
             and late_sample["sweeps"]
@@ -303,7 +290,7 @@ class SampleWebhookEvents:
             f"{self.stack.api.url}/invoices/{paid_sample['id']}",
             headers={"Authorization": f"Bearer {self.merchant.api_token}"},
         )
-        self.checks.require(
+        require(
             sample_read.status_code == 404, message=f"the sample invoice read {sample_read.status_code}, expected 404"
         )
 
@@ -313,7 +300,7 @@ class SampleWebhookEvents:
         stray_sample = self.documents.read_object(sample_bodies, "deposit_address.stray_payment", "data")
         failed_sample = self.documents.read_object(sample_bodies, "deposit_address.sweep_failed", "data")
         sample_address = self.documents.read_object(payment_sample, "deposit_address")
-        self.checks.require(
+        require(
             str(sample_address["id"]).startswith("sda_Test")
             and self.documents.read_value(payment_sample, "payment", "is_credited") is True
             and self.documents.read_value(stray_sample, "payment", "uncredited_reason") == "wrong_coin"
@@ -325,7 +312,7 @@ class SampleWebhookEvents:
             f"{self.stack.api.url}/deposit-addresses/{sample_address['id']}",
             headers={"Authorization": f"Bearer {self.merchant.api_token}"},
         )
-        self.checks.require(
+        require(
             sample_address_read.status_code == 404,
             message=f"the sample customer address read {sample_address_read.status_code}, expected 404",
         )
@@ -337,7 +324,6 @@ class MerchantDocsRequests:
 
     def __init__(self, stack: ForkStack, *, bearer_headers: dict[str, str]) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.http_client = stack.http_client
         self.bearer_headers = bearer_headers
         self.url = stack.api.url
@@ -346,16 +332,16 @@ class MerchantDocsRequests:
     async def capture_invoice_requests(self, paid_invoice: dict[str, object]) -> dict[str, object]:
         """A minimal invoice, its coin picked, the paid order found again and the networks."""
         minimal_reply = await self.post_five_dollar_invoice()
-        self.checks.require(
+        require(
             minimal_reply.status_code == 201,
             message=f"docs create: {minimal_reply.status_code} {minimal_reply.text[:200]}",
         )
         minimal_invoice = minimal_reply.json()
-        self.checks.require(
+        require(
             minimal_invoice["status"] == "awaiting_asset" or minimal_invoice["asset"] is not None,
             message=f"docs create status {minimal_invoice['status']}",
         )
-        self.checks.require(
+        require(
             (minimal_invoice["chain"] is None) == (minimal_invoice["asset"] is None),
             message=f"docs create names {minimal_invoice['chain']} with coin {minimal_invoice['asset']}",
         )
@@ -364,7 +350,7 @@ class MerchantDocsRequests:
             method="POST",
             json={"chain_id": self.chain_key, "asset_symbol": "USDC"},
         )
-        self.checks.require(
+        require(
             chosen_reply.status_code == 200,
             message=f"docs choose option: {chosen_reply.status_code} {chosen_reply.text[:200]}",
         )
@@ -376,7 +362,7 @@ class MerchantDocsRequests:
             params={"order_id_prefix": "customer-77:", "status": "paid"},
             headers=self.bearer_headers,
         )
-        self.checks.require(
+        require(
             [item["id"] for item in prefix_reply.json()["items"]] == [paid_invoice["id"]],
             message=f"order_id_prefix found {[item['id'] for item in prefix_reply.json()['items']]}",
         )
@@ -409,14 +395,14 @@ class MerchantDocsRequests:
 
     async def cancel_invoice(self) -> dict[str, object]:
         cancel_reply = await self.post_five_dollar_invoice()
-        self.checks.require(
+        require(
             cancel_reply.status_code == 201,
             message=f"docs cancel create: {cancel_reply.status_code} {cancel_reply.text[:200]}",
         )
         cancelled_reply = await self.http_client.post(
             f"{self.url}/invoices/{cancel_reply.json()['id']}/cancel", headers=self.bearer_headers
         )
-        self.checks.require(
+        require(
             cancelled_reply.status_code == 200 and cancelled_reply.json()["status"] == "cancelled",
             message=f"docs cancel: {cancelled_reply.status_code} {cancelled_reply.text[:200]}",
         )
@@ -424,13 +410,11 @@ class MerchantDocsRequests:
 
     async def replace_expired_order(self, order_id: str) -> dict[str, object]:
         expired_reply = await self.post_five_dollar_invoice(order_id=order_id)
-        self.checks.require(
-            expired_reply.status_code == 201, message=f"docs expired order create: {expired_reply.status_code}"
-        )
+        require(expired_reply.status_code == 201, message=f"docs expired order create: {expired_reply.status_code}")
         expired_invoice_id = str(expired_reply.json()["id"])
         await self.stack.database.expire_invoice_now(expired_invoice_id, signed_out=True)
         replacing_reply = await self.post_five_dollar_invoice(order_id=order_id, replace_expired=True)
-        self.checks.require(
+        require(
             replacing_reply.status_code == 201 and replacing_reply.json()["replaces_invoice_id"] == expired_invoice_id,
             message=f"docs replace: {replacing_reply.status_code} {replacing_reply.text[:200]}",
         )
@@ -444,7 +428,7 @@ class MerchantDocsRequests:
             success_url="https://shop.example/thanks",
             callback_url=callback_url,
         )
-        self.checks.require(
+        require(
             shop_reply.status_code == 201 and shop_reply.json()["callback_url"] == callback_url,
             message=f"docs shop links: {shop_reply.status_code} {shop_reply.text[:200]}",
         )
@@ -455,7 +439,7 @@ class MerchantDocsRequests:
         events_reply = await self.http_client.get(
             f"{self.url}/events", params={"limit": "50"}, headers=self.bearer_headers
         )
-        self.checks.require(
+        require(
             events_reply.status_code == 200,
             message=f"docs events: {events_reply.status_code} {events_reply.text[:200]}",
         )
@@ -463,12 +447,13 @@ class MerchantDocsRequests:
         invoices_reply = await self.http_client.get(f"{self.url}/invoices", headers=self.bearer_headers)
         for path, first_items in (("/events", event_page["items"]), ("/invoices", invoices_reply.json()["items"])):
             paged_items = await self.stack.api.read_list_pages(path, headers=self.bearer_headers, limit=2, page_count=2)
-            self.checks.require(
+            require(
                 [item["id"] for item in paged_items] == [item["id"] for item in first_items[:4]]
                 and len(paged_items) == 4,
                 message=f"{path} two at a time: {[item['id'] for item in paged_items]}",
             )
-        return {**event_page, "items": event_page["items"][:DOCUMENTED_EVENT_COUNT]}
+        # The docs show the first events of the token's event page, as they show the first CSV rows.
+        return {**event_page, "items": event_page["items"][:2]}
 
     async def create_and_close_payment_link(self) -> dict[str, object]:
         link_reply = await self.http_client.post(
@@ -480,15 +465,13 @@ class MerchantDocsRequests:
             },
             headers=self.bearer_headers,
         )
-        self.checks.require(
+        require(
             link_reply.status_code == 201, message=f"docs link create: {link_reply.status_code} {link_reply.text[:200]}"
         )
         closed_link_reply = await self.http_client.post(
             f"{self.url}/payment-links/{link_reply.json()['id']}/close", headers=self.bearer_headers
         )
-        self.checks.require(
-            closed_link_reply.status_code == 200, message=f"docs link close: {closed_link_reply.status_code}"
-        )
+        require(closed_link_reply.status_code == 200, message=f"docs link close: {closed_link_reply.status_code}")
         return {"create_payment_link": link_reply.json(), "close_payment_link": closed_link_reply.json()}
 
 
@@ -497,7 +480,6 @@ class MerchantOperationsScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
 
@@ -518,9 +500,7 @@ class MerchantOperationsScenarios:
                 json={"price": {"amount": "1", "currency": "USD"}, "note": FORMULA_NOTE},
                 headers=bearer_headers,
             )
-            self.checks.require(
-                formula_reply.status_code == 201, message=f"formula note invoice: {formula_reply.status_code}"
-            )
+            require(formula_reply.status_code == 201, message=f"formula note invoice: {formula_reply.status_code}")
             csv_text = await InvoiceExportCheck(self.stack, bearer_headers=bearer_headers).check(
                 paid_invoice, session_headers=merchant.session_headers, payer_address=self.payer.address
             )
@@ -564,23 +544,21 @@ class MerchantOperationsScenarios:
     async def check_rates(self) -> dict[str, object]:
         chain_key = self.stack.chain.network.chain_key
         reply = await self.stack.http_client.get(f"{self.stack.api.url}/rates")
-        self.checks.require(reply.status_code == 200, message=f"GET /rates: {reply.status_code} {reply.text[:200]}")
-        self.checks.require(
+        require(reply.status_code == 200, message=f"GET /rates: {reply.status_code} {reply.text[:200]}")
+        require(
             reply.headers.get("cache-control") == "public, max-age=10",
             message=f"GET /rates cache-control: {reply.headers.get('cache-control')}",
         )
         rates = reply.json()["items"]
         fork_rates = {rate["asset_symbol"]: rate for rate in rates if rate["chain_id"] == chain_key}
         fork_asset_symbols = [asset["symbol"] for asset in self.stack.chains.tables[chain_key]["assets"]]
-        self.checks.require(
-            sorted(fork_rates) == sorted(fork_asset_symbols), message=f"GET /rates listed {sorted(fork_rates)}"
-        )
-        self.checks.require(
+        require(sorted(fork_rates) == sorted(fork_asset_symbols), message=f"GET /rates listed {sorted(fork_rates)}")
+        require(
             fork_rates["USDC"]["usd"] == "1",
             message=f"USDC at {fork_rates['USDC']['usd']} USD, expected exactly 1 (the peg)",
         )
         for symbol, rate in fork_rates.items():
-            self.checks.require(
+            require(
                 rate["usd"] is not None and Decimal(rate["usd"]) > 0 and Decimal(rate["eur"]) > 0,
                 message=f"{symbol}: usd {rate['usd']} eur {rate['eur']}",
             )
@@ -600,7 +578,7 @@ class MerchantOperationsScenarios:
             },
             headers=bearer_headers,
         )
-        self.checks.require(
+        require(
             create_reply.status_code == 201, message=f"create: {create_reply.status_code} {create_reply.text[:200]}"
         )
         invoice = create_reply.json()

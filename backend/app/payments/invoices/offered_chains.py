@@ -8,24 +8,18 @@ from http import HTTPStatus
 from fastapi import HTTPException
 from pydantic import JsonValue
 
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import find_asset
+from app.payments.chains.configuration import DEFAULT_ACCURACY_PERCENT, DEFAULT_INVOICE_LIFETIME_SECONDS
 from app.payments.chains.enums import ChainErrorCode
-from app.payments.chains.models import (
-    DEFAULT_ACCURACY_PERCENT,
-    DEFAULT_INVOICE_LIFETIME_SECONDS,
-    AssetConfiguration,
-    ChainConfiguration,
-)
+from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.chains.service import get_minimum_sweep_base_units
+from app.payments.invoices.configuration import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.enums import FiatCurrency, InvoiceErrorCode
 from app.payments.invoices.models import InvoiceOffer, InvoicePaymentTerms, NewInvoice
 from app.payments.invoices.tables import Invoice
-from app.payments.invoices.wiring import InvoiceWiring
-from app.shared.base_unit_converter import BaseUnitConverter
+from app.payments.invoices.wiring_models import InvoiceWiring
+from app.shared.base_unit_converter import to_base_units
 from app.shared.enums import RequestErrorCode
-
-# The smallest fiat invoice is 1 USD; a EUR one is at least 1 EUR.
-MINIMUM_FIAT_INVOICE_AMOUNT = Decimal("1.00")
 
 
 class InvoiceOffers:
@@ -35,7 +29,6 @@ class InvoiceOffers:
     def __init__(self, wiring: InvoiceWiring) -> None:
         self.wiring = wiring
         self.chains_service = wiring.chains_service
-        self.chain_facts_service = ChainFactsService()
 
     # The chains and coins
 
@@ -173,7 +166,7 @@ class InvoiceOffers:
         ]
         if len(chains) > 1 and shared_chains:
             for symbol in offer.assets:
-                if not any(self.chain_facts_service.find_asset(chain, symbol=symbol) for chain in shared_chains):
+                if not any(find_asset(chain, symbol=symbol) for chain in shared_chains):
                     raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.ASSET_NOT_SUPPORTED)
 
     def select_offered_chain_assets(
@@ -202,9 +195,7 @@ class InvoiceOffers:
                 for asset in (self.chains_service.get_asset(chain.key, symbol=symbol) for symbol in offer.assets)
             }
         return {
-            asset.symbol: asset
-            for symbol in offer.assets
-            if (asset := self.chain_facts_service.find_asset(chain, symbol=symbol)) is not None
+            asset.symbol: asset for symbol in offer.assets if (asset := find_asset(chain, symbol=symbol)) is not None
         }
 
     def find_offered_pair(
@@ -247,9 +238,7 @@ class InvoiceOffers:
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.CRYPTO_PRICE_NEEDS_ONE_ASSET
             )
-        self.raise_if_below_minimum_sweep(
-            BaseUnitConverter().to_base_units(amount, decimals=asset.decimals), asset=asset
-        )
+        self.raise_if_below_minimum_sweep(to_base_units(amount, decimals=asset.decimals), asset=asset)
 
     def raise_if_below_minimum_sweep(self, amount_due_base_units: int, *, asset: AssetConfiguration) -> None:
         """An invoice for less than the asset's minimum sweep amount would cost more gas to sweep than it brings."""
@@ -264,8 +253,8 @@ class InvoiceOffers:
             case _:
                 return None
 
-    # Each chain's payment window and accepted shortfall: the maker's value first, then the account's saved one, then the
-    # server's. They are worked out once when the invoice is made, so changing your settings later moves no invoice.
+    # Each chain's payment window and accepted shortfall: the maker's value first, then the account's saved one, then
+    # the server's. They are worked out once when the invoice is made, so changing your settings later moves no invoice.
 
     def resolve_payment_terms_by_chain(
         self,

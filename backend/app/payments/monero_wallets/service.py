@@ -16,22 +16,19 @@ from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroWalletCheckResult
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.service import ChainsService
+from app.payments.monero_wallets.configuration import PRIMARY_ADDRESS_LENGTH
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.monero_wallets.models import (
     MoneroSubaddressAllocation,
     MoneroWalletValue,
 )
 from app.payments.monero_wallets.repository import MoneroWalletRepository
-from app.payments.monero_wallets.tables import PRIMARY_ADDRESS_LENGTH, AccountMoneroWallet
+from app.payments.monero_wallets.tables import AccountMoneroWallet
 from app.shared.enums import RequestErrorCode
-from app.shared.sealed_bytes_cipher import SealedBytesCipher
+from app.shared.sealed_bytes_cipher import derive_sealing_key, open_sealed_bytes, seal_bytes
 
 logger = structlog.get_logger(__name__)
 
-# A subaddress is 95 characters, and its first character names its network: network byte 42 on mainnet ("8"), 36 on
-# stagenet ("7") (https://docs.getmonero.org/public-address/subaddress/). A primary address ("4", "5") back from the
-# sidecar would be a derivation gone wrong, and money paid to it would never reach the invoice.
-SUBADDRESS_LENGTH = 95
 SUBADDRESS_FIRST_CHARACTER_BY_NETWORK = {MoneroNetwork.MAINNET: "8", MoneroNetwork.STAGENET: "7"}
 
 PRIVATE_VIEW_KEY_ENCRYPTION_KEY_INFO = b"pay-7331 account monero private view key encryption v1"
@@ -57,10 +54,7 @@ class MoneroWalletService:
         self.repository = MoneroWalletRepository(session=session)
         self.chains_service = chains_service
         self.monero_sidecar = monero_sidecar
-        self.sealed_bytes_cipher = SealedBytesCipher()
-        self.view_key_encryption_key = self.sealed_bytes_cipher.derive_sealing_key(
-            invoice_salt_seed, info=PRIVATE_VIEW_KEY_ENCRYPTION_KEY_INFO
-        )
+        self.view_key_encryption_key = derive_sealing_key(invoice_salt_seed, info=PRIVATE_VIEW_KEY_ENCRYPTION_KEY_INFO)
 
     def present_wallet_value(self, wallet: AccountMoneroWallet) -> MoneroWalletValue:
         return MoneroWalletValue(
@@ -155,7 +149,7 @@ class MoneroWalletService:
                         account_id=account_id,
                         chain_key=chain_key,
                         primary_address=primary_address,
-                        sealed_private_view_key=self.sealed_bytes_cipher.seal_bytes(
+                        sealed_private_view_key=seal_bytes(
                             private_view_key.get_secret_value().encode(),
                             associated_data=self.build_view_key_associated_data(
                                 account_id=account_id, chain_key=chain_key, primary_address=primary_address
@@ -276,7 +270,7 @@ class MoneroWalletService:
         it answers something that is not a subaddress of the wallet's network."""
         if (wallet := await self.repository.find_wallet(allocation.monero_wallet_id)) is None:
             raise LookupError(f"Monero wallet {allocation.monero_wallet_id} does not exist")
-        private_view_key = self.sealed_bytes_cipher.open_sealed_bytes(
+        private_view_key = open_sealed_bytes(
             wallet.sealed_private_view_key,
             associated_data=self.build_view_key_associated_data(
                 account_id=wallet.account_id, chain_key=wallet.chain_key, primary_address=wallet.primary_address
@@ -301,9 +295,10 @@ class MoneroWalletService:
                 )
             case str() as subaddress:
                 pass
-        if len(subaddress) != SUBADDRESS_LENGTH or not subaddress.startswith(
-            SUBADDRESS_FIRST_CHARACTER_BY_NETWORK[wallet.network]
-        ):
+        # A subaddress is 95 characters, and its first character names its network: network byte 42 on mainnet ("8"), 36
+        # on stagenet ("7") (https://docs.getmonero.org/public-address/subaddress/). A primary address ("4", "5") back
+        # from the sidecar would be a derivation gone wrong, and money paid to it would never reach the invoice.
+        if len(subaddress) != 95 or not subaddress.startswith(SUBADDRESS_FIRST_CHARACTER_BY_NETWORK[wallet.network]):
             logger.error(
                 "The Monero sidecar answered a subaddress of the wrong length or network; the invoice was not made",
                 wallet_id=wallet.id,

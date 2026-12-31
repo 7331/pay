@@ -9,10 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, build_postgres_enum
 from app.payments.chains.enums import MoneroNetwork
-
-# A standard address is 95 characters (an integrated one 106, a subaddress 95 too;
-# https://docs.getmonero.org/public-address/standard-address/).
-PRIMARY_ADDRESS_LENGTH = 95
+from app.payments.monero_wallets.configuration import PRIMARY_ADDRESS_LENGTH
 
 
 class AccountMoneroWallet(Base):

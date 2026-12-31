@@ -18,6 +18,7 @@ from app.payments.chains.models import (
     InvoiceChain,
     InvoiceLifetimeSeconds,
 )
+from app.payments.invoices.configuration import MAXIMUM_INVOICE_ASSETS
 from app.payments.invoices.enums import (
     FiatCurrency,
     InvoiceStatus,
@@ -132,8 +133,9 @@ class InvoicePaymentTarget(BaseModel):
     confirmations_final: int | None = None
 
 
-# Raises for a ``callback_url`` the account (by id) has no webhook secret to sign for, or that breaks the account webhook
-# URL's rules. Handed down by app/lifespan from payments/account_webhooks, which sits above this domain (2026-10-21).
+# Raises for a ``callback_url`` the account (by id) has no webhook secret to sign for, or that breaks the account
+# webhook URL's rules. Handed down by app/lifespan from payments/account_webhooks, which sits above this domain
+# (2026-10-21).
 InvoiceCallbackURLCheck = Callable[[AsyncSession, int], Callable[[str], Awaitable[None]]]
 
 
@@ -364,10 +366,6 @@ class SenderlessStrayPayment(BaseModel):
 
 ADDRESS_PATTERN = r"^0x[0-9a-fA-F]{40}$"
 DECIMAL_TEXT_PATTERN = r"^[0-9]+(\.[0-9]+)?$"
-# Room for the whole asset list of chains.toml (10 on Polygon, 2026-10-11) and a few more.
-MAXIMUM_INVOICE_ASSETS = 16
-# Every enabled EVM chain, with room for more.
-MAXIMUM_OFFERED_CHAINS = 8
 # The asset symbol columns are 16 characters.
 AssetSymbol = Annotated[str, Field(min_length=1, max_length=16)]
 # The chain key columns are 32 characters.
@@ -375,7 +373,8 @@ ChainID = Annotated[str, Field(min_length=1, max_length=32)]
 # The networks offered, in order, each with its exact coins (at least one) or null for the network's default coins.
 AcceptedAssets = Annotated[
     dict[ChainID, Annotated[list[AssetSymbol], Field(min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)] | None],
-    Field(min_length=1, max_length=MAXIMUM_OFFERED_CHAINS),
+    # Every enabled EVM chain, with room for more.
+    Field(min_length=1, max_length=8),
 ]
 ACCEPTED_ASSETS_DESCRIPTION = (
     "The networks the payer picks from, in order, each with its coins, or null for the network's default coins: the"
@@ -384,8 +383,8 @@ ACCEPTED_ASSETS_DESCRIPTION = (
 )
 
 
-# The account's own keys and values, sent back on its reads and webhooks only; never shown to the payer. At most 50 keys of
-# 40 characters, near Stripe's limits (https://docs.stripe.com/api/metadata); ``InvoiceRules`` checks the values.
+# The account's own keys and values, sent back on its reads and webhooks only; never shown to the payer. At most 50 keys
+# of 40 characters, near Stripe's limits (https://docs.stripe.com/api/metadata); ``check_metadata`` checks the values.
 InvoiceMetadata = Annotated[
     dict[Annotated[str, Field(min_length=1, max_length=40, pattern=SINGLE_LINE_PATTERN)], JsonValue],
     Field(max_length=50),
@@ -763,7 +762,7 @@ class InvoiceSnapshot(BaseModel):
     minimum_refund_usd: Decimal
     public_base_url: str
     # True only on the operator accounts' own invoices paying the operator's own address
-    # (``RefundRules.pays_the_operator``): the float refunds only money that went to the operator.
+    # (``refund_rules.pays_the_operator``): the float refunds only money that went to the operator.
     float_refunds_allowed: bool
     # The invoice's account's support contact; None signed out or unset.
     seller_support_contact: InvoiceSellerSupportContact | None

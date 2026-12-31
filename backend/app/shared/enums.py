@@ -7,7 +7,7 @@ class RequestErrorCode(StrEnum):
 
     VALIDATION_ERROR = "validation_error"
     AMOUNT_HAS_TOO_MANY_DECIMALS = "amount_has_too_many_decimals"
-    # Not a positive decimal number below ``MAXIMUM_WIRE_AMOUNT``.
+    # Not a positive decimal number below 10**15.
     AMOUNT_INVALID = "amount_invalid"
     # Two fields of which only one may be given.
     CONFLICTING_FIELDS = "conflicting_fields"
@@ -38,7 +38,7 @@ class RequestErrorCode(StrEnum):
     # invoices.
     PUBLIC_INVOICE_CAPACITY_REACHED = "public_invoice_capacity_reached"
     TOO_MANY_DISCORD_WEBHOOK_CHANGES = "too_many_discord_webhook_changes"
-    # The session already has ``MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION`` event streams open
+    # The session already has three event streams open
     # (``stream_slot_store.py``).
     TOO_MANY_EVENT_STREAMS = "too_many_event_streams"
     # The client network already has ``PAY_MAXIMUM_OPEN_INVOICES_PER_IP`` unclosed invoices, or its IPv6 /48

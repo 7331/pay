@@ -16,7 +16,7 @@ from app.infrastructure.ip_api.models import IPAddressReputation, IPAPIFailure
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 from app.payments.sign_up_screening.enums import SignUpErrorCode
 from app.payments.sign_up_screening.store import ScreeningStore
-from app.shared.client_network import ClientNetworkHasher
+from app.shared.client_network import hash_client_network
 from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
@@ -65,9 +65,7 @@ class SignUpScreeningService:
 
     async def read_reputation(self, client_ip_address: str) -> IPAddressReputation | None:
         """ip-api's answer, cached by IP hash; None when ip-api cannot answer."""
-        client_ip_hash = ClientNetworkHasher().hash_client_network(
-            client_ip_address, salt=self.settings.ip_hash_salt.get_secret_value()
-        )
+        client_ip_hash = hash_client_network(client_ip_address, salt=self.settings.ip_hash_salt.get_secret_value())
         try:
             if (cached := await self.store.find_reputation(client_ip_hash)) is not None:
                 return cached

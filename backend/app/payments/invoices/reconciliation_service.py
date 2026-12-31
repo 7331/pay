@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.invoices.enums import PAYMENT_WINDOW_OVER_STATUSES
-from app.payments.invoices.invoice_rules import InvoiceRules
+from app.payments.invoices.invoice_rules import require_deposit_address
 from app.payments.invoices.models import (
     DepositOnChain,
     InvoiceSettlementState,
@@ -90,7 +90,7 @@ class InvoiceReconciliationService:
             status=invoice.status,
             payment_window_over=invoice.closed_at is not None or invoice.status in PAYMENT_WINDOW_OVER_STATUSES,
             sweep_blocked=invoice.sweep_blocked,
-            deposit_address=InvoiceRules().require_deposit_address(invoice),
+            deposit_address=require_deposit_address(invoice),
             asset_symbol=invoice.asset_symbol,
             received_base_units=invoice.received_base_units,
         )

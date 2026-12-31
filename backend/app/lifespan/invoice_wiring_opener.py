@@ -6,22 +6,21 @@ import functools
 import httpx
 import structlog
 
-from app.config import ApplicationSettings
 from app.infrastructure.chainlink_api.client import ChainlinkAPIClient
 from app.infrastructure.deposit_factory_api.client import DepositFactoryAPIClient
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
-from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.payments.account_webhooks.service import AccountWebhookService
-from app.payments.chains.configuration import EnabledChainsReader
+from app.payments.chains.enabled_chains import read_switched_off_chains
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.configuration import InvoiceConfigurationReader
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.configuration import read_invoice_settings
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.configuration import OperatorKeyRing, read_operator_key_ring
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 from app.payments.static_deposit_addresses.gateway_deposit_address_service import GatewayDepositAddressService
+from app.shared.configuration import ApplicationSettings
 
 logger = structlog.get_logger(__name__)
 
@@ -49,9 +48,9 @@ class InvoiceWiringOpener:
 
     def __init__(self, *, application_settings: ApplicationSettings) -> None:
         self.public_base_url = application_settings.public_base_url
-        self.invoice_settings = InvoiceConfigurationReader().read_invoice_settings()
+        self.invoice_settings = read_invoice_settings()
         self.screening_settings = ScreeningSettings()
-        self.monero_sidecar_url = MoneroSidecarSettings().monero_sidecar_url
+        self.monero_sidecar_url = application_settings.monero_sidecar_url
 
     async def open_monero_sidecar(
         self, exit_stack: AsyncExitStack, *, chains_service: ChainsService
@@ -101,8 +100,8 @@ class InvoiceWiringOpener:
                 )
             chainlink_clients[chain.key] = ChainlinkAPIClient(rpc_client=rpc_client)
         # A Monero chain has no RPC client of its own. It prices over the client of the enabled chain its
-        # ``price_chain_key`` names (one boot dependency, not two), and only with that chain off over ``price_rpc_urls``,
-        # shared by the Monero chains that name the same price chain.
+        # ``price_chain_key`` names (one boot dependency, not two), and only with that chain off over
+        # ``price_rpc_urls``, shared by the Monero chains that name the same price chain.
         price_rpc_clients = dict(rpc_clients)
         for chain in chains_service.monero_chains:
             if (price_rpc_client := price_rpc_clients.get(chain.price_chain_key)) is None:
@@ -138,9 +137,7 @@ class InvoiceWiringOpener:
                 "No chain is enabled; nobody can make an invoice and no payment is watched",
                 missing_setting="PAY_ENABLED_CHAINS",
             )
-        chains_service = ChainsService(
-            chains=enabled_chains, switched_off_chains=EnabledChainsReader().read_switched_off_chains()
-        )
+        chains_service = ChainsService(chains=enabled_chains, switched_off_chains=read_switched_off_chains())
         rpc_clients, chainlink_clients = await self.open_chain_clients(exit_stack, chains_service=chains_service)
         monero_sidecar = await self.open_monero_sidecar(exit_stack, chains_service=chains_service)
         return InvoiceWiring(

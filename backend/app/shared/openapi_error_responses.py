@@ -1,9 +1,12 @@
+"""A route's ``responses=``: each error status it can answer with and the codes behind it. The components
+referenced here are installed by ``app.openapi_contract``."""
+
 from enum import StrEnum
 from http import HTTPStatus
 
+from app.shared.configuration import ERROR_SCHEMA_NAME, RETRY_AFTER_HEADER_NAME
 from app.shared.enums import RequestErrorCode
 
-ERROR_SCHEMA_NAME = "Error"
 ERROR_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
@@ -15,7 +18,6 @@ ERROR_SCHEMA: dict[str, object] = {
     },
     "required": ["detail"],
 }
-RETRY_AFTER_HEADER_NAME = "RetryAfter"
 # JSON whatever the route's own media type: an SVG or CSV route fails with the same body as every other.
 ERROR_RESPONSE_CONTENT: dict[str, dict[str, dict[str, object]]] = {
     "application/json": {"schema": {"$ref": f"#/components/schemas/{ERROR_SCHEMA_NAME}"}}
@@ -47,26 +49,22 @@ STATUS_BY_REQUEST_ERROR_CODE: dict[StrEnum, HTTPStatus] = {
 }
 
 
-class ErrorResponseDescriber:
-    """A route's ``responses=``: each error status it can answer with and the codes behind it. The components
-    referenced here are installed by ``app.openapi_contract``."""
-
-    def describe_error_responses(self, *error_codes: StrEnum) -> dict[int | str, dict[str, object]]:
-        """One response per status, in status order, listing every code of that status in the order given."""
-        codes_by_status: dict[int, list[StrEnum]] = {}
-        for error_code in error_codes:
-            other_status = HTTPStatus.NOT_FOUND if error_code.endswith("_not_found") else HTTPStatus.BAD_REQUEST
-            status = STATUS_BY_REQUEST_ERROR_CODE.get(error_code, other_status)
-            codes_of_status = codes_by_status.setdefault(status.value, [])
-            if error_code not in codes_of_status:
-                codes_of_status.append(error_code)
-        error_responses: dict[int | str, dict[str, object]] = {}
-        for status, codes in sorted(codes_by_status.items()):
-            error_response: dict[str, object] = {
-                "description": "Codes: " + ", ".join(f"`{code}`" for code in codes) + ".",
-                "content": ERROR_RESPONSE_CONTENT,
-            }
-            if status == HTTPStatus.TOO_MANY_REQUESTS:
-                error_response["headers"] = RATE_LIMITED_HEADERS
-            error_responses[status] = error_response
-        return error_responses
+def describe_error_responses(*error_codes: StrEnum) -> dict[int | str, dict[str, object]]:
+    """One response per status, in status order, listing every code of that status in the order given."""
+    codes_by_status: dict[int, list[StrEnum]] = {}
+    for error_code in error_codes:
+        other_status = HTTPStatus.NOT_FOUND if error_code.endswith("_not_found") else HTTPStatus.BAD_REQUEST
+        status = STATUS_BY_REQUEST_ERROR_CODE.get(error_code, other_status)
+        codes_of_status = codes_by_status.setdefault(status.value, [])
+        if error_code not in codes_of_status:
+            codes_of_status.append(error_code)
+    error_responses: dict[int | str, dict[str, object]] = {}
+    for status, codes in sorted(codes_by_status.items()):
+        error_response: dict[str, object] = {
+            "description": "Codes: " + ", ".join(f"`{code}`" for code in codes) + ".",
+            "content": ERROR_RESPONSE_CONTENT,
+        }
+        if status == HTTPStatus.TOO_MANY_REQUESTS:
+            error_response["headers"] = RATE_LIMITED_HEADERS
+        error_responses[status] = error_response
+    return error_responses

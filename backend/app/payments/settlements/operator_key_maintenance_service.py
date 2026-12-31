@@ -15,11 +15,16 @@ from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.infrastructure.postgres.client import SessionFactory
-from app.infrastructure.safe_api.client import SafeAPIClient
+from app.infrastructure.safe_api.client import (
+    compute_available_allowance,
+    decode_token_allowance,
+    encode_get_token_allowance_call,
+)
 from app.infrastructure.safe_api.models import TokenAllowance
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import list_top_up_assets, list_top_up_rules
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
+from app.payments.settlements.configuration import TOP_UP_RETRY_AFTER_FAILURE
 from app.payments.settlements.enums import ACTIVE_STATUSES, OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.models import (
     OperatorKeyPlan,
@@ -29,17 +34,12 @@ from app.payments.settlements.models import (
     ReconciliationFinding,
 )
 from app.payments.settlements.operation_gas_service import OperationGasService
-from app.payments.settlements.operator_key_maintenance_decisions import (
-    TOP_UP_RETRY_AFTER_FAILURE,
-    OperatorKeyMaintenanceDecisions,
-)
+from app.payments.settlements.operator_key_maintenance_decisions import OperatorKeyMaintenanceDecisions
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
 logger = structlog.get_logger(__name__)
-
-TOP_UP_SETTLE_WINDOW = timedelta(minutes=5)
 
 
 class OperatorKeyMaintenanceService:
@@ -57,17 +57,13 @@ class OperatorKeyMaintenanceService:
         # Every endpoint of the chain: a new key is adopted at the highest ``latest`` count any of them answers.
         self.rpc_client = rpc_client
         self.last_run_monotonic: float | None = None
-        self.safe_api_client = SafeAPIClient()
-        self.chain_facts_service = ChainFactsService()
         self.operation_gas_service = OperationGasService(session_factory=session_factory)
         self.decisions = OperatorKeyMaintenanceDecisions(
             chain=chain, key_addresses=key_addresses, operation_gas_service=self.operation_gas_service
         )
         # What a look reads each key's balance of: without a treasury only the native coin, the keys' gas.
         self.assets = (
-            self.chain_facts_service.list_top_up_assets(chain)
-            if self.decisions.has_enabled_treasury
-            else [self.decisions.native_asset]
+            list_top_up_assets(chain) if self.decisions.has_enabled_treasury else [self.decisions.native_asset]
         )
 
     async def run_when_due(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> list[ReconciliationFinding]:
@@ -116,7 +112,10 @@ class OperatorKeyMaintenanceService:
             recently_final_top_ups = [
                 operation
                 for operation in await repository.list_key_operations(
-                    chain.key, statuses=[OperationStatus.FINAL], updated_since=now - TOP_UP_SETTLE_WINDOW
+                    chain.key,
+                    statuses=[OperationStatus.FINAL],
+                    # A top-up this fresh may not show in the balances yet.
+                    updated_since=now - timedelta(minutes=5),
                 )
                 if operation.kind == OperationKind.TOP_UP
             ]
@@ -205,10 +204,10 @@ class OperatorKeyMaintenanceService:
             allowance_keys = [
                 (address, self.decisions.assets_by_symbol[rule.asset_symbol])
                 for address, role in self.key_addresses.items()
-                for rule in self.chain_facts_service.list_top_up_rules(self.chain, role=role)
+                for rule in list_top_up_rules(self.chain, role=role)
             ]
             calls += [
-                self.safe_api_client.encode_get_token_allowance_call(
+                encode_get_token_allowance_call(
                     allowance_module_address=module_address,
                     safe_address=safe_address,
                     delegate_address=address,
@@ -230,9 +229,7 @@ class OperatorKeyMaintenanceService:
                 asset.symbol: multicall3_codec.decode_uint256_result(next(results)) for asset in self.assets
             }
             for address, asset in allowance_keys:
-                allowances.setdefault(address, {})[asset.symbol] = self.safe_api_client.decode_token_allowance(
-                    next(results)
-                )
+                allowances.setdefault(address, {})[asset.symbol] = decode_token_allowance(next(results))
         return balances_block_number, balances, treasury_balances, allowances
 
     # The report
@@ -299,7 +296,7 @@ class OperatorKeyMaintenanceService:
     ) -> str:
         if allowance is None:
             return "unreadable"
-        available = self.safe_api_client.compute_available_allowance(allowance, block_timestamp=block_timestamp)
+        available = compute_available_allowance(allowance, block_timestamp=block_timestamp)
         return (
             f"{self.decisions.format_amount(available, asset=asset)} of "
             f"{self.decisions.format_amount(allowance.amount, asset=asset)} left"

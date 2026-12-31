@@ -125,8 +125,11 @@ repos:
       # so the soft limit is lifted.
       - id: backend-house-rules
         name: semgrep house rules
-        entry: bash -c 'ulimit -s unlimited 2>/dev/null; cd backend && uvx semgrep==1.176.1 scan
-          --config semgrep/house-rules.yaml --metrics=off --error --strict --quiet --timeout 60 app/ migrations/'
+        # app/cli.py apart: semgrep cannot read its `lazy` imports yet, which --strict makes a failure. Without it the
+        # rest of that file is still checked.
+        entry: bash -c 'ulimit -s unlimited 2>/dev/null; cd backend && scan() { uvx semgrep==1.176.1 scan
+          --config semgrep/house-rules.yaml --metrics=off --error --quiet --timeout 60 "$@"; };
+          scan --strict --exclude cli.py app/ migrations/ && scan app/cli.py'
         language: system
         pass_filenames: false
         files: ^backend/

@@ -14,13 +14,12 @@ from app.infrastructure.postgres.client import SessionFactory
 from app.payments.invoice_schedules.repository import InvoiceScheduleRepository
 from app.payments.invoice_schedules.service import InvoiceScheduleService
 from app.payments.invoices.service import InvoiceService
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
 SCHEDULES_PER_PASS = 20
-PERIOD_ALREADY_BILLED_FAILURE_CODE = "period_already_billed"
 SCHEDULED_INVOICE_UNIQUE_INDEX = "ux_invoices_invoice_schedule_id_period_start"
 
 
@@ -67,7 +66,7 @@ class ScheduledInvoiceRunner:
                         " retried later",
                         invoice_schedule_id=invoice_schedule_id,
                     )
-                    await self.record_failure(invoice_schedule_id, failure_code=PERIOD_ALREADY_BILLED_FAILURE_CODE)
+                    await self.record_failure(invoice_schedule_id, failure_code="period_already_billed")
                 case _:
                     logger.exception(
                         "A schedule's due invoice failed with an unexpected error; retried later",

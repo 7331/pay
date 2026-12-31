@@ -4,11 +4,17 @@
 from collections import Counter
 from datetime import timedelta
 
-from app.infrastructure.safe_api.client import SafeAPIClient
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.infrastructure.safe_api.client import compute_available_allowance
+from app.payments.chains.chain_facts_service import (
+    get_native_asset,
+    has_enabled_treasury,
+    list_top_up_assets,
+    list_top_up_rules,
+)
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration, TopUpRule
 from app.payments.chains.service import convert_to_base_units
+from app.payments.settlements.configuration import TOP_UP_RETRY_AFTER_FAILURE
 from app.payments.settlements.enums import (
     SENDER_FAILURE_REASONS,
     OperationFailureReason,
@@ -19,12 +25,11 @@ from app.payments.settlements.enums import (
 from app.payments.settlements.models import OperatorKeyPlan, OperatorKeyReadings, ReconciliationFinding
 from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.tables import OutgoingOperation
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.decimal_amount_formatter import format_base_units, format_base_units_for_reading
 
 # executeAllowanceTransfer of a token through a Safe module: about 90k gas; headroom for a cold Safe.
 TOP_UP_GAS_ESTIMATE = 150_000
 KEY_OPERATION_STUCK_AGE = timedelta(minutes=30)
-TOP_UP_RETRY_AFTER_FAILURE = timedelta(minutes=30)
 
 
 class OperatorKeyMaintenanceDecisions:
@@ -38,12 +43,9 @@ class OperatorKeyMaintenanceDecisions:
         self.chain = chain
         self.key_addresses = key_addresses
         self.operation_gas_service = operation_gas_service
-        self.chain_facts_service = ChainFactsService()
-        self.safe_api_client = SafeAPIClient()
-        self.decimal_amount_formatter = DecimalAmountFormatter()
-        self.has_enabled_treasury = self.chain_facts_service.has_enabled_treasury(chain)
-        self.native_asset = self.chain_facts_service.get_native_asset(chain)
-        # Every top-up rule names one of these (chains/configuration.py checks it at start).
+        self.has_enabled_treasury = has_enabled_treasury(chain)
+        self.native_asset = get_native_asset(chain)
+        # Every top-up rule names one of these (chains/enabled_chains.py checks it at start).
         self.assets_by_symbol = {asset.symbol: asset for asset in chain.assets}
 
     def decide(self, readings: OperatorKeyReadings) -> OperatorKeyPlan:
@@ -283,7 +285,7 @@ class OperatorKeyMaintenanceDecisions:
         gas_cost = TOP_UP_GAS_ESTIMATE * readings.gas_price
         top_ups: list[OutgoingOperation] = []
         findings: list[ReconciliationFinding] = []
-        for rule in self.chain_facts_service.list_top_up_rules(self.chain, role=self.key_addresses[address]):
+        for rule in list_top_up_rules(self.chain, role=self.key_addresses[address]):
             asset = self.assets_by_symbol[rule.asset_symbol]
             if (
                 (balance := balances[rule.asset_symbol]) is None
@@ -327,9 +329,7 @@ class OperatorKeyMaintenanceDecisions:
                     if allowance.amount == 0
                     else "has used up its treasury allowance until its daily reset: raise it in the Safe or wait"
                 )
-                available = self.safe_api_client.compute_available_allowance(
-                    allowance, block_timestamp=readings.block_timestamp
-                )
+                available = compute_available_allowance(allowance, block_timestamp=readings.block_timestamp)
             if available <= 0:
                 findings.append(
                     self.build_low_key_finding(
@@ -400,11 +400,7 @@ class OperatorKeyMaintenanceDecisions:
         )
 
     def format_amount(self, amount: int | None, *, asset: AssetConfiguration) -> str:
-        return (
-            "unreadable"
-            if amount is None
-            else self.decimal_amount_formatter.format_base_units(amount, decimals=asset.decimals)
-        )
+        return "unreadable" if amount is None else format_base_units(amount, decimals=asset.decimals)
 
     # The treasury
 
@@ -426,7 +422,7 @@ class OperatorKeyMaintenanceDecisions:
             return []
         balances = readings.balances[address]
         native_balance = balances.get(self.native_asset.symbol)
-        assets = self.chain_facts_service.list_top_up_assets(self.chain)
+        assets = list_top_up_assets(self.chain)
         token_returns = [
             self.build_treasury_return(address, asset=asset, amount_base_units=balance)
             for asset in assets
@@ -462,12 +458,12 @@ class OperatorKeyMaintenanceDecisions:
 
     def find_treasury_low(self, readings: OperatorKeyReadings) -> list[ReconciliationFinding]:
         findings: list[ReconciliationFinding] = []
-        for asset in self.chain_facts_service.list_top_up_assets(self.chain):
+        for asset in list_top_up_assets(self.chain):
             needed = sum(
                 convert_to_base_units(asset, amount=rule.daily_allowance_amount)
                 for address, role in self.key_addresses.items()
                 if self.get_key_status(address, readings=readings) == OperatorKeyStatus.ACTIVE
-                for rule in self.chain_facts_service.list_top_up_rules(self.chain, role=role)
+                for rule in list_top_up_rules(self.chain, role=role)
                 if rule.asset_symbol == asset.symbol
             )
             held = readings.treasury_balances.get(asset.symbol)
@@ -476,7 +472,7 @@ class OperatorKeyMaintenanceDecisions:
             held_reading_text = (
                 "an unreadable amount of"
                 if held is None
-                else self.decimal_amount_formatter.format_base_units_for_reading(held, decimals=asset.decimals)
+                else format_base_units_for_reading(held, decimals=asset.decimals)
             )
             findings.append(
                 ReconciliationFinding(

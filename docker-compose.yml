@@ -78,6 +78,9 @@ services:
     # stop_grace_period and a SIGKILL with no shutdown at all: after 5 s uvicorn cancels the rest and shuts down
     # ("--timeout-graceful-shutdown", https://uvicorn.dev/settings/; https://uvicorn.dev/server-behavior/;
     # stop_grace_period, https://docs.docker.com/reference/compose-file/services/).
+    # An idle connection stays open longer than Caddy keeps one to reuse (2 minutes,
+    # https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#the-http-transport): with uvicorn's 5 s a request
+    # could go out on a connection being closed, which failed an end-to-end run (2026-12-31).
     command:
       - uvicorn
       - app.main:app
@@ -89,6 +92,8 @@ services:
       - ${PAY_API_WORKERS:-2}
       - --timeout-graceful-shutdown
       - "5"
+      - --timeout-keep-alive
+      - "125"
     ports: ["127.0.0.1:${PAY_API_PORT:-18080}:8000"]
     # The internet-facing API holds no operator key (app/lifespan/lifespan.py stops the start on one).
     environment: *environment-without-operator-keys

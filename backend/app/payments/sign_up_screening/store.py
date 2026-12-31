@@ -5,10 +5,6 @@ from redis.asyncio import Redis
 from app.infrastructure.ip_api.models import IPAddressReputation
 from app.infrastructure.redis.client import build_redis_key
 
-VERDICT_CACHE_SECONDS = 60 * 60
-# Every lookup while the key is rejected writes it again; the API's check reads it once a minute.
-IP_API_KEY_REJECTION_MARKER_SECONDS = 10 * 60
-
 
 class ScreeningStore:
     def __init__(self, *, client: Redis) -> None:
@@ -26,11 +22,12 @@ class ScreeningStore:
         await self.client.set(
             self.build_reputation_key(client_ip_hash),
             reputation.model_dump_json(by_alias=True),
-            ex=VERDICT_CACHE_SECONDS,
+            ex=60 * 60,
         )
 
     async def write_ip_api_key_rejection(self, ip_api_message: str) -> None:
-        await self.client.set(self.ip_api_key_rejection_key, ip_api_message, ex=IP_API_KEY_REJECTION_MARKER_SECONDS)
+        # Every lookup while the key is rejected writes it again; the API's check reads it once a minute.
+        await self.client.set(self.ip_api_key_rejection_key, ip_api_message, ex=10 * 60)
 
     async def find_ip_api_key_rejection(self) -> str | None:
         """ip-api's message of the latest rejection within the marker's TTL ("" when it gave none), else None."""

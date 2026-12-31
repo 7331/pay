@@ -10,7 +10,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.payments.chains.models import InvoiceChain
-from app.payments.invoices.models import MAXIMUM_INVOICE_ASSETS, AssetSymbol
+from app.payments.invoices.configuration import MAXIMUM_INVOICE_ASSETS
+from app.payments.invoices.models import AssetSymbol
 from app.payments.static_deposit_addresses.configuration import CUSTOMER_REFERENCE_MAXIMUM_LENGTH
 from app.payments.static_deposit_addresses.enums import UncreditedReason
 from app.shared.models import APIRequest, APIResponse

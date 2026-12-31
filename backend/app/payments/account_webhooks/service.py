@@ -21,7 +21,16 @@ import structlog
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.models import ClaimedAccountEvent
-from app.payments.account_webhooks.discord_messages import DISCORD_TEST_MESSAGE_EVENT_TYPE, DiscordMessageBuilder
+from app.payments.account_webhooks.configuration import (
+    DISCORD_TEST_MESSAGE_EVENT_TYPE,
+    INVOICE_CALLBACK_MESSAGE_ID_PREFIX,
+)
+from app.payments.account_webhooks.discord_messages import (
+    build_discord_invoice_event_content,
+    build_discord_message_body,
+    build_discord_operator_alert_content,
+    build_discord_test_message_body,
+)
 from app.payments.account_webhooks.enums import (
     AccountDiscordWebhookStatus,
     AccountWebhookErrorCode,
@@ -44,23 +53,17 @@ from app.payments.accounts.enums import ChallengePurpose
 from app.payments.accounts.models import AccountAccess
 from app.payments.accounts.service import AccountService
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.configuration import InvoiceConfigurationReader, InvoiceSettings
+from app.payments.invoices.configuration import InvoiceSettings, find_operator_alert_account_id
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import generate_public_id
-from app.shared.sealed_bytes_cipher import SealedBytesCipher
+from app.shared.sealed_bytes_cipher import derive_sealing_key, open_sealed_bytes, seal_bytes
 
 logger = structlog.get_logger(__name__)
 
-# An invoice callback's stored message id: the prefix and the account event's public id (unique beside the webhook's
-# own row).
-INVOICE_CALLBACK_MESSAGE_ID_PREFIX = "callback_"
 DISCORD_MESSAGE_ID_PREFIX = "discord_"
 # A test message's webhook-id starts with it (the docs promise that marker); the rest is random, as a public id.
 TEST_MESSAGE_ID_PREFIX = "test_"
-LISTED_DELIVERY_COUNT = 20
 DISCORD_WEBHOOK_ID_UNIQUE_INDEX = "uq_account_discord_webhooks_discord_webhook_id"
-DISCORD_WEBHOOK_CHANGES_PER_DAY = 10
-SECONDS_PER_DAY = 86400
 DISCORD_WEBHOOK_HOSTS = frozenset({"discord.com", "ptb.discord.com", "canary.discord.com", "discordapp.com"})
 # A snowflake is a 64-bit integer written in decimal (reference.mdx, "Snowflakes"); a webhook token is URL-safe text
 # (68 characters of [A-Za-z0-9_-] in the URLs Discord hands out today, 100 hex digits in older ones).
@@ -68,24 +71,22 @@ DISCORD_WEBHOOK_PATH_PATTERN = re.compile(
     r"/api(?:/v[0-9]{1,2})?/webhooks/(?P<webhook_id>[0-9]{15,20})/(?P<webhook_token>[A-Za-z0-9_-]{20,200})/?"
 )
 DISCORD_SNOWFLAKE_PATTERN = re.compile(r"[0-9]{15,20}")
-WEBHOOK_SECRET_PREFIX = "whsec_"  # noqa: S105  # the format prefix, not a secret
-# Standard Webhooks: symmetric secrets of 24 to 64 bytes, base64 after `whsec_`
-# (https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).
-WEBHOOK_SECRET_BYTES = 32
 WEBHOOK_SECRET_ENCRYPTION_KEY_INFO = b"pay-7331 account webhook secret encryption v1"
 DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO = b"pay-7331 account discord webhook token encryption v1"
 
 
 def generate_webhook_secret() -> SecretStr:
-    return SecretStr(WEBHOOK_SECRET_PREFIX + base64.b64encode(secrets.token_bytes(WEBHOOK_SECRET_BYTES)).decode())
+    # Standard Webhooks: symmetric secrets of 24 to 64 bytes, base64 after `whsec_`
+    # (https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).
+    return SecretStr("whsec_" + base64.b64encode(secrets.token_bytes(32)).decode())
 
 
 def derive_webhook_sealing_key(invoice_salt_seed: SecretStr, *, encryption_key_info: bytes) -> bytes:
-    return SealedBytesCipher().derive_sealing_key(invoice_salt_seed, info=encryption_key_info)
+    return derive_sealing_key(invoice_salt_seed, info=encryption_key_info)
 
 
 def seal_webhook_secret(webhook_secret: SecretStr, *, account_id: int, encryption_key: bytes) -> bytes:
-    return SealedBytesCipher().seal_bytes(
+    return seal_bytes(
         webhook_secret.get_secret_value().encode(),
         associated_data=str(account_id).encode(),
         encryption_key=encryption_key,
@@ -94,7 +95,7 @@ def seal_webhook_secret(webhook_secret: SecretStr, *, account_id: int, encryptio
 
 def open_webhook_secret(sealed_secret: bytes, *, account_id: int, encryption_key: bytes) -> SecretStr | None:
     """None when the secret does not open under this seed."""
-    opened_secret = SealedBytesCipher().open_sealed_bytes(
+    opened_secret = open_sealed_bytes(
         sealed_secret, associated_data=str(account_id).encode(), encryption_key=encryption_key
     )
     return SecretStr(opened_secret.decode()) if opened_secret is not None else None
@@ -113,12 +114,11 @@ class AccountWebhookService:
         self.public_base_url = public_base_url
         self.chains_service = chains_service
         # Operator alerts go to this account.
-        self.operator_alert_account_id = InvoiceConfigurationReader().find_operator_alert_account_id(invoice_settings)
+        self.operator_alert_account_id = find_operator_alert_account_id(invoice_settings)
         self.repository = AccountWebhookRepository(session=session)
         self.account_service = AccountService(session, public_base_url=public_base_url, chains_service=chains_service)
         self.invoice_salt_seed = invoice_settings.invoice_salt_seed
         self.webhook_url_checker = WebhookURLChecker(allow_private_hosts=allow_private_hosts)
-        self.discord_message_builder = DiscordMessageBuilder()
 
     async def find_operator_alert_repeat_hours(self, account_id: int) -> int | None:
         """None: no Discord webhook, or one Discord deleted, so alerts are not repeated."""
@@ -132,7 +132,7 @@ class AccountWebhookService:
             latest_deliveries=[
                 self.present_delivery(delivery)
                 for delivery in await self.repository.list_latest_account_deliveries(
-                    account_id, receiver_kind=AccountWebhookReceiverKind.STANDARD_WEBHOOK, limit=LISTED_DELIVERY_COUNT
+                    account_id, receiver_kind=AccountWebhookReceiverKind.STANDARD_WEBHOOK, limit=20
                 )
             ],
         )
@@ -509,8 +509,8 @@ class AccountWebhookService:
         )
         if retry_after_seconds := await rate_limiter.seconds_until_admitted(
             f"discord_webhook_change:{account_access.account_id}",
-            limit=DISCORD_WEBHOOK_CHANGES_PER_DAY,
-            window_seconds=SECONDS_PER_DAY,
+            limit=10,
+            window_seconds=24 * 60 * 60,
         ):
             raise HTTPException(
                 status_code=HTTPStatus.TOO_MANY_REQUESTS,
@@ -616,7 +616,7 @@ class AccountWebhookService:
             receiver_kind=AccountWebhookReceiverKind.DISCORD,
             webhook_message_id_prefix=f"{DISCORD_MESSAGE_ID_PREFIX}{TEST_MESSAGE_ID_PREFIX}",
             event_type=DISCORD_TEST_MESSAGE_EVENT_TYPE,
-            body=self.discord_message_builder.build_discord_test_message_body(),
+            body=build_discord_test_message_body(),
             due_at=datetime.now(UTC),
         )
 
@@ -644,21 +644,19 @@ class AccountWebhookService:
             ):
                 continue
             content = (
-                self.discord_message_builder.build_discord_operator_alert_content(
+                build_discord_operator_alert_content(
                     account_event.account_event_response,
                     repeat_hours=discord_webhook.operator_alert_repeat_hours,
                     activity_url=f"{self.public_base_url}/activity",
                 )
                 if account_event.account_event_response.type == AccountEventType.OPERATOR_ALERT
-                else self.discord_message_builder.build_discord_invoice_event_content(
-                    account_event.account_event_response
-                )
+                else build_discord_invoice_event_content(account_event.account_event_response)
             )
             await self.queue_event(
                 account_event,
                 receiver_kind=AccountWebhookReceiverKind.DISCORD,
                 webhook_message_id_prefix=DISCORD_MESSAGE_ID_PREFIX,
-                body=self.discord_message_builder.build_discord_message_body(content),
+                body=build_discord_message_body(content),
                 due_at=now,
                 cause="event",
             )

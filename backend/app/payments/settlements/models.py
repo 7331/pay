@@ -165,7 +165,7 @@ class SettlementPassReadings(BaseModel):
     block_heads: BlockHeads
     # Every attempt of a ``broadcast`` operation and the transaction of a ``mined`` one whose block is final; None is
     # a transaction this endpoint has not mined (or does not know), as one receipt read says. A hash whose read failed
-    # is absent: ``SettlementPassReader.get_receipt`` raises for it, so only its operation's step fails.
+    # is absent: ``pass_readings.get_receipt`` raises for it, so only its operation's step fails.
     receipts_by_transaction_hash: dict[str, TransactionReceipt | None]
     # Read only for the keys of ``broadcast`` operations with no receipt, one batch; a key whose read failed is absent.
     latest_nonce_by_address: dict[str, int]

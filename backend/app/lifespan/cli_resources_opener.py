@@ -1,77 +1,76 @@
+"""Opens what one CLI command needs, and no more. No command checks a callback URL, so none reads the fork e2e's
+private hosts switch."""
+
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 
-from app.config import read_application_settings
 from app.infrastructure.postgres.client import Database
 from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener, collect_key_addresses, read_operator_key_rings
-from app.lifespan.resources import CLIDatabaseResources, CLIInvoiceResources
-from app.lifespan.store_opener import StoreOpener
-from app.payments.chains.configuration import EnabledChainsReader
+from app.lifespan.models import CLIDatabaseResources, CLIInvoiceResources
+from app.lifespan.store_opener import open_stores
+from app.payments.chains.enabled_chains import read_enabled_chains, read_switched_off_chains
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
+from app.shared.configuration import read_application_settings
 
 DATABASE_POOL_SIZE = 1
 
 
-class CLIResourcesOpener:
-    """Opens what one CLI command needs, and no more. No command checks a callback URL, so none reads the fork e2e's
-    private hosts switch."""
+async def open_invoice_wiring(
+    exit_stack: AsyncExitStack, *, invoice_wiring_opener: InvoiceWiringOpener
+) -> InvoiceWiring:
+    enabled_chains = read_enabled_chains()
+    operator_key_rings = read_operator_key_rings(enabled_chains)
+    return await invoice_wiring_opener.open_invoice_wiring(
+        exit_stack,
+        enabled_chains=enabled_chains,
+        operator_key_addresses=collect_key_addresses(operator_key_rings),
+        webhook_allow_private_hosts=False,
+    )
 
-    async def open_invoice_wiring(
-        self, exit_stack: AsyncExitStack, *, invoice_wiring_opener: InvoiceWiringOpener
-    ) -> InvoiceWiring:
-        enabled_chains = EnabledChainsReader().read_enabled_chains()
-        operator_key_rings = read_operator_key_rings(enabled_chains)
-        return await invoice_wiring_opener.open_invoice_wiring(
+
+@asynccontextmanager
+async def open_cli_invoice_resources() -> AsyncGenerator[CLIInvoiceResources]:
+    application_settings = read_application_settings()
+    invoice_wiring_opener = InvoiceWiringOpener(application_settings=application_settings)
+    async with AsyncExitStack() as exit_stack:
+        database, redis_client = await open_stores(
             exit_stack,
-            enabled_chains=enabled_chains,
-            operator_key_addresses=collect_key_addresses(operator_key_rings),
-            webhook_allow_private_hosts=False,
-        )
-
-    @asynccontextmanager
-    async def open_cli_invoice_resources(self) -> AsyncGenerator[CLIInvoiceResources]:
-        application_settings = read_application_settings()
-        invoice_wiring_opener = InvoiceWiringOpener(application_settings=application_settings)
-        async with AsyncExitStack() as exit_stack:
-            database, redis_client = await StoreOpener().open_stores(
-                exit_stack,
-                application_settings=application_settings,
-                application_name="pay-cli",
-                pool_size=DATABASE_POOL_SIZE,
-            )
-            yield CLIInvoiceResources(
-                database=database,
-                redis_client=redis_client,
-                invoice_wiring=await self.open_invoice_wiring(exit_stack, invoice_wiring_opener=invoice_wiring_opener),
-            )
-
-    @asynccontextmanager
-    async def open_cli_database(self) -> AsyncGenerator[CLIDatabaseResources]:
-        """Postgres alone, with no Redis or RPC: ``record-operator-alert`` must work while either is down."""
-        application_settings = read_application_settings()
-        chains_reader = EnabledChainsReader()
-        chains_service = ChainsService(
-            chains=chains_reader.read_enabled_chains(), switched_off_chains=chains_reader.read_switched_off_chains()
-        )
-        database = Database(
-            application_settings.database_url,
+            application_settings=application_settings,
             application_name="pay-cli",
             pool_size=DATABASE_POOL_SIZE,
         )
-        try:
-            await database.assert_at_head()
-            yield CLIDatabaseResources(
-                database=database,
-                public_base_url=application_settings.public_base_url,
-                chains_service=chains_service,
-            )
-        finally:
-            await database.close()
+        yield CLIInvoiceResources(
+            database=database,
+            redis_client=redis_client,
+            invoice_wiring=await open_invoice_wiring(exit_stack, invoice_wiring_opener=invoice_wiring_opener),
+        )
 
-    @asynccontextmanager
-    async def open_cli_chain_resources(self) -> AsyncGenerator[InvoiceWiring]:
-        """The invoice wiring alone, with no Postgres or Redis: ``recover-deposit`` runs when the database is lost."""
-        invoice_wiring_opener = InvoiceWiringOpener(application_settings=read_application_settings())
-        async with AsyncExitStack() as exit_stack:
-            yield await self.open_invoice_wiring(exit_stack, invoice_wiring_opener=invoice_wiring_opener)
+
+@asynccontextmanager
+async def open_cli_database() -> AsyncGenerator[CLIDatabaseResources]:
+    """Postgres alone, with no Redis or RPC: ``record-operator-alert`` must work while either is down."""
+    application_settings = read_application_settings()
+    chains_service = ChainsService(chains=read_enabled_chains(), switched_off_chains=read_switched_off_chains())
+    database = Database(
+        application_settings.database_url,
+        application_name="pay-cli",
+        pool_size=DATABASE_POOL_SIZE,
+    )
+    try:
+        await database.assert_at_head()
+        yield CLIDatabaseResources(
+            database=database,
+            public_base_url=application_settings.public_base_url,
+            chains_service=chains_service,
+        )
+    finally:
+        await database.close()
+
+
+@asynccontextmanager
+async def open_cli_chain_resources() -> AsyncGenerator[InvoiceWiring]:
+    """The invoice wiring alone, with no Postgres or Redis: ``recover-deposit`` runs when the database is lost."""
+    invoice_wiring_opener = InvoiceWiringOpener(application_settings=read_application_settings())
+    async with AsyncExitStack() as exit_stack:
+        yield await open_invoice_wiring(exit_stack, invoice_wiring_opener=invoice_wiring_opener)

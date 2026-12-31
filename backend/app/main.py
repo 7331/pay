@@ -14,8 +14,7 @@ from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException
 import structlog
 
-from app.config import LoggingSettings
-from app.lifespan.lifespan import APILifespan
+from app.lifespan.lifespan import run_lifespan
 from app.openapi_contract import install_openapi_contract, name_operation_after_handler
 from app.payments.account_events.router import account_events_router
 from app.payments.account_webhooks.router import account_webhooks_router
@@ -30,16 +29,17 @@ from app.payments.price_quotes.router import price_quotes_router
 from app.payments.static_deposit_addresses.router import static_deposit_addresses_router
 from app.rate_limit_middleware import RateLimitRequestsMiddleware
 from app.request_middleware import RequestMiddleware
+from app.shared.configuration import API_PREFIX, LoggingSettings
 from app.shared.enums import RequestErrorCode
 from app.shared.logging_configurator import configure_logging
-from app.shared.path_params import API_PREFIX, NO_STORE_HEADERS
+from app.shared.path_parameters import NO_STORE_HEADERS
 from app.shared.request import route_template
 
 logger = structlog.get_logger(__name__)
 
-# The request fields whose inner fields are named too, and how many names deep: `price.amount`, `accepted_assets.polygon`,
-# `chain_settings.polygon.required_confirmations`. Any other field is named alone: what lies inside it is the caller's own
-# (a metadata key) or a position in a list.
+# The request fields whose inner fields are named too, and how many names deep: `price.amount`,
+# `accepted_assets.polygon`, `chain_settings.polygon.required_confirmations`. Any other field is named alone: what lies
+# inside it is the caller's own (a metadata key) or a position in a list.
 NAMED_DEPTH_BY_FIELD = {"price": 2, "accepted_assets": 2, "chain_settings": 3}
 FIELD_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
@@ -118,7 +118,7 @@ def build_application() -> FastAPI:
     # The OpenAPI document is not served; tools/dump_openapi.py writes it out.
     application = FastAPI(
         title="pay-7331",
-        lifespan=APILifespan().run_lifespan,
+        lifespan=run_lifespan,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,

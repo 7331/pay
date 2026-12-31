@@ -17,11 +17,11 @@ from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import BlockHeads, TransactionReceipt
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import get_maximum_fee_per_gas_wei
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.settlements.configuration import OperatorKeyRing, read_e2e_failing_resolutions
+from app.payments.settlements.configuration import NATIVE_TRANSFER_GAS, OperatorKeyRing, read_e2e_failing_resolutions
 from app.payments.settlements.enums import (
     DEPOSIT_SWEEP_KINDS,
     SIGNING_STATUSES,
@@ -36,10 +36,17 @@ from app.payments.settlements.models import (
     StaticDepositSweep,
     TransactionCall,
 )
-from app.payments.settlements.operation_gas_service import NATIVE_TRANSFER_GAS, OperationGasService
+from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.operation_transactions import OperationTransactionBuilder
 from app.payments.settlements.operator_key_service import OperatorKeyService
-from app.payments.settlements.pass_readings import SettlementPassReader
+from app.payments.settlements.pass_readings import (
+    get_key_status,
+    get_receipt,
+    get_suggested_priority_fee,
+    is_recorded_active_key,
+    read_settlement_pass,
+    waits_for_finality,
+)
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.service import (
     build_operation_value,
@@ -49,9 +56,6 @@ from app.payments.settlements.service import (
 from app.payments.settlements.tables import OperatorNonce, OutgoingAttempt, OutgoingOperation
 
 logger = structlog.get_logger(__name__)
-
-# No receipt for any attempt while the key's nonce at `latest` moved past ours: something else used the nonce.
-NONCE_TAKEN_ELSEWHERE_AFTER = timedelta(minutes=5)
 
 
 class SettlementRunner:
@@ -79,7 +83,6 @@ class SettlementRunner:
         self.transaction_builder = OperationTransactionBuilder(
             factory_clients=factory_clients, operator_key_rings=operator_key_rings
         )
-        self.pass_reader = SettlementPassReader()
         self.operation_gas_service = OperationGasService(session_factory=session_factory)
         # Every endpoint per chain: an unproven end is decided only after each one is asked for the receipts.
         self.rpc_clients = rpc_clients
@@ -111,7 +114,7 @@ class SettlementRunner:
         }
         operations_to_step: list[OutgoingOperation] = []
         for operation in operations:
-            if self.pass_reader.waits_for_finality(operation, finalized_block_number=block_heads.finalized.number):
+            if waits_for_finality(operation, finalized_block_number=block_heads.finalized.number):
                 self.consecutive_step_failures_by_operation.pop(operation.id, None)
             else:
                 operations_to_step.append(operation)
@@ -119,7 +122,7 @@ class SettlementRunner:
             return True
         # Top-ups first: a sweep signed just before a key's own top-up would hold it up.
         operations_to_step.sort(key=lambda operation: operation.kind != OperationKind.TOP_UP)
-        readings = await self.pass_reader.read_pass(
+        readings = await read_settlement_pass(
             operations_to_step,
             chain=chain,
             endpoint=endpoint,
@@ -200,9 +203,7 @@ class SettlementRunner:
         ring = self.operator_key_rings[chain.key]
 
         def usable(address: str) -> bool:
-            return address in ring.accounts_by_address and self.pass_reader.is_recorded_active_key(
-                readings, address=address
-            )
+            return address in ring.accounts_by_address and is_recorded_active_key(readings, address=address)
 
         match operation.kind:
             case OperationKind.SWEEP | OperationKind.STATIC_DEPOSIT_SWEEP:
@@ -246,7 +247,7 @@ class SettlementRunner:
         """Why the key of a top-up or treasury return cannot sign it (it then fails before any nonce is spent); None
         when it can."""
         ring = self.operator_key_rings[operation.chain_key]
-        status = self.pass_reader.get_key_status(readings, address=operation.operator_address)
+        status = get_key_status(readings, address=operation.operator_address)
         if operation.operator_address not in ring.accounts_by_address or status == OperatorKeyStatus.FROZEN:
             return OperationFailureReason.OPERATOR_KEY_UNUSABLE
         if operation.kind != OperationKind.TOP_UP:
@@ -258,7 +259,7 @@ class SettlementRunner:
         if recipient_address != operation.operator_address and (
             recipient_address is None
             or recipient_address not in ring.accounts_by_address
-            or self.pass_reader.get_key_status(readings, address=recipient_address) != OperatorKeyStatus.ACTIVE
+            or get_key_status(readings, address=recipient_address) != OperatorKeyStatus.ACTIVE
         ):
             # Sent for another key (operator_key_maintenance_service.py): that key must be active too, so no allowance
             # flows into a frozen or retired one.
@@ -295,7 +296,7 @@ class SettlementRunner:
         max_fee_per_gas, max_priority_fee_per_gas = self.operation_gas_service.compute_fee_caps(
             chain,
             base_fee_per_gas=readings.block_heads.latest.base_fee_per_gas,
-            suggested_priority_fee=self.pass_reader.get_suggested_priority_fee(readings),
+            suggested_priority_fee=get_suggested_priority_fee(readings),
         )
         # Before the estimate: a node estimates a native transfer beyond the balance as an error, not a revert.
         if operation.kind == OperationKind.REFUND and not await self.operation_gas_service.can_pay(
@@ -317,7 +318,7 @@ class SettlementRunner:
         )
         # A native return left a reserve for this gas limit at the fee cap.
         is_native_return = operation.kind == OperationKind.TREASURY_RETURN and operation.token_address is None
-        gas_price = ChainFactsService().get_maximum_fee_per_gas_wei(chain) if is_native_return else max_fee_per_gas
+        gas_price = get_maximum_fee_per_gas_wei(chain) if is_native_return else max_fee_per_gas
         if not await self.operation_gas_service.can_pay(
             operation,
             endpoint=endpoint,
@@ -348,7 +349,7 @@ class SettlementRunner:
                     OperatorNonce(chain_key=chain.key, operator_address=account.address, next_nonce=chain_nonce)
                 )
             if chain_nonce > nonce_row.next_nonce:
-                if self.pass_reader.get_key_status(readings, address=account.address) != OperatorKeyStatus.RETIRED:
+                if get_key_status(readings, address=account.address) != OperatorKeyStatus.RETIRED:
                     # The key signed nonces this allocator never handed out: used outside this system (2026-10-13).
                     await self.freeze_key_used_elsewhere(
                         session,
@@ -504,16 +505,15 @@ class SettlementRunner:
         """``attempts`` are the operation's attempts as the pass read them; only this step adds one, so they are all
         of them, and the pass read every one's receipt."""
         for attempt in attempts:
-            if receipt := self.pass_reader.get_receipt(readings, transaction_hash=attempt.transaction_hash):
+            if receipt := get_receipt(readings, transaction_hash=attempt.transaction_hash):
                 await self.record_mined(operation.id, attempt_id=attempt.id, receipt=receipt)
                 return
         newest_attempt = attempts[-1]
         if (latest_nonce := readings.latest_nonce_by_address.get(operation.operator_address)) is None:
             raise httpx.TransportError(f"the pass read no nonce of the key of broadcast operation {operation.id}")
-        newest_attempt_aged = newest_attempt.created_at < datetime.now(UTC) - NONCE_TAKEN_ELSEWHERE_AFTER
-        key_frozen = (
-            self.pass_reader.get_key_status(readings, address=operation.operator_address) == OperatorKeyStatus.FROZEN
-        )
+        # No receipt for any attempt while the key's nonce at `latest` moved past ours: something else used the nonce.
+        newest_attempt_aged = newest_attempt.created_at < datetime.now(UTC) - timedelta(minutes=5)
+        key_frozen = get_key_status(readings, address=operation.operator_address) == OperatorKeyStatus.FROZEN
         if key_frozen and (operation.kind in DEPOSIT_SWEEP_KINDS or operation.kind == OperationKind.TOP_UP):
             # A sweep is asked for again on another key, whether or not its nonce was used; a top-up its frozen key
             # sends is never sent again (its recipient may be that key), and another key may send it next look.
@@ -600,7 +600,7 @@ class SettlementRunner:
             chain,
             newest_attempt=newest_attempt,
             base_fee_per_gas=readings.block_heads.latest.base_fee_per_gas,
-            suggested_priority_fee=self.pass_reader.get_suggested_priority_fee(readings),
+            suggested_priority_fee=get_suggested_priority_fee(readings),
         )
         if replacement_fee_caps is None:
             await self.broadcast_attempt(newest_attempt, operation=operation, endpoint=endpoint)
@@ -699,7 +699,7 @@ class SettlementRunner:
             return
         if readings.block_heads.finalized.number < operation.block_number:
             return
-        if (receipt := self.pass_reader.get_receipt(readings, transaction_hash=operation.transaction_hash)) is None:
+        if (receipt := get_receipt(readings, transaction_hash=operation.transaction_hash)) is None:
             # Reorged out before finality: back to reconciling every attempt.
             async with self.session_factory() as session, session.begin():
                 locked = await SettlementRepository(session=session).get_operation(operation.id, lock=True)

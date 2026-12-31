@@ -11,7 +11,7 @@ from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import get_maximum_fee_per_gas_wei
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.settlements.models import AbandonedNonceFill
 from app.payments.settlements.operation_gas_service import OperationGasService
@@ -65,7 +65,7 @@ class AbandonedNonceService:
             )
 
         base_fee_per_gas, suggested_priority_fee, gas_limit = await self.rpc_client.call_with_failover(read_fee_inputs)
-        fee_cap = ChainFactsService().get_maximum_fee_per_gas_wei(self.chain)
+        fee_cap = get_maximum_fee_per_gas_wei(self.chain)
         current_max_fee, current_priority_fee = self.operation_gas_service.compute_fee_caps(
             self.chain, base_fee_per_gas=base_fee_per_gas, suggested_priority_fee=suggested_priority_fee
         )

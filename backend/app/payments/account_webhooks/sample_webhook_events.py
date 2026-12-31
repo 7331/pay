@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from pydantic import JsonValue
 
 from app.payments.account_webhooks.enums import WebhookTestEventType
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import get_native_asset, takes_invoices
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.chains.service import ChainsService, present_asset, present_chain
@@ -24,7 +24,7 @@ from app.payments.invoices.enums import (
     RefundUnavailableReason,
     StrayRefundHandling,
 )
-from app.payments.invoices.invoice_presenter import InvoicePresenter
+from app.payments.invoices.invoice_presenter import build_payment_uri
 from app.payments.invoices.models import (
     EstimatedValue,
     InvoiceAccountResponse,
@@ -41,7 +41,7 @@ from app.payments.static_deposit_addresses.models import (
     DepositAddressResponse,
     DepositAddressSweep,
 )
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.decimal_amount_formatter import format_decimal_text
 
 SAMPLE_STATIC_DEPOSIT_ADDRESS_EVENT_TYPES = frozenset(StaticDepositAddressEventType).intersection(WebhookTestEventType)
 
@@ -54,16 +54,6 @@ SAMPLE_SWEEP_HASH = "0x" + "5eef" * 16
 SAMPLE_STRAY_HASH = "0x" + "57a7" * 16
 SAMPLE_BLOCK_NUMBER = 78_000_000
 SAMPLE_FIAT_AMOUNT = Decimal(5)
-SAMPLE_EUR_PER_USD = Decimal("0.86")
-SAMPLE_ORDER_ID = "test-order-1042"
-SAMPLE_STATIC_DEPOSIT_ADDRESS_ID = "sda_TestSampLe7e57SampLe7e"
-SAMPLE_CUSTOMER_REFERENCE = "test-customer-77"
-SAMPLE_STATIC_DEPOSIT_PAYMENT_ID = "sdp_TestSampLe7e57SampLe7e"
-SAMPLE_STRAY_STATIC_DEPOSIT_PAYMENT_ID = "sdp_TestSampLe7e57StrayPay"
-# A scheduled invoice's sample (2026-10-21): its schedule id is as well-formed and as unknown as the invoice's, and its
-# order id is the schedule's prefix and the period's day, as a real one's (payments/invoice_schedules).
-SAMPLE_INVOICE_SCHEDULE_ID = "sch_TestSampLe7e57SampLe7e"
-SAMPLE_SCHEDULED_ORDER_ID_PREFIX = "test-plan-77"
 
 
 class SampleWebhookEventBuilder:
@@ -73,12 +63,11 @@ class SampleWebhookEventBuilder:
         self.chains_service = chains_service
         self.public_base_url = public_base_url
         self.destination_address = destination_address
-        self.decimal_amount_formatter = DecimalAmountFormatter()
 
     def choose_sample_chain(self) -> EVMChainConfiguration:
         """The first EVM chain taking invoices, else the first EVM chain."""
         evm_chains = [
-            chain for chain in self.chains_service.evm_chains if ChainFactsService().takes_invoices(chain)
+            chain for chain in self.chains_service.evm_chains if takes_invoices(chain)
         ] or self.chains_service.evm_chains
         if not evm_chains:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_NOT_ENABLED)
@@ -92,7 +81,7 @@ class SampleWebhookEventBuilder:
         """The account view of the sample invoice as it stands right after ``event_type``."""
         chain = self.choose_sample_chain()
         asset = self.choose_sample_asset(chain)
-        native_asset = ChainFactsService().get_native_asset(chain)
+        native_asset = get_native_asset(chain)
         amount_due = SAMPLE_FIAT_AMOUNT
         received = {
             "invoice.payment_detected": Decimal(0),
@@ -130,7 +119,7 @@ class SampleWebhookEventBuilder:
                 InvoicePublicPayment(
                     transaction_hash=SAMPLE_PAYMENT_HASH,
                     from_address=SAMPLE_PAYER_ADDRESS,
-                    amount=self.decimal_amount_formatter.format_decimal_text(payment_amount),
+                    amount=format_decimal_text(payment_amount),
                     block_number=SAMPLE_BLOCK_NUMBER,
                     is_final=payment_is_final,
                 )
@@ -143,7 +132,7 @@ class SampleWebhookEventBuilder:
                 InvoiceSweep(
                     transaction_hash=SAMPLE_SWEEP_HASH,
                     asset_symbol=asset.symbol,
-                    amount=self.decimal_amount_formatter.format_decimal_text(amount_due),
+                    amount=format_decimal_text(amount_due),
                     status=InvoiceSweepStatus.FINAL,
                 )
             ],
@@ -184,7 +173,7 @@ class SampleWebhookEventBuilder:
         sample_metadata: dict[str, JsonValue] = {"test": True, "plan": "premium"}
         # A scheduled invoice is made at its period's start.
         schedule_period_start = created_at.replace(microsecond=0) if is_scheduled else None
-        order_id = f"{SAMPLE_SCHEDULED_ORDER_ID_PREFIX}-{created_at:%Y%m%d}" if is_scheduled else SAMPLE_ORDER_ID
+        order_id = f"test-plan-77-{created_at:%Y%m%d}" if is_scheduled else "test-order-1042"
         return InvoiceAccountResponse(
             id=SAMPLE_INVOICE_ID,
             url=f"{self.public_base_url}/i/{SAMPLE_INVOICE_ID}",
@@ -197,13 +186,13 @@ class SampleWebhookEventBuilder:
             asset=present_asset(asset),
             payment_options=[],
             deposit_address=SAMPLE_DEPOSIT_ADDRESS,
-            amount_due=self.decimal_amount_formatter.format_decimal_text(amount_due),
-            amount_received=self.decimal_amount_formatter.format_decimal_text(received),
-            amount_remaining=self.decimal_amount_formatter.format_decimal_text(remaining),
+            amount_due=format_decimal_text(amount_due),
+            amount_received=format_decimal_text(received),
+            amount_remaining=format_decimal_text(remaining),
             price=InvoicePrice(amount=f"{SAMPLE_FIAT_AMOUNT:.2f}", currency="USD"),
             estimated_value=EstimatedValue(
                 usd=f"{SAMPLE_FIAT_AMOUNT:.2f}",
-                eur=f"{SAMPLE_FIAT_AMOUNT * SAMPLE_EUR_PER_USD:.2f}",
+                eur=f"{SAMPLE_FIAT_AMOUNT * Decimal('0.86'):.2f}",
             ),
             quote=InvoiceQuote(asset_price_usd="1", expires_at=expires_at),
             note=note,
@@ -211,7 +200,7 @@ class SampleWebhookEventBuilder:
             success_url=None,
             expires_at=expires_at,
             underpaid_open_until=None,
-            payment_uri=InvoicePresenter().build_payment_uri(
+            payment_uri=build_payment_uri(
                 chain=chain,
                 asset=asset,
                 deposit_address=SAMPLE_DEPOSIT_ADDRESS,
@@ -243,7 +232,10 @@ class SampleWebhookEventBuilder:
             metadata=sample_metadata,
             underpayment_tolerance_percent="1",
             payment_link_id=None,
-            schedule_id=SAMPLE_INVOICE_SCHEDULE_ID if is_scheduled else None,
+            # A scheduled invoice's sample (2026-10-21): its schedule id is as well-formed and as unknown as the
+            # invoice's, and its order id is the schedule's prefix and the period's day, as a real one's
+            # (payments/invoice_schedules).
+            schedule_id="sch_TestSampLe7e57SampLe7e" if is_scheduled else None,
             schedule_period_start=schedule_period_start,
             paid_at=now - timedelta(minutes=2) if is_paid else None,
             callback_url=None,
@@ -259,12 +251,12 @@ class SampleWebhookEventBuilder:
         is native coin, which no Transfer log explains, so it has no sender or transaction hash."""
         chain = self.choose_sample_chain()
         asset = self.choose_sample_asset(chain)
-        native_asset = ChainFactsService().get_native_asset(chain)
+        native_asset = get_native_asset(chain)
         is_stray = event_type == StaticDepositAddressEventType.STRAY_PAYMENT
         paid_at = now - timedelta(minutes=2)
         deposit_address_response = DepositAddressResponse(
-            id=SAMPLE_STATIC_DEPOSIT_ADDRESS_ID,
-            customer_reference=SAMPLE_CUSTOMER_REFERENCE,
+            id="sda_TestSampLe7e57SampLe7e",
+            customer_reference="test-customer-77",
             chain=present_chain(chain),
             asset_symbols=[asset.symbol],
             address=SAMPLE_DEPOSIT_ADDRESS,
@@ -280,11 +272,9 @@ class SampleWebhookEventBuilder:
         match event_type:
             case StaticDepositAddressEventType.PAYMENT_RECEIVED | StaticDepositAddressEventType.STRAY_PAYMENT:
                 payment = DepositAddressPayment(
-                    id=SAMPLE_STRAY_STATIC_DEPOSIT_PAYMENT_ID if is_stray else SAMPLE_STATIC_DEPOSIT_PAYMENT_ID,
+                    id="sdp_TestSampLe7e57StrayPay" if is_stray else "sdp_TestSampLe7e57SampLe7e",
                     asset_symbol=native_asset.symbol if is_stray else asset.symbol,
-                    amount="12.5"
-                    if is_stray
-                    else self.decimal_amount_formatter.format_decimal_text(SAMPLE_FIAT_AMOUNT),
+                    amount="12.5" if is_stray else format_decimal_text(SAMPLE_FIAT_AMOUNT),
                     value_usd=None if is_stray else SAMPLE_FIAT_AMOUNT,
                     asset_price_usd=None if is_stray else Decimal(1),
                     is_credited=not is_stray,

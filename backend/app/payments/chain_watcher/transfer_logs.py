@@ -10,11 +10,6 @@ from app.infrastructure.evm_rpc_api.multicall3_codec import TRANSFER_TOPIC
 from app.payments.invoices.models import AttributedPayment, PaymentOnChain, UnfinalPayment, WatchedDeposit
 from app.payments.static_deposit_addresses.models import StaticDepositTransfer
 
-ADDRESSES_PER_LOG_FILTER = 100
-# An endpoint that cannot serve this many blocks a read would make a catch-up crawl, so the next one is tried. Five
-# such ranges a tick still outrun Polygon's 2 s blocks many times over.
-MINIMUM_LOG_RANGE_BLOCKS = 100
-
 
 def encode_address_topic(address: str) -> str:
     """The address as an indexed event topic, 32 bytes of lower case hex."""

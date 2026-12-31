@@ -21,16 +21,10 @@ from app.payments.payment_links.models import (
     PaymentLinkPublicResponse,
 )
 from app.payments.payment_links.service import PaymentLinkService
+from app.shared.configuration import API_PREFIX, DEFAULT_PAGE_LIMIT
 from app.shared.enums import RequestErrorCode
-from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import (
-    API_PREFIX,
-    DEFAULT_PAGE_LIMIT,
-    NO_STORE_HEADERS,
-    PUBLIC_ID_RANDOM_PART,
-    PageCursor,
-    PageLimit,
-)
+from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.path_parameters import NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART, PageCursor, PageLimit
 
 payment_links_router = APIRouter(prefix=API_PREFIX, tags=["payment links"])
 
@@ -48,7 +42,7 @@ PAYMENT_LINK_READ_ERRORS = (RequestErrorCode.VALIDATION_ERROR, PaymentLinkErrorC
 @payment_links_router.post(
     "/payment-links",
     status_code=201,
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         RequestErrorCode.AMOUNT_INVALID,
         RequestErrorCode.AMOUNT_HAS_TOO_MANY_DECIMALS,
@@ -84,9 +78,7 @@ async def create_payment_link(
 
 @payment_links_router.get(
     "/payment-links",
-    responses=ErrorResponseDescriber().describe_error_responses(
-        RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.CURSOR_INVALID
-    ),
+    responses=describe_error_responses(RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.CURSOR_INVALID),
 )
 async def list_payment_links(
     *,
@@ -103,7 +95,7 @@ async def list_payment_links(
 
 @payment_links_router.get(
     "/payment-links/{payment_link_id}",
-    responses=ErrorResponseDescriber().describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
+    responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
 )
 async def read_payment_link(
     payment_link_id: PaymentLinkIDPath,
@@ -117,9 +109,7 @@ async def read_payment_link(
 
 @payment_links_router.get(
     "/payment-links/{payment_link_id}/invoices",
-    responses=ErrorResponseDescriber().describe_error_responses(
-        *PAYMENT_LINK_READ_ERRORS, RequestErrorCode.CURSOR_INVALID
-    ),
+    responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS, RequestErrorCode.CURSOR_INVALID),
 )
 async def list_payment_link_invoices(
     payment_link_id: PaymentLinkIDPath,
@@ -137,9 +127,7 @@ async def list_payment_link_invoices(
 
 @payment_links_router.post(
     "/payment-links/{payment_link_id}/close",
-    responses=ErrorResponseDescriber().describe_error_responses(
-        *PAYMENT_LINK_READ_ERRORS, AccountErrorCode.ORIGIN_MISMATCH
-    ),
+    responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS, AccountErrorCode.ORIGIN_MISMATCH),
 )
 async def close_payment_link(
     payment_link_id: PaymentLinkIDPath,
@@ -153,7 +141,7 @@ async def close_payment_link(
 
 @payment_links_router.get(
     "/public/payment-links/{payment_link_id}",
-    responses=ErrorResponseDescriber().describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
+    responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
 )
 async def read_public_payment_link(
     payment_link_id: PaymentLinkIDPath, *, response: Response, payment_link_service: PaymentLinkServiceDependency
@@ -165,7 +153,7 @@ async def read_public_payment_link(
 @payment_links_router.post(
     "/public/payment-links/{payment_link_id}/invoices",
     status_code=201,
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PAYMENT_LINK_READ_ERRORS,
         RequestErrorCode.TOO_MANY_OPEN_INVOICES,
         RequestErrorCode.PUBLIC_INVOICE_CAPACITY_REACHED,

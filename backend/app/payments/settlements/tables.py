@@ -20,9 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.infrastructure.postgres.base import Base, BaseUnits, build_postgres_enum
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.settlements.enums import OperationKind, OperationStatus, OperatorKeyStatus
-
-ADDRESS_LENGTH = 42
-HASH_LENGTH = 66
+from app.shared.configuration import EVM_ADDRESS_LENGTH, EVM_HASH_LENGTH
 
 
 class OutgoingOperation(Base):
@@ -66,28 +64,28 @@ class OutgoingOperation(Base):
     # foreign key: settlements sits below static_deposit_addresses.
     static_deposit_address_id: Mapped[str | None] = mapped_column(String(26))
     chain_key: Mapped[str] = mapped_column(String(32))
-    operator_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
+    operator_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH))
     nonce: Mapped[int | None] = mapped_column(BigInteger)
     # Sweep and static deposit sweep: the deposit, its salt and destination. Refund, top-up and treasury return:
     # recipient (a top-up's is its own key, a return's the treasury Safe), asset and amount. Safe creation: recipient
     # is the predicted Safe.
-    deposit_address: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    deposit_address: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     invoice_salt: Mapped[bytes | None] = mapped_column(LargeBinary(32))
-    destination_address: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    destination_address: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     # Sweep only: tokens the owner left out by hand (``sweep-invoice --skip-token``), never listed even when held, so
     # a token that reverts its transfer (a frozen or paused one) does not hold up the rest of the deposit.
     skipped_token_addresses: Mapped[list[str]] = mapped_column(
-        ARRAY(String(ADDRESS_LENGTH)), default=list, server_default=text("'{}'")
+        ARRAY(String(EVM_ADDRESS_LENGTH)), default=list, server_default=text("'{}'")
     )
-    recipient_address: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    recipient_address: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     asset_symbol: Mapped[str | None] = mapped_column(String(16))
     # None for the native coin.
-    token_address: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    token_address: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     amount_base_units: Mapped[int | None] = mapped_column(BaseUnits)
     # The attempt that mined, and what moved as read from its receipt.
-    transaction_hash: Mapped[str | None] = mapped_column(String(HASH_LENGTH))
+    transaction_hash: Mapped[str | None] = mapped_column(String(EVM_HASH_LENGTH))
     block_number: Mapped[int | None] = mapped_column(BigInteger)
-    block_hash: Mapped[str | None] = mapped_column(String(HASH_LENGTH))
+    block_hash: Mapped[str | None] = mapped_column(String(EVM_HASH_LENGTH))
     moved_base_units: Mapped[int | None] = mapped_column(BaseUnits)
     failure_reason: Mapped[str | None] = mapped_column(String(200))
 
@@ -100,14 +98,14 @@ class OutgoingAttempt(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     operation_id: Mapped[int] = mapped_column(ForeignKey("outgoing_operations.id"), index=True)
     raw_transaction: Mapped[bytes] = mapped_column(LargeBinary)
-    transaction_hash: Mapped[str] = mapped_column(String(HASH_LENGTH), unique=True)
+    transaction_hash: Mapped[str] = mapped_column(String(EVM_HASH_LENGTH), unique=True)
     gas_limit: Mapped[int] = mapped_column(BigInteger)
     max_fee_per_gas: Mapped[int] = mapped_column(BaseUnits)
     max_priority_fee_per_gas: Mapped[int] = mapped_column(BaseUnits)
     last_broadcast_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     receipt_succeeded: Mapped[bool | None] = mapped_column(Boolean)
     receipt_block_number: Mapped[int | None] = mapped_column(BigInteger)
-    receipt_block_hash: Mapped[str | None] = mapped_column(String(HASH_LENGTH))
+    receipt_block_hash: Mapped[str | None] = mapped_column(String(EVM_HASH_LENGTH))
     receipt_gas_used: Mapped[int | None] = mapped_column(BigInteger)
     receipt_effective_gas_price: Mapped[int | None] = mapped_column(BaseUnits)
 
@@ -118,7 +116,7 @@ class OperatorNonce(Base):
     __tablename__ = "operator_nonces"
 
     chain_key: Mapped[str] = mapped_column(String(32), primary_key=True)
-    operator_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH), primary_key=True)
+    operator_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH), primary_key=True)
     next_nonce: Mapped[int] = mapped_column(BigInteger)
 
 
@@ -131,7 +129,7 @@ class OperatorKeyState(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     chain_key: Mapped[str] = mapped_column(String(32))
-    operator_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
+    operator_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH))
     role: Mapped[OperatorKeyRole] = mapped_column(build_postgres_enum(OperatorKeyRole, name="operator_key_role"))
     status: Mapped[OperatorKeyStatus] = mapped_column(
         build_postgres_enum(OperatorKeyStatus, name="operator_key_status")
@@ -148,7 +146,7 @@ class RefundOffer(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     invoice_id: Mapped[str] = mapped_column(String(26), index=True)
     nonce: Mapped[str] = mapped_column(String(64), unique=True)
-    sender_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
+    sender_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH))
     asset_symbol: Mapped[str] = mapped_column(String(16))
     amount_base_units: Mapped[int] = mapped_column(BaseUnits)
     message: Mapped[str] = mapped_column(Text)

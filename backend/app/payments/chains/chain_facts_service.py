@@ -1,3 +1,6 @@
+"""Answers what a chain's configuration implies: its assets by symbol, its fee limits in wei, its block counts, and
+whether it takes invoices or has a treasury."""
+
 from decimal import ROUND_CEILING, Decimal
 
 from app.payments.chains.enums import OperatorKeyRole
@@ -14,62 +17,69 @@ from app.payments.chains.models import (
 DEFAULT_ACCEPTED_ASSET_SYMBOLS = ("POL", "ETH", "USDC", "USDT")
 
 
-class ChainFactsService:
-    """Answers what a chain's configuration implies: its assets by symbol, its fee limits in wei, its block counts, and
-    whether it takes invoices or has a treasury."""
+def takes_invoices(chain: ChainConfiguration) -> bool:
+    """Whether a new invoice can be made on this chain right now."""
+    match chain:
+        case EVMChainConfiguration():
+            return chain.factory_address is not None
+        case MoneroChainConfiguration():
+            # Always: an account with a Monero wallet on the chain makes XMR invoices and links;
+            # signed out, or with no wallet, creation answers `chain_kind_not_supported` or `monero_wallet_missing`.
+            return True
+        case _:
+            raise NotImplementedError
 
-    def takes_invoices(self, chain: ChainConfiguration) -> bool:
-        """Whether a new invoice can be made on this chain right now."""
-        match chain:
-            case EVMChainConfiguration():
-                return chain.factory_address is not None
-            case MoneroChainConfiguration():
-                # Always: an account with a Monero wallet on the chain makes XMR invoices and links;
-                # signed out, or with no wallet, creation answers `chain_kind_not_supported` or `monero_wallet_missing`.
-                return True
-            case _:
-                raise NotImplementedError
 
-    def find_asset(self, chain: ChainConfiguration, *, symbol: str) -> AssetConfiguration | None:
-        """Case-insensitive, so a request may say ``usdc.e`` or ``USDC.E`` for ``USDC.e``; configuration rejects two
-        symbols that differ only in case."""
-        folded_symbol = symbol.casefold()
-        return next((asset for asset in chain.assets if asset.symbol.casefold() == folded_symbol), None)
+def find_asset(chain: ChainConfiguration, *, symbol: str) -> AssetConfiguration | None:
+    """Case-insensitive, so a request may say ``usdc.e`` or ``USDC.E`` for ``USDC.e``; configuration rejects two
+    symbols that differ only in case."""
+    folded_symbol = symbol.casefold()
+    return next((asset for asset in chain.assets if asset.symbol.casefold() == folded_symbol), None)
 
-    def get_native_asset(self, chain: ChainConfiguration) -> AssetConfiguration:
-        return next(asset for asset in chain.assets if asset.token_address is None)
 
-    def list_default_accepted_asset_symbols(self, chain: ChainConfiguration) -> list[str]:
-        """``DEFAULT_ACCEPTED_ASSET_SYMBOLS`` this chain lists, in its order; the first asset when it lists none."""
-        listed_defaults = [asset.symbol for asset in chain.assets if asset.symbol in DEFAULT_ACCEPTED_ASSET_SYMBOLS]
-        return listed_defaults or [chain.assets[0].symbol]
+def get_native_asset(chain: ChainConfiguration) -> AssetConfiguration:
+    return next(asset for asset in chain.assets if asset.token_address is None)
 
-    def order_accepted_asset_symbols(self, chain: ChainConfiguration, *, asset_symbols: list[str]) -> list[str]:
-        """The chain's symbols among ``asset_symbols`` (case-insensitive), in the chain's order, each once; unknown
-        ones dropped."""
-        folded_symbols = {symbol.casefold() for symbol in asset_symbols}
-        return [asset.symbol for asset in chain.assets if asset.symbol.casefold() in folded_symbols]
 
-    def list_token_addresses(self, chain: EVMChainConfiguration) -> list[str]:
-        return [asset.token_address for asset in chain.assets if asset.token_address is not None]
+def list_default_accepted_asset_symbols(chain: ChainConfiguration) -> list[str]:
+    """``DEFAULT_ACCEPTED_ASSET_SYMBOLS`` this chain lists, in its order; the first asset when it lists none."""
+    listed_defaults = [asset.symbol for asset in chain.assets if asset.symbol in DEFAULT_ACCEPTED_ASSET_SYMBOLS]
+    return listed_defaults or [chain.assets[0].symbol]
 
-    def get_minimum_priority_fee_per_gas_wei(self, chain: EVMChainConfiguration) -> int:
-        return int(chain.minimum_priority_fee_gwei.scaleb(9))
 
-    def get_maximum_fee_per_gas_wei(self, chain: EVMChainConfiguration) -> int:
-        return int(chain.maximum_fee_per_gas_gwei.scaleb(9))
+def order_accepted_asset_symbols(chain: ChainConfiguration, *, asset_symbols: list[str]) -> list[str]:
+    """The chain's symbols among ``asset_symbols`` (case-insensitive), in the chain's order, each once; unknown
+    ones dropped."""
+    folded_symbols = {symbol.casefold() for symbol in asset_symbols}
+    return [asset.symbol for asset in chain.assets if asset.symbol.casefold() in folded_symbols]
 
-    def count_blocks_in_seconds(self, chain: EVMChainConfiguration, *, seconds: float) -> int:
-        """How many of this chain's blocks span ``seconds``, rounded up, at least 1."""
-        return max(1, int((Decimal(str(seconds)) / chain.seconds_per_block).to_integral_value(ROUND_CEILING)))
 
-    def has_enabled_treasury(self, chain: EVMChainConfiguration) -> bool:
-        return chain.treasury.treasury_safe_address is not None and chain.treasury.allowance_module_address is not None
+def list_token_addresses(chain: EVMChainConfiguration) -> list[str]:
+    return [asset.token_address for asset in chain.assets if asset.token_address is not None]
 
-    def list_top_up_assets(self, chain: EVMChainConfiguration) -> list[AssetConfiguration]:
-        """The native coin (gas) and every asset a top-up rule names, in the chain's order."""
-        symbols = {self.get_native_asset(chain).symbol, *(rule.asset_symbol for rule in chain.treasury.top_up_rules)}
-        return [asset for asset in chain.assets if asset.symbol in symbols]
 
-    def list_top_up_rules(self, chain: EVMChainConfiguration, *, role: OperatorKeyRole) -> list[TopUpRule]:
-        return [rule for rule in chain.treasury.top_up_rules if rule.role == role]
+def get_minimum_priority_fee_per_gas_wei(chain: EVMChainConfiguration) -> int:
+    return int(chain.minimum_priority_fee_gwei.scaleb(9))
+
+
+def get_maximum_fee_per_gas_wei(chain: EVMChainConfiguration) -> int:
+    return int(chain.maximum_fee_per_gas_gwei.scaleb(9))
+
+
+def count_blocks_in_seconds(chain: EVMChainConfiguration, *, seconds: float) -> int:
+    """How many of this chain's blocks span ``seconds``, rounded up, at least 1."""
+    return max(1, int((Decimal(str(seconds)) / chain.seconds_per_block).to_integral_value(ROUND_CEILING)))
+
+
+def has_enabled_treasury(chain: EVMChainConfiguration) -> bool:
+    return chain.treasury.treasury_safe_address is not None and chain.treasury.allowance_module_address is not None
+
+
+def list_top_up_assets(chain: EVMChainConfiguration) -> list[AssetConfiguration]:
+    """The native coin (gas) and every asset a top-up rule names, in the chain's order."""
+    symbols = {get_native_asset(chain).symbol, *(rule.asset_symbol for rule in chain.treasury.top_up_rules)}
+    return [asset for asset in chain.assets if asset.symbol in symbols]
+
+
+def list_top_up_rules(chain: EVMChainConfiguration, *, role: OperatorKeyRole) -> list[TopUpRule]:
+    return [rule for rule in chain.treasury.top_up_rules if rule.role == role]

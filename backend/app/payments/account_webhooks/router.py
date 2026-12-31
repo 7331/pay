@@ -24,9 +24,10 @@ from app.payments.accounts.enums import AccountErrorCode
 from app.payments.accounts.models import FreshPasskeyCheckRequest
 from app.payments.accounts.router import FRESH_PASSKEY_CHECK_ERRORS
 from app.payments.chains.enums import ChainErrorCode
+from app.shared.configuration import API_PREFIX
 from app.shared.enums import RequestErrorCode
-from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART
+from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.path_parameters import NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART
 
 account_webhooks_router = APIRouter(prefix=API_PREFIX)
 
@@ -72,7 +73,7 @@ async def create_account_webhook_change_options(
 @account_webhooks_router.put(
     "/account/webhook",
     tags=["webhooks"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         RequestErrorCode.WEBHOOK_URL_INVALID,
@@ -98,7 +99,7 @@ async def set_account_webhook(
 @account_webhooks_router.post(
     "/account/webhook/secret-rotation",
     tags=["webhooks"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         *FRESH_PASSKEY_CHECK_ERRORS,
@@ -131,7 +132,7 @@ async def remove_account_webhook(
     "/account/webhook/test-events",
     status_code=status.HTTP_202_ACCEPTED,
     tags=["webhooks"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountWebhookErrorCode.WEBHOOK_NOT_SET,
@@ -154,7 +155,7 @@ async def send_account_webhook_test_event(
     "/account/webhook/deliveries/{delivery_id}/resend",
     status_code=status.HTTP_202_ACCEPTED,
     tags=["webhooks"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountWebhookErrorCode.WEBHOOK_NOT_SET,
@@ -197,7 +198,7 @@ async def create_account_discord_webhook_change_options(
 @account_webhooks_router.put(
     "/account/discord-webhook",
     tags=["webhooks"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountWebhookErrorCode.DISCORD_WEBHOOK_URL_INVALID,
@@ -226,7 +227,7 @@ async def set_account_discord_webhook(
 @account_webhooks_router.put(
     "/account/discord-webhook/operator-alert-repeat",
     tags=["webhooks"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountWebhookErrorCode.NOT_OPERATOR_ACCOUNT,
@@ -259,7 +260,7 @@ async def remove_account_discord_webhook(
     "/account/discord-webhook/test-messages",
     status_code=status.HTTP_202_ACCEPTED,
     tags=["webhooks"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         AccountErrorCode.ORIGIN_MISMATCH, AccountWebhookErrorCode.DISCORD_WEBHOOK_NOT_SET
     ),
 )

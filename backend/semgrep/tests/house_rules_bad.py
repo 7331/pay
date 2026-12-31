@@ -13,7 +13,7 @@ import aiohttp
 import requests
 from pydantic import BaseModel
 
-from app.lifespan.resources import APIResources
+from app.lifespan.models import APIResources
 from app.payments.invoices.models import Invoice
 
 

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Path, Response
 from pydantic import JsonValue, SecretStr
 
 from app.lifespan.dependencies import ClientIPAddressDependency, ResourcesDependency
+from app.payments.accounts.configuration import ACCOUNT_SESSION_LIFETIME
 from app.payments.accounts.dependencies import (
     ACCOUNT_SESSION_COOKIE_NAME,
     AccountAccessDependency,
@@ -31,14 +32,15 @@ from app.payments.accounts.models import (
     SignUpOptionsRequest,
     UpdateAccountRequest,
 )
-from app.payments.accounts.service import ACCOUNT_SESSION_LIFETIME, AccountService
+from app.payments.accounts.service import AccountService
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.sign_up_screening.dependencies import SignUpScreeningServiceDependency
 from app.payments.sign_up_screening.enums import SignUpErrorCode
+from app.shared.configuration import API_PREFIX
 from app.shared.enums import RequestErrorCode
-from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART, AccountPasskeyIDPath
+from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.path_parameters import NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART, AccountPasskeyIDPath
 
 accounts_router = APIRouter(prefix=API_PREFIX)
 
@@ -71,7 +73,7 @@ def start_session_response(
 @accounts_router.post(
     "/accounts/registration-options",
     tags=["accounts"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.USERNAME_TAKEN,
@@ -107,7 +109,7 @@ async def create_sign_up_options(
     "/accounts",
     status_code=201,
     tags=["accounts"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.PASSKEY_RESPONSE_INVALID,
@@ -151,7 +153,7 @@ async def list_account_passkeys(
 @accounts_router.patch(
     "/account/passkeys/{account_passkey_id}",
     tags=["passkeys"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR, AccountErrorCode.ORIGIN_MISMATCH, AccountErrorCode.ACCOUNT_PASSKEY_NOT_FOUND
     ),
 )
@@ -179,7 +181,7 @@ async def create_sign_in_options(
     "/sessions",
     status_code=201,
     tags=["accounts"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.PASSKEY_RESPONSE_INVALID,
@@ -218,7 +220,7 @@ async def read_current_session(
 @accounts_router.patch(
     "/account",
     tags=["accounts"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.SUPPORT_CONTACT_INVALID,
@@ -259,7 +261,7 @@ async def create_api_token_options(
     "/account/api-tokens",
     status_code=201,
     tags=["accounts"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR, AccountErrorCode.ORIGIN_MISMATCH, *FRESH_PASSKEY_CHECK_ERRORS
     ),
 )

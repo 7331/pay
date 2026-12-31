@@ -21,9 +21,6 @@ logger = structlog.get_logger(__name__)
 
 LATEST_ROUND_DATA_SELECTOR = function_signature_to_4byte_selector("latestRoundData()")
 DECIMALS_SELECTOR = function_signature_to_4byte_selector("decimals()")
-# One hour after the sequencer is back: Chainlink's own example value.
-SEQUENCER_GRACE_PERIOD_SECONDS = 3600
-SEQUENCER_ANSWER_UP = 0
 
 
 class ChainlinkAPIClient:
@@ -114,11 +111,12 @@ class ChainlinkAPIClient:
             )
         except DecodingError as error:
             raise httpx.RemoteProtocolError("the sequencer uptime feed returned undecodable data") from error
-        if answer != SEQUENCER_ANSWER_UP:
+        if answer != 0:
             return "the sequencer is reported down"
         if started_at == 0:
             return "the sequencer uptime feed is not initialized"
-        if now_timestamp - started_at <= SEQUENCER_GRACE_PERIOD_SECONDS:
+        # One hour after the sequencer is back: Chainlink's own example value.
+        if now_timestamp - started_at <= 3600:
             return f"the sequencer came back {max(0, now_timestamp - started_at)} s ago, inside its grace period"
         return None
 

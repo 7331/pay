@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from eth_abi import encode
 from eth_account import Account
 from eth_utils import keccak
+from flow_checks import require
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
 
@@ -17,7 +18,6 @@ class InvoicePaymentScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.api = stack.api
@@ -53,8 +53,8 @@ class InvoicePaymentScenarios:
             invoice_id, description="final sweep", condition=self.api.is_last_sweep_final
         )
         destination_balance = await self.chain.read_usdc_balance(destination)
-        self.checks.require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
-        self.checks.require(
+        require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
+        require(
             destination_balance == amount_base_units,
             message=f"destination holds {destination_balance}, expected {amount_base_units}",
         )
@@ -88,8 +88,8 @@ class InvoicePaymentScenarios:
             invoice_id, description="final sweep", condition=self.api.is_last_sweep_final
         )
         destination_balance = await self.chain.read_native_balance(destination)
-        self.checks.require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
-        self.checks.require(
+        require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
+        require(
             destination_balance == first_payment_wei + remaining_wei,
             message=f"destination holds {destination_balance} wei",
         )
@@ -125,26 +125,24 @@ class InvoicePaymentScenarios:
             description="final sweep and refund",
             condition=lambda current: self.api.is_last_sweep_final(current) and self.api.is_last_refund_final(current),
         )
-        self.checks.require(invoice["status"] == "overpaid", message=f"status {invoice['status']}, expected overpaid")
+        require(invoice["status"] == "overpaid", message=f"status {invoice['status']}, expected overpaid")
         refunded_wei = await self.chain.read_native_balance(payer) - payer_balance_before_refund
         expected_refund_wei = paid_wei - 2 * self.network.native_unit_wei
         destination_balance = await self.chain.read_native_balance(destination) - destination_balance_before
-        self.checks.require(
+        require(
             refunded_wei == expected_refund_wei,
             message=f"payer got {refunded_wei} wei back, expected {expected_refund_wei}",
         )
-        self.checks.require(
+        require(
             destination_balance == paid_wei, message=f"destination got {destination_balance} wei, expected {paid_wei}"
         )
-        self.checks.require(
-            len(self.documents.read_list(invoice, "refunds")) == 1, message=f"refunds {invoice['refunds']}"
-        )
-        self.checks.require(
+        require(len(self.documents.read_list(invoice, "refunds")) == 1, message=f"refunds {invoice['refunds']}")
+        require(
             self.documents.read_value(invoice, "refund_offer", "unavailable_reason") == "already_refunded",
             message=f"refund offer {invoice['refund_offer']}",
         )
         second_offer_reply = await self.http_client.post(f"{self.api.url}/public/invoices/{invoice_id}/refund-offers")
-        self.checks.require(
+        require(
             second_offer_reply.status_code >= 400,
             message=f"a refund-offers call after the refund got {second_offer_reply.status_code}",
         )
@@ -174,7 +172,7 @@ class InvoicePaymentScenarios:
             condition=lambda current: bool(current["has_late_payment"]) and self.api.is_last_sweep_final(current),
         )
         destination_balance = await self.chain.read_native_balance(destination)
-        self.checks.require(
+        require(
             destination_balance == paid_wei, message=f"destination holds {destination_balance} wei, expected {paid_wei}"
         )
         account_event_types = await self.database.wait_for_account_events(
@@ -220,17 +218,13 @@ class InvoicePaymentScenarios:
         await asyncio.sleep(8)
         invoice = await self.api.read_invoice(invoice_id)
         destination_balance = await self.chain.read_native_balance(destination)
-        self.checks.require(
+        require(
             destination_balance == paid_wei, message=f"destination holds {destination_balance} wei, expected {paid_wei}"
         )
-        self.checks.require(
-            invoice["amount_received"] == "1", message=f"amount_received {invoice['amount_received']}, expected 1"
-        )
+        require(invoice["amount_received"] == "1", message=f"amount_received {invoice['amount_received']}, expected 1")
         # The sweep hid the rise at `latest`; the payment is still attributed once final.
         payment_hashes = [payment["transaction_hash"] for payment in self.documents.read_objects(invoice, "payments")]
-        self.checks.require(
-            payment_hashes == [payment_hash], message=f"payments {invoice['payments']}, expected {payment_hash}"
-        )
+        require(payment_hashes == [payment_hash], message=f"payments {invoice['payments']}, expected {payment_hash}")
         account_event_types = await self.database.wait_for_account_events(invoice_id, expected_types={"invoice.paid"})
         return {"invoice_id": invoice_id, "status": invoice["status"], "sweeps": invoice["sweeps"],
                 "destination_wei": destination_balance, "account_events": account_event_types}  # fmt: skip
@@ -262,26 +256,24 @@ class InvoicePaymentScenarios:
                 condition=lambda current, wanted=expected_status: current["status"] == wanted,
             )
             statuses.append(str(invoice["status"]))
-        self.checks.require(
-            len(self.documents.read_list(invoice, "payments")) == 3, message=f"payments {invoice['payments']}"
-        )
+        require(len(self.documents.read_list(invoice, "payments")) == 3, message=f"payments {invoice['payments']}")
         invoice = await self.api.wait_for_invoice(
             invoice_id,
             description="final sweep and refund",
             condition=lambda current: self.api.is_last_sweep_final(current) and self.api.is_last_refund_final(current),
         )
         refunded_wei = await self.chain.read_native_balance(payer.address) - payer_balance_after_input
-        self.checks.require(
+        require(
             refunded_wei == 20 * self.network.native_unit_wei,
             message=f"payer got {refunded_wei} wei back, expected 20 {self.network.native_symbol}",
         )
-        self.checks.require(
+        require(
             len(self.documents.read_list(invoice, "refunds")) == 1
             and self.documents.read_value(invoice, "refunds", 0, "amount") == "20",
             message=f"refunds {invoice['refunds']}",
         )
         destination_balance = await self.chain.read_native_balance(destination) - destination_balance_before
-        self.checks.require(
+        require(
             destination_balance == 22 * self.network.native_unit_wei,
             message=f"destination got {destination_balance} wei, expected 22 {self.network.native_symbol}",
         )
@@ -327,20 +319,16 @@ class InvoicePaymentScenarios:
         reply = await self.http_client.post(
             f"{self.api.url}/invoices/{invoice_id}/accept-partial-payment", headers=self.api.account_headers
         )
-        self.checks.require(
-            reply.status_code == 200, message=f"accept-partial-payment: {reply.status_code} {reply.text}"
-        )
+        require(reply.status_code == 200, message=f"accept-partial-payment: {reply.status_code} {reply.text}")
         await asyncio.sleep(6)
         operations = int(
             await self.database.run_sql(f"SELECT count(*) FROM outgoing_operations WHERE invoice_id = '{invoice_id}'")
         )
-        self.checks.require(operations == 0, message=f"{operations} operations for an empty deposit")
+        require(operations == 0, message=f"{operations} operations for an empty deposit")
         is_closed = await self.database.read_invoice_flag(invoice_id, condition="closed_at IS NOT NULL")
         invoice = await self.api.read_invoice(invoice_id)
-        self.checks.require(
-            invoice["status"] == "paid" and is_closed, message=f"status {invoice['status']}, closed {is_closed}"
-        )
-        self.checks.require(
+        require(invoice["status"] == "paid" and is_closed, message=f"status {invoice['status']}, closed {is_closed}")
+        require(
             await self.chain.read_native_balance(destination) == self.network.native_unit_wei,
             message=f"the destination lacks the 1 {self.network.native_symbol}",
         )
@@ -367,7 +355,7 @@ class InvoicePaymentScenarios:
                 invoice_id, description="confirming", condition=lambda current: current["status"] == "confirming"
             )
             await self.chain.call("anvil_reorg", 1, [])
-            self.checks.require(
+            require(
                 await self.chain.call("eth_getTransactionReceipt", abandoned_hash) is None,
                 message="the reorged-out payment still has a receipt",
             )
@@ -381,7 +369,7 @@ class InvoicePaymentScenarios:
         # Past the replaced block's finality: still nothing credited, no payment row kept.
         await asyncio.sleep(5)
         invoice = await self.api.read_invoice(invoice_id)
-        self.checks.require(
+        require(
             invoice["status"] == "awaiting_payment"
             and invoice["amount_received"] in {"0", None}
             and not invoice["payments"],
@@ -395,17 +383,15 @@ class InvoicePaymentScenarios:
             invoice_id, description="final sweep", condition=self.api.is_last_sweep_final
         )
         payments = self.documents.read_objects(invoice, "payments")
-        self.checks.require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
-        self.checks.require(
+        require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
+        require(
             [payment["transaction_hash"] for payment in payments] == [payment_hash],
             message=f"payments {payments}, expected only {payment_hash}",
         )
         account_event_types = await self.database.wait_for_account_events(
             invoice_id, expected_types={"invoice.payment_detected", "invoice.paid", "invoice.swept"}
         )
-        self.checks.require(
-            account_event_types.count("invoice.paid") == 1, message=f"account events {account_event_types}"
-        )
+        require(account_event_types.count("invoice.paid") == 1, message=f"account events {account_event_types}")
         return {"invoice_id": invoice_id, "abandoned_transaction": abandoned_hash, "payment": payment_hash,
                 "account_events": account_event_types}  # fmt: skip
 
@@ -458,13 +444,13 @@ class InvoicePaymentScenarios:
             description="credited",
             condition=lambda current: current["status"] in {"paid", "underpaid", "overpaid"},
         )
-        self.checks.require(
+        require(
             invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid (credited at the quote)"
         )
         stored_timestamp = await self.database.run_sql(
             f"SELECT block_timestamp FROM invoice_payments WHERE invoice_id = '{invoice_id}'"
         )
-        self.checks.require(
+        require(
             stored_timestamp == str(payment_block_timestamp),
             message=f"payment row block_timestamp {stored_timestamp}, expected {payment_block_timestamp}",
         )
@@ -505,7 +491,7 @@ class InvoicePaymentScenarios:
             open_state = await self.database.run_sql(
                 f"SELECT status || ' ' || (closed_at IS NULL) FROM invoices WHERE id = '{invoice_id}'"
             )
-            self.checks.require(
+            require(
                 open_state == "underpaid true", message=f"past the deadline: {open_state}, expected underpaid and open"
             )
         finally:
@@ -513,7 +499,7 @@ class InvoicePaymentScenarios:
         invoice = await self.api.wait_for_invoice(
             invoice_id, description="final sweep", condition=self.api.is_last_sweep_final
         )
-        self.checks.require(
+        require(
             invoice["status"] == "paid" and invoice["amount_received"] == "2" and not invoice["has_late_payment"],
             message=f"status {invoice['status']}, received {invoice['amount_received']}, "
             f"late {invoice['has_late_payment']}, expected paid, 2 and nothing late",
@@ -521,9 +507,7 @@ class InvoicePaymentScenarios:
         account_event_types = await self.database.wait_for_account_events(
             invoice_id, expected_types={"invoice.underpaid", "invoice.paid", "invoice.swept"}
         )
-        self.checks.require(
-            account_event_types.count("invoice.paid") == 1, message=f"account events {account_event_types}"
-        )
+        require(account_event_types.count("invoice.paid") == 1, message=f"account events {account_event_types}")
         return {"invoice_id": invoice_id, "top_up": top_up_hash, "account_events": account_event_types}
 
     def find_transfer_log_index(self, receipt: object, *, recipient: str) -> int:
@@ -584,9 +568,9 @@ class InvoicePaymentScenarios:
         finally:
             await self.chain.resume_mining()
         canonical_receipt = await self.chain.call("eth_getTransactionReceipt", payment_hash)
-        self.checks.require(canonical_receipt is not None, message="the replayed payment has no receipt")
+        require(canonical_receipt is not None, message="the replayed payment has no receipt")
         canonical_log_index = self.find_transfer_log_index(canonical_receipt, recipient=deposit_address)
-        self.checks.require(
+        require(
             canonical_log_index != original_log_index,
             message=f"the reorg kept log index {original_log_index}; the scenario did not move the payment",
         )
@@ -601,9 +585,9 @@ class InvoicePaymentScenarios:
         ).splitlines()
         canonical_block_hash = self.documents.read_value(canonical_receipt, "blockHash")
         expected_row = f"{canonical_log_index} {canonical_block_hash} true"
-        self.checks.require(rows == [expected_row], message=f"payment rows {rows}, expected only [{expected_row}]")
-        self.checks.require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
-        self.checks.require(
+        require(rows == [expected_row], message=f"payment rows {rows}, expected only [{expected_row}]")
+        require(invoice["status"] == "paid", message=f"status {invoice['status']}, expected paid")
+        require(
             self.chain.to_base_units(str(invoice["amount_received"]), decimals=6) == amount_base_units,
             message=f"received {invoice['amount_received']}, expected {invoice['amount_due']} once",
         )

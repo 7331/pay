@@ -10,16 +10,12 @@ from redis.exceptions import RedisError
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
 from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chains.heartbeat_service import (
-    MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS,
-    WatcherHeartbeatService,
-)
+from app.payments.chains.configuration import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
+from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import MoneroChainConfiguration
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 
-# The sidecar's own `ok` uses the same 3 poll intervals (xmr-scanner/src/chain_health.rs).
-MONERO_SCANNER_TICK_MAXIMUM_POLL_INTERVALS = 3
 # About 20 minutes of mainnet blocks.
 MONERO_SCAN_LAG_WARNING_BLOCKS = 10
 # A credit needs a second operator to agree.
@@ -35,7 +31,8 @@ class MoneroScannerHealthService:
         return max((datetime.now(UTC) - moment).total_seconds(), 0.0)
 
     def get_maximum_tick_age_seconds(self, chain: MoneroChainConfiguration) -> float:
-        return MONERO_SCANNER_TICK_MAXIMUM_POLL_INTERVALS * chain.poll_interval_seconds
+        # The sidecar's own `ok` uses the same 3 poll intervals (xmr-scanner/src/chain_health.rs).
+        return 3 * chain.poll_interval_seconds
 
     def find_stale_tick_age_seconds(
         self, chain: MoneroChainConfiguration, *, chain_health: MoneroChainHealth

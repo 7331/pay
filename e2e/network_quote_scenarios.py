@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from eth_abi import decode
 from eth_account import Account
+from flow_checks import require
 from fork_chains import ForkChain
 from fork_stack import ForkStack
 import httpx
@@ -14,8 +15,6 @@ from network_choice import NetworkChoice
 # Without a live price there is no quote, so a chain's feed is read independently over the endpoints the API uses.
 LATEST_ROUND_DATA_SELECTOR = "0xfeaf968c"
 DECIMALS_SELECTOR = "0x313ce567"
-# Public feeds move between the API's read and this one; a few percent still tells one network's feed from another's.
-LIVE_PRICE_TOLERANCE = Decimal("0.03")
 
 
 class NetworkQuoteScenarios:
@@ -23,7 +22,6 @@ class NetworkQuoteScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.api = stack.api
         self.database = stack.database
         self.polygon = stack.chains.polygon
@@ -37,7 +35,7 @@ class NetworkQuoteScenarios:
         symbols_by_chain = {self.polygon.chain_key: ["POL", "USDC"], self.arbitrum.chain_key: ["ETH", "USDC"]}
         pol_price = await self.read_live_native_price_usd(self.polygon)
         eth_price = await self.read_live_native_price_usd(self.arbitrum)
-        self.checks.require(
+        require(
             abs(pol_price - eth_price) > 1, message=f"POL {pol_price} and ETH {eth_price} cannot tell their feeds apart"
         )
         results: dict[str, object] = {"independent_pol_usd": str(pol_price), "independent_eth_usd": str(eth_price)}
@@ -57,7 +55,7 @@ class NetworkQuoteScenarios:
                     "destination_address": destination,
                 },
             )
-            self.checks.require(reply.status_code == 201, message=f"account invoice: {reply.status_code} {reply.text}")
+            require(reply.status_code == 201, message=f"account invoice: {reply.status_code} {reply.text}")
             invoice = reply.json()
             invoice_id = str(invoice["id"])
             # No network before the pick, though one is stored: the options carry them, the first one asked for first.
@@ -65,11 +63,11 @@ class NetworkQuoteScenarios:
             offered_pairs = [
                 (chain_key, symbol) for chain_key, symbols in accepted_assets.items() for symbol in symbols
             ]
-            self.checks.require(
+            require(
                 self.choice.list_offered_pairs(invoice) == offered_pairs,
                 message=f"offered {self.choice.list_offered_pairs(invoice)}",
             )
-            self.checks.require(
+            require(
                 (await self.choice.read_invoice_row(invoice_id))["chain_key"] == first_chain.chain_key,
                 message="stored chain key",
             )
@@ -81,18 +79,16 @@ class NetworkQuoteScenarios:
                     description=f"{symbol} on {chain.name} for $7",
                 )
                 usdc_amount = self.choice.read_option_amount(invoice, chain=chain, asset_symbol="USDC")
-                self.checks.require(usdc_amount == Decimal("7.00"), message=f"USDC on {chain.name} is {usdc_amount}")
+                require(usdc_amount == Decimal("7.00"), message=f"USDC on {chain.name} is {usdc_amount}")
             # The pick prices on the picked network and stores it there.
             picked = await self.choice.pick_pair(invoice_id, chain=first_chain, asset_symbol=native_symbol)
-            self.checks.require(
-                picked.status_code == 200, message=f"pick {native_symbol}: {picked.status_code} {picked.text}"
-            )
+            require(picked.status_code == 200, message=f"pick {native_symbol}: {picked.status_code} {picked.text}")
             picked_view = picked.json()
-            self.checks.require(
+            require(
                 self.documents.read_value(picked_view, "chain", "id") == first_chain.chain_key,
                 message=f"picked chain {picked_view['chain']}",
             )
-            self.checks.require(
+            require(
                 picked_view["payment_options"] == [],
                 message=f"still offers {picked_view['payment_options']} after the pick",
             )
@@ -108,7 +104,7 @@ class NetworkQuoteScenarios:
                 description=f"{native_symbol} amount due",
             )
             row = await self.choice.read_invoice_row(invoice_id)
-            self.checks.require(
+            require(
                 row["chain_key"] == first_chain.chain_key and row["asset_symbol"] == native_symbol,
                 message=f"stored {row}",
             )
@@ -130,7 +126,7 @@ class NetworkQuoteScenarios:
             both = await self.create_account_invoice(accepted_assets={arbitrum_key: ["USDC"], polygon_key: ["USDC"]})
             created_at = datetime.fromisoformat(str(both["created_at"]))
             waiting_seconds = self.measure_window_seconds(both, since=created_at)
-            self.checks.require(
+            require(
                 abs(waiting_seconds - 3600) < 5,
                 message=f"the two-network invoice waits {waiting_seconds} s for the pick",
             )
@@ -140,7 +136,7 @@ class NetworkQuoteScenarios:
                 f"SELECT {stored_terms_sql} ->> 'lifetime_seconds', {stored_terms_sql} ->> 'accuracy_percent' FROM invoices WHERE id = '{both['id']}'",  # noqa: S608
             )
             stored_lifetime_text, stored_accuracy_text = snapshot.split("|")
-            self.checks.require(
+            require(
                 stored_lifetime_text == "1200" and Decimal(stored_accuracy_text) == Decimal(2),
                 message=f"the stored Arbitrum terms: {snapshot}",
             )
@@ -148,20 +144,20 @@ class NetworkQuoteScenarios:
             await self.save_defaults({arbitrum_key: (900, "1")})
             picked_at = datetime.now(UTC)
             picked = await self.choice.pick_pair(str(both["id"]), chain=self.arbitrum)
-            self.checks.require(picked.status_code == 200, message=f"pick: {picked.status_code} {picked.text}")
+            require(picked.status_code == 200, message=f"pick: {picked.status_code} {picked.text}")
             picked_account_view = await self.api.read_invoice(str(both["id"]))
-            self.checks.require(
+            require(
                 Decimal(str(picked_account_view["underpayment_tolerance_percent"])) == Decimal(2),
                 message=f"picked shortfall {picked_account_view['underpayment_tolerance_percent']}",
             )
             picked_window_seconds = self.measure_window_seconds(picked_account_view, since=picked_at)
-            self.checks.require(
+            require(
                 abs(picked_window_seconds - 1200) < 10,
                 message=f"the picked window is {picked_window_seconds} s, wanted 1200",
             )
             one = await self.create_account_invoice(accepted_assets={polygon_key: ["USDC"]})
             one_window_seconds = self.measure_window_seconds(one, since=datetime.fromisoformat(str(one["created_at"])))
-            self.checks.require(
+            require(
                 Decimal(str(one["underpayment_tolerance_percent"])) == Decimal("0.5")
                 and abs(one_window_seconds - 3600) < 5,
                 message=f"the one-network invoice: {one['underpayment_tolerance_percent']}%, {one['expires_at']}",
@@ -179,7 +175,7 @@ class NetworkQuoteScenarios:
         reply = await self.stack.http_client.patch(
             f"{self.api.url}/account", headers=self.api.account_headers, json={"chain_settings": chain_settings}
         )
-        self.checks.require(reply.status_code == 200, message=f"PATCH /account: {reply.status_code} {reply.text}")
+        require(reply.status_code == 200, message=f"PATCH /account: {reply.status_code} {reply.text}")
 
     async def create_account_invoice(self, **fields: object) -> dict[str, object]:
         reply = await self.stack.http_client.post(
@@ -191,7 +187,7 @@ class NetworkQuoteScenarios:
                 **fields,
             },
         )
-        self.checks.require(reply.status_code == 201, message=f"account invoice: {reply.status_code} {reply.text}")
+        require(reply.status_code == 201, message=f"account invoice: {reply.status_code} {reply.text}")
         return reply.json()
 
     def measure_window_seconds(self, invoice: dict[str, object], *, since: datetime) -> float:
@@ -226,7 +222,8 @@ class NetworkQuoteScenarios:
         raise AssertionError(f"no live price for {chain.native_usd_feed_address} on {chain.name}: {failures}")
 
     def check_close(self, actual: Decimal, *, expected: Decimal, description: str) -> None:
-        self.checks.require(
-            abs(actual - expected) <= expected * LIVE_PRICE_TOLERANCE,
+        require(
+            # Public feeds move between the API's read and this one; a few percent still tells one network's feed from another's.
+            abs(actual - expected) <= expected * Decimal("0.03"),
             message=f"{description}: {actual}, independent reading {expected}",
         )

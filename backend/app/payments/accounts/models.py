@@ -10,19 +10,14 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.payments.accounts.configuration import SUPPORT_CONTACT_MAXIMUM_LENGTH
 from app.payments.accounts.enums import SupportContactKind
-from app.payments.accounts.tables import SUPPORT_CONTACT_MAXIMUM_LENGTH
 from app.payments.chains.models import AccuracyPercent, InvoiceLifetimeSeconds
 from app.shared.models import APIRequest, APIResponse, SingleLineText
 
-# `__Host-`: the browser takes it only with Secure, Path=/ and no Domain, so no subdomain can set or shadow it
-# (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes).
-ACCOUNT_SESSION_COOKIE_NAME = "__Host-pay_account_session"
-
-
-# Whether a checksummed address is one of this gateway's deposit addresses, an invoice's or a static one: money sent there
-# would only be swept back to it, so it is never a payout address or an invoice destination (2026-10-21). Handed down by
-# app/lifespan, as the domains below static deposit addresses cannot import it.
+# Whether a checksummed address is one of this gateway's deposit addresses, an invoice's or a static one: money sent
+# there would only be swept back to it, so it is never a payout address or an invoice destination (2026-10-21). Handed
+# down by app/lifespan, as the domains below static deposit addresses cannot import it.
 GatewayDepositAddressCheck = Callable[[AsyncSession], Callable[[str], Awaitable[bool]]]
 
 
@@ -175,8 +170,8 @@ class AccountChainSettingsRequest(APIRequest):
     """One network's settings: a field left out keeps its saved value, and null clears it back to the server's default.
     ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is an error, null too."""
 
-    # An empty list turns the network off: no new invoice, link, schedule or deposit address goes on it, and those already
-    # made keep it.
+    # An empty list turns the network off: no new invoice, link, schedule or deposit address goes on it, and those
+    # already made keep it.
     accepted_assets: AcceptedAssetSymbols = Field(default_factory=list)
     # The accepted shortfall of the account's invoices, quantity links and schedules made without one: 0 to 5 percent, a
     # number or a decimal string. Invoices already made keep theirs, here and below.

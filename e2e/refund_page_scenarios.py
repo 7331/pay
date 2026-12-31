@@ -6,15 +6,21 @@ import re
 import time
 
 from browser_pages import (
-    PAGE_STATUS_TIMEOUT_MILLISECONDS,
     AccountFormEntry,
     BrowserScenarioRun,
     FrontPageForm,
-    GatewayPages,
     InjectedBrowserWallet,
     ScenarioInvoices,
+    check_open_sheets_fit_the_screen,
+    expect_pay_with_coin_button_text,
+    find_status_title,
+    read_invoice_id,
+    scrolls_sideways,
+    wait_for_status,
 )
+from configuration import PAGE_STATUS_TIMEOUT_MILLISECONDS
 from eth_account.signers.local import LocalAccount
+from flow_checks import require
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
 from playwright.async_api import Browser, expect
@@ -30,14 +36,12 @@ class RefundPageScenarios:
     def __init__(self, stack: ForkStack, *, browser: Browser) -> None:
         self.stack = stack
         self.browser = browser
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.native_symbol = self.network.native_symbol
         self.api = stack.api
         self.database = stack.database
         self.public_base_url = stack.addresses.public_base_url
-        self.pages = GatewayPages()
         self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
@@ -67,21 +71,21 @@ class RefundPageScenarios:
                 note="Browser e2e: one dollar",
             )
         )
-        invoice_id = self.pages.read_invoice_id(link_url)
+        invoice_id = read_invoice_id(link_url)
         wallet = InjectedBrowserWallet(self.chain, account=payer_account)
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(link_url)
-        await expect(self.pages.find_status_title(payer_page)).to_have_text("Choose how to pay", timeout=30_000)
+        await expect(find_status_title(payer_page)).to_have_text("Choose how to pay", timeout=30_000)
         await run.check_no_maker_marks(payer_page)
         offered_assets = [
             self.documents.read_value(option, "asset", "symbol")
             for option in self.documents.read_objects(await self.api.read_public_invoice(invoice_id), "payment_options")
         ]
-        self.checks.require(
+        require(
             offered_assets == [self.native_symbol, "USDC", "USDT"],
             message=f"the invoice offers {offered_assets}, the form ticked {self.native_symbol}, USDC, USDT",
         )
-        self.checks.require(
+        require(
             await payer_page.get_by_test_id(re.compile(r"^coin_option_")).count() == len(offered_assets),
             message="coin rows differ",
         )
@@ -91,10 +95,10 @@ class RefundPageScenarios:
         await payer_page.click("#coin_choice_back_button")
         await expect(payer_page.locator("#pay_with_coin_button")).to_have_count(0)
         await payer_page.get_by_test_id("coin_option_POL").click()
-        await self.pages.expect_pay_with_coin_button_text(payer_page, asset_symbol=self.native_symbol)
+        await expect_pay_with_coin_button_text(payer_page, asset_symbol=self.native_symbol)
         await run.take_screenshot(payer_page, moment="payer_coin_selected")
         await payer_page.click("#pay_with_coin_button")
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         # That tap confirmed the coin and network: the send screen, no second question.
         await expect(payer_page.get_by_test_id("invoice_deposit_address")).to_be_visible(timeout=30_000)
         invoice = await self.api.read_public_invoice(invoice_id)
@@ -102,7 +106,7 @@ class RefundPageScenarios:
         paid_wei = 40 * self.network.native_unit_wei
         await self.chain.pay_native(str(invoice["deposit_address"]), sender=payer_account.address, value_wei=paid_wei)
         payer_balance_before_refund = await self.chain.read_native_balance(payer_account.address)
-        await self.pages.wait_for_status(payer_page, title="Paid")
+        await wait_for_status(payer_page, title="Paid")
         expected_refund_wei = paid_wei - amount_due_wei
         # One sentence on the extra, ending on where it went and linked to the refund once it is final.
         await expect(payer_page.get_by_test_id("invoice_refund_note")).to_have_text(
@@ -110,11 +114,11 @@ class RefundPageScenarios:
             timeout=PAGE_STATUS_TIMEOUT_MILLISECONDS,
         )
         await expect(payer_page.get_by_test_id("invoice_refund_note_refund_link")).to_be_visible()
-        self.checks.require(
+        require(
             await payer_page.locator("#refund_request_button").count() == 0,
             message="an automatic refund offered a signing button",
         )
-        self.checks.require(
+        require(
             not wallet.signed_messages, message=f"the wallet was asked to sign {len(wallet.signed_messages)} messages"
         )
         await run.take_screenshot(payer_page, moment="payer_refund_sent")
@@ -130,15 +134,15 @@ class RefundPageScenarios:
         recorded_refund_wei = self.chain.to_base_units(
             str(self.documents.read_value(invoice, "refunds", 0, "amount")), decimals=18
         )
-        self.checks.require(
+        require(
             refunded_wei == recorded_refund_wei,
             message=f"payer got {refunded_wei} wei back, the refund says {recorded_refund_wei}",
         )
-        self.checks.require(
+        require(
             abs(refunded_wei - expected_refund_wei) * 1000 <= amount_due_wei,
             message=f"refund {refunded_wei} wei is off the excess {expected_refund_wei} by over 0.1% of the amount due",
         )
-        self.checks.require(
+        require(
             destination_balance == paid_wei, message=f"destination got {destination_balance} wei, wanted {paid_wei}"
         )
         account_event_types = await self.database.wait_for_account_events(
@@ -159,18 +163,18 @@ class RefundPageScenarios:
         link_url = await FrontPageForm(run).create_link_signed_out(
             receiver_address=self.stack.operator_destination_address, note="Browser e2e: signed out, one dollar"
         )
-        invoice_id = self.pages.read_invoice_id(link_url)
+        invoice_id = read_invoice_id(link_url)
         has_no_account = await self.database.run_sql(
             f"SELECT account_id IS NULL FROM invoices WHERE id = '{invoice_id}'"  # noqa: S608
         )
-        self.checks.require(
+        require(
             has_no_account == "t",
             message="a signed-out invoice has an account",
         )
         pick_reply = await self.stack.http_client.post(
             f"{self.api.url}/public/invoices/{invoice_id}/payment-option", json={"asset_symbol": self.native_symbol}
         )
-        self.checks.require(
+        require(
             pick_reply.status_code == 200,
             message=f"pick {self.native_symbol}: {pick_reply.status_code} {pick_reply.text}",
         )
@@ -185,11 +189,9 @@ class RefundPageScenarios:
             signed_out=True,
             condition=lambda current: current["status"] == "overpaid" and self.api.is_last_sweep_final(current),
         )
-        self.checks.require(
-            not invoice["refunds"], message=f"a signed-out invoice got a float refund: {invoice['refunds']}"
-        )
+        require(not invoice["refunds"], message=f"a signed-out invoice got a float refund: {invoice['refunds']}")
         refund_offer = self.documents.read_object(invoice, "refund_offer")
-        self.checks.require(
+        require(
             refund_offer["unavailable_reason"] == "receiver_settles", message=f"signed-out refund offer: {refund_offer}"
         )
         return invoice_id
@@ -211,25 +213,25 @@ class RefundPageScenarios:
                 note=f"Browser e2e: forty {self.native_symbol}",
             )
         )
-        invoice_id = self.pages.read_invoice_id(link_url)
+        invoice_id = read_invoice_id(link_url)
         invoice = await self.api.read_public_invoice(invoice_id)
         wallet = InjectedBrowserWallet(self.chain, account=payer_account)
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(link_url)
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.confirm_coin_and_network(payer_page, asset_symbol=self.native_symbol)
         paid_wei = 20 * self.network.native_unit_wei
         await self.chain.pay_native(str(invoice["deposit_address"]), sender=payer_account.address, value_wei=paid_wei)
-        await self.pages.wait_for_status(payer_page, title="Underpaid")
+        await wait_for_status(payer_page, title="Underpaid")
         # Inside the payment window the underpaid screen asks only for the rest: no refund button and no refund line.
         await expect(payer_page.get_by_test_id("invoice_underpaid_line")).to_contain_text(
             f"{self.native_symbol} arrived.", timeout=30_000
         )
-        self.checks.require(
+        require(
             await payer_page.get_by_test_id("invoice_refund_note").count() == 0,
             message="a refund line shows inside the payment window",
         )
-        self.checks.require(
+        require(
             await payer_page.locator("#refund_request_button").count() == 0,
             message="a refund is offered inside the payment window",
         )
@@ -246,27 +248,23 @@ class RefundPageScenarios:
         await refund_request_button.click()
         # Once asked, the page says where the money goes and offers nothing to pay with: no "Refresh price", no wallet
         # payment, until the watcher closes it as Refunded (which may already have happened on a fast fork).
-        await expect(self.pages.find_status_title(payer_page)).to_have_text(
+        await expect(find_status_title(payer_page)).to_have_text(
             re.compile(r"^(Refund on its way|Refunded)$"), timeout=30_000
         )
-        if await self.pages.find_status_title(payer_page).inner_text() == "Refund on its way":
+        if await find_status_title(payer_page).inner_text() == "Refund on its way":
             await expect(payer_page.get_by_test_id("invoice_refund_underway_line")).to_contain_text(
                 f"Your 20.00 {self.native_symbol} is on its way back to {payer_account.address[:6]}"
             )
         for payment_control in ("#refresh_price_button", "#pay_with_wallet_button", "#refund_request_button"):
-            self.checks.require(
+            require(
                 await payer_page.locator(payment_control).count() == 0,
                 message=f"{payment_control} still shows after the refund request",
             )
-        self.checks.require(
-            len(wallet.signed_messages) == 1, message=f"wallet signed {len(wallet.signed_messages)} messages"
-        )
-        self.checks.require(
-            invoice_id in wallet.signed_messages[0], message="the signed refund message does not name the invoice"
-        )
+        require(len(wallet.signed_messages) == 1, message=f"wallet signed {len(wallet.signed_messages)} messages")
+        require(invoice_id in wallet.signed_messages[0], message="the signed refund message does not name the invoice")
         await payer_page.wait_for_timeout(600)  # the screen's fade-in (Motion, not CSS) settles before the shot
         await run.take_screenshot(payer_page, moment="payer_refund_requested")
-        await self.pages.wait_for_status(payer_page, title="Refunded")
+        await wait_for_status(payer_page, title="Refunded")
         await expect(payer_page.get_by_test_id("invoice_closed_line")).to_have_text(
             f"Your 20.00 {self.native_symbol} went back to {payer_account.address[:6]}…{payer_account.address[-4:]}",
             timeout=PAGE_STATUS_TIMEOUT_MILLISECONDS,
@@ -281,8 +279,8 @@ class RefundPageScenarios:
         )
         refunded_wei = await self.chain.read_native_balance(payer_account.address) - payer_balance_before_refund
         destination_balance = await self.chain.read_native_balance(destination) - destination_balance_before
-        self.checks.require(refunded_wei == paid_wei, message=f"payer got {refunded_wei} wei back, wanted {paid_wei}")
-        self.checks.require(
+        require(refunded_wei == paid_wei, message=f"payer got {refunded_wei} wei back, wanted {paid_wei}")
+        require(
             destination_balance == paid_wei, message=f"destination got {destination_balance} wei, wanted {paid_wei}"
         )
         run.check_no_page_errors()
@@ -336,7 +334,7 @@ class RefundPageScenarios:
         wallet = InjectedBrowserWallet(self.chain, account=payer_account)
         payer_page = await run.open_phone_page(wallet=wallet)
         await payer_page.goto(f"{self.public_base_url}/i/{invoice_id}")
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await run.confirm_coin_and_network(payer_page, asset_symbol="USDC")
         await expect(payer_page.get_by_test_id("invoice_crypto_symbol")).to_have_text("USDC")
 
@@ -358,21 +356,19 @@ class RefundPageScenarios:
             timeout=30_000,
         )
         seconds_until_shown = round(time.monotonic() - sent_at, 1)
-        self.checks.require(seconds_until_shown <= 15, message=f"the wrong-coin Alert took {seconds_until_shown} s")
-        self.checks.require(
-            await self.pages.find_status_title(payer_page).inner_text() == "Awaiting payment",
+        require(seconds_until_shown <= 15, message=f"the wrong-coin Alert took {seconds_until_shown} s")
+        require(
+            await find_status_title(payer_page).inner_text() == "Awaiting payment",
             message="the wrong coin changed the payer screen",
         )
-        self.checks.require(
-            not await self.pages.scrolls_sideways(payer_page), message="the payer page scrolls sideways at 390 px"
-        )
+        require(not await scrolls_sideways(payer_page), message="the payer page scrolls sideways at 390 px")
         await run.take_screenshot(payer_page, moment="payer_wrong_coin_alert")
 
         invoice = await self.invoices.wait_for_final_stray_payments(invoice_id, description="final stray payment")
         stray_payments = self.documents.read_objects(invoice, "stray_payments")
-        self.checks.require(len(stray_payments) == 1, message=f"stray payments {stray_payments}")
+        require(len(stray_payments) == 1, message=f"stray payments {stray_payments}")
         stray_payment = stray_payments[0]
-        self.checks.require(
+        require(
             stray_payment["asset_symbol"] == self.native_symbol
             and stray_payment["amount"] == STRAY_AMOUNT_TEXT
             and stray_payment["from_address"] == payer_account.address
@@ -380,13 +376,11 @@ class RefundPageScenarios:
             and stray_payment["refund_handling"] == "automatic",
             message=f"stray payment {stray_payment}",
         )
-        self.checks.require(
+        require(
             invoice["status"] == "awaiting_payment" and invoice["amount_received"] == "0",
             message=f"the wrong coin counted: status {invoice['status']}, received {invoice['amount_received']}",
         )
-        self.checks.require(
-            not invoice["payments"] and not invoice["has_late_payment"], message=f"payments {invoice['payments']}"
-        )
+        require(not invoice["payments"] and not invoice["has_late_payment"], message=f"payments {invoice['payments']}")
 
         # Back by itself once final: nobody presses anything.
         invoice = await self.invoices.wait_for_final_stray_refund(
@@ -394,17 +388,17 @@ class RefundPageScenarios:
         )
         stray_refund = self.invoices.list_final_refunds(invoice, asset_symbol=self.native_symbol)[0]
         pol_refunds = self.invoices.list_refunds(invoice, asset_symbol=self.native_symbol)
-        self.checks.require(len(pol_refunds) == 1, message=f"{self.native_symbol} refunds {pol_refunds}")
+        require(len(pol_refunds) == 1, message=f"{self.native_symbol} refunds {pol_refunds}")
         payer_net_wei = await self.chain.read_native_balance(payer_account.address) - payer_balance_before_send
-        self.checks.require(
+        require(
             payer_net_wei == -gas_paid_wei,
             message=f"the payer is down {-payer_net_wei} wei, only its own gas {gas_paid_wei} expected",
         )
-        self.checks.require(
+        require(
             stray_refund["to_address"] == payer_account.address and stray_refund["amount"] == STRAY_AMOUNT_TEXT,
             message=f"stray refund {stray_refund}",
         )
-        self.checks.require(
+        require(
             invoice["status"] == "awaiting_payment" and invoice["amount_received"] == "0",
             message=f"the refund changed the invoice: {invoice['status']}, {invoice['amount_received']}",
         )
@@ -413,7 +407,7 @@ class RefundPageScenarios:
             timeout=30_000,
         )
         await expect(payer_page.get_by_test_id("invoice_refund_row")).to_contain_text(STRAY_AMOUNT_TEXT)
-        await expect(self.pages.find_status_title(payer_page)).to_have_text("Awaiting payment")
+        await expect(find_status_title(payer_page)).to_have_text("Awaiting payment")
         await run.take_screenshot(payer_page, moment="payer_wrong_coin_sent_back")
         await self.database.wait_for_account_events(
             invoice_id, expected_types={"invoice.stray_payment", "invoice.refunded"}
@@ -432,30 +426,28 @@ class RefundPageScenarios:
             for sweep in self.documents.read_objects(invoice, "sweeps")
             if sweep["asset_symbol"] == self.native_symbol
         ]
-        self.checks.require(
-            pol_sweeps[0]["amount"] == STRAY_AMOUNT_TEXT, message=f"{self.native_symbol} sweeps {pol_sweeps}"
-        )
-        self.checks.require(
+        require(pol_sweeps[0]["amount"] == STRAY_AMOUNT_TEXT, message=f"{self.native_symbol} sweeps {pol_sweeps}")
+        require(
             self.documents.read_value(invoice, "stray_payments", 0, "is_swept") is True,
             message=f"stray payments {invoice['stray_payments']}",
         )
-        self.checks.require(
+        require(
             invoice["status"] == "expired" and not invoice["has_late_payment"],
             message=f"after the sweep: {invoice['status']}, has_late_payment {invoice['has_late_payment']}",
         )
         destination_gain = await self.chain.read_native_balance(destination) - destination_balance_before
-        self.checks.require(
+        require(
             destination_gain == stray_wei,
             message=f"the receiver got {destination_gain} wei, the stray {self.native_symbol} was {stray_wei}",
         )
-        await self.pages.wait_for_status(payer_page, title="Expired")
+        await wait_for_status(payer_page, title="Expired")
         await expect(stray_line).to_contain_text("so it was sent back to the address it came from.")
         await payer_page.context.close()
         account_event_types = await self.database.wait_for_account_events(
             invoice_id,
             expected_types={"invoice.stray_payment", "invoice.refunded", "invoice.expired", "invoice.swept"},
         )
-        self.checks.require("invoice.late_payment" not in account_event_types, message=f"events {account_event_types}")
+        require("invoice.late_payment" not in account_event_types, message=f"events {account_event_types}")
         closed_invoice = await self.replay_unrecorded_wrong_coin(
             destination, transaction_hash_of_no_deposit=str(pol_sweeps[0]["transaction_hash"])
         )
@@ -480,7 +472,7 @@ class RefundPageScenarios:
         await expect(invoice_overlay.get_by_test_id("invoice_stray_payment_block")).to_contain_text(
             f"{STRAY_AMOUNT_TEXT} {self.native_symbol} from {self.wrong_coin_payer.address[:6]}", timeout=30_000
         )
-        await self.pages.check_open_sheets_fit_the_screen(activity_page, what="the invoice Drawer on /activity")
+        await check_open_sheets_fit_the_screen(activity_page, what="the invoice Drawer on /activity")
         await expect(invoice_overlay.get_by_test_id("stray_refund_handling_line")).to_have_text(
             "Sent back to the wallet it came from."
         )
@@ -518,7 +510,7 @@ class RefundPageScenarios:
                 and self.invoices.has_final_sweep(current, asset_symbol=self.native_symbol)
             ),
         )
-        self.checks.require(
+        require(
             not closed_invoice["stray_payments"] and not closed_invoice["refunds"],
             message=f"before the CLI: {closed_invoice['stray_payments']} {closed_invoice['refunds']}",
         )
@@ -528,14 +520,14 @@ class RefundPageScenarios:
             "--chain",
             self.network.chain_key,
         )
-        self.checks.require(
+        require(
             not_into_deposit_exit_code == 1 and "moved nothing into a deposit address" in not_into_deposit_output,
             message=f"the sweep transaction recorded as stray: {not_into_deposit_output}",
         )
         cli_exit_code, cli_output = await self.stack.compose.run_operator_cli(
             "record-stray-payment-from-transaction", late_transaction_hash, "--chain", self.network.chain_key
         )
-        self.checks.require(
+        require(
             cli_exit_code == 0 and closed_invoice_id in cli_output,
             message=f"record-stray-payment-from-transaction: {cli_output}",
         )
@@ -545,18 +537,18 @@ class RefundPageScenarios:
             description=f"final automatic refund of the recorded stray {self.native_symbol}",
         )
         late_payer_net_wei = await self.chain.read_native_balance(self.late_payer.address) - late_payer_balance_before
-        self.checks.require(
+        require(
             late_payer_net_wei == -late_gas_wei,
             message=f"the INC-001 payer is down {-late_payer_net_wei} wei, gas {late_gas_wei}",
         )
         repeat_exit_code, repeat_output = await self.stack.compose.run_operator_cli(
             "record-stray-payment-from-transaction", late_transaction_hash, "--chain", self.network.chain_key
         )
-        self.checks.require(
+        require(
             repeat_exit_code == 1 and "already recorded" in repeat_output, message=f"recorded twice: {repeat_output}"
         )
         closed_invoice = await self.api.read_invoice(closed_invoice_id)
-        self.checks.require(
+        require(
             len(self.documents.read_list(closed_invoice, "refunds")) == 1
             and closed_invoice["status"] == "expired"
             and closed_invoice["amount_received"] == "0",
@@ -587,18 +579,18 @@ class RefundPageScenarios:
             other_invoice_id, description="final stray payment on someone else's invoice"
         )
         other_handling = self.documents.read_value(other_invoice, "stray_payments", 0, "refund_handling")
-        self.checks.require(other_handling == "receiver_settles", message=f"stray handling {other_handling}")
+        require(other_handling == "receiver_settles", message=f"stray handling {other_handling}")
         await asyncio.sleep(5)  # a few watcher ticks: no refund may appear
         error_reply = await self.stack.http_client.post(
             f"{self.api.url}/invoices/{other_invoice_id}/refunds",
             headers=self.api.account_headers,
             json={"to_address": other_payer.address, "amount": STRAY_AMOUNT_TEXT},
         )
-        self.checks.require(
+        require(
             error_reply.status_code == 400 and error_reply.json()["detail"] == "nothing_to_refund",
             message=f"a refund on someone else's invoice answered {error_reply.status_code} {error_reply.text}",
         )
-        self.checks.require(
+        require(
             not (await self.api.read_invoice(other_invoice_id))["refunds"],
             message="a refund was recorded on someone else's invoice",
         )

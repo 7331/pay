@@ -15,19 +15,12 @@ from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertReco
 from app.payments.chain_watcher.reconciliation_service import ReconciliationService
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.runner_service import SettlementRunner
 
 logger = structlog.get_logger(__name__)
-
-OPERATOR_ALERT_CHECK_TIMEOUT_SECONDS = 60
-# An operation whose step failed this many passes in a row (about 20 s on Polygon) is stuck, not unlucky: since an
-# outcome commits with its effect on the invoice, a failing effect keeps it unresolved and only logs ERROR each pass.
-REPEATED_STEP_FAILURE_ALERT_PASSES = 10
-# It runs inside a tick: a slow endpoint may hold the tick this long, once a minute at most.
-OPERATOR_KEY_MAINTENANCE_TIMEOUT_SECONDS = 20
 
 
 class OperatorAlertChecks:
@@ -69,7 +62,7 @@ class OperatorAlertChecks:
         self.last_check_monotonic = now
         # Broad on purpose: an alert check that fails must never stop the watcher's loop or its next tick.
         try:
-            async with asyncio.timeout(OPERATOR_ALERT_CHECK_TIMEOUT_SECONDS):
+            async with asyncio.timeout(60):
                 await self.record_operator_alerts(static_deposit_scan_findings=static_deposit_scan_findings)
         except Exception:
             logger.exception("The operator alert checks failed; the next check retries")
@@ -77,7 +70,8 @@ class OperatorAlertChecks:
     async def maintain_operator_keys(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> None:
         # Broad on purpose, as above: the settlement pass after it must run whatever happens here.
         try:
-            async with asyncio.timeout(OPERATOR_KEY_MAINTENANCE_TIMEOUT_SECONDS):
+            # It runs inside a tick: a slow endpoint may hold the tick this long, once a minute at most.
+            async with asyncio.timeout(20):
                 findings = await self.operator_key_maintenance_service.run_when_due(endpoint, block_heads=block_heads)
                 await self.operator_alert_recorder.record_new_findings(findings, chain_key=self.chain.key)
         except Exception:
@@ -107,6 +101,10 @@ class OperatorAlertChecks:
                 columns={"operation": str(operation_id), "failed passes": str(failures)},
             )
             for operation_id, failures in self.settlement_runner.find_operations_failing_repeatedly(
-                self.chain.key, minimum_failures=REPEATED_STEP_FAILURE_ALERT_PASSES
+                self.chain.key,
+                # An operation whose step failed this many passes in a row (about 20 s on Polygon) is stuck, not
+                # unlucky: since an outcome commits with its effect on the invoice, a failing effect keeps it unresolved
+                # and only logs ERROR each pass.
+                minimum_failures=10,
             ).items()
         ]

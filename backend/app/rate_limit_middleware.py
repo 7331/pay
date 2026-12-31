@@ -11,22 +11,17 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.lifespan.dependencies import get_resources
-from app.lifespan.resources import APIResources
+from app.lifespan.models import APIResources
 from app.payments.accounts.api_token_service import AccountAPITokenService
 from app.payments.accounts.dependencies import require_account_or_api_token_access
 from app.payments.accounts.service import AccountService
-from app.shared.client_network import ClientNetworkHasher
+from app.shared.client_network import hash_client_ipv6_48_network, hash_client_network
+from app.shared.configuration import STATIC_FILES_PATH_PREFIX
 from app.shared.enums import RequestErrorCode
-from app.shared.path_params import NO_STORE_HEADERS
+from app.shared.path_parameters import NO_STORE_HEADERS
 from app.shared.request import read_bearer_api_token, read_client_ip_address, route_depends_on
 
-REQUESTS_PER_WINDOW_PER_IP = 120
-PUBLIC_WRITES_PER_WINDOW_PER_IP = 10
-REQUESTS_PER_WINDOW_PER_API_TOKEN_ACCOUNT = 120
-WINDOW_SECONDS = 60
 UNLIMITED_PATHS = frozenset({"/api/v1/health"})
-UNLIMITED_PREFIX = "/static/"
-PUBLIC_WRITE_PREFIX = "/api/v1/public/"
 ACCOUNT_INVOICES_PATH = "/api/v1/invoices"
 INVOICE_EXPORT_PATH = "/api/v1/invoices/export.csv"
 INVOICE_EXPORTS_PER_WINDOW = 6
@@ -36,9 +31,10 @@ ACCOUNT_SCHEDULES_PATH = "/api/v1/schedules"
 # PUT too: the payout address change and setting the webhook are PUTs (before 2026-10-12 only POST counted, so the
 # payout change's PUT was never budgeted as a write).
 PUBLIC_WRITE_METHODS = frozenset({"POST", "PUT"})
-# Writes outside /public/ counted the same way: sign-up and sign-in need no session and each stores a challenge or
-# tries a credential; adding or deleting a passkey, changing the payout address, making an API token and changing the webhook or
-# the Discord webhook store one too (and a test message posts to someone else's server); an account's invoice costs what a public one does.
+# Writes outside /public/ counted the same way: sign-up and sign-in need no session and each stores a challenge or tries
+# a credential; adding or deleting a passkey, changing the payout address, making an API token and changing the webhook
+# or the Discord webhook store one too (and a test message posts to someone else's server); an account's invoice costs
+# what a public one does.
 PUBLIC_WRITE_PATHS = frozenset(
     {
         "/api/v1/accounts/registration-options",
@@ -92,7 +88,11 @@ class RateLimitRequestsMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:  # noqa: PLR0917  # ASGI interface
-        if scope["type"] != "http" or scope["path"] in UNLIMITED_PATHS or scope["path"].startswith(UNLIMITED_PREFIX):
+        if (
+            scope["type"] != "http"
+            or scope["path"] in UNLIMITED_PATHS
+            or scope["path"].startswith(STATIC_FILES_PATH_PREFIX)
+        ):
             await self.app(scope, receive, send)
             return
         request = Request(scope)
@@ -103,7 +103,7 @@ class RateLimitRequestsMiddleware:
             budgets = self.list_network_budgets(request, resources=resources)
         for budget_key, limit in budgets:
             retry_after_seconds = await resources.rate_limiter.seconds_until_admitted(
-                budget_key, limit=limit, window_seconds=WINDOW_SECONDS
+                budget_key, limit=limit, window_seconds=60
             )
             if retry_after_seconds > 0:
                 response = JSONResponse(
@@ -120,7 +120,7 @@ class RateLimitRequestsMiddleware:
     ) -> list[tuple[str, int]]:
         """The budgets one request of an API token's account spends from, each its key and its requests per window."""
         path = request.url.path
-        budgets = [(f"api_token_account:{account_id}", REQUESTS_PER_WINDOW_PER_API_TOKEN_ACCOUNT)]
+        budgets = [(f"api_token_account:{account_id}", 120)]
         if request.method == "POST" and path in API_TOKEN_CREATION_PATHS:
             budgets.append(
                 (
@@ -137,11 +137,11 @@ class RateLimitRequestsMiddleware:
         path = request.url.path
         client_ip_address = read_client_ip_address(request, trusted_proxy_addresses=resources.trusted_proxy_addresses)
         salt = resources.invoice_wiring.screening_settings.ip_hash_salt.get_secret_value()
-        client_hash = ClientNetworkHasher().hash_client_network(client_ip_address, salt=salt)
-        budgets = [(f"ip:{client_hash}", REQUESTS_PER_WINDOW_PER_IP)]
+        client_hash = hash_client_network(client_ip_address, salt=salt)
+        budgets = [(f"ip:{client_hash}", 120)]
         if request.method in PUBLIC_WRITE_METHODS and self.is_public_write_path(path):
-            budgets.append((f"public_write:{client_hash}", PUBLIC_WRITES_PER_WINDOW_PER_IP))
-            if ipv6_48_hash := ClientNetworkHasher().hash_client_ipv6_48_network(client_ip_address, salt=salt):
+            budgets.append((f"public_write:{client_hash}", 10))
+            if ipv6_48_hash := hash_client_ipv6_48_network(client_ip_address, salt=salt):
                 budgets.append(
                     (
                         f"public_write_ipv6_48:{ipv6_48_hash}",
@@ -154,7 +154,7 @@ class RateLimitRequestsMiddleware:
 
     def is_public_write_path(self, path: str) -> bool:
         return (
-            path.startswith(PUBLIC_WRITE_PREFIX)
+            path.startswith("/api/v1/public/")
             or path in PUBLIC_WRITE_PATHS
             or ACCOUNT_PASSKEY_DELETION_PATH_PATTERN.fullmatch(path) is not None
             or ACCOUNT_WEBHOOK_RESEND_PATH_PATTERN.fullmatch(path) is not None

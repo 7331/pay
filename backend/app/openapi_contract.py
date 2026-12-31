@@ -9,14 +9,13 @@ from fastapi.routing import APIRoute, iter_route_contexts
 
 from app.payments.accounts.dependencies import find_optional_account_access
 from app.payments.accounts.service import SAFE_HTTP_METHODS
-from app.rate_limit_middleware import UNLIMITED_PATHS, UNLIMITED_PREFIX
+from app.rate_limit_middleware import UNLIMITED_PATHS
+from app.shared.configuration import ERROR_SCHEMA_NAME, RETRY_AFTER_HEADER_NAME, STATIC_FILES_PATH_PREFIX
 from app.shared.openapi_error_responses import (
     ERROR_RESPONSE_CONTENT,
     ERROR_SCHEMA,
-    ERROR_SCHEMA_NAME,
     RATE_LIMITED_HEADERS,
     RETRY_AFTER_HEADER,
-    RETRY_AFTER_HEADER_NAME,
 )
 from app.shared.request import dependant_calls
 
@@ -115,7 +114,7 @@ def strip_schema_titles(openapi_schema: dict[str, object]) -> None:
 
 def is_rate_limited_path(path: str) -> bool:
     """The paths ``RateLimitRequestsMiddleware`` budgets: all but the ones it lets through unbudgeted."""
-    return path not in UNLIMITED_PATHS and not path.startswith(UNLIMITED_PREFIX)
+    return path not in UNLIMITED_PATHS and not path.startswith(STATIC_FILES_PATH_PREFIX)
 
 
 def reference_shared_response(response_name: str) -> OpenAPIResponse:

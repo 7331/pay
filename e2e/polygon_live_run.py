@@ -14,8 +14,9 @@ from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
 from eth_typing import HexStr
 from eth_utils import function_signature_to_4byte_selector, keccak
-from flow_checks import FlowChecks
+from flow_checks import require
 import httpx
+from live_configuration import API_URL, CHAIN_KEY, GWEI, NATIVE_TRANSFER_GAS, TOKEN_DECIMALS, WEI_PER_POL
 from live_flow import LiveDatabase, LiveFlowLog, PolygonLiveSettings, scrub_request_headers
 from pydantic import BaseModel
 
@@ -24,10 +25,6 @@ RPC_URLS = [
     "https://polygon.drpc.org",
     "https://tenderly.rpc.polygon.community",
 ]
-CHAIN_ID = 137
-GWEI = 10**9
-WEI_PER_POL = 10**18
-NATIVE_TRANSFER_GAS = 21_000
 # Polygon's pools take no tip under 25 gwei (https://docs.polygon.technology/tools/gas/polygon-gas-station.md).
 MINIMUM_TIP = 30 * GWEI
 POL_USD_FEED = "0xAB594600376Ec9fD91F8e885dADF0CE036862dE0"
@@ -36,13 +33,9 @@ TOKEN_ADDRESSES = {
     "USDC": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
     "USDT": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
 }
-TOKEN_DECIMALS = 6
 TRANSFER_SELECTOR = function_signature_to_4byte_selector("transfer(address,uint256)")
 BALANCE_OF_SELECTOR = function_signature_to_4byte_selector("balanceOf(address)")
-# chains.toml key: the operator_nonces and outgoing_operations rows and the invoices' network.
-CHAIN_KEY = "polygon"
 ACTIVE_OPERATION_STATUSES = ("pending", "waiting_for_float", "broadcast", "mined")
-API_URL = "http://api:8000/api/v1"
 
 
 class PolygonLiveChain:
@@ -51,7 +44,6 @@ class PolygonLiveChain:
 
     def __init__(self, http_client: httpx.AsyncClient) -> None:
         self.http_client = http_client
-        self.checks = FlowChecks()
         # The newest nonce each account had mined here: a load-balanced endpoint's lagging node hands back a used nonce.
         self.mined_nonces: dict[str, int] = {}
         # The newest block a receipt this run waited for was mined in; the leftovers' return reads balances there.
@@ -126,12 +118,10 @@ class PolygonLiveChain:
     async def wait_for_receipt(self, transaction_hash: str, *, timeout_seconds: float = 180) -> dict[str, str]:
         deadline = time.monotonic() + timeout_seconds
         while (receipt := await self.read_receipt(transaction_hash)) is None:
-            self.checks.require(
-                time.monotonic() < deadline, message=f"{transaction_hash} not mined in {timeout_seconds} s"
-            )
+            require(time.monotonic() < deadline, message=f"{transaction_hash} not mined in {timeout_seconds} s")
             await asyncio.sleep(2)
         self.newest_receipt_block = max(self.newest_receipt_block, int(receipt["blockNumber"], 16))
-        self.checks.require(receipt["status"] == "0x1", message=f"{transaction_hash} reverted")
+        require(receipt["status"] == "0x1", message=f"{transaction_hash} reverted")
         return receipt
 
     async def read_fees(self) -> tuple[int, int, int]:
@@ -158,7 +148,7 @@ class PolygonLiveChain:
     ) -> tuple[str, str]:
         """(the raw transaction, its hash)."""
         signed = account.sign_transaction({
-            "type": 2, "chainId": CHAIN_ID, "nonce": nonce, "to": HexStr(to), "value": value_wei,
+            "type": 2, "chainId": 137, "nonce": nonce, "to": HexStr(to), "value": value_wei,
             "data": call_data, "gas": gas, "maxPriorityFeePerGas": tip, "maxFeePerGas": maximum_fee,
         })  # fmt: skip
         return "0x" + signed.raw_transaction.hex().removeprefix("0x"), "0x" + signed.hash.hex().removeprefix("0x")
@@ -238,7 +228,6 @@ class PolygonLiveOperator:
         self.chain = chain
         self.database = database
         self.log = log
-        self.checks = FlowChecks()
 
     async def read_latest_nonce(self) -> int:
         """The highest ``latest`` count any endpoint answers: a lagging node's lower one would look like an unused
@@ -252,7 +241,7 @@ class PolygonLiveOperator:
                 counts.append(int(str(reply["result"]), 16))
             except (httpx.HTTPError, ValueError, KeyError):
                 continue
-        self.checks.require(bool(counts), message="no RPC answered the operator's nonce")
+        require(bool(counts), message="no RPC answered the operator's nonce")
         return max(counts)
 
     async def read_next_nonce(self) -> int:
@@ -260,9 +249,7 @@ class PolygonLiveOperator:
             "SELECT next_nonce FROM operator_nonces WHERE chain_key = %s AND operator_address = %s",
             parameters=(CHAIN_KEY, self.account.address),
         )
-        self.checks.require(
-            len(rows) == 1, message="the operator key has no operator_nonces row: let the watcher adopt it first"
-        )
+        require(len(rows) == 1, message="the operator key has no operator_nonces row: let the watcher adopt it first")
         return int(rows[0][0])
 
     async def allocate_nonce(self) -> int:
@@ -296,7 +283,7 @@ class PolygonLiveOperator:
                 call_data=call_data,
             )  # fmt: skip
             answers = await self.chain.broadcast_to_every_rpc(raw_transaction)
-            self.checks.require(
+            require(
                 any(answer == "accepted" or "already known" in answer.lower() for answer in answers.values()),
                 message=f"no endpoint accepted the operator's send at nonce {nonce}: {answers}",
             )
@@ -364,7 +351,6 @@ class PolygonLiveGateway:
         self.settings = settings
         self.accounts = accounts
         self.http_client = http_client
-        self.checks = FlowChecks()
         # The account routes take only the passkey session cookie, and a change needs the public origin as Origin.
         session_token = settings.account_session_token.get_secret_value() if settings.account_session_token else ""
         self.account_headers = {
@@ -410,7 +396,7 @@ class PolygonLiveGateway:
         reply = await self.post_invoice_waiting_out_rate_limit(
             request_body, headers=self.operator_account_headers if refundable else self.account_headers
         )
-        self.checks.require(reply.status_code == 201, message=f"create invoice: {reply.status_code} {reply.text}")
+        require(reply.status_code == 201, message=f"create invoice: {reply.status_code} {reply.text}")
         invoice = reply.json()
         if refundable:
             self.operator_account_invoice_ids.add(invoice["id"])
@@ -421,7 +407,7 @@ class PolygonLiveGateway:
             self.operator_account_headers if invoice_id in self.operator_account_invoice_ids else self.account_headers
         )
         reply = await self.send("GET", url=f"{API_URL}/invoices/{invoice_id}", headers=headers)
-        self.checks.require(reply.status_code == 200, message=f"read invoice: {reply.status_code} {reply.text}")
+        require(reply.status_code == 200, message=f"read invoice: {reply.status_code} {reply.text}")
         return reply.json()
 
     async def wait_for_invoice(
@@ -429,7 +415,7 @@ class PolygonLiveGateway:
     ) -> dict:
         deadline = time.monotonic() + timeout_seconds
         while not condition(invoice := await self.read_invoice(invoice_id)):
-            self.checks.require(
+            require(
                 time.monotonic() < deadline,
                 message=f"{invoice_id}: no {description} in {timeout_seconds:.0f} s (status {invoice['status']})",
             )
@@ -463,7 +449,7 @@ class PolygonLiveGateway:
 
     async def read_public_invoice(self, invoice_id: str) -> dict:
         reply = await self.http_client.get(f"{API_URL}/public/invoices/{invoice_id}")
-        self.checks.require(reply.status_code == 200, message=f"read invoice: {reply.status_code} {reply.text}")
+        require(reply.status_code == 200, message=f"read invoice: {reply.status_code} {reply.text}")
         return reply.json()
 
     async def run_operator_cli(self, *arguments: str) -> tuple[int, str]:
@@ -616,7 +602,6 @@ class PolygonLiveRun:
 
     def __init__(self, settings: PolygonLiveSettings) -> None:
         self.settings = settings
-        self.checks = FlowChecks()
         self.log = LiveFlowLog(shows_time=True)
         self.accounts = PolygonLiveAccounts(settings.operator_private_key.get_secret_value())
         self.database = LiveDatabase(settings.database_url.get_secret_value())

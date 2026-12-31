@@ -13,14 +13,14 @@ from redis.exceptions import RedisError
 
 from app.payments.accounts.models import AccountAccess, UpdateAccountRequest
 from app.payments.accounts.preferences_service import AccountPreferencesService
-from app.payments.chains.configuration import EnabledChainsReader
+from app.payments.chains.enabled_chains import read_enabled_chains, read_switched_off_chains
 from app.payments.chains.enums import ChainErrorCode, ChainStatus
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.service import ChainsService
-from app.payments.invoices.configuration import InvoiceConfigurationReader
+from app.payments.invoices.configuration import read_invoice_settings
 from app.payments.invoices.enums import InvoiceStatus
 from app.payments.invoices.invoice_export_service import InvoiceExportService
-from app.payments.invoices.invoice_presenter import InvoicePresenter
+from app.payments.invoices.invoice_presenter import present_public_invoice
 from app.payments.invoices.models import InvoicePublicResponse
 from app.payments.invoices.offered_chains import InvoiceOffers
 from app.payments.invoices.service import InvoiceService
@@ -34,13 +34,12 @@ NOW = datetime(2026, 12, 31, tzinfo=UTC)
 
 def read_chains(enabled_chains: str, **overrides: str) -> ChainsService:
     with patch.dict(os.environ, {"PAY_ENABLED_CHAINS": enabled_chains, **overrides}, clear=True):
-        reader = EnabledChainsReader()
-        return ChainsService(chains=reader.read_enabled_chains(), switched_off_chains=reader.read_switched_off_chains())
+        return ChainsService(chains=read_enabled_chains(), switched_off_chains=read_switched_off_chains())
 
 
 def build_wiring(chains_service: ChainsService) -> Mock:
     with patch.dict(os.environ, {"PAY_INVOICE_SALT_SEED": "ab" * 32}, clear=True):
-        invoice_settings = InvoiceConfigurationReader().read_invoice_settings()
+        invoice_settings = read_invoice_settings()
     return Mock(
         chains_service=chains_service,
         factory_clients={chain.key: Mock() for chain in chains_service.evm_chains},
@@ -221,7 +220,7 @@ class SwitchedOffInvoiceTests(IsolatedAsyncioTestCase):
             ),
         ):
             snapshot = await invoice_service.load_snapshot(invoice)
-        return InvoicePresenter().present_public_invoice(snapshot)
+        return present_public_invoice(snapshot)
 
     def build_payment(self) -> InvoicePayment:
         return InvoicePayment(
@@ -280,7 +279,7 @@ class SwitchedOffInvoiceTests(IsolatedAsyncioTestCase):
         monero_payment = MoneroPayment(
             invoice_id="inv_1", txid="44" * 32, amount_piconero=10**12, block_height=5, first_seen_at=NOW
         )
-        with patch("app.payments.invoices.invoice_rules.InvoiceRules.is_credited", return_value=True):
+        with patch("app.payments.invoices.invoice_presenter.is_credited", return_value=True):
             with_network = await self.present(invoice, enabled_chains="monero", monero_payments=[monero_payment])
             without_network = await self.present(invoice, enabled_chains="polygon", monero_payments=[monero_payment])
         self.assertEqual([payment.amount for payment in without_network.payments], ["1"])

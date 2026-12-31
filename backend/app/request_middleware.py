@@ -13,7 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 import structlog
 
 from app.shared.enums import RequestErrorCode
-from app.shared.path_params import NO_STORE_HEADERS
+from app.shared.path_parameters import NO_STORE_HEADERS
 from app.shared.request import route_template
 
 logger = structlog.get_logger(__name__)

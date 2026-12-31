@@ -11,7 +11,8 @@ from pydantic import SecretStr
 from app.lifespan.dependencies import DatabaseSession, ResourcesDependency
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
 from app.payments.accounts.api_token_service import AccountAPITokenService
-from app.payments.accounts.models import ACCOUNT_SESSION_COOKIE_NAME, AccountAccess, AccountAPITokenAccess
+from app.payments.accounts.configuration import ACCOUNT_SESSION_COOKIE_NAME
+from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.service import AccountService
 from app.shared.request import read_bearer_api_token
@@ -21,11 +22,6 @@ from app.shared.request import read_bearer_api_token
 # covers a cookie, so it names the ``Cookie`` scheme of the cookie authentication draft
 # (https://datatracker.ietf.org/doc/html/draft-broyer-http-cookie-auth-00) with the session cookie's name.
 SESSION_COOKIE_CHALLENGE = f'Cookie realm="pay-7331", cookie-name="{ACCOUNT_SESSION_COOKIE_NAME}"'
-# The 401 for a missing cookie or a dead session on a route that also takes an API token. A 401 must name a scheme the
-# route accepts in ``WWW-Authenticate`` (RFC 9110 section 15.5.2; RFC 6750 section 3,
-# https://www.rfc-editor.org/rfc/rfc6750#section-3), and a request with no bearer token gets no error code there
-# (RFC 6750 section 3.1).
-BEARER_CHALLENGE = "Bearer"
 
 # Both only read (auto_error=False): the dependencies below decide, with their own error codes. Declaring them as
 # security schemes puts them in the OpenAPI document (https://fastapi.tiangolo.com/reference/security/).
@@ -134,7 +130,11 @@ async def require_account_or_api_token_access(
         session_token,
         request_method=request.method,
         origin_header=request.headers.get("origin"),
-        challenge=BEARER_CHALLENGE,
+        # The 401 for a missing cookie or a dead session on a route that also takes an API token. A 401 must name a
+        # scheme the route accepts in ``WWW-Authenticate`` (RFC 9110 section 15.5.2; RFC 6750 section 3,
+        # https://www.rfc-editor.org/rfc/rfc6750#section-3), and a request with no bearer token gets no error code there
+        # (RFC 6750 section 3.1).
+        challenge="Bearer",
     )
 
 

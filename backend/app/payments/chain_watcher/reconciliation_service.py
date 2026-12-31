@@ -18,37 +18,24 @@ from app.payments.chain_watcher.deposit_balance_reconciliation import DepositBal
 from app.payments.chain_watcher.enums import CursorStream
 from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chain_watcher.repository import ChainWatcherRepository
-from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.heartbeat_service import (
-    WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
-    WatcherHeartbeatService,
-)
-from app.payments.chains.holder_balance_reader import HolderBalanceReader
+from app.payments.chains.chain_facts_service import find_asset, get_native_asset
+from app.payments.chains.configuration import WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS
+from app.payments.chains.heartbeat_service import WatcherHeartbeatService
+from app.payments.chains.holder_balance_reader import read_holder_balances
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
 from app.payments.invoices.models import InvoiceSettlementState
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue, ReconciliationFinding, RefundNeedingOwner
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.decimal_amount_formatter import format_base_units
 
-# Past it the watcher is not keeping up (catching up after a stall, or failing): 5 minutes of Polygon blocks (150), or
-# twice the chain's expected finality where that is longer, since `finalized` moves in jumps (Arbitrum's, of minutes of
-# blocks, can land between a tick's read and this check).
-WATCHER_BEHIND_MAXIMUM_SECONDS = 300
-# A sweep or refund normally goes final within a few minutes after its block is finalized; fee bumps and the 5-minute
-# unproven-end wait included.
-STUCK_OPERATION_AGE = timedelta(minutes=30)
 DEFERRED_REFUND_MAXIMUM_AGE = timedelta(minutes=30)
 # Public endpoints trail the head by a few seconds and the feeds update on their heartbeat or a deviation.
 PRICE_FEED_STALE_GRACE_SECONDS = 60
-WAL_ARCHIVING_FAILING_AFTER = timedelta(minutes=5)
-# Fifteen archive_timeout periods: about 15 segments (240 MB) waiting.
-WAL_ARCHIVING_STALLED_AFTER = timedelta(minutes=15)
-BYTES_PER_MEGABYTE = 1024 * 1024
 # The event each resolved operation records on its invoice (``ChainReadingsService.apply_settlement_outcome``).
 OUTCOME_EVENT_TYPES: dict[tuple[OperationKind, OperationStatus], InvoiceEventType] = {
     (OperationKind.SWEEP, OperationStatus.FAILED): InvoiceEventType.SWEEP_FAILED,
@@ -73,7 +60,6 @@ class ReconciliationService:
         self.deposit_balance_reconciliation_service = DepositBalanceReconciliationService(
             session, redis=redis, wiring=wiring
         )
-        self.holder_balance_reader = HolderBalanceReader()
 
     async def run_every_check(self, chain: ChainConfiguration) -> list[ReconciliationCheckResult]:
         """``reconcile``: every check, the deposit balance read over every deposit included. A Monero chain has the
@@ -125,9 +111,9 @@ class ReconciliationService:
         ]
 
     def describe_amount(self, base_units: int, *, chain: EVMChainConfiguration, symbol: str) -> str:
-        if (asset := ChainFactsService().find_asset(chain, symbol=symbol)) is None:
+        if (asset := find_asset(chain, symbol=symbol)) is None:
             return f"{base_units} base units of {symbol}"
-        return f"{DecimalAmountFormatter().format_base_units(base_units, decimals=asset.decimals)} {symbol}"
+        return f"{format_base_units(base_units, decimals=asset.decimals)} {symbol}"
 
     async def check_watcher_progress(
         self, chain: EVMChainConfiguration, *, include_heartbeat: bool
@@ -163,7 +149,10 @@ class ReconciliationService:
         progress_text = (
             f"finalized head {finalized_block_number}, applied {applied_block_number} ({blocks_behind} behind)"
         )
-        maximum_seconds_behind = max(WATCHER_BEHIND_MAXIMUM_SECONDS, 2 * chain.expected_finality_seconds)
+        # Past it the watcher is not keeping up (catching up after a stall, or failing): 5 minutes of Polygon blocks
+        # (150), or twice the chain's expected finality where that is longer, since `finalized` moves in jumps
+        # (Arbitrum's, of minutes of blocks, can land between a tick's read and this check).
+        maximum_seconds_behind = max(300, 2 * chain.expected_finality_seconds)
         if blocks_behind * chain.seconds_per_block <= maximum_seconds_behind:
             return progress_text, []
         return progress_text, [
@@ -293,9 +282,10 @@ class ReconciliationService:
         failing = (
             status.last_failed_time is not None
             and (status.last_archived_time is None or status.last_failed_time > status.last_archived_time)
-            and since_last_archived > WAL_ARCHIVING_FAILING_AFTER
+            and since_last_archived > timedelta(minutes=5)
         )
-        stalled = not failing and status.ready_segment_count != 0 and since_last_archived > WAL_ARCHIVING_STALLED_AFTER
+        # Fifteen archive_timeout periods: about 15 segments (240 MB) waiting.
+        stalled = not failing and status.ready_segment_count != 0 and since_last_archived > timedelta(minutes=15)
         columns = {
             "last archived": last_archived_text,
             "last failure": last_failed_text,
@@ -332,7 +322,7 @@ class ReconciliationService:
     def describe_waiting_segments(self, status: WALArchiverStatus) -> str:
         if status.ready_segment_count is None:
             return "waiting segments not listable by this role"
-        megabytes = status.ready_segment_count * status.wal_segment_size_bytes // BYTES_PER_MEGABYTE
+        megabytes = status.ready_segment_count * status.wal_segment_size_bytes // (1024 * 1024)
         return f"{status.ready_segment_count} segments ({megabytes} MB) waiting"
 
     def describe_seconds(self, seconds: float) -> str:
@@ -349,8 +339,10 @@ class ReconciliationService:
         self, chain: EVMChainConfiguration, *, refunds_needing_owner: list[RefundNeedingOwner]
     ) -> ReconciliationCheckResult:
         now = datetime.now(UTC)
-        # A mined operation waits for its block to be finalized, so the chain's finality is added to the normal age.
-        stuck_after = STUCK_OPERATION_AGE + timedelta(seconds=chain.expected_finality_seconds)
+        # A mined operation waits for its block to be finalized, so the chain's finality is added to the normal age. A
+        # sweep or refund normally goes final within a few minutes after its block is finalized; fee bumps and the
+        # 5-minute unproven-end wait included.
+        stuck_after = timedelta(minutes=30) + timedelta(seconds=chain.expected_finality_seconds)
         stuck_operations = await self.settlement_service.list_unresolved_operations_created_before(
             chain.key, created_before=now - stuck_after
         )
@@ -487,15 +479,15 @@ class ReconciliationService:
                     for symbol, count in waiting_count_by_symbol.items()
                 ],
             )
-        native = ChainFactsService().get_native_asset(chain)
+        native = get_native_asset(chain)
         assets = [
             native,
-            *(ChainFactsService().find_asset(chain, symbol=symbol) for symbol in sorted(needed_by_symbol)),
+            *(find_asset(chain, symbol=symbol) for symbol in sorted(needed_by_symbol)),
         ]
         read_assets = list({asset.symbol: asset for asset in assets if asset is not None}.values())
         try:
             (held_by_symbol,) = await self.wiring.rpc_clients[chain.key].call_with_failover(
-                lambda endpoint: self.holder_balance_reader.read_holder_balances(
+                lambda endpoint: read_holder_balances(
                     endpoint, holder_addresses=[operator_address], assets=read_assets, block_hash=None
                 )
             )

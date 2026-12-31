@@ -23,8 +23,6 @@ PAGE_SECURITY_HEADERS = {
 # Vite names every built script, style and font after a hash of its content under `assets/` (its default
 # `build.assetsDir`, https://vite.dev/config/build-options#build-assetsdir), so such a name never changes content.
 HASHED_BUILD_ASSET_DIRECTORY = FRONTEND_BUILD_DIRECTORY / "assets"
-# A year without revalidating (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control#immutable).
-HASHED_BUILD_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 
 class RevalidatedStaticFiles(StaticFiles):
@@ -38,6 +36,10 @@ class RevalidatedStaticFiles(StaticFiles):
     ) -> Response:
         response = super().file_response(full_path, stat_result, scope, status_code)
         is_hashed_build_asset = Path(full_path).resolve().is_relative_to(HASHED_BUILD_ASSET_DIRECTORY)
-        response.headers["Cache-Control"] = HASHED_BUILD_ASSET_CACHE_CONTROL if is_hashed_build_asset else "no-cache"
+        # A year without revalidating
+        # (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control#immutable).
+        response.headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable" if is_hashed_build_asset else "no-cache"
+        )
         response.headers.update(PAGE_SECURITY_HEADERS)
         return response

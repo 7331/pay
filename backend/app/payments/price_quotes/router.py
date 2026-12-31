@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Response
 from app.lifespan.dependencies import DatabaseSession, RedisDependency, ResourcesDependency
 from app.payments.price_quotes.models import RateListResponse
 from app.payments.price_quotes.service import PriceQuoteService
-from app.shared.path_params import API_PREFIX
+from app.shared.configuration import API_PREFIX
 
 price_quotes_router = APIRouter(prefix=API_PREFIX, tags=["rates"])
 

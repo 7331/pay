@@ -22,15 +22,14 @@ from app.infrastructure.evm_rpc_api.models import (
     TransactionReceipt,
 )
 from app.infrastructure.postgres.client import SessionFactory
+from app.payments.chain_watcher.configuration import ADDRESSES_PER_LOG_FILTER, MINIMUM_LOG_RANGE_BLOCKS
 from app.payments.chain_watcher.enums import CursorStream
-from app.payments.chain_watcher.native_attribution import NativeAttributionService
+from app.payments.chain_watcher.native_attribution import attribute_native_payments
 from app.payments.chain_watcher.operator_alert_checks import OperatorAlertChecks
 from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chain_watcher.rescan_service import DepositRescanService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
 from app.payments.chain_watcher.transfer_logs import (
-    ADDRESSES_PER_LOG_FILTER,
-    MINIMUM_LOG_RANGE_BLOCKS,
     build_chain_transfer,
     build_transfer_topics,
     find_canonical_payments,
@@ -39,7 +38,7 @@ from app.payments.chain_watcher.transfer_logs import (
     select_watched_transfers,
     split_into_payments_and_stray_payments,
 )
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import count_blocks_in_seconds
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
@@ -48,7 +47,7 @@ from app.payments.invoices.models import (
     UnfinalPayment,
     WatchedDeposit,
 )
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.configuration import LOCAL_FORK_CHAIN_KEYS
 from app.payments.settlements.runner_service import SettlementRunner
 
@@ -56,42 +55,16 @@ logger = structlog.get_logger(__name__)
 
 # The widest log read an endpoint starts with. The endpoints' own caps differ (chains.toml, measured 2026-10-12:
 # dRPC's free plan 101 blocks, Tenderly and QuickNode 10,000), so a range that is too large is halved while ticks stay
-# on that endpoint (`narrow_log_range`; it doubles back after LOG_RANGE_WIDEN_AFTER_CLEAN_READS clean reads), down to
+# on that endpoint (`narrow_log_range`; it doubles back after 50 clean reads), down to
 # MINIMUM_LOG_RANGE_BLOCKS; one at or under it that is still too large fails the tick over to an endpoint that takes
 # wider ranges. At the tip a tick reads a few blocks, so it fails over at once there, as any failed read did before
 # 2026-10-12.
 LOG_RANGE_BLOCKS = 2_000
 LOG_RANGES_PER_TICK = 5
-TICK_TIMEOUT_SECONDS = 90
 # A node whose newest block is older than this stopped following the chain: 30 Polygon blocks, 240 Arbitrum blocks. When
 # every node is this old no tick completes, nothing expires, and the API alerts the operator that the watcher is silent.
 # A chain that makes no block for a while only waits: there is nothing new to credit.
 MAXIMUM_HEAD_AGE_SECONDS = 60
-# Transfer log reads in flight at once for one range, one per chunk of ADDRESSES_PER_LOG_FILTER deposits: about 2,100
-# open invoices make 21 filters a range, read one after another before 2026-10-13. Kept small because the free public
-# endpoints rate limit per IP (dRPC: 120,000 compute units a minute, chains.toml) and a rate limited read fails the
-# tick over.
-CONCURRENT_TRANSFER_LOG_READS = 4
-# A narrowed log range doubles back towards LOG_RANGE_BLOCKS after this many reads in a row pass, so one timeout (counted
-# as a range problem) does not keep a catch-up at 100 blocks for as long as ticks stay on the endpoint (2026-10-13).
-LOG_RANGE_WIDEN_AFTER_CLEAN_READS = 50
-# Every "about N blocks" of the watcher is a time, turned into the chain's blocks with its `seconds_per_block`:
-# 2 s Polygon blocks and 0.25 s Arbitrum blocks mean the same span.
-# Both log streams read the last this many seconds of finalized blocks again every tick (2026-10-13). dRPC and Pocket
-# answered a read near the tip with fewer logs than were there and no error (and dRPC clamped a `toBlock` past its
-# head), which the spec forbids ("Clients MUST NOT clamp the range to the head block or return a partial result",
-# https://github.com/ethereum/execution-apis, src/eth/filter.yaml), and nothing else rereads a final block's
-# DepositSwept or Transfer logs. 64 s is 32 Polygon blocks past finality (2-5 s behind `latest`,
-# https://docs.polygon.technology/pos/concepts/finality/finality/), so a read reaches back about 35 blocks, inside
-# publicnode's 98-block log window (chains.toml). Rereading is harmless: payments, stray payments and DepositSwept
-# events are inserted once per transaction and log index, and only a new row has an effect (an event, a refund).
-FINALIZED_REREAD_SECONDS = 64
-# The transfer reads start from the last finalized block, so a reorg that re-mines a transfer is read again; where
-# `finalized` trails `latest` by 15 minutes (Arbitrum, about 4,000 blocks) that would reread them all every tick and,
-# on an endpoint that takes 100 blocks a read, never reach `latest`. The start is therefore at most this far behind the
-# transfer cursor (60 Polygon blocks, past its 2 to 5 s finality). A transfer a deeper reorg mines behind the cursor is
-# found by the rescan at the finalized block as money with no sender, never lost.
-UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS = 120
 
 
 class TransferLogReadBatch:
@@ -133,8 +106,18 @@ class ChainWatcherService:
         self.log_range_blocks = LOG_RANGE_BLOCKS
         self.log_range_rpc_url: str | None = None
         self.clean_log_reads_since_narrowed = 0
-        self.reread_blocks = ChainFactsService().count_blocks_in_seconds(chain, seconds=FINALIZED_REREAD_SECONDS)
-        self.native_attribution_service = NativeAttributionService()
+        # Every "about N blocks" of the watcher is a time, turned into the chain's blocks with its `seconds_per_block`:
+        # 2 s Polygon blocks and 0.25 s Arbitrum blocks mean the same span. Both log streams read the last this many
+        # seconds of finalized blocks again every tick (2026-10-13). dRPC and Pocket answered a read near the tip with
+        # fewer logs than were there and no error (and dRPC clamped a `toBlock` past its head), which the spec forbids
+        # ("Clients MUST NOT clamp the range to the head block or return a partial result",
+        # https://github.com/ethereum/execution-apis, src/eth/filter.yaml), and nothing else rereads a final block's
+        # DepositSwept or Transfer logs. 64 s is 32 Polygon blocks past finality (2-5 s behind `latest`,
+        # https://docs.polygon.technology/pos/concepts/finality/finality/), so a read reaches back about 35 blocks,
+        # inside publicnode's 98-block log window (chains.toml). Rereading is harmless: payments, stray payments and
+        # DepositSwept events are inserted once per transaction and log index, and only a new row has an effect (an
+        # event, a refund).
+        self.reread_blocks = count_blocks_in_seconds(chain, seconds=64)
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
         return ChainReadingsService(session, redis=self.redis, wiring=self.wiring)
@@ -144,7 +127,7 @@ class ChainWatcherService:
         endpoint = self.rpc_client.endpoint_for_tick()
         with structlog.contextvars.bound_contextvars(chain_key=self.chain.key):
             try:
-                async with asyncio.timeout(TICK_TIMEOUT_SECONDS):
+                async with asyncio.timeout(90):
                     caught_up = await self.run_tick_on(endpoint)
             except Exception:
                 # The process loop logs the failure with its traceback; the next tick uses the next endpoint.
@@ -188,7 +171,7 @@ class ChainWatcherService:
         # Transfer logs are read again from the last applied finalized block on: a reorg can re-mine a transfer (or
         # mine a new one) in a block the cursor already passed, and each block is then read once more while final
         # (2026-10-09). On Polygon that is the 2-3 blocks finality trails `latest` by, on Arbitrum at most
-        # UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS of the 15 minutes. The last FINALIZED_REREAD_SECONDS of finalized
+        # 120 s of the 15 minutes. The last 64 s of finalized
         # blocks are read again on top (2026-10-13).
         token_cursor = cursors[CursorStream.TOKEN_TRANSFER_LOGS]
         transfers_caught_up = await self.ingest_token_transfers(
@@ -201,10 +184,13 @@ class ChainWatcherService:
                     last_finalized if last_finalized is not None else token_cursor,
                     block_heads.finalized.number,
                 ),
-                token_cursor
-                - ChainFactsService().count_blocks_in_seconds(
-                    self.chain, seconds=UNFINAL_TRANSFER_REREAD_MAXIMUM_SECONDS
-                ),
+                # The transfer reads start from the last finalized block, so a reorg that re-mines a transfer is read
+                # again; where `finalized` trails `latest` by 15 minutes (Arbitrum, about 4,000 blocks) that would
+                # reread them all every tick and, on an endpoint that takes 100 blocks a read, never reach `latest`. The
+                # start is therefore at most this far behind the transfer cursor (60 Polygon blocks, past its 2 to 5 s
+                # finality). A transfer a deeper reorg mines behind the cursor is found by the rescan at the finalized
+                # block as money with no sender, never lost.
+                token_cursor - count_blocks_in_seconds(self.chain, seconds=120),
             ),
             target_block_number=block_heads.latest.number,
             finalized_block_number=block_heads.finalized.number,
@@ -219,7 +205,7 @@ class ChainWatcherService:
             unfinished_native_ranges = await ChainWatcherRepository(session=session).list_native_scan_ranges(
                 self.chain.key
             )
-        native_attribution = await self.native_attribution_service.attribute_native_payments(
+        native_attribution = await attribute_native_payments(
             endpoint,
             rpc_client=self.rpc_client,
             chain=self.chain,
@@ -299,7 +285,7 @@ class ChainWatcherService:
         self, endpoint: EVMRPCEndpoint, *, last_block_number: int, target_block_number: int
     ) -> bool:
         """Read DepositSwept up to the finalized block, a few ranges per tick, the last
-        ``FINALIZED_REREAD_SECONDS`` of them again; True once caught up."""
+        64 s of them again; True once caught up."""
         # Back from the cursor, not the head: a tick that ran late (finalized moved past the reread) still reads its
         # predecessor's last blocks again.
         from_block = max(min(last_block_number, target_block_number) - self.reread_blocks, -1) + 1
@@ -379,7 +365,8 @@ class ChainWatcherService:
         ranges_read = 0
         while ranges_read < LOG_RANGES_PER_TICK and from_block <= target_block_number:
             to_block = min(target_block_number, from_block + self.log_range_blocks - 1)
-            # Every chunk's logs are read before anything is written, so a chunk that is too large rereads the whole range.
+            # Every chunk's logs are read before anything is written, so a chunk that is too large rereads the whole
+            # range.
             try:
                 log_entries = await self.read_transfer_logs(
                     endpoint,
@@ -389,8 +376,8 @@ class ChainWatcherService:
                     to_block=to_block,
                 )
             except httpx.RemoteProtocolError as error:
-                # The node answered with an error, such as a block past its head. A timeout or an HTTP error status fails
-                # the tick over to the next node, and so does a first read with no finalized block left to read.
+                # The node answered with an error, such as a block past its head. A timeout or an HTTP error status
+                # fails the tick over to the next node, and so does a first read with no finalized block left to read.
                 if to_block <= finalized_block_number or (ranges_read == 0 and from_block > finalized_block_number):
                     raise
                 logger.info(
@@ -469,7 +456,7 @@ class ChainWatcherService:
         to_block: int,
     ) -> list[LogEntry] | None:
         """One range's Transfer logs, one filter per ``ADDRESSES_PER_LOG_FILTER`` deposits in chunk order, at most
-        ``CONCURRENT_TRANSFER_LOG_READS`` in flight. None when the range is too large for any chunk, also when another
+        4 in flight. None when the range is too large for any chunk, also when another
         chunk's read failed: a 429 must not fail the tick over instead of narrowing (2026-10-13)."""
         if not deposit_addresses:
             return []
@@ -492,7 +479,11 @@ class ChainWatcherService:
                     return
                 batch.results[chunk_index] = log_entries
 
-        worker_count = min(CONCURRENT_TRANSFER_LOG_READS, len(chunks))
+        # Transfer log reads in flight at once for one range, one per chunk of ADDRESSES_PER_LOG_FILTER deposits: about
+        # 2,100 open invoices make 21 filters a range, read one after another before 2026-10-13. Kept small because the
+        # free public endpoints rate limit per IP (dRPC: 120,000 compute units a minute, chains.toml) and a rate limited
+        # read fails the tick over.
+        worker_count = min(4, len(chunks))
         try:
             async with asyncio.TaskGroup() as task_group:
                 for _ in range(worker_count):
@@ -521,12 +512,15 @@ class ChainWatcherService:
         )
 
     def widen_log_range_after_clean_read(self) -> None:
-        """Count a passed log read; after ``LOG_RANGE_WIDEN_AFTER_CLEAN_READS`` in a row a narrowed range doubles, up
+        """Count a passed log read; after 50 in a row a narrowed range doubles, up
         to ``LOG_RANGE_BLOCKS`` (one that is too large halves it again)."""
         if self.log_range_blocks >= LOG_RANGE_BLOCKS:
             return
         self.clean_log_reads_since_narrowed += 1
-        if self.clean_log_reads_since_narrowed >= LOG_RANGE_WIDEN_AFTER_CLEAN_READS:
+        # A narrowed log range doubles back towards LOG_RANGE_BLOCKS after this many reads in a row pass, so one timeout
+        # (counted as a range problem) does not keep a catch-up at 100 blocks for as long as ticks stay on the endpoint
+        # (2026-10-13).
+        if self.clean_log_reads_since_narrowed >= 50:
             self.log_range_blocks = min(self.log_range_blocks * 2, LOG_RANGE_BLOCKS)
             self.clean_log_reads_since_narrowed = 0
 

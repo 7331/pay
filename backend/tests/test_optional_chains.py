@@ -7,14 +7,14 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from app.config import read_application_settings
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
-from app.payments.chains.configuration import EnabledChainsReader
+from app.payments.chains.enabled_chains import read_enabled_chains
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.service import ChainsService
-from app.watcher_healthcheck import WatcherHealthCheck
+from app.shared.configuration import read_application_settings
+from app.watcher_healthcheck import check_heartbeats
 from tests.rpc_replies import answer_chain_id
 
 POLYGON_CHAIN_ID = 137
@@ -45,18 +45,18 @@ class EnabledChainsTests(TestCase):
     def test_no_chain_is_on_by_default(self) -> None:
         for environment in ({}, {"PAY_ENABLED_CHAINS": ""}, {"PAY_ENABLED_CHAINS": " , "}):
             with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True):
-                self.assertEqual(EnabledChainsReader().read_enabled_chains(), [])
+                self.assertEqual(read_enabled_chains(), [])
 
     def test_an_unknown_chain_stops_the_start(self) -> None:
         with (
             patch.dict(os.environ, {"PAY_ENABLED_CHAINS": "polygon,polygone"}, clear=True),
             self.assertRaisesRegex(ValueError, "polygone"),
         ):
-            EnabledChainsReader().read_enabled_chains()
+            read_enabled_chains()
 
     def test_monero_needs_no_other_chain(self) -> None:
         with patch.dict(os.environ, {"PAY_ENABLED_CHAINS": "monero"}, clear=True):
-            self.assertEqual([chain.key for chain in EnabledChainsReader().read_enabled_chains()], ["monero"])
+            self.assertEqual([chain.key for chain in read_enabled_chains()], ["monero"])
 
 
 class ChainIDCheckTests(IsolatedAsyncioTestCase):
@@ -130,7 +130,7 @@ class ChainClientsTests(IsolatedAsyncioTestCase):
             "PAY_IP_HASH_SALT": "ab" * 32,
         }
         with patch.dict(os.environ, environment, clear=True):
-            chains_service = ChainsService(chains=EnabledChainsReader().read_enabled_chains(), switched_off_chains=[])
+            chains_service = ChainsService(chains=read_enabled_chains(), switched_off_chains=[])
             opener = InvoiceWiringOpener(application_settings=read_application_settings())
         with patch.object(EVMRPCClient, "check_endpoints", AsyncMock(return_value=wrong_hosts)) as check_endpoints:
             async with AsyncExitStack() as exit_stack:
@@ -158,7 +158,7 @@ class WatcherHealthCheckTests(IsolatedAsyncioTestCase):
             patch.object(WatcherHeartbeatService, "find_seconds_since_last_tick", AsyncMock(side_effect=ages.get)),
             patch("sys.stdout"),
         ):
-            return await WatcherHealthCheck().check_heartbeats()
+            return await check_heartbeats()
 
     async def test_healthy_while_any_chain_ticks_or_none_is_watched(self) -> None:
         self.assertTrue(await self.check_heartbeats("", ages={}))

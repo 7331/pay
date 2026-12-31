@@ -3,6 +3,7 @@
 import secrets
 
 from eth_account import Account
+from flow_checks import require
 from fork_chains import DEV_ADDRESSES
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
@@ -12,7 +13,6 @@ class InvoiceAPIScenarios:
     """Replacing an expired order, and the shapes a client is most likely to get wrong."""
 
     def __init__(self, stack: ForkStack) -> None:
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.api = stack.api
@@ -39,25 +39,23 @@ class InvoiceAPIScenarios:
         old_invoice = await self.api.create_native_invoice(amount="1", **invoice_fields)
         old_invoice_id = str(old_invoice["id"])
         live_refresh = await self.api.create_native_invoice(amount="1", **invoice_fields, replace_expired=True)
-        self.checks.require(
-            live_refresh["id"] == old_invoice_id, message=f"refresh of a live invoice made {live_refresh['id']}"
-        )
+        require(live_refresh["id"] == old_invoice_id, message=f"refresh of a live invoice made {live_refresh['id']}")
         await self.database.expire_invoice_now(invoice_id=old_invoice_id)
         new_invoice = await self.api.create_native_invoice(amount="1", **invoice_fields, replace_expired=True)
         new_invoice_id = str(new_invoice["id"])
-        self.checks.require(
+        require(
             new_invoice_id != old_invoice_id and new_invoice["status"] == "awaiting_payment",
             message=f"refresh answered {new_invoice_id} {new_invoice['status']}",
         )
-        self.checks.require(
+        require(
             new_invoice["replaces_invoice_id"] == old_invoice_id and new_invoice["order_id"] == order_id,
             message=f"new invoice links {new_invoice['replaces_invoice_id']} {new_invoice['order_id']}",
         )
-        self.checks.require(
+        require(
             new_invoice["deposit_address"] != old_invoice["deposit_address"], message="the refresh kept the old deposit"
         )
         old_invoice = await self.api.read_invoice(old_invoice_id)
-        self.checks.require(
+        require(
             old_invoice["replaced_by_invoice_id"] == new_invoice_id and old_invoice["status"] == "expired",
             message=f"old invoice: {old_invoice['replaced_by_invoice_id']} {old_invoice['status']}",
         )
@@ -65,11 +63,9 @@ class InvoiceAPIScenarios:
             f"{self.api.url}/invoices", params={"order_id": order_id}, headers=self.api.account_headers
         )
         found_invoice_ids = [item["id"] for item in found_reply.json()["items"]]
-        self.checks.require(found_invoice_ids == [new_invoice_id], message=f"?order_id= found {found_invoice_ids}")
+        require(found_invoice_ids == [new_invoice_id], message=f"?order_id= found {found_invoice_ids}")
         repeated_refresh = await self.api.create_native_invoice(amount="1", **invoice_fields, replace_expired=True)
-        self.checks.require(
-            repeated_refresh["id"] == new_invoice_id, message=f"a second refresh made {repeated_refresh['id']}"
-        )
+        require(repeated_refresh["id"] == new_invoice_id, message=f"a second refresh made {repeated_refresh['id']}")
         await self.chain.pay_native(
             str(new_invoice["deposit_address"]), sender=payer, value_wei=self.network.native_unit_wei
         )
@@ -86,13 +82,13 @@ class InvoiceAPIScenarios:
             description="late money on the old deposit swept",
             condition=lambda current: bool(current["has_late_payment"]) and self.api.is_last_sweep_final(current),
         )
-        self.checks.require(
+        require(
             old_invoice["status"] == "expired"
             and self.chain.to_base_units(str(old_invoice["amount_received"]), decimals=18) == 0,
             message=f"old invoice after late money: {old_invoice['status']} {old_invoice['amount_received']}",
         )
         new_invoice_after = await self.api.read_invoice(new_invoice_id)
-        self.checks.require(
+        require(
             new_invoice_after["amount_received"] == new_invoice["amount_received"] == new_invoice["amount_due"]
             and new_invoice_after["status"] == "paid"
             and not new_invoice_after["has_late_payment"],
@@ -100,7 +96,7 @@ class InvoiceAPIScenarios:
             f"{new_invoice_after['status']} late={new_invoice_after['has_late_payment']}",
         )
         destination_balance = await self.chain.read_native_balance(destination)
-        self.checks.require(
+        require(
             destination_balance == 2 * self.network.native_unit_wei,
             message=f"destination holds {destination_balance} wei, expected 2 POL",
         )
@@ -108,7 +104,7 @@ class InvoiceAPIScenarios:
             old_invoice_id, expected_types={"invoice.expired", "invoice.late_payment", "invoice.swept"}
         )
         paid_order_refresh = await self.api.create_native_invoice(amount="1", **invoice_fields, replace_expired=True)
-        self.checks.require(
+        require(
             paid_order_refresh["id"] == new_invoice_id,
             message=f"refresh of a paid order made {paid_order_refresh['id']}",
         )
@@ -135,7 +131,7 @@ class InvoiceAPIScenarios:
             },
             headers=self.api.account_headers,
         )
-        self.checks.require(
+        require(
             error_reply.status_code == 400 and error_reply.json()["detail"] == "invoice_not_replaceable",
             message=f"refresh after late money: {error_reply.status_code} {error_reply.text[:200]}",
         )
@@ -162,23 +158,21 @@ class InvoiceAPIScenarios:
         )
         invoice_id = str(invoice["id"])
         for view, unpicked in (("account", invoice), ("payer", await self.api.read_public_invoice(invoice_id))):
-            self.checks.require(
+            require(
                 unpicked["status"] == "awaiting_asset", message=f"{view} view before the pick: {unpicked['status']}"
             )
             for field in ("chain", "asset", "deposit_address", "amount_due", "payment_uri"):
-                self.checks.require(
-                    unpicked[field] is None, message=f"{view} view before the pick: {field} is {unpicked[field]}"
-                )
+                require(unpicked[field] is None, message=f"{view} view before the pick: {field} is {unpicked[field]}")
             offered_pairs = [
                 (self.documents.read_value(option, "chain", "id"), self.documents.read_value(option, "asset", "symbol"))
                 for option in self.documents.read_objects(unpicked, "payment_options")
             ]
-            self.checks.require(
+            require(
                 offered_pairs
                 == [(self.network.chain_key, "USDC"), (self.network.chain_key, self.network.native_symbol)],
                 message=f"{view} view offers {offered_pairs}",
             )
-            self.checks.require(
+            require(
                 unpicked["price"] == {"amount": "5.00", "currency": "USD"}
                 and self.documents.read_value(unpicked, "estimated_value", "usd") == "5.00",
                 message=f"{view} view: price {unpicked['price']}, worth {unpicked['estimated_value']}",
@@ -188,11 +182,9 @@ class InvoiceAPIScenarios:
             url=f"{self.api.url}/public/invoices/{invoice_id}/payment-option",
             json={"asset_symbol": "USDC"},
         )
-        self.checks.require(
-            pick_reply.status_code == 200, message=f"pick USDC: {pick_reply.status_code} {pick_reply.text[:200]}"
-        )
+        require(pick_reply.status_code == 200, message=f"pick USDC: {pick_reply.status_code} {pick_reply.text[:200]}")
         picked = pick_reply.json()
-        self.checks.require(
+        require(
             picked["status"] == "awaiting_payment"
             and picked["chain"]["id"] == self.network.chain_key
             and picked["chain"]["evm_chain_id"] == self.network.chain_id
@@ -219,7 +211,7 @@ class InvoiceAPIScenarios:
                     "note": note,
                 },
             )
-            self.checks.require(
+            require(
                 link_reply.status_code == 201, message=f"link create: {link_reply.status_code} {link_reply.text[:200]}"
             )
             payment_link_ids.append(str(link_reply.json()["id"]))
@@ -231,42 +223,38 @@ class InvoiceAPIScenarios:
                 url=f"{self.api.url}/public/payment-links/{payment_link_id}/invoices",
                 json={"chain_id": self.network.chain_key, "asset_symbol": "USDC"},
             )
-            self.checks.require(
-                slot_reply.status_code == 201, message=f"slot: {slot_reply.status_code} {slot_reply.text[:200]}"
-            )
+            require(slot_reply.status_code == 201, message=f"slot: {slot_reply.status_code} {slot_reply.text[:200]}")
             slot_invoice_ids.append(str(slot_reply.json()["id"]))
         link_reply = await self.http_client.get(
             f"{self.api.url}/payment-links/{payment_link_id}", headers=self.api.account_headers
         )
-        self.checks.require(
-            link_reply.status_code == 200, message=f"link read: {link_reply.status_code} {link_reply.text[:200]}"
-        )
+        require(link_reply.status_code == 200, message=f"link read: {link_reply.status_code} {link_reply.text[:200]}")
         payment_link = link_reply.json()
         offered_pairs = [
             (option["chain"]["id"], option["asset"]["symbol"]) for option in payment_link["payment_options"]
         ]
-        self.checks.require(
+        require(
             payment_link["slots_left"] == 0
             and payment_link["price"] == {"amount": "1.00", "currency": "USD"}
             and offered_pairs == [(self.network.chain_key, "USDC")],
             message=f"link read: {payment_link}",
         )
-        self.checks.require("invoices" not in payment_link, message="the link's own answer holds its invoices")
+        require("invoices" not in payment_link, message="the link's own answer holds its invoices")
         listed_invoices = await self.api.read_list_pages(
             f"/payment-links/{payment_link_id}/invoices", headers=self.api.account_headers, limit=1, page_count=4
         )
-        self.checks.require(
+        require(
             [invoice["id"] for invoice in listed_invoices] == slot_invoice_ids[::-1],
             message=f"the link's invoices {[invoice['id'] for invoice in listed_invoices]}, made {slot_invoice_ids}",
         )
-        self.checks.require(
+        require(
             all(invoice["payment_link_id"] == payment_link_id for invoice in listed_invoices),
             message="an invoice of another link",
         )
         newest_links = await self.api.read_list_pages(
             "/payment-links", headers=self.api.account_headers, limit=1, page_count=2
         )
-        self.checks.require(
+        require(
             [payment_link["id"] for payment_link in newest_links] == payment_link_ids[::-1],
             message=f"the newest links {[payment_link['id'] for payment_link in newest_links]}, made {payment_link_ids}",
         )
@@ -276,7 +264,7 @@ class InvoiceAPIScenarios:
                 url=f"{self.api.url}/payment-links/{closed_link_id}/close",
                 headers=self.api.account_headers,
             )
-            self.checks.require(
+            require(
                 close_reply.status_code == 200,
                 message=f"link close: {close_reply.status_code} {close_reply.text[:200]}",
             )
@@ -340,7 +328,7 @@ class InvoiceAPIScenarios:
                 method=method, url=f"{self.api.url}{path}", json=request_body, headers=self.api.account_headers
             )
             error_document = reply.json()
-            self.checks.require(
+            require(
                 reply.status_code == 400
                 and error_document["detail"] == "validation_error"
                 and error_document["field"] == unknown_field,

@@ -86,7 +86,7 @@ class ForkChain(BaseModel):
     # Public endpoints for live prices (the mixed stack, ``PAY_PRICE_RPC_URLS_*``).
     live_price_rpc_urls: tuple[str, ...]
     # The blocks a native rise stays unattributed after: the watcher reads this long (chains.toml,
-    # `NATIVE_ATTRIBUTION_MAXIMUM_SECONDS` 400 over the fork's `seconds_per_block`) of blocks back, so a scenario that
+    # 400 s over the fork's `seconds_per_block`) of blocks back, so a scenario that
     # mines past it mines this many and a bit more.
     native_attribution_window_blocks: int
     # chains.toml, both forks: how often the watcher looks for alerts and after the operator keys.
@@ -187,16 +187,16 @@ class ForkChainClient:
         self.accounts = accounts
         self.documents = JSONDocuments()
 
-    async def call(self, method: str, *params: object) -> object:
-        body = await self.call_raw(method, params=list(params))
+    async def call(self, method: str, *parameters: object) -> object:
+        body = await self.call_raw(method, parameters=list(parameters))
         if "error" in body:
             raise AssertionError(f"{method}: {body['error']}")
         return body["result"]
 
-    async def call_raw(self, method: str, *, params: list[object]) -> dict[str, object]:
+    async def call_raw(self, method: str, *, parameters: list[object]) -> dict[str, object]:
         """The whole JSON-RPC reply, error included (the injected browser wallet passes errors on to the page)."""
         reply = await self.http_client.post(
-            self.anvil_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+            self.anvil_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": parameters}
         )
         return reply.json()
 

@@ -12,9 +12,18 @@ import structlog
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import SETTLED_BY_PAYMENT_STATUSES, InvoiceEventType, InvoiceStatus
-from app.payments.invoices.invoice_rules import InvoiceRules
+from app.payments.invoices.invoice_rules import (
+    is_creditable,
+    is_credited,
+    is_final_at_tip,
+    is_held,
+    is_seen_in_pool,
+    is_underpaid_past_top_up_deadline,
+    is_unpaid_past_expiry,
+    is_waiting_for_final,
+)
 from app.payments.invoices.tables import Invoice, MoneroPayment
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 
 logger = structlog.get_logger(__name__)
 
@@ -24,7 +33,6 @@ class MoneroReadingsService:
         self.chain_readings_service = ChainReadingsService(session, redis=redis, wiring=wiring)
         self.invoice_service = self.chain_readings_service.invoice_service
         self.repository = self.invoice_service.repository
-        self.invoice_rules = InvoiceRules()
 
     async def apply_monero_payments(
         self, chain: MoneroChainConfiguration, *, confirmed_tip_height: int | None
@@ -58,14 +66,14 @@ class MoneroReadingsService:
     def credit_and_uncredit_rows(self, invoice: Invoice, *, invoice_rows: list[MoneroPayment]) -> None:
         now = datetime.now(UTC)
         for monero_payment in invoice_rows:
-            if monero_payment.credited_at is None and self.invoice_rules.is_creditable(monero_payment):
+            if monero_payment.credited_at is None and is_creditable(monero_payment):
                 monero_payment.credited_at = now
                 logger.info(
                     "A Monero output in a block, agreed by a second node operator, was credited to its invoice",
                     invoice_id=invoice.id,
                     monero_payment_id=monero_payment.id,
                 )
-            elif monero_payment.credited_at is not None and not self.invoice_rules.is_creditable(monero_payment):
+            elif monero_payment.credited_at is not None and not is_creditable(monero_payment):
                 self.take_back_credit(monero_payment)
 
     def take_back_credit(self, monero_payment: MoneroPayment) -> None:
@@ -94,14 +102,12 @@ class MoneroReadingsService:
         """``ChainReadingsService.apply_deposit_reading``'s steps with credited outputs as `latest` and those counted
         at final (at the confirmed tip) as the finalized gross; nothing is swept, a settled invoice closes. A held
         invoice credits no rise at all (nothing credits until the operator settles it). Returns whether it is held."""
-        held = any(self.invoice_rules.is_held(monero_payment) for monero_payment in invoice_rows)
-        credited_rows = [
-            monero_payment for monero_payment in invoice_rows if self.invoice_rules.is_credited(monero_payment)
-        ]
+        held = any(is_held(monero_payment) for monero_payment in invoice_rows)
+        credited_rows = [monero_payment for monero_payment in invoice_rows if is_credited(monero_payment)]
         final_rows = [
             monero_payment
             for monero_payment in credited_rows
-            if self.invoice_rules.is_final_at_tip(
+            if is_final_at_tip(
                 monero_payment,
                 tip_height=confirmed_tip_height,
                 invoice=invoice,
@@ -155,7 +161,7 @@ class MoneroReadingsService:
 
     async def record_seen_event(self, invoice: Invoice, *, invoice_rows: list[MoneroPayment]) -> None:
         """``invoice.seen`` while a pool transaction pays it, at most once per transaction the invoice has had."""
-        if not any(self.invoice_rules.is_seen_in_pool(monero_payment) for monero_payment in invoice_rows):
+        if not any(is_seen_in_pool(monero_payment) for monero_payment in invoice_rows):
             return
         transaction_count = len(
             {monero_payment.txid for monero_payment in invoice_rows if not monero_payment.double_spend_seen}
@@ -192,13 +198,13 @@ class MoneroReadingsService:
             if invoice.closed_at is None:
                 continue
             for monero_payment in rows_by_invoice[invoice.id]:
-                if monero_payment.credited_at is not None and not self.invoice_rules.is_creditable(monero_payment):
+                if monero_payment.credited_at is not None and not is_creditable(monero_payment):
                     self.take_back_credit(monero_payment)
             if not (
                 late_rows := [
                     monero_payment
                     for monero_payment in rows_by_invoice[invoice.id]
-                    if monero_payment.credited_at is None and self.invoice_rules.is_creditable(monero_payment)
+                    if monero_payment.credited_at is None and is_creditable(monero_payment)
                 ]
             ):
                 continue
@@ -218,14 +224,13 @@ class MoneroReadingsService:
         self, chain: MoneroChainConfiguration, *, confirmed_tip_height: int | None
     ) -> None:
         """Expires unpaid invoices and closes underpaid ones past their deadline, with nothing to sweep. An invoice
-        waits while an output of it is in the pool or just left it (``InvoiceRules.has_just_left_pool``), in a
+        waits while an output of it is in the pool or just left it (``invoice_rules.has_just_left_pool``), in a
         block and not yet counted at final, or final and not credited for want of a price: its payer paid in time."""
         now = datetime.now(UTC)
         due_invoices = [
             invoice
             for invoice in await self.repository.list_unclosed_invoices(chain.key)
-            if self.invoice_rules.is_unpaid_past_expiry(invoice, moment=now)
-            or self.invoice_rules.is_underpaid_past_top_up_deadline(invoice, moment=now)
+            if is_unpaid_past_expiry(invoice, moment=now) or is_underpaid_past_top_up_deadline(invoice, moment=now)
         ]
         due_invoice_ids = [invoice.id for invoice in due_invoices]
         locked_invoices = await self.repository.lock_invoices(due_invoice_ids)
@@ -235,7 +240,7 @@ class MoneroReadingsService:
             monero_payment.invoice_id
             for monero_payment in await self.repository.list_monero_payments(due_invoice_ids)
             if (invoice := locked_invoices_by_id.get(monero_payment.invoice_id)) is not None
-            and self.invoice_rules.is_waiting_for_final(
+            and is_waiting_for_final(
                 monero_payment,
                 invoice=invoice,
                 chain=chain,

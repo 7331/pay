@@ -17,6 +17,7 @@ from app.payments.chains.models import (
     EVMChainConfiguration,
     MoneroChainConfiguration,
 )
+from app.payments.invoices.configuration import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.enums import (
     CHANNELS_CAPPED_PER_ACCOUNT,
     FiatCurrency,
@@ -25,26 +26,21 @@ from app.payments.invoices.enums import (
     InvoiceStatus,
 )
 from app.payments.invoices.evm_deposit_service import EVMDepositService
-from app.payments.invoices.invoice_rules import InvoiceRules
+from app.payments.invoices.invoice_rules import get_offered_assets_by_chain, is_unpaid_past_expiry
 from app.payments.invoices.models import InvoicePaymentTarget, InvoicePaymentTerms, NewInvoice
-from app.payments.invoices.offered_chains import MINIMUM_FIAT_INVOICE_AMOUNT, InvoiceOffers
+from app.payments.invoices.offered_chains import InvoiceOffers
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.monero_wallets.service import MoneroWalletService
 from app.payments.price_quotes.service import PriceQuoteService
-from app.shared.base_unit_converter import BaseUnitConverter
-from app.shared.client_network import ClientNetworkHasher
+from app.shared.base_unit_converter import to_base_units
+from app.shared.client_network import hash_client_ipv6_48_network, hash_client_network
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import generate_public_id
 
 logger = structlog.get_logger(__name__)
-
-# The watcher closes a lapsed invoice on its next tick (chains.toml `poll_interval_seconds`, 1-2 s): a little room.
-WATCHER_CLOSE_MARGIN_SECONDS = 5
-# A full chain frees up as public invoices are paid or run out of time; no one invoice's clock says when.
-PUBLIC_INVOICE_CAPACITY_RETRY_AFTER_SECONDS = 300
 
 
 class InvoiceCreation:
@@ -68,7 +64,6 @@ class InvoiceCreation:
         self.account_preferences_service = account_preferences_service
         self.evm_deposit_service = evm_deposit_service
         self.invoice_offers = invoice_offers
-        self.invoice_rules = InvoiceRules()
 
     async def create_invoice(
         self, new_invoice: NewInvoice, *, client_ip_address: str | None, creation_channel: InvoiceCreationChannel
@@ -226,17 +221,13 @@ class InvoiceCreation:
         if client_ip_address is None:
             raise ValueError("a web invoice is counted against the network that made it")
         ip_hash_salt = self.wiring.screening_settings.ip_hash_salt.get_secret_value()
-        client_ip_hash = ClientNetworkHasher().hash_client_network(client_ip_address, salt=ip_hash_salt)
+        client_ip_hash = hash_client_network(client_ip_address, salt=ip_hash_salt)
         await self.repository.lock_client_ip_hash(client_ip_hash)
         await self.raise_if_too_many_open_invoices(
             Invoice.client_ip_hash == client_ip_hash,
             maximum_open_invoices=self.invoice_settings.maximum_open_invoices_per_ip,
         )
-        if (
-            client_ipv6_48_hash := ClientNetworkHasher().hash_client_ipv6_48_network(
-                client_ip_address, salt=ip_hash_salt
-            )
-        ) is not None:
+        if (client_ipv6_48_hash := hash_client_ipv6_48_network(client_ip_address, salt=ip_hash_salt)) is not None:
             await self.repository.lock_client_ip_hash(client_ipv6_48_hash)
             await self.raise_if_too_many_open_invoices(
                 Invoice.client_ipv6_48_hash == client_ipv6_48_hash,
@@ -255,7 +246,9 @@ class InvoiceCreation:
         headers: dict[str, str] | None = None
         if (closes_at := await self.repository.find_soonest_clock_close(client_network_condition)) is not None:
             seconds_until_close = math.ceil((closes_at - datetime.now(UTC)).total_seconds())
-            headers = {"Retry-After": str(max(0, seconds_until_close) + WATCHER_CLOSE_MARGIN_SECONDS)}
+            # The watcher closes a lapsed invoice on its next tick (chains.toml `poll_interval_seconds`, 1-2 s): a
+            # little room.
+            headers = {"Retry-After": str(max(0, seconds_until_close) + 5)}
         raise HTTPException(
             status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RequestErrorCode.TOO_MANY_OPEN_INVOICES, headers=headers
         )
@@ -282,7 +275,9 @@ class InvoiceCreation:
             raise HTTPException(
                 status_code=HTTPStatus.TOO_MANY_REQUESTS,
                 detail=RequestErrorCode.PUBLIC_INVOICE_CAPACITY_REACHED,
-                headers={"Retry-After": str(PUBLIC_INVOICE_CAPACITY_RETRY_AFTER_SECONDS)},
+                # A full chain frees up as public invoices are paid or run out of time; no one invoice's clock says
+                # when.
+                headers={"Retry-After": str(300)},
             )
 
     # Where it is paid
@@ -423,9 +418,7 @@ class InvoiceCreation:
         payment_terms = self.invoice_offers.find_payment_terms_while_choosing(payment_terms_by_chain)
         chain_key, assets = next(iter(offered_assets.items()))
         single_asset = self.invoice_offers.find_single_asset(offered_assets)
-        crypto_amount_base_units = (
-            None if is_fiat else BaseUnitConverter().to_base_units(new_invoice.amount, decimals=assets[0].decimals)
-        )
+        crypto_amount_base_units = None if is_fiat else to_base_units(new_invoice.amount, decimals=assets[0].decimals)
         return Invoice(
             id=invoice_id,
             chain_key=chain_key,
@@ -520,8 +513,7 @@ class InvoiceCreation:
         if invoice.status == InvoiceStatus.CANCELLED:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.INVOICE_CANCELLED)
         if invoice.status == InvoiceStatus.EXPIRED or (
-            invoice.status == InvoiceStatus.AWAITING_ASSET
-            and self.invoice_rules.is_unpaid_past_expiry(invoice, moment=now)
+            invoice.status == InvoiceStatus.AWAITING_ASSET and is_unpaid_past_expiry(invoice, moment=now)
         ):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.INVOICE_EXPIRED)
         if invoice.status != InvoiceStatus.AWAITING_ASSET:
@@ -535,7 +527,7 @@ class InvoiceCreation:
         self.raise_unless_awaiting_asset(invoice, now=now)
         offered_assets_by_chain = {
             offered_chain_key: asset_symbols
-            for offered_chain_key, asset_symbols in self.invoice_rules.get_offered_assets_by_chain(invoice).items()
+            for offered_chain_key, asset_symbols in get_offered_assets_by_chain(invoice).items()
             if offered_chain_key in self.chains_service.chains_by_key
         }
         chosen_chain_key, chosen_symbol = self.invoice_offers.find_offered_pair(

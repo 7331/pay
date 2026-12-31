@@ -14,22 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.evm_rpc_api.client import build_token_transfer
+from app.infrastructure.evm_rpc_api.configuration import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
-from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.postgres.client import SessionFactory
+from app.payments.chain_watcher.configuration import ADDRESSES_PER_LOG_FILTER, MINIMUM_LOG_RANGE_BLOCKS
 from app.payments.chain_watcher.enums import StaticDepositScanTier
-from app.payments.chain_watcher.transfer_logs import (
-    ADDRESSES_PER_LOG_FILTER,
-    MINIMUM_LOG_RANGE_BLOCKS,
-    build_transfer_topics,
-    list_static_deposit_transfers,
-)
-from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.holder_balance_reader import HolderBalanceReader
+from app.payments.chain_watcher.transfer_logs import build_transfer_topics, list_static_deposit_transfers
+from app.payments.chains.chain_facts_service import count_blocks_in_seconds
+from app.payments.chains.holder_balance_reader import count_holders_per_tick, read_confirmed_holder_balances
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import select_sweepable_balances
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 from app.payments.static_deposit_addresses.models import (
     ScannedStaticDeposit,
@@ -43,18 +39,6 @@ logger = structlog.get_logger(__name__)
 
 # Two aggregate3 eth_calls of 500 a tick, both tiers together: 100 addresses with Polygon's 10 coins.
 STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK = 2 * MULTICALL3_CHUNK_SIZE
-# While a cold pass runs or is due, the hot tier reads at most this share of the budget: thousands of hot addresses
-# must not stall the cold tier's pass for hours.
-STATIC_DEPOSIT_HOT_TIER_SHARE_OF_BUDGET = 0.75
-# How far back the Transfer logs of new money are read at most: two cold scan intervals, since a cold address's money
-# can be that old when its pass finds it, and never less than the floor, which covers a hot pass. Older money is
-# recorded with no sender.
-STATIC_DEPOSIT_ATTRIBUTION_COLD_INTERVALS = 2
-STATIC_DEPOSIT_ATTRIBUTION_MINIMUM_SECONDS = 900
-# The widest single eth_getLogs; MINIMUM_LOG_RANGE_BLOCKS once one is too large for an endpoint.
-STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS = 2_000
-# The most eth_getLogs one slice's attribution makes; past it the slice's new money is recorded with no sender.
-STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE = 50
 
 
 class StaticDepositScanPass(BaseModel):
@@ -90,7 +74,6 @@ class StaticDepositScanService:
         self.credit_deferred_keys: set[tuple[str, str]] = set()
         # How long a tier's last pass took when that was over its interval; cleared by one in time.
         self.slow_pass_seconds_by_tier: dict[StaticDepositScanTier, float] = {}
-        self.holder_balance_reader = HolderBalanceReader()
 
     def readings_on(self, session: AsyncSession) -> StaticDepositReadingsService:
         return StaticDepositReadingsService(session, redis=self.redis, wiring=self.wiring)
@@ -109,7 +92,9 @@ class StaticDepositScanService:
         its share while the cold tier has a pass to run, then the cold tier with the rest."""
         budget_addresses = max(1, STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK // len(self.chain.assets))
         hot_tier_addresses = (
-            max(1, math.floor(budget_addresses * STATIC_DEPOSIT_HOT_TIER_SHARE_OF_BUDGET))
+            # While a cold pass runs or is due, the hot tier reads at most this share of the budget: thousands of hot
+            # addresses must not stall the cold tier's pass for hours.
+            max(1, math.floor(budget_addresses * 0.75))
             if StaticDepositScanTier.COLD in self.running_pass_by_tier
             or self.is_pass_due(StaticDepositScanTier.COLD, now=datetime.now(UTC).timestamp())
             else budget_addresses
@@ -192,7 +177,7 @@ class StaticDepositScanService:
             scan_tier=scan_tier,
             hot_since=hot_since,
             started_at_timestamp=now,
-            addresses_per_tick=self.holder_balance_reader.count_holders_per_tick(
+            addresses_per_tick=count_holders_per_tick(
                 self.chain, holder_count=address_count, interval_seconds=self.interval_seconds_of(scan_tier)
             ),
         )
@@ -292,7 +277,7 @@ class StaticDepositScanService:
     async def read_balances(
         self, endpoint: EVMRPCEndpoint, *, page: list[ScannedStaticDeposit], block_heads: BlockHeads
     ) -> list[StaticDepositReading]:
-        balances_by_symbol_per_address = await self.holder_balance_reader.read_confirmed_holder_balances(
+        balances_by_symbol_per_address = await read_confirmed_holder_balances(
             endpoint,
             rpc_client=self.wiring.rpc_clients[self.chain.key],
             holder_addresses=[scanned.deposit_address for scanned in page],
@@ -316,11 +301,14 @@ class StaticDepositScanService:
         """The Transfer logs into the addresses with new token money; empty when they cannot be read."""
         if not (token_rises := [rise for rise in rises if rise.token_address is not None]):
             return []
-        maximum_blocks = ChainFactsService().count_blocks_in_seconds(
+        maximum_blocks = count_blocks_in_seconds(
             self.chain,
             seconds=max(
-                STATIC_DEPOSIT_ATTRIBUTION_COLD_INTERVALS * self.chain.static_deposit_cold_scan_interval_seconds,
-                STATIC_DEPOSIT_ATTRIBUTION_MINIMUM_SECONDS,
+                # How far back the Transfer logs of new money are read at most: two cold scan intervals, since a cold
+                # address's money can be that old when its pass finds it, and never less than the floor, which covers a
+                # hot pass. Older money is recorded with no sender.
+                2 * self.chain.static_deposit_cold_scan_interval_seconds,
+                900,
             ),
         )
         earliest_block = max(finalized_block_number - maximum_blocks + 1, 0)
@@ -371,17 +359,20 @@ class StaticDepositScanService:
         from_block: int,
         to_block: int,
     ) -> list[LogEntry] | str:
-        """Each filter of addresses over the window in ranges of ``STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS``, or of
+        """Each filter of addresses over the window in ranges of 2,000 blocks, or of
         ``MINIMUM_LOG_RANGE_BLOCKS`` for the rest of the read once one is too large for the endpoint; returns a skip
         reason when a narrow range is still too large or the window takes more than
-        ``STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE`` calls."""
+        50 calls."""
         log_entries: list[LogEntry] = []
-        range_blocks = STATIC_DEPOSIT_ATTRIBUTION_MAXIMUM_BLOCKS
+        # The widest single eth_getLogs; MINIMUM_LOG_RANGE_BLOCKS once one is too large for an endpoint.
+        range_blocks = 2_000
         calls_made = 0
         for deposit_chunk in batched(deposit_addresses, ADDRESSES_PER_LOG_FILTER, strict=False):
             range_from_block = from_block
             while range_from_block <= to_block:
-                if calls_made >= STATIC_DEPOSIT_MAXIMUM_LOG_CALLS_PER_SLICE:
+                # The most eth_getLogs one slice's attribution makes; past it the slice's new money is recorded with no
+                # sender.
+                if calls_made >= 50:
                     return "log_calls_spent"
                 calls_made += 1
                 range_to_block = min(range_from_block + range_blocks - 1, to_block)

@@ -52,7 +52,7 @@ class AccountEvent(Base):
 class OperatorAlertProblem(Base):
     """A problem an ``operator.alert`` was raised for, while it lasts (migration 0031): it alerts
     when it opens (``created_at``) and again only at the operator's reminder cadence. Gone once not seen for
-    ``OPERATOR_ALERT_PROBLEM_CLEARED_AFTER`` (operator_alert_recorder.py), so a problem that comes back alerts anew."""
+    20 minutes (operator_alert_recorder.py), so a problem that comes back alerts anew."""
 
     __tablename__ = "operator_alert_problems"
 

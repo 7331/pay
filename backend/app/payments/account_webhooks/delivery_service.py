@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 import functools
+from http import HTTPStatus
 import random
 
 import httpx
@@ -18,7 +19,12 @@ import structlog
 
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.account_events.service import AccountEventService
-from app.payments.account_webhooks.configuration import ATTEMPT_TIMEOUT_SECONDS, AccountWebhookSettings
+from app.payments.account_webhooks.configuration import (
+    ATTEMPT_TIMEOUT_SECONDS,
+    INVOICE_CALLBACK_MESSAGE_ID_PREFIX,
+    WEBHOOK_DELIVERY_INTERVAL_SECONDS,
+    AccountWebhookSettings,
+)
 from app.payments.account_webhooks.discord_delivery import AccountDiscordMessageSender
 from app.payments.account_webhooks.enums import (
     AccountWebhookDeliveryStatus,
@@ -34,7 +40,6 @@ from app.payments.account_webhooks.models import (
 from app.payments.account_webhooks.repository import AccountWebhookRepository
 from app.payments.account_webhooks.service import (
     DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO,
-    INVOICE_CALLBACK_MESSAGE_ID_PREFIX,
     WEBHOOK_SECRET_ENCRYPTION_KEY_INFO,
     AccountWebhookService,
     derive_webhook_sealing_key,
@@ -43,26 +48,15 @@ from app.payments.account_webhooks.service import (
 from app.payments.account_webhooks.store import DiscordSendPauseStore
 from app.payments.account_webhooks.tables import AccountDiscordWebhook, AccountWebhookDelivery
 from app.payments.account_webhooks.webhook_url_checker import WebhookURLChecker
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 
 logger = structlog.get_logger(__name__)
 
-DELIVERY_INTERVAL_SECONDS = 2.0
 EVENTS_PER_CLAIM = 200
-WEBHOOK_ATTEMPTS_AT_ONCE = 50
-# So an account whose receiver answers slowly holds up its own deliveries and nobody else's.
-WEBHOOK_ATTEMPTS_AT_ONCE_PER_ACCOUNT = 5
 DISCORD_MESSAGES_PER_PASS = 20
-# So one account's backlog cannot take a whole Discord pass from the others.
-DISCORD_MESSAGES_PER_ACCOUNT_PER_CLAIM = 5
-# A whole webhook attempt (DNS 5 s, then 15 s per httpx phase, which a receiver trickling bytes could renew) stops
-# here, as an account's Discord sends stop at discord_delivery.DISCORD_SENDS_TIMEOUT_SECONDS (60 s).
-ATTEMPT_DEADLINE_SECONDS = 60.0
 # Twice the longest a pass keeps a delivery out (60 s), so a lease never ends while its attempt is still out or before
 # its outcome is recorded.
 DELIVERY_LEASE = timedelta(minutes=2)
-USER_AGENT = "pay-7331-webhooks/1"
-GONE_STATUS = 410
 RETRY_DELAYS = (
     timedelta(seconds=5),
     timedelta(minutes=5),
@@ -74,13 +68,10 @@ RETRY_DELAYS = (
     timedelta(hours=20),
     timedelta(hours=24),
 )
-RETRY_JITTER_FRACTION = 0.1
 # About 3 days: a Discord message still answered 429 this long after it was queued fails.
 RETRY_SCHEDULE_SPAN = sum(RETRY_DELAYS, timedelta())
 # The longest a receiver's Retry-After holds one delivery: a far date is honoured for an hour, then asked again.
 MAXIMUM_RETRY_AFTER = timedelta(hours=1)
-# Longer numbers are not parsed (int() raises on thousands of digits): they are past the maximum anyway.
-RETRY_AFTER_MAXIMUM_DIGITS = 18
 
 
 # Failures that end a delivery at once rather than on the schedule.
@@ -153,8 +144,9 @@ class AccountWebhookDeliveryService:
                 async with self.session_factory() as session, session.begin():
                     repository = AccountWebhookRepository(session=session)
                     deliveries = await repository.claim_due_webhook_deliveries(
-                        limit=WEBHOOK_ATTEMPTS_AT_ONCE - len(account_ids_by_attempt),
-                        limit_per_account=WEBHOOK_ATTEMPTS_AT_ONCE_PER_ACCOUNT,
+                        limit=50 - len(account_ids_by_attempt),
+                        # So an account whose receiver answers slowly holds up its own deliveries and nobody else's.
+                        limit_per_account=5,
                         attempts_out_by_account_id=Counter(account_ids_by_attempt.values()),
                         lease=DELIVERY_LEASE,
                     )
@@ -166,7 +158,9 @@ class AccountWebhookDeliveryService:
                     account_ids_by_attempt[attempt_task] = delivery.account_id
                 if account_ids_by_attempt and not more_events_waiting:
                     await asyncio.wait(
-                        account_ids_by_attempt, timeout=DELIVERY_INTERVAL_SECONDS, return_when=asyncio.FIRST_COMPLETED
+                        account_ids_by_attempt,
+                        timeout=WEBHOOK_DELIVERY_INTERVAL_SECONDS,
+                        return_when=asyncio.FIRST_COMPLETED,
                     )
                 account_ids_by_attempt = {
                     attempt_task: account_id
@@ -199,7 +193,8 @@ class AccountWebhookDeliveryService:
             repository = AccountWebhookRepository(session=session)
             discord_deliveries, lease_ends_at_by_account_id = await repository.claim_due_discord_deliveries(
                 limit=DISCORD_MESSAGES_PER_PASS,
-                messages_per_account=DISCORD_MESSAGES_PER_ACCOUNT_PER_CLAIM,
+                # So one account's backlog cannot take a whole Discord pass from the others.
+                messages_per_account=5,
                 lease=DELIVERY_LEASE,
             )
             if not discord_deliveries:
@@ -357,7 +352,9 @@ class AccountWebhookDeliveryService:
         if target is None:
             return NO_TARGET_OUTCOME
         try:
-            async with asyncio.timeout(ATTEMPT_DEADLINE_SECONDS):
+            # A whole webhook attempt (DNS 5 s, then 15 s per httpx phase, which a receiver trickling bytes could renew)
+            # stops here, as an account's Discord sends stop at 60 s (discord_delivery.py).
+            async with asyncio.timeout(60.0):
                 return await self.post_webhook_delivery(delivery, target=target)
         except TimeoutError:
             return AttemptOutcome(failure_reason=AccountWebhookFailureReason.TIMEOUT)
@@ -395,7 +392,7 @@ class AccountWebhookDeliveryService:
         headers = {
             "Host": checked_address.host_header,
             "Content-Type": "application/json",
-            "User-Agent": USER_AGENT,
+            "User-Agent": "pay-7331-webhooks/1",
             "webhook-id": sent_webhook_id,
             "webhook-timestamp": str(int(attempted_at.timestamp())),
             "webhook-signature": signature,
@@ -424,7 +421,7 @@ class AccountWebhookDeliveryService:
             response_status=response_status,
             failure_reason=(
                 AccountWebhookFailureReason.RECEIVER_GONE
-                if response_status == GONE_STATUS
+                if response_status == HTTPStatus.GONE
                 else AccountWebhookFailureReason.HTTP_STATUS
             ),
             receiver_host=receiver_host,
@@ -564,7 +561,7 @@ class AccountWebhookDeliveryService:
         if scheduled_failure_count > len(RETRY_DELAYS):
             return None
         delay = RETRY_DELAYS[scheduled_failure_count - 1]
-        jitter = delay * random.uniform(0, RETRY_JITTER_FRACTION)  # noqa: S311  # spreads retries, not a secret
+        jitter = delay * random.uniform(0, 0.1)  # noqa: S311  # spreads retries, not a secret
         return failed_at + delay + jitter
 
     def read_retry_after_until(self, retry_after_text: str | None, *, answered_at: datetime) -> datetime | None:
@@ -573,7 +570,8 @@ class AccountWebhookDeliveryService:
         if not retry_after_text:
             return None
         retry_after_text = retry_after_text.strip()
-        if retry_after_text.isdecimal() and len(retry_after_text) > RETRY_AFTER_MAXIMUM_DIGITS:
+        # Longer numbers are not parsed (int() raises on thousands of digits): they are past the maximum anyway.
+        if retry_after_text.isdecimal() and len(retry_after_text) > 18:
             wait = MAXIMUM_RETRY_AFTER
         elif retry_after_text.isdecimal():
             wait = timedelta(seconds=min(int(retry_after_text), MAXIMUM_RETRY_AFTER.total_seconds()))

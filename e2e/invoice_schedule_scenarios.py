@@ -21,14 +21,14 @@ from datetime import UTC, datetime, timedelta
 import re
 import secrets
 
+from configuration import SCENARIO_TIMEOUT_SECONDS, SCHEDULED_INVOICE_CREATED, SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS
 from docs_responses import DocsResponses
 from eth_account import Account
-from fork_stack import SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS, ForkStack
-from gateway_api import SCENARIO_TIMEOUT_SECONDS
+from flow_checks import require, wait_until
+from fork_stack import ForkStack
 import httpx
 from json_documents import JSONDocuments
 
-SCHEDULED_INVOICE_CREATED = "schedule.invoice_created"
 DOCS_ORDER_ID_PREFIX = "customer-77-premium"
 INVOICE_SCHEDULE_ID_PATTERN = re.compile(r"sch_[1-9A-HJ-NP-Za-km-z]{22}")
 
@@ -38,7 +38,6 @@ class InvoiceSchedules:
 
     def __init__(self, stack: ForkStack, *, bearer_headers: dict[str, str]) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.http_client = stack.http_client
         self.bearer_headers = bearer_headers
         self.url = f"{stack.api.url}/schedules"
@@ -55,42 +54,38 @@ class InvoiceSchedules:
 
     async def read(self, invoice_schedule_id: str) -> dict[str, object]:
         reply = await self.http_client.get(f"{self.url}/{invoice_schedule_id}", headers=self.bearer_headers)
-        self.checks.require(reply.status_code == 200, message=f"read schedule: {reply.status_code} {reply.text[:200]}")
+        require(reply.status_code == 200, message=f"read schedule: {reply.status_code} {reply.text[:200]}")
         return reply.json()
 
     async def post_action(
         self, invoice_schedule_id: str, *, action: str, expected_status: int = 200
     ) -> dict[str, object]:
         reply = await self.http_client.post(f"{self.url}/{invoice_schedule_id}/{action}", headers=self.bearer_headers)
-        self.checks.require(
-            reply.status_code == expected_status, message=f"{action}: {reply.status_code} {reply.text[:200]}"
-        )
+        require(reply.status_code == expected_status, message=f"{action}: {reply.status_code} {reply.text[:200]}")
         return reply.json()
 
     async def list_invoices(self, invoice_schedule_id: str) -> list[dict[str, object]]:
         reply = await self.http_client.get(f"{self.url}/{invoice_schedule_id}/invoices", headers=self.bearer_headers)
-        self.checks.require(
-            reply.status_code == 200, message=f"schedule invoices: {reply.status_code} {reply.text[:200]}"
-        )
+        require(reply.status_code == 200, message=f"schedule invoices: {reply.status_code} {reply.text[:200]}")
         return self.documents.read_objects(reply.json(), "items")
 
     async def wait_for_invoices(self, invoice_schedule_id: str, *, count: int) -> list[dict[str, object]]:
         """The schedule's invoices, newest first, once there are ``count``; one more than that is a failure."""
 
-        invoices = await self.checks.wait_until(
+        invoices = await wait_until(
             lambda: self.list_invoices(invoice_schedule_id),
             condition=lambda invoices: len(invoices) >= count,
             description=f"{count} invoices for {invoice_schedule_id}",
             timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
             poll_interval_seconds=1,
         )
-        self.checks.require(
+        require(
             len(invoices) == count, message=f"{invoice_schedule_id}: {len(invoices)} invoices, expected exactly {count}"
         )
         return invoices
 
     async def wait_until_completed(self, invoice_schedule_id: str) -> dict[str, object]:
-        return await self.checks.wait_until(
+        return await wait_until(
             lambda: self.read(invoice_schedule_id),
             condition=lambda schedule: schedule["status"] == "completed",
             description=f"completed one-invoice schedule {invoice_schedule_id}",
@@ -107,11 +102,11 @@ class InvoiceSchedules:
         """Time travel: everything about the schedule happened ``days`` earlier, so its next period is due now: its
         start and next attempt, and its invoices' periods and the order ids named after them
         (``<prefix>-<YYYYMMDD>``)."""
-        self.checks.require(
+        require(
             INVOICE_SCHEDULE_ID_PATTERN.fullmatch(invoice_schedule_id) is not None,
             message=f"not a schedule id: {invoice_schedule_id}",
         )
-        self.checks.require(
+        require(
             re.fullmatch(r"[a-z0-9-]+", order_id_prefix) is not None, message=f"not a test prefix: {order_id_prefix}"
         )
         shift = f"interval '{days} day'"
@@ -147,7 +142,6 @@ class InvoiceScheduleScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
 
@@ -159,7 +153,7 @@ class InvoiceScheduleScenarios:
             session_list = await self.stack.http_client.get(
                 f"{self.stack.api.url}/schedules", headers=merchant.session_headers
             )
-            self.checks.require(
+            require(
                 session_list.status_code == 200 and session_list.json() == {"items": [], "next_cursor": None},
                 message=f"list by session: {session_list.status_code} {session_list.text[:200]}",
             )
@@ -183,7 +177,7 @@ class InvoiceScheduleScenarios:
         invoice_schedule = await self.create_daily_schedule(schedules, order_id_prefix=order_id_prefix)
         schedule_id = str(invoice_schedule["id"])
         await self.check_request_errors(schedules, order_id_prefix=order_id_prefix)
-        self.checks.require(await schedules.list_invoices(schedule_id) == [], message="an invoice before the start")
+        require(await schedules.list_invoices(schedule_id) == [], message="an invoice before the start")
 
         await schedules.move_back(schedule_id, order_id_prefix=order_id_prefix, days=1)
         first_invoice = (await schedules.wait_for_invoices(schedule_id, count=1))[0]
@@ -201,14 +195,14 @@ class InvoiceScheduleScenarios:
         invoices = await schedules.wait_for_invoices(schedule_id, count=2)
         second_invoice = invoices[0]
         self.check_scheduled_invoice(second_invoice, invoice_schedule=invoice_schedule, order_id_prefix=order_id_prefix)
-        self.checks.require(
+        require(
             second_invoice["order_id"] != first_invoice["order_id"] and invoices[1]["id"] == first_invoice["id"],
             message=f"invoices {[invoice['order_id'] for invoice in invoices]}",
         )
         paged_invoices = await self.stack.api.read_list_pages(
             f"/schedules/{schedule_id}/invoices", headers=schedules.bearer_headers, limit=1, page_count=3
         )
-        self.checks.require(
+        require(
             [invoice["id"] for invoice in paged_invoices] == [invoice["id"] for invoice in invoices],
             message=f"the schedule's invoices read one by one: {[invoice['order_id'] for invoice in paged_invoices]}",
         )
@@ -237,12 +231,12 @@ class InvoiceScheduleScenarios:
             note="Premium plan, daily",
             metadata={"customer_id": 77},
         )
-        self.checks.require(
+        require(
             create_reply.status_code == 201,
             message=f"create schedule: {create_reply.status_code} {create_reply.text[:300]}",
         )
         invoice_schedule = create_reply.json()
-        self.checks.require(
+        require(
             invoice_schedule["status"] == "active"
             and invoice_schedule["created_invoice_count"] == 0
             and datetime.fromisoformat(str(invoice_schedule["next_period_start"])) == starts_at,
@@ -254,7 +248,7 @@ class InvoiceScheduleScenarios:
         taken_reply = await schedules.post(
             amount="5", accepted_assets=schedules.usdc_on_fork, interval="weekly", order_id_prefix=order_id_prefix
         )
-        self.checks.require(
+        require(
             taken_reply.status_code == 400 and taken_reply.json()["detail"] == "order_id_prefix_used_by_schedule",
             message=f"repeated prefix: {taken_reply.status_code} {taken_reply.text[:200]}",
         )
@@ -264,14 +258,14 @@ class InvoiceScheduleScenarios:
             ends_after_invoice_count=3,
             ends_at=(datetime.now(UTC) + timedelta(days=30)).isoformat(),
         )
-        self.checks.require(
+        require(
             two_ends_reply.status_code == 400,
             message=f"two ends: {two_ends_reply.status_code} {two_ends_reply.text[:200]}",
         )
         unknown_reply = await self.stack.http_client.get(
             f"{schedules.url}/sch_{'1' * 22}", headers=schedules.bearer_headers
         )
-        self.checks.require(
+        require(
             unknown_reply.status_code == 404 and unknown_reply.json()["detail"] == "schedule_not_found",
             message=f"unknown schedule: {unknown_reply.status_code}",
         )
@@ -281,7 +275,7 @@ class InvoiceScheduleScenarios:
     ) -> None:
         period_start = datetime.fromisoformat(str(invoice["schedule_period_start"]))
         expected_order_id = f"{order_id_prefix}-{period_start.astimezone(UTC):%Y%m%d}"
-        self.checks.require(
+        require(
             invoice["schedule_id"] == invoice_schedule["id"]
             and invoice["order_id"] == expected_order_id
             and invoice["note"] == invoice_schedule["note"]
@@ -307,14 +301,14 @@ class InvoiceScheduleScenarios:
             condition=lambda records: bool(webhook_receiver.select_records_about(records, **created_event)),
         )
         matching = webhook_receiver.select_records_about(records, **created_event)
-        self.checks.require(
+        require(
             len(matching) == 1, message=f"{len(matching)} {SCHEDULED_INVOICE_CREATED} deliveries for {invoice['id']}"
         )
         webhook_receiver.check_signatures(matching, webhook_secret=webhook_secret)
         body = webhook_receiver.read_body(matching[0])
         webhook_data = self.documents.read_object(body, "data")
         webhook_invoice = self.documents.read_object(webhook_data, "invoice")
-        self.checks.require(
+        require(
             "is_test" not in body
             and set(webhook_data) == {"invoice"}
             and webhook_invoice["url"] == invoice["url"]
@@ -330,13 +324,13 @@ class InvoiceScheduleScenarios:
         await schedules.rewind_to_first_period(schedule_id)
         await schedules.check_no_new_invoice(schedule_id, count=1)
         rewound = await schedules.read(schedule_id)
-        self.checks.require(
+        require(
             rewound["created_invoice_count"] == 1
             and datetime.fromisoformat(str(rewound["next_period_start"])) > datetime.now(UTC),
             message=f"rewound schedule {rewound}",
         )
         event_types = await self.stack.database.read_account_event_types(first_invoice_id)
-        self.checks.require(
+        require(
             event_types.count(SCHEDULED_INVOICE_CREATED) == 1, message=f"events of the first invoice: {event_types}"
         )
 
@@ -361,27 +355,23 @@ class InvoiceScheduleScenarios:
         """A period due while paused makes nothing, a resume bills none missed, a cancel is final; returns the docs
         captures of the three."""
         paused = await schedules.post_action(schedule_id, action="pause")
-        self.checks.require(
-            paused["status"] == "paused" and paused["next_period_start"] is None, message=f"paused {paused}"
-        )
+        require(paused["status"] == "paused" and paused["next_period_start"] is None, message=f"paused {paused}")
         await schedules.post_action(schedule_id, action="pause")
         await schedules.move_back(schedule_id, order_id_prefix=order_id_prefix, days=1)
         await schedules.check_no_new_invoice(schedule_id, count=2)
         resumed = await schedules.post_action(schedule_id, action="resume")
-        self.checks.require(
+        require(
             resumed["status"] == "active"
             and datetime.fromisoformat(str(resumed["next_period_start"])) > datetime.now(UTC),
             message=f"resumed {resumed}",
         )
         await schedules.check_no_new_invoice(schedule_id, count=2)
         cancelled = await schedules.post_action(schedule_id, action="cancel")
-        self.checks.require(
+        require(
             cancelled["status"] == "cancelled" and cancelled["ended_at"] is not None, message=f"cancelled {cancelled}"
         )
         resume_error = await schedules.post_action(schedule_id, action="resume", expected_status=400)
-        self.checks.require(
-            resume_error["detail"] == "schedule_cancelled", message=f"resume after cancel {resume_error}"
-        )
+        require(resume_error["detail"] == "schedule_cancelled", message=f"resume after cancel {resume_error}")
         await schedules.post_action(schedule_id, action="cancel")
         return {"pause_schedule": paused, "resume_schedule": resumed, "cancel_schedule": cancelled}
 
@@ -398,7 +388,7 @@ class InvoiceScheduleScenarios:
             order_id_prefix=order_id_prefix,
             starts_at=str(newest_billed_invoice["schedule_period_start"]),
         )
-        self.checks.require(
+        require(
             remade_reply.status_code == 400 and remade_reply.json()["detail"] == "order_id_prefix_used_by_invoice",
             message=f"remade on a billed day: {remade_reply.status_code} {remade_reply.text[:200]}",
         )
@@ -416,7 +406,7 @@ class InvoiceScheduleScenarios:
             order_id_prefix=docs_prefix,
             ends_after_invoice_count=12,
         )
-        self.checks.require(
+        require(
             create_reply.status_code == 201,
             message=f"docs schedule: {create_reply.status_code} {create_reply.text[:300]}",
         )
@@ -439,14 +429,14 @@ class InvoiceScheduleScenarios:
         counted_reply = await schedules.post(
             amount="1", accepted_assets=schedules.usdc_on_fork, interval="weekly", ends_after_invoice_count=1
         )
-        self.checks.require(
+        require(
             counted_reply.status_code == 201,
             message=f"counted schedule: {counted_reply.status_code} {counted_reply.text[:300]}",
         )
         counted_id = str(counted_reply.json()["id"])
         counted_invoice = (await schedules.wait_for_invoices(counted_id, count=1))[0]
         counted = await schedules.wait_until_completed(counted_id)
-        self.checks.require(
+        require(
             counted["created_invoice_count"] == 1
             and counted["next_period_start"] is None
             and str(counted_invoice["order_id"]).startswith(f"{counted_id}-"),
@@ -457,14 +447,14 @@ class InvoiceScheduleScenarios:
     async def check_schedule_list(self, schedules: InvoiceSchedules, *, newest_schedule_ids: list[str]) -> None:
         list_reply = await self.stack.http_client.get(schedules.url, headers=schedules.bearer_headers)
         listed = list_reply.json()["items"]
-        self.checks.require(
+        require(
             [item["id"] for item in listed[:2]] == newest_schedule_ids,
             message=f"the list does not start with the newest schedules: {[item['id'] for item in listed]}",
         )
         paged_schedules = await self.stack.api.read_list_pages(
             "/schedules", headers=schedules.bearer_headers, limit=1, page_count=len(listed) + 1
         )
-        self.checks.require(
+        require(
             [item["id"] for item in paged_schedules] == [item["id"] for item in listed],
             message=f"the list read one by one: {[item['id'] for item in paged_schedules]}",
         )
