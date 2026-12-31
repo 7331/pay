@@ -40,6 +40,8 @@ class ChainErrorCode(StrEnum):
     # The chain is of the other kind (EVM or Monero), or a Monero invoice has no account with a Monero wallet.
     CHAIN_KIND_NOT_SUPPORTED = "chain_kind_not_supported"
     CHAIN_NOT_ENABLED = "chain_not_enabled"
+    # No listed coin has this CoinGecko id.
+    COIN_LOGO_NOT_FOUND = "coin_logo_not_found"
     # The account turned this chain off in its own settings.
     CHAIN_TURNED_OFF = "chain_turned_off"
     # No deposit factory is configured on the chain yet.

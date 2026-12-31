@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 import ipaddress
 
+from coingecko_mobile_api.client import CoinGeckoClient, open_http_client
 from fastapi import FastAPI
 import httpx
 import structlog
@@ -24,6 +25,7 @@ from app.payments.account_webhooks.configuration import (
 )
 from app.payments.account_webhooks.delivery_service import AccountWebhookDeliveryService
 from app.payments.chain_watcher.api_alert_checks import APIAlertChecks
+from app.payments.chains.coin_logo_service import CoinLogoService
 from app.payments.chains.enabled_chains import read_enabled_chains
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
 from app.payments.settlements.configuration import find_set_operator_key_variable_names
@@ -100,6 +102,7 @@ async def open_api_resources() -> AsyncGenerator[APIResources]:
         if ip_api_key.get_secret_value():
             ip_api_http_client = await exit_stack.enter_async_context(httpx.AsyncClient(trust_env=False))
             ip_api_client = IPAPIClient(http_client=ip_api_http_client, api_key=ip_api_key)
+        coingecko_http_client = await exit_stack.enter_async_context(open_http_client(timeout_seconds=5))
         yield APIResources(
             database=database,
             redis_client=redis_client,
@@ -107,6 +110,11 @@ async def open_api_resources() -> AsyncGenerator[APIResources]:
             trusted_proxy_addresses=trusted_proxy_addresses,
             invoice_wiring=invoice_wiring,
             ip_api_client=ip_api_client,
+            coin_logo_service=CoinLogoService(
+                chains_service=invoice_wiring.chains_service,
+                coingecko_client=CoinGeckoClient(coingecko_http_client),
+                redis=redis_client.client,
+            ),
             api_alert_checks=APIAlertChecks(
                 redis=redis_client.client,
                 session_factory=database.session_factory,

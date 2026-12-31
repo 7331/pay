@@ -64,6 +64,8 @@ class Asset(PayModel):
     decimals: int
     # None for the network's native coin.
     token_address: str | None
+    # An image to show beside the symbol; None on a coin without one, and from a gateway older than this field.
+    logo_url: str | None = None
 
 
 class Chain(PayModel):

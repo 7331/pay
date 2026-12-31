@@ -22,7 +22,8 @@
 # heartbeat: reconcile and the operator alerts flag a feed older than it plus a minute),
 # `factory_address` (empty until deployed), `price_rpc_urls` (empty: the chain's own) and
 # `price_chain_id` (the chain those endpoints must serve),
-# `eur_usd_feed`, and `assets` (symbol, name, decimals, `quote_decimals` (places a quote is rounded up to, so the
+# `eur_usd_feed`, and `assets` (symbol, name, `coingecko_id` (whose logo the coin wears: the last part of its
+# coingecko.com/en/coins/ address, checked 2026-12-31; may be left out, then pages show the symbol's initials), decimals, `quote_decimals` (places a quote is rounded up to, so the
 # amount stays short to type), `token_address` empty for the native coin, `usd_feed`, `usd_peg` (true for a USD stablecoin: priced at 1 USD near
 # its peg, never above 1 USD off it), `minimum_sweep_amount`
 # (about 0.05 USD: no invoice for less, no repeat sweep of a swept deposit for less, so dust cannot make the
@@ -135,26 +136,26 @@ price_rpc_urls = []
 price_chain_id = 137
 eur_usd_feed = "0x73366Fe0AA0Ded304479862808e02506FE556a98"
 assets = [
-    { symbol = "POL", name = "Polygon Ecosystem Token", decimals = 18, quote_decimals = 4, token_address = "", usd_feed = "0xAB594600376Ec9fD91F8e885dADF0CE036862dE0", minimum_sweep_amount = "0.5" },
-    { symbol = "USDC", name = "USD Coin", decimals = 6, quote_decimals = 2, token_address = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "POL", name = "Polygon Ecosystem Token", coingecko_id = "polygon-ecosystem-token", decimals = 18, quote_decimals = 4, token_address = "", usd_feed = "0xAB594600376Ec9fD91F8e885dADF0CE036862dE0", minimum_sweep_amount = "0.5" },
+    { symbol = "USDC", name = "USD Coin", coingecko_id = "usd-coin", decimals = 6, quote_decimals = 2, token_address = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
     # On-chain name() is "USDT0" (checked 2026-10-09), which payers read as a typo: shown as "Tether USD" (2026-10-11); the
     # API symbol stays USDT. `name` is display only.
-    { symbol = "USDT", name = "Tether USD", decimals = 6, quote_decimals = 2, token_address = "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", usd_feed = "0x0A6513e40db6EB1b165753AD52E80663aeA50545", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "USDT", name = "Tether USD", coingecko_id = "tether", decimals = 6, quote_decimals = 2, token_address = "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", usd_feed = "0x0A6513e40db6EB1b165753AD52E80663aeA50545", usd_peg = true, minimum_sweep_amount = "0.05" },
     # Bridged USDC; on-chain symbol() is "USDC" (checked 2026-10-11), so the API symbol is USDC.e. The USDC/USD feed.
-    { symbol = "USDC.e", name = "USD Coin (PoS)", decimals = 6, quote_decimals = 2, token_address = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
-    { symbol = "WETH", name = "Wrapped Ether", decimals = 18, quote_decimals = 6, token_address = "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619", usd_feed = "0xF9680D99D6C9589e2a93a78A04A279e509205945", minimum_sweep_amount = "0.00002" },
+    { symbol = "USDC.e", name = "USD Coin (PoS)", coingecko_id = "bridged-usdc-polygon-pos-bridge", decimals = 6, quote_decimals = 2, token_address = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "WETH", name = "Wrapped Ether", coingecko_id = "weth", decimals = 18, quote_decimals = 6, token_address = "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619", usd_feed = "0xF9680D99D6C9589e2a93a78A04A279e509205945", minimum_sweep_amount = "0.00002" },
     # BTC/USD, not WBTC/USD (0xDE31F8bFBD8c84b5360CFACCa3539B938dd78ae6): that one is low-risk now but has a 300 s
     # heartbeat (Chainlink's directory, 2026-10-13), and reconcile and the operator alerts flag any feed older than the
     # chain-wide `price_feed_heartbeat_seconds` (27) plus a minute, so it would alert whenever it sits between updates.
     # A WBTC depeg from BTC is not priced in.
-    { symbol = "WBTC", name = "Wrapped BTC", decimals = 8, quote_decimals = 7, token_address = "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6", usd_feed = "0xc907E116054Ad103354f2D350FD2514433D57F6f", minimum_sweep_amount = "0.0000006" },
-    { symbol = "DAI", name = "Dai Stablecoin", decimals = 18, quote_decimals = 2, token_address = "0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063", usd_feed = "0x4746DeC9e833A82EC7C2C1356372CcF2cfcD2F3D", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "WBTC", name = "Wrapped BTC", coingecko_id = "wrapped-bitcoin", decimals = 8, quote_decimals = 7, token_address = "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6", usd_feed = "0xc907E116054Ad103354f2D350FD2514433D57F6f", minimum_sweep_amount = "0.0000006" },
+    { symbol = "DAI", name = "Dai Stablecoin", coingecko_id = "dai", decimals = 18, quote_decimals = 2, token_address = "0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063", usd_feed = "0x4746DeC9e833A82EC7C2C1356372CcF2cfcD2F3D", usd_peg = true, minimum_sweep_amount = "0.05" },
     # The PoS-bridged ERC-20 LINK. Chainlink's own ERC-677 LINK on Polygon (0xb0897686c545045aFc77CF20eC7A532E3120E0F1,
     # https://docs.chain.link/resources/link-token-contracts; PegSwap converts between them) is another token: sent to a
     # deposit it is not watched at all: neither a payment nor stray money, and no rescan or check reads it.
-    { symbol = "LINK", name = "Chainlink", decimals = 18, quote_decimals = 4, token_address = "0x53E0bca35eC356BD5ddDFebbD1Fc0fD03FaBad39", usd_feed = "0xd9FFdb71EbE7496cC440152d43986Aae0AB76665", minimum_sweep_amount = "0.004" },
-    { symbol = "AAVE", name = "Aave", decimals = 18, quote_decimals = 5, token_address = "0xD6DF932A45C0f255f85145f286eA0b292B21C90B", usd_feed = "0x72484B12719E23115761D5DA1646945632979bB6", minimum_sweep_amount = "0.0003" },
-    { symbol = "UNI", name = "Uniswap", decimals = 18, quote_decimals = 4, token_address = "0xb33EaAd8d922B1083446DC23f610c2567fB5180f", usd_feed = "0xdf0Fb4e4F928d2dCB76f438575fDD8682386e13C", minimum_sweep_amount = "0.006" },
+    { symbol = "LINK", name = "Chainlink", coingecko_id = "chainlink", decimals = 18, quote_decimals = 4, token_address = "0x53E0bca35eC356BD5ddDFebbD1Fc0fD03FaBad39", usd_feed = "0xd9FFdb71EbE7496cC440152d43986Aae0AB76665", minimum_sweep_amount = "0.004" },
+    { symbol = "AAVE", name = "Aave", coingecko_id = "aave", decimals = 18, quote_decimals = 5, token_address = "0xD6DF932A45C0f255f85145f286eA0b292B21C90B", usd_feed = "0x72484B12719E23115761D5DA1646945632979bB6", minimum_sweep_amount = "0.0003" },
+    { symbol = "UNI", name = "Uniswap", coingecko_id = "uniswap", decimals = 18, quote_decimals = 4, token_address = "0xb33EaAd8d922B1083446DC23f610c2567fB5180f", usd_feed = "0xdf0Fb4e4F928d2dCB76f438575fDD8682386e13C", minimum_sweep_amount = "0.006" },
 ]
 
 [chains.polygon.treasury]
@@ -216,16 +217,16 @@ price_chain_id = 137
 eur_usd_feed = "0x73366Fe0AA0Ded304479862808e02506FE556a98"
 # The same assets as `polygon`.
 assets = [
-    { symbol = "POL", name = "Polygon Ecosystem Token", decimals = 18, quote_decimals = 4, token_address = "", usd_feed = "0xAB594600376Ec9fD91F8e885dADF0CE036862dE0", minimum_sweep_amount = "0.5" },
-    { symbol = "USDC", name = "USD Coin", decimals = 6, quote_decimals = 2, token_address = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
-    { symbol = "USDT", name = "Tether USD", decimals = 6, quote_decimals = 2, token_address = "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", usd_feed = "0x0A6513e40db6EB1b165753AD52E80663aeA50545", usd_peg = true, minimum_sweep_amount = "0.05" },
-    { symbol = "USDC.e", name = "USD Coin (PoS)", decimals = 6, quote_decimals = 2, token_address = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
-    { symbol = "WETH", name = "Wrapped Ether", decimals = 18, quote_decimals = 6, token_address = "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619", usd_feed = "0xF9680D99D6C9589e2a93a78A04A279e509205945", minimum_sweep_amount = "0.00002" },
-    { symbol = "WBTC", name = "Wrapped BTC", decimals = 8, quote_decimals = 7, token_address = "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6", usd_feed = "0xc907E116054Ad103354f2D350FD2514433D57F6f", minimum_sweep_amount = "0.0000006" },
-    { symbol = "DAI", name = "Dai Stablecoin", decimals = 18, quote_decimals = 2, token_address = "0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063", usd_feed = "0x4746DeC9e833A82EC7C2C1356372CcF2cfcD2F3D", usd_peg = true, minimum_sweep_amount = "0.05" },
-    { symbol = "LINK", name = "Chainlink", decimals = 18, quote_decimals = 4, token_address = "0x53E0bca35eC356BD5ddDFebbD1Fc0fD03FaBad39", usd_feed = "0xd9FFdb71EbE7496cC440152d43986Aae0AB76665", minimum_sweep_amount = "0.004" },
-    { symbol = "AAVE", name = "Aave", decimals = 18, quote_decimals = 5, token_address = "0xD6DF932A45C0f255f85145f286eA0b292B21C90B", usd_feed = "0x72484B12719E23115761D5DA1646945632979bB6", minimum_sweep_amount = "0.0003" },
-    { symbol = "UNI", name = "Uniswap", decimals = 18, quote_decimals = 4, token_address = "0xb33EaAd8d922B1083446DC23f610c2567fB5180f", usd_feed = "0xdf0Fb4e4F928d2dCB76f438575fDD8682386e13C", minimum_sweep_amount = "0.006" },
+    { symbol = "POL", name = "Polygon Ecosystem Token", coingecko_id = "polygon-ecosystem-token", decimals = 18, quote_decimals = 4, token_address = "", usd_feed = "0xAB594600376Ec9fD91F8e885dADF0CE036862dE0", minimum_sweep_amount = "0.5" },
+    { symbol = "USDC", name = "USD Coin", coingecko_id = "usd-coin", decimals = 6, quote_decimals = 2, token_address = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "USDT", name = "Tether USD", coingecko_id = "tether", decimals = 6, quote_decimals = 2, token_address = "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", usd_feed = "0x0A6513e40db6EB1b165753AD52E80663aeA50545", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "USDC.e", name = "USD Coin (PoS)", coingecko_id = "bridged-usdc-polygon-pos-bridge", decimals = 6, quote_decimals = 2, token_address = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", usd_feed = "0xfE4A8cc5b5B2366C1B58Bea3858e81843581b2F7", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "WETH", name = "Wrapped Ether", coingecko_id = "weth", decimals = 18, quote_decimals = 6, token_address = "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619", usd_feed = "0xF9680D99D6C9589e2a93a78A04A279e509205945", minimum_sweep_amount = "0.00002" },
+    { symbol = "WBTC", name = "Wrapped BTC", coingecko_id = "wrapped-bitcoin", decimals = 8, quote_decimals = 7, token_address = "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6", usd_feed = "0xc907E116054Ad103354f2D350FD2514433D57F6f", minimum_sweep_amount = "0.0000006" },
+    { symbol = "DAI", name = "Dai Stablecoin", coingecko_id = "dai", decimals = 18, quote_decimals = 2, token_address = "0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063", usd_feed = "0x4746DeC9e833A82EC7C2C1356372CcF2cfcD2F3D", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "LINK", name = "Chainlink", coingecko_id = "chainlink", decimals = 18, quote_decimals = 4, token_address = "0x53E0bca35eC356BD5ddDFebbD1Fc0fD03FaBad39", usd_feed = "0xd9FFdb71EbE7496cC440152d43986Aae0AB76665", minimum_sweep_amount = "0.004" },
+    { symbol = "AAVE", name = "Aave", coingecko_id = "aave", decimals = 18, quote_decimals = 5, token_address = "0xD6DF932A45C0f255f85145f286eA0b292B21C90B", usd_feed = "0x72484B12719E23115761D5DA1646945632979bB6", minimum_sweep_amount = "0.0003" },
+    { symbol = "UNI", name = "Uniswap", coingecko_id = "uniswap", decimals = 18, quote_decimals = 4, token_address = "0xb33EaAd8d922B1083446DC23f610c2567fB5180f", usd_feed = "0xdf0Fb4e4F928d2dCB76f438575fDD8682386e13C", minimum_sweep_amount = "0.006" },
 ]
 
 [chains.local_fork.treasury]
@@ -319,13 +320,13 @@ price_chain_id = 42161
 eur_usd_feed = "0xA14d53bC1F1c0F31B4aA3BD109344E5009051a84"
 assets = [
     # 0.05 USD is about 0.00002 ETH at the ETH/USD price of 2026-10-14 (about 2,417 USD); quotes round up to 6 places.
-    { symbol = "ETH", name = "Ether", decimals = 18, quote_decimals = 6, token_address = "", usd_feed = "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612", price_feed_heartbeat_seconds = 1755, maximum_price_age_seconds = 2100, minimum_sweep_amount = "0.00002" },
+    { symbol = "ETH", name = "Ether", coingecko_id = "ethereum", decimals = 18, quote_decimals = 6, token_address = "", usd_feed = "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612", price_feed_heartbeat_seconds = 1755, maximum_price_age_seconds = 2100, minimum_sweep_amount = "0.00002" },
     # Circle's native USDC (https://developers.circle.com/stablecoins/usdc-contract-addresses; on-chain symbol() "USDC",
     # name() "USD Coin", 6 decimals, 2026-10-14).
-    { symbol = "USDC", name = "USD Coin", decimals = 6, quote_decimals = 2, token_address = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", usd_feed = "0x50834F3163758fcC1Df9973b6e91f0F0F0434aD3", price_feed_heartbeat_seconds = 255, maximum_price_age_seconds = 600, usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "USDC", name = "USD Coin", coingecko_id = "usd-coin", decimals = 6, quote_decimals = 2, token_address = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", usd_feed = "0x50834F3163758fcC1Df9973b6e91f0F0F0434aD3", price_feed_heartbeat_seconds = 255, maximum_price_age_seconds = 600, usd_peg = true, minimum_sweep_amount = "0.05" },
     # USDT0, Tether's omnichain USDT (on-chain symbol() and name() are "USD₮0", 6 decimals, 2026-10-14), shown as
     # "Tether USD" as on Polygon; the API symbol stays USDT. The USDT/USD feed.
-    { symbol = "USDT", name = "Tether USD", decimals = 6, quote_decimals = 2, token_address = "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", usd_feed = "0x3f3f5dF88dC9F13eac63DF89EC16ef6e7E25DdE7", price_feed_heartbeat_seconds = 255, maximum_price_age_seconds = 600, usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "USDT", name = "Tether USD", coingecko_id = "tether", decimals = 6, quote_decimals = 2, token_address = "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", usd_feed = "0x3f3f5dF88dC9F13eac63DF89EC16ef6e7E25DdE7", price_feed_heartbeat_seconds = 255, maximum_price_age_seconds = 600, usd_peg = true, minimum_sweep_amount = "0.05" },
 ]
 
 [chains.arbitrum.treasury]
@@ -382,9 +383,9 @@ price_rpc_urls = []
 price_chain_id = 42161
 eur_usd_feed = "0xA14d53bC1F1c0F31B4aA3BD109344E5009051a84"
 assets = [
-    { symbol = "ETH", name = "Ether", decimals = 18, quote_decimals = 6, token_address = "", usd_feed = "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612", minimum_sweep_amount = "0.00002" },
-    { symbol = "USDC", name = "USD Coin", decimals = 6, quote_decimals = 2, token_address = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", usd_feed = "0x50834F3163758fcC1Df9973b6e91f0F0F0434aD3", usd_peg = true, minimum_sweep_amount = "0.05" },
-    { symbol = "USDT", name = "Tether USD", decimals = 6, quote_decimals = 2, token_address = "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", usd_feed = "0x3f3f5dF88dC9F13eac63DF89EC16ef6e7E25DdE7", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "ETH", name = "Ether", coingecko_id = "ethereum", decimals = 18, quote_decimals = 6, token_address = "", usd_feed = "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612", minimum_sweep_amount = "0.00002" },
+    { symbol = "USDC", name = "USD Coin", coingecko_id = "usd-coin", decimals = 6, quote_decimals = 2, token_address = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", usd_feed = "0x50834F3163758fcC1Df9973b6e91f0F0F0434aD3", usd_peg = true, minimum_sweep_amount = "0.05" },
+    { symbol = "USDT", name = "Tether USD", coingecko_id = "tether", decimals = 6, quote_decimals = 2, token_address = "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", usd_feed = "0x3f3f5dF88dC9F13eac63DF89EC16ef6e7E25DdE7", usd_peg = true, minimum_sweep_amount = "0.05" },
 ]
 
 [chains.local_arbitrum_fork.treasury]
@@ -440,7 +441,7 @@ eur_usd_feed = "0x73366Fe0AA0Ded304479862808e02506FE556a98"
 # the seller carries that drift. Its answers are refused past a day plus 25 minutes (90000 s), and reconcile flags it
 # past 86400 s plus its grace minute.
 assets = [
-    { symbol = "XMR", name = "Monero", decimals = 12, quote_decimals = 6, token_address = "", usd_feed = "0xBE6FB0AB6302B693368D0E9001fAF77ecc6571db", price_feed_heartbeat_seconds = 86400, maximum_price_age_seconds = 90000, minimum_sweep_amount = "0" },
+    { symbol = "XMR", name = "Monero", coingecko_id = "monero", decimals = 12, quote_decimals = 6, token_address = "", usd_feed = "0xBE6FB0AB6302B693368D0E9001fAF77ecc6571db", price_feed_heartbeat_seconds = 86400, maximum_price_age_seconds = 90000, minimum_sweep_amount = "0" },
 ]
 
 # Monero stagenet, for the end-to-end run (coins from https://stagenet-faucet.xmr-tw.org/). Nodes that answered on
@@ -467,5 +468,5 @@ price_chain_key = "polygon"
 eur_usd_feed = "0x73366Fe0AA0Ded304479862808e02506FE556a98"
 # XMR/USD: the slow feed of `chains.monero` (24 h heartbeat or 1% deviation), the same limits.
 assets = [
-    { symbol = "XMR", name = "Monero", decimals = 12, quote_decimals = 6, token_address = "", usd_feed = "0xBE6FB0AB6302B693368D0E9001fAF77ecc6571db", price_feed_heartbeat_seconds = 86400, maximum_price_age_seconds = 90000, minimum_sweep_amount = "0" },
+    { symbol = "XMR", name = "Monero", coingecko_id = "monero", decimals = 12, quote_decimals = 6, token_address = "", usd_feed = "0xBE6FB0AB6302B693368D0E9001fAF77ecc6571db", price_feed_heartbeat_seconds = 86400, maximum_price_age_seconds = 90000, minimum_sweep_amount = "0" },
 ]

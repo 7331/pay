@@ -18,6 +18,8 @@ class AssetConfiguration(BaseModel):
 
     symbol: str
     name: str
+    # Whose logo the coin wears; nothing else is read from CoinGecko. None: it has no logo.
+    coingecko_id: str | None = None
     decimals: int
     # Places a quote is rounded up to, so the amount stays short enough to type.
     quote_decimals: int
@@ -171,6 +173,8 @@ class ChainAsset(APIResponse):
     name: str
     decimals: int
     token_address: str | None
+    # An image on this gateway's own origin; null on a coin without one. Show the symbol when it does not load.
+    logo_url: str | None
 
 
 class InvoiceChain(APIResponse):

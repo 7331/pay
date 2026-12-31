@@ -18,10 +18,10 @@ COPY frontend/ ./
 RUN pnpm build && chmod -R a+rX dist
 
 # The dependencies' venv, built where a compiler is: ckzg (eth-account) and PyYAML (uvicorn[standard]) publish no
-# cp315 wheels yet (PyPI, 2026-10-21), so uv builds them from source. Only the venv goes into the runtime image.
+# cp315 wheels yet (PyPI, 2026-10-21), so uv builds them from source, and coingecko-mobile-api comes from GitHub (git). Only the venv goes into the runtime image.
 FROM python:3.15-slim AS python_dependencies_build
 COPY --from=uv /uv /usr/local/bin/uv
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential git && rm -rf /var/lib/apt/lists/*
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never

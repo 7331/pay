@@ -24,7 +24,8 @@
           "symbol": "POL",
           "name": "Polygon Ecosystem Token",
           "decimals": 18,
-          "token_address": null
+          "token_address": null,
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/polygon-ecosystem-token"
         },
         "amount": "89.6054"
       },
@@ -42,7 +43,8 @@
           "symbol": "USDC",
           "name": "USD Coin",
           "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
         },
         "amount": "5"
       },
@@ -60,7 +62,8 @@
           "symbol": "USDT",
           "name": "Tether USD",
           "decimals": 6,
-          "token_address": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"
+          "token_address": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/tether"
         },
         "amount": "5"
       }
@@ -133,7 +136,8 @@
       "symbol": "USDC",
       "name": "USD Coin",
       "decimals": 6,
-      "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+      "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+      "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
     },
     "payment_options": [],
     "deposit_address": "0x0202020202020202020202020202020202020202",
@@ -198,7 +202,8 @@
           "symbol": "USDC",
           "name": "USD Coin",
           "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
         },
         "payment_options": [],
         "deposit_address": "0x0303030303030303030303030303030303030303",
@@ -294,7 +299,8 @@
           "symbol": "USDC",
           "name": "USD Coin",
           "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
         },
         "payment_options": [],
         "deposit_address": "0x0303030303030303030303030303030303030303",
@@ -383,61 +389,71 @@
             "symbol": "POL",
             "name": "Polygon Ecosystem Token",
             "decimals": 18,
-            "token_address": null
+            "token_address": null,
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/polygon-ecosystem-token"
           },
           {
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           {
             "symbol": "USDT",
             "name": "Tether USD",
             "decimals": 6,
-            "token_address": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"
+            "token_address": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/tether"
           },
           {
             "symbol": "USDC.e",
             "name": "USD Coin (PoS)",
             "decimals": 6,
-            "token_address": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"
+            "token_address": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/bridged-usdc-polygon-pos-bridge"
           },
           {
             "symbol": "WETH",
             "name": "Wrapped Ether",
             "decimals": 18,
-            "token_address": "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619"
+            "token_address": "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/weth"
           },
           {
             "symbol": "WBTC",
             "name": "Wrapped BTC",
             "decimals": 8,
-            "token_address": "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6"
+            "token_address": "0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/wrapped-bitcoin"
           },
           {
             "symbol": "DAI",
             "name": "Dai Stablecoin",
             "decimals": 18,
-            "token_address": "0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063"
+            "token_address": "0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/dai"
           },
           {
             "symbol": "LINK",
             "name": "Chainlink",
             "decimals": 18,
-            "token_address": "0x53E0bca35eC356BD5ddDFebbD1Fc0fD03FaBad39"
+            "token_address": "0x53E0bca35eC356BD5ddDFebbD1Fc0fD03FaBad39",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/chainlink"
           },
           {
             "symbol": "AAVE",
             "name": "Aave",
             "decimals": 18,
-            "token_address": "0xD6DF932A45C0f255f85145f286eA0b292B21C90B"
+            "token_address": "0xD6DF932A45C0f255f85145f286eA0b292B21C90B",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/aave"
           },
           {
             "symbol": "UNI",
             "name": "Uniswap",
             "decimals": 18,
-            "token_address": "0xb33EaAd8d922B1083446DC23f610c2567fB5180f"
+            "token_address": "0xb33EaAd8d922B1083446DC23f610c2567fB5180f",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/uniswap"
           }
         ],
         "default_accepted_assets": [
@@ -534,7 +550,8 @@
           "symbol": "POL",
           "name": "Polygon Ecosystem Token",
           "decimals": 18,
-          "token_address": null
+          "token_address": null,
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/polygon-ecosystem-token"
         },
         "amount": "89.6054"
       },
@@ -552,7 +569,8 @@
           "symbol": "USDC",
           "name": "USD Coin",
           "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
         },
         "amount": "5"
       },
@@ -570,7 +588,8 @@
           "symbol": "USDT",
           "name": "Tether USD",
           "decimals": 6,
-          "token_address": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"
+          "token_address": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/tether"
         },
         "amount": "5"
       }
@@ -647,7 +666,8 @@
           "symbol": "POL",
           "name": "Polygon Ecosystem Token",
           "decimals": 18,
-          "token_address": null
+          "token_address": null,
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/polygon-ecosystem-token"
         },
         "amount": "89.6054"
       },
@@ -665,7 +685,8 @@
           "symbol": "USDC",
           "name": "USD Coin",
           "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
         },
         "amount": "5"
       },
@@ -683,7 +704,8 @@
           "symbol": "USDT",
           "name": "Tether USD",
           "decimals": 6,
-          "token_address": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"
+          "token_address": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/tether"
         },
         "amount": "5"
       }
@@ -893,7 +915,8 @@
           "symbol": "USDC",
           "name": "USD Coin",
           "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
         },
         "amount": "5"
       },
@@ -911,7 +934,8 @@
           "symbol": "POL",
           "name": "Polygon Ecosystem Token",
           "decimals": 18,
-          "token_address": null
+          "token_address": null,
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/polygon-ecosystem-token"
         },
         "amount": "89.6054"
       }
@@ -955,7 +979,8 @@
           "symbol": "USDC",
           "name": "USD Coin",
           "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
         },
         "amount": "5"
       },
@@ -973,7 +998,8 @@
           "symbol": "POL",
           "name": "Polygon Ecosystem Token",
           "decimals": 18,
-          "token_address": null
+          "token_address": null,
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/polygon-ecosystem-token"
         },
         "amount": "89.6054"
       }
@@ -1108,7 +1134,8 @@
       "symbol": "USDC",
       "name": "USD Coin",
       "decimals": 6,
-      "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+      "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+      "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
     },
     "payment_options": [],
     "deposit_address": "0x0303030303030303030303030303030303030303",
@@ -1289,7 +1316,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -1381,7 +1409,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -1473,7 +1502,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -1565,7 +1595,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -1657,7 +1688,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -1741,7 +1773,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -1825,7 +1858,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -1924,7 +1958,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -2023,7 +2058,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -2114,7 +2150,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -2209,7 +2246,8 @@
             "symbol": "USDC",
             "name": "USD Coin",
             "decimals": 6,
-            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+            "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
           },
           "payment_options": [],
           "deposit_address": "0x0606060606060606060606060606060606060606",
@@ -2520,7 +2558,8 @@
           "symbol": "USDC",
           "name": "USD Coin",
           "decimals": 6,
-          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"
+          "token_address": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+          "logo_url": "https://pay.7331.org/api/v1/coin-logos/usd-coin"
         },
         "payment_options": [],
         "deposit_address": "0x0202020202020202020202020202020202020202",

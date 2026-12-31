@@ -199,6 +199,19 @@ class StackCompose:
             "for _, key in ipairs(redis.call('KEYS', ARGV[1])) do redis.call('DEL', key) end return 0", "0", "pay:rate:*",
         )  # fmt: skip
 
+    async def save_coin_logos(self, coingecko_ids: set[str]) -> None:
+        """One small PNG as every coin's logo, in Redis before the first page asks: a run needs no CoinGecko, and a logo
+        that does not load is a page error."""
+        await self.run(
+            "exec", "-T", "redis", "redis-cli", "EVAL",
+            "local image = ARGV[1]:gsub('..', function(pair) return string.char(tonumber(pair, 16)) end) "
+            "for _, key in ipairs(KEYS) do redis.call('SET', key, image) end return #KEYS",
+            str(len(coingecko_ids)), *(f"pay:coin_logo:v1:image:{coingecko_id}" for coingecko_id in coingecko_ids),
+            # One blue pixel.
+            "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de"
+            "0000000c49444154789c63502f3d0500022d01671a0b71ca0000000049454e44ae426082",
+        )  # fmt: skip
+
     async def run_operator_cli(
         self, *arguments: str, input_text: str | None = None, run_options: Sequence[str] = ()
     ) -> tuple[int, str]:
@@ -619,6 +632,9 @@ class ForkStack:
             )
         # Named services only: the anvils (and the factories on them) must not be recreated.
         await self.compose.run("up", "-d", "--wait", "postgres", "redis", "migrate", "api", "watcher")
+        await self.compose.save_coin_logos(
+            {asset["coingecko_id"] for table in self.chains.tables.values() for asset in table["assets"]}
+        )
         for client in self.clients.values():
             await self.warm_fork_state(client)
         self.operator_destination_address = self.environment.read_setting("PAY_DEFAULT_DESTINATION_ADDRESS")

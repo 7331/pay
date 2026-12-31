@@ -344,7 +344,7 @@ export function InvoiceSendPaymentScreen({
           variant="secondary"
           className="mt-3 h-auto min-h-8 gap-1.5 rounded-full py-1 pr-3 pl-1 text-sm font-medium whitespace-normal text-foreground"
         >
-          <CoinLogo assetSymbol={asset.symbol} className="size-6" />
+          <CoinLogo asset={asset} className="size-6" />
           <TriangleAlert className="size-3.5! shrink-0 text-warning" aria-hidden="true" />
           {payerStrings.onlySendCoinOnChain(asset.symbol, chain.name)}
         </Badge>

@@ -80,7 +80,7 @@ export function CoinChoiceRows({
               )}
             >
               <Field orientation="horizontal" className="min-h-16 gap-3 has-[>[data-slot=field-content]]:items-center">
-                <CoinLogo assetSymbol={option.asset.symbol} />
+                <CoinLogo asset={option.asset} />
                 <FieldContent className="min-w-0">
                   <FieldTitle className="text-base font-semibold">{describePaymentOptionLabel(option, rowsNameTheirNetwork)}</FieldTitle>
                   {option.asset.name !== option.asset.symbol ? <FieldDescription className="truncate">{option.asset.name}</FieldDescription> : null}

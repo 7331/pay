@@ -183,7 +183,7 @@ class SampleWebhookEventBuilder:
             is_sweep_blocked=event_type == "invoice.sweep_failed",
             is_network_off=False,
             chain=present_chain(chain),
-            asset=present_asset(asset),
+            asset=present_asset(asset, public_base_url=self.public_base_url),
             payment_options=[],
             deposit_address=SAMPLE_DEPOSIT_ADDRESS,
             amount_due=format_decimal_text(amount_due),

@@ -553,6 +553,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/coin-logos/{coingecko_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Coin Logo
+         * @description The image a coin's `logo_url` points at. 503 while it is not here yet: show the coin's symbol then.
+         */
+        get: operations["read_coin_logo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deposit-addresses": {
         parameters: {
             query?: never;
@@ -1425,6 +1445,7 @@ export interface components {
         };
         ChainAsset: {
             decimals: number;
+            logo_url: string | null;
             name: string;
             symbol: string;
             token_address: string | null;
@@ -3286,6 +3307,48 @@ export interface operations {
                 };
             };
             429: components["responses"]["RateLimited"];
+        };
+    };
+    read_coin_logo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                coingecko_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Codes: `coin_logo_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            /** @description Codes: `service_unavailable`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     list_deposit_addresses: {

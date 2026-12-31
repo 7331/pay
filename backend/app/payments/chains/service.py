@@ -19,6 +19,7 @@ from app.payments.chains.models import (
     ListedChainResponse,
     MoneroChainConfiguration,
 )
+from app.shared.configuration import COIN_LOGOS_PATH_PREFIX
 from app.shared.decimal_amount_formatter import format_decimal_text
 
 
@@ -43,8 +44,14 @@ def select_sweepable_balances(
     }
 
 
-def present_asset(asset: AssetConfiguration) -> ChainAsset:
-    return ChainAsset(symbol=asset.symbol, name=asset.name, decimals=asset.decimals, token_address=asset.token_address)
+def present_asset(asset: AssetConfiguration, *, public_base_url: str) -> ChainAsset:
+    return ChainAsset(
+        symbol=asset.symbol,
+        name=asset.name,
+        decimals=asset.decimals,
+        token_address=asset.token_address,
+        logo_url=f"{public_base_url}{COIN_LOGOS_PATH_PREFIX}{asset.coingecko_id}" if asset.coingecko_id else None,
+    )
 
 
 def present_chain(chain: ChainConfiguration) -> InvoiceChain:
@@ -71,7 +78,9 @@ def present_chain(chain: ChainConfiguration) -> InvoiceChain:
     )
 
 
-def present_listed_chain(chain: ChainConfiguration, *, status: ChainStatus | None) -> ListedChainResponse:
+def present_listed_chain(
+    chain: ChainConfiguration, *, status: ChainStatus | None, public_base_url: str
+) -> ListedChainResponse:
     presented = present_chain(chain)
     return ListedChainResponse(
         id=presented.id,
@@ -82,7 +91,7 @@ def present_listed_chain(chain: ChainConfiguration, *, status: ChainStatus | Non
         expected_finality_seconds=presented.expected_finality_seconds,
         required_confirmations=presented.required_confirmations,
         status=status,
-        assets=[present_asset(asset) for asset in chain.assets],
+        assets=[present_asset(asset, public_base_url=public_base_url) for asset in chain.assets],
         default_accepted_assets=list_default_accepted_asset_symbols(chain),
         default_invoice_lifetime_seconds=DEFAULT_INVOICE_LIFETIME_SECONDS,
         default_underpayment_tolerance_percent=format_decimal_text(DEFAULT_ACCURACY_PERCENT),
@@ -139,7 +148,18 @@ class ChainsService:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.ASSET_NOT_SUPPORTED)
         return asset
 
-    async def present_chain_list_response(self, *, heartbeat_service: WatcherHeartbeatService) -> ChainListResponse:
+    def list_coingecko_ids(self) -> set[str]:
+        """Those of switched-off chains too: their old invoices still show their coin."""
+        return {
+            asset.coingecko_id
+            for chain in (*self.chains, *self.switched_off_chains_by_key.values())
+            for asset in chain.assets
+            if asset.coingecko_id is not None
+        }
+
+    async def present_chain_list_response(
+        self, *, heartbeat_service: WatcherHeartbeatService, public_base_url: str
+    ) -> ChainListResponse:
         """The chains a new invoice can go to (``takes_invoices``: an EVM chain with a deposit factory deployed, and
         every Monero chain, for accounts with a Monero wallet on it), in ``PAY_ENABLED_CHAINS`` order, so the first EVM
         one is the one `/`'s public invoices use."""
@@ -150,6 +170,9 @@ class ChainsService:
                 if takes_invoices(chain)
             ]
         return ChainListResponse(
-            items=[present_listed_chain(chain, status=status_read.result()) for chain, status_read in listed_chains],
+            items=[
+                present_listed_chain(chain, status=status_read.result(), public_base_url=public_base_url)
+                for chain, status_read in listed_chains
+            ],
             next_cursor=None,
         )

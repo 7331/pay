@@ -16,12 +16,14 @@ from app.payments.accounts.api_token_service import AccountAPITokenService
 from app.payments.accounts.dependencies import require_account_or_api_token_access
 from app.payments.accounts.service import AccountService
 from app.shared.client_network import hash_client_ipv6_48_network, hash_client_network
-from app.shared.configuration import STATIC_FILES_PATH_PREFIX
+from app.shared.configuration import COIN_LOGOS_PATH_PREFIX, STATIC_FILES_PATH_PREFIX
 from app.shared.enums import RequestErrorCode
 from app.shared.path_parameters import NO_STORE_HEADERS
 from app.shared.request import read_bearer_api_token, read_client_ip_address, route_depends_on
 
 UNLIMITED_PATHS = frozenset({"/api/v1/health"})
+# A page shows a dozen logos at once, and each costs one Redis read.
+UNLIMITED_PATH_PREFIXES = (STATIC_FILES_PATH_PREFIX, COIN_LOGOS_PATH_PREFIX)
 ACCOUNT_INVOICES_PATH = "/api/v1/invoices"
 INVOICE_EXPORT_PATH = "/api/v1/invoices/export.csv"
 INVOICE_EXPORTS_PER_WINDOW = 6
@@ -91,7 +93,7 @@ class RateLimitRequestsMiddleware:
         if (
             scope["type"] != "http"
             or scope["path"] in UNLIMITED_PATHS
-            or scope["path"].startswith(STATIC_FILES_PATH_PREFIX)
+            or scope["path"].startswith(UNLIMITED_PATH_PREFIXES)
         ):
             await self.app(scope, receive, send)
             return

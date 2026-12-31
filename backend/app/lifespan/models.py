@@ -15,6 +15,7 @@ from app.payments.account_webhooks.delivery_service import AccountWebhookDeliver
 from app.payments.chain_watcher.api_alert_checks import APIAlertChecks
 from app.payments.chain_watcher.monero_service import MoneroChainWatcherService
 from app.payments.chain_watcher.service import ChainWatcherService
+from app.payments.chains.coin_logo_service import CoinLogoService
 from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
 from app.payments.invoices.wiring_models import InvoiceWiring
@@ -34,6 +35,7 @@ class APIResources(StoreResources):
     trusted_proxy_addresses: frozenset[str]
     invoice_wiring: InvoiceWiring
     ip_api_client: IPAPIClient | None
+    coin_logo_service: CoinLogoService
     # The API's own loops (``app.lifespan.lifespan``).
     api_alert_checks: APIAlertChecks
     # Sends queued messages to accounts' webhooks every 2 s (2026-10-12).

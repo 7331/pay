@@ -36,7 +36,11 @@ export function AcceptedCoinsRow({
   useEffect(() => () => window.clearTimeout(lastNetworkMessageTimer.current), [])
   const choosesNetworks = makerNetworks.length > 1
   const acceptedSymbols = [...new Set(acceptingNetworks.flatMap(({ symbols }) => symbols))]
-  const shownLogoSymbols = acceptedSymbols.slice(0, logosShownInRow)
+  const listedCoins = makerNetworks.flatMap((network) => network.assets)
+  const shownCoins = acceptedSymbols
+    .slice(0, logosShownInRow)
+    .map((symbol) => listedCoins.find((asset) => asset.symbol === symbol))
+    .filter((asset) => asset !== undefined)
   // Equal ticks everywhere read "on Polygon, Arbitrum"; differing ones say which coins sit on which network.
   const everyNetworkAcceptsTheSame = new Set(acceptingNetworks.map(({ symbols }) => symbols.join())).size === 1
   const networksSummary = everyNetworkAcceptsTheSame
@@ -77,8 +81,8 @@ export function AcceptedCoinsRow({
         )}
       >
         <span aria-hidden="true" className="flex shrink-0 -space-x-2">
-          {shownLogoSymbols.map((assetSymbol) => (
-            <CoinLogo key={assetSymbol} assetSymbol={assetSymbol} className="size-7 ring-2 ring-background" />
+          {shownCoins.map((asset) => (
+            <CoinLogo key={asset.symbol} asset={asset} className="size-7 ring-2 ring-background" />
           ))}
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
