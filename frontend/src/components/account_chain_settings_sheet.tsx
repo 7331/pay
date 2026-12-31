@@ -11,6 +11,7 @@ import { ErrorAlert } from "@/components/error_alert"
 import { LoadState } from "@/components/load_state"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
 import { Button } from "@/components/ui/button"
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -171,6 +172,13 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
             skeleton={<Skeleton className="h-11 w-full rounded-full" />}
             onRetry={retryChainList}
           />
+          {chains?.length === 0 ? (
+            <Empty className="p-4">
+              <EmptyHeader>
+                <EmptyTitle>No networks are turned on here yet</EmptyTitle>
+              </EmptyHeader>
+            </Empty>
+          ) : null}
           {chains?.map((chain) => (
             <ChainSettingsSection
               key={chain.id}

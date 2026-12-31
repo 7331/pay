@@ -42,6 +42,8 @@ class InvoiceOffers:
     def list_invoiceable_evm_chain_keys(self) -> list[str]:
         """The enabled EVM chains with a deployed factory, in ``PAY_ENABLED_CHAINS`` order (signed-out invoices stay
         EVM): the chains `/`'s one-tap invoices offer."""
+        if not self.chains_service.evm_chains:
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_NOT_ENABLED)
         chain_keys = [chain.key for chain in self.chains_service.evm_chains if chain.key in self.wiring.factory_clients]
         if not chain_keys:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.FACTORY_NOT_DEPLOYED)

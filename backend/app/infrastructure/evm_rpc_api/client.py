@@ -1,11 +1,15 @@
 """One chain's nodes in failover order. A watcher tick makes every call through one node, so it never mixes two views of
 the chain, and a tick that fails moves the next one to the next node."""
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 
 import httpx
+import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
+
+logger = structlog.get_logger(__name__)
 
 
 class EVMRPCClient:
@@ -15,7 +19,7 @@ class EVMRPCClient:
         if not rpc_urls:
             raise ValueError("an EVM chain needs at least one RPC URL")
         self.chain_id = chain_id
-        self.endpoints = [EVMRPCEndpoint(rpc_url) for rpc_url in rpc_urls]
+        self.endpoints = [EVMRPCEndpoint(rpc_url, chain_id=chain_id) for rpc_url in rpc_urls]
         self.current_endpoint_index = 0
 
     def endpoint_for_tick(self) -> EVMRPCEndpoint:
@@ -99,24 +103,28 @@ class EVMRPCClient:
             raise httpx.TransportError("no RPC endpoint of the chain answered eth_getTransactionCount") from last_error
         return highest_counts
 
-    async def verify_chain_id(self) -> None:
-        """Raises for an endpoint that serves another chain; at least one endpoint must answer. An unreachable endpoint
-        is skipped (it may come back), and the first one that answers becomes current."""
-        first_answering_index: int | None = None
-        last_error: httpx.HTTPError | None = None
-        for endpoint_index, endpoint in enumerate(self.endpoints):
-            try:
-                served_chain_id = await endpoint.read_chain_id()
-            except httpx.HTTPError as error:
-                last_error = error
-                continue
-            if served_chain_id != self.chain_id:
-                raise ValueError(f"{endpoint.host} serves chain {served_chain_id}, configured {self.chain_id}")
-            if first_answering_index is None:
-                first_answering_index = endpoint_index
-        if first_answering_index is None:
-            raise httpx.TransportError("no RPC endpoint of the chain answered eth_chainId") from last_error
-        self.current_endpoint_index = first_answering_index
+    async def check_endpoint(self, endpoint: EVMRPCEndpoint) -> bool | None:
+        """Whether the endpoint serves this chain; None when it did not answer."""
+        try:
+            return await endpoint.serves_configured_chain()
+        except httpx.HTTPError:
+            return None
+
+    async def check_endpoints(self) -> list[str]:
+        """At the start: the hosts that serve another chain, none when all is well. The first endpoint that answers
+        becomes current. When none does the chain starts anyway, so its outage stops no other chain."""
+        async with asyncio.TaskGroup() as task_group:
+            tasks = [task_group.create_task(self.check_endpoint(endpoint)) for endpoint in self.endpoints]
+        checks = [task.result() for task in tasks]
+        if True in checks:
+            self.current_endpoint_index = checks.index(True)
+        elif False not in checks:
+            logger.warning(
+                "No RPC endpoint of the chain answered at the start; the chain works once one does",
+                chain_id=self.chain_id,
+                endpoint_hosts=[endpoint.host for endpoint in self.endpoints],
+            )
+        return [endpoint.host for endpoint, check in zip(self.endpoints, checks, strict=True) if check is False]
 
     async def close(self) -> None:
         for endpoint in self.endpoints:

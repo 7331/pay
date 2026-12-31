@@ -119,8 +119,9 @@ services:
       # not required otherwise. Started, not healthy: a sidecar holding for an unusable wallet must not keep the EVM
       # chains' watcher down (https://docs.docker.com/reference/compose-file/services/#depends_on, `required`).
       xmr-scanner: { condition: service_started, required: false }
-    # Unhealthy once no chain tick completed for 60 s (the heartbeat the watcher writes to Redis after each tick), two
-    # checks in a row: about 2 minutes without progress. Checks run every 30 s, not 10 s: each leaves slab charged to the
+    # Unhealthy once no chain at all completed a tick for 60 s (the heartbeat the watcher writes to Redis after each
+    # tick), two checks in a row: about 2 minutes without progress. One silent chain is a node's outage, which the api
+    # alerts about, and with no chain enabled the watcher is healthy. Checks run every 30 s, not 10 s: each leaves slab charged to the
     # container, like the api's. The start period covers a boot that waits for the advisory lock
     # (https://docs.docker.com/reference/compose-file/services/#healthcheck; start_interval needs Compose 2.20.2).
     healthcheck:

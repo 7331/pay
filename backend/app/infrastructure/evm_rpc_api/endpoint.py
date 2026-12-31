@@ -1,6 +1,6 @@
-"""One blockchain node over raw JSON-RPC. We parse the answers ourselves because libraries stumble over Polygon's
-blocks. A node that rate limits us is left alone for as long as it asks, and calls to it raise without sending
-anything."""
+"""One blockchain node over raw JSON-RPC, parsed here because libraries stumble over Polygon's blocks. A node that rate
+limits us is left alone for as long as it asks, and calls to it raise without sending anything. A node is asked for
+nothing else until it has shown that it serves the configured chain."""
 
 import asyncio
 from collections.abc import Sequence
@@ -130,8 +130,10 @@ RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE: dict[JsonValue, int] = {
 class EVMRPCEndpoint:
     """One JSON-RPC endpoint. Every method is one request or one batch request."""
 
-    def __init__(self, rpc_url: str, *, http_client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, rpc_url: str, *, chain_id: int, http_client: httpx.AsyncClient | None = None) -> None:
         self.rpc_url = rpc_url
+        self.chain_id = chain_id
+        self.chain_id_is_verified = False
         self.host = httpx.URL(rpc_url).host
         self.json_rpc_batch_size = self.find_json_rpc_batch_size()
         self.request_ids = count()
@@ -275,7 +277,33 @@ class EVMRPCEndpoint:
         # Raised outside the except block so Python never attaches the original URL-bearing error as __context__.
         raise scrubbed_error
 
+    async def serves_configured_chain(self) -> bool:
+        """Asks the node until it has once answered the configured chain id, then never again."""
+        if self.chain_id_is_verified:
+            return True
+        served_chain_id = await self.read_chain_id()
+        self.chain_id_is_verified = served_chain_id == self.chain_id
+        if not self.chain_id_is_verified:
+            logger.error(
+                "An RPC endpoint serves another chain; nothing is read from it or sent to it",
+                endpoint_host=self.host,
+                served_chain_id=served_chain_id,
+                configured_chain_id=self.chain_id,
+            )
+        return self.chain_id_is_verified
+
+    async def raise_if_on_another_chain(self) -> None:
+        """Before every request, so a node that was down at the start is checked once it is back. Not a
+        ``RemoteProtocolError``, which the log reads take for an answer about the chain."""
+        if not await self.serves_configured_chain():
+            raise httpx.TransportError(f"{self.host} does not serve chain {self.chain_id}")
+
     async def send(self, description: str, *, payload: JsonValue) -> object:
+        await self.raise_if_on_another_chain()
+        return await self.send_to_any_chain(description, payload=payload)
+
+    async def send_to_any_chain(self, description: str, *, payload: JsonValue) -> object:
+        """Without the chain check, which itself has to ask the node."""
         status_code, retry_after, body = await self.post_http(description, payload=payload, read_error_body=False)
         if status_code >= httpx.codes.BAD_REQUEST:
             self.set_aside_if_rate_limited(status_code, retry_after=retry_after)
@@ -326,7 +354,8 @@ class EVMRPCEndpoint:
         return results
 
     async def read_chain_id(self) -> int:
-        return reply_parser.hex_to_int(await self.call_method("eth_chainId", parameters=[]))
+        reply = await self.send_to_any_chain("eth_chainId", payload=self.build_request("eth_chainId", parameters=[]))
+        return reply_parser.hex_to_int(self.read_result("eth_chainId", reply=reply))
 
     async def read_block_heads(self) -> BlockHeads:
         latest, finalized = await self.call_method_batch(
@@ -390,6 +419,7 @@ class EVMRPCEndpoint:
             "fromBlock": hex(from_block),
             "toBlock": hex(to_block),
         }
+        await self.raise_if_on_another_chain()
         payload = self.build_request("eth_getLogs", parameters=[log_filter])
         # dRPC (400), publicnode (403), Tenderly and QuickNode (413) put their log errors in an error status's body.
         status_code, retry_after, body = await self.post_http("eth_getLogs", payload=payload, read_error_body=True)

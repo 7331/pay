@@ -1,8 +1,10 @@
+import asyncio
 from collections.abc import Sequence
 from contextlib import AsyncExitStack
 import functools
 
 import httpx
+import structlog
 
 from app.config import ApplicationSettings
 from app.infrastructure.chainlink_api.client import ChainlinkAPIClient
@@ -19,6 +21,8 @@ from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.configuration import OperatorKeyRing, read_operator_key_ring
 from app.payments.sign_up_screening.configuration import ScreeningSettings
 from app.payments.static_deposit_addresses.gateway_deposit_address_service import GatewayDepositAddressService
+
+logger = structlog.get_logger(__name__)
 
 
 def read_operator_key_rings(enabled_chains: list[ChainConfiguration]) -> dict[str, OperatorKeyRing]:
@@ -63,25 +67,23 @@ class InvoiceWiringOpener:
             base_url=self.monero_sidecar_url if chains_service.monero_chains else "",
         )
 
-    async def open_rpc_client(
-        self, exit_stack: AsyncExitStack, *, chain_id: int, rpc_urls: Sequence[str]
-    ) -> EVMRPCClient:
+    def open_rpc_client(self, exit_stack: AsyncExitStack, *, chain_id: int, rpc_urls: Sequence[str]) -> EVMRPCClient:
         rpc_client = EVMRPCClient(chain_id=chain_id, rpc_urls=rpc_urls)
         exit_stack.push_async_callback(rpc_client.close)
-        await rpc_client.verify_chain_id()
         return rpc_client
 
     async def open_chain_clients(
         self, exit_stack: AsyncExitStack, *, chains_service: ChainsService
     ) -> tuple[dict[str, EVMRPCClient], dict[str, ChainlinkAPIClient]]:
+        """Every client's chain id is checked side by side, so chains whose nodes hang cost the start one timeout."""
         rpc_clients: dict[str, EVMRPCClient] = {}
         chainlink_clients: dict[str, ChainlinkAPIClient] = {}
         for chain in chains_service.evm_chains:
-            rpc_client = await self.open_rpc_client(exit_stack, chain_id=chain.chain_id, rpc_urls=chain.rpc_urls)
+            rpc_client = self.open_rpc_client(exit_stack, chain_id=chain.chain_id, rpc_urls=chain.rpc_urls)
             rpc_clients[chain.key] = rpc_client
             # An EVM chain prices over its own client unless it names price endpoints (Amoy reads mainnet feeds).
             if chain.price_rpc_urls:
-                rpc_client = await self.open_rpc_client(
+                rpc_client = self.open_rpc_client(
                     exit_stack, chain_id=chain.price_chain_id, rpc_urls=chain.price_rpc_urls
                 )
             chainlink_clients[chain.key] = ChainlinkAPIClient(rpc_client=rpc_client)
@@ -91,7 +93,7 @@ class InvoiceWiringOpener:
         price_rpc_clients = dict(rpc_clients)
         for chain in chains_service.monero_chains:
             if (price_rpc_client := price_rpc_clients.get(chain.price_chain_key)) is None:
-                price_rpc_client = await self.open_rpc_client(
+                price_rpc_client = self.open_rpc_client(
                     exit_stack, chain_id=chain.price_chain_id, rpc_urls=chain.price_rpc_urls
                 )
                 price_rpc_clients[chain.price_chain_key] = price_rpc_client
@@ -100,6 +102,12 @@ class InvoiceWiringOpener:
                     f"chains.{chain.key}: price_chain_key {chain.price_chain_key} is not chain {chain.price_chain_id}"
                 )
             chainlink_clients[chain.key] = ChainlinkAPIClient(rpc_client=price_rpc_client)
+        # A set: chains that share a client check it once.
+        opened_clients = {*rpc_clients.values(), *(client.rpc_client for client in chainlink_clients.values())}
+        async with asyncio.TaskGroup() as task_group:
+            endpoint_checks = [task_group.create_task(client.check_endpoints()) for client in opened_clients]
+        if wrong_hosts := [host for check in endpoint_checks for host in check.result()]:
+            raise ValueError(f"RPC endpoints that serve another chain than configured: {', '.join(wrong_hosts)}")
         return rpc_clients, chainlink_clients
 
     async def open_invoice_wiring(
@@ -112,6 +120,11 @@ class InvoiceWiringOpener:
     ) -> InvoiceWiring:
         """The chains' RPC, factory and Chainlink clients, ip-api, and the settings every invoice service reads. The API
         passes no operator key addresses, since it holds no key."""
+        if not enabled_chains:
+            logger.warning(
+                "No chain is enabled; nobody can make an invoice and no payment is watched",
+                missing_setting="PAY_ENABLED_CHAINS",
+            )
         chains_service = ChainsService(chains=enabled_chains)
         rpc_clients, chainlink_clients = await self.open_chain_clients(exit_stack, chains_service=chains_service)
         monero_sidecar = await self.open_monero_sidecar(exit_stack, chains_service=chains_service)

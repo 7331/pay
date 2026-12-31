@@ -32,8 +32,7 @@ fi
 compose=(docker compose -p pay-7331 --env-file "${environment_file}"
   -f "${repository_root}/docker-compose.yml" -f "${repository_root}/deploy/docker-compose.production.yml")
 services=(postgres redis migrate api watcher)
-# A watcher told where the Monero sidecar is needs it running, or its Monero ticks write no heartbeat and `up --wait`
-# fails: with a non-empty PAY_MONERO_SIDECAR_URL the monero profile is built and xmr-scanner started too, before the
+# A watcher told where the Monero sidecar is needs it running, or no Monero payment is seen: with a non-empty PAY_MONERO_SIDECAR_URL the monero profile is built and xmr-scanner started too, before the
 # watcher (its depends_on). Reads whether the variable has a value, never prints it.
 if grep -qE '^PAY_MONERO_SIDECAR_URL=("[^"]+"|'"'"'[^'"'"']+'"'"'|[^"'"'"'[:space:]#])' "${environment_file}"; then
   compose+=(--profile monero)

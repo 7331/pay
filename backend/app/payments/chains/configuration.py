@@ -30,8 +30,8 @@ MINIMUM_MONERO_NODE_OPERATORS = 2
 class ChainsSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="PAY_", extra="ignore")
 
-    # Comma-separated keys of backend/chains.toml.
-    enabled_chains: str = Field(default="polygon")
+    # Comma-separated keys of backend/chains.toml. No chain is on by default, and none at all is fine.
+    enabled_chains: str = ""
 
 
 class ChainEnvironmentOverrides(BaseSettings):
@@ -56,7 +56,7 @@ class EnabledChainsReader:
         """The enabled chains, in ``PAY_ENABLED_CHAINS`` order; an unknown key fails the start."""
         tables = tomllib.loads(CHAINS_FILE.read_text())["chains"]
         enabled_keys = [key.strip() for key in ChainsSettings().enabled_chains.split(",") if key.strip()]
-        if (unknown_keys := [key for key in enabled_keys if key not in tables]) or not enabled_keys:
+        if unknown_keys := [key for key in enabled_keys if key not in tables]:
             raise ValueError(f"PAY_ENABLED_CHAINS names unknown chains {unknown_keys} (known: {sorted(tables)})")
         return [self.read_chain(key, table=dict(tables[key])) for key in enabled_keys]
 

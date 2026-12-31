@@ -25,8 +25,13 @@ docker compose up -d --build --wait   # http://localhost:18080
 docker compose down -v                # stop it and delete its data
 ```
 
-This doesn't make invoices yet: a network needs its contract first (`PAY_FACTORY_ADDRESS_<CHAIN>`). To see real payments
-on a local copy of Polygon, install [Foundry](https://getfoundry.sh/) and [uv](https://docs.astral.sh/uv/) and run:
+No network is on yet, so nobody can make an invoice. Turn on the ones you want with `PAY_ENABLED_CHAINS` in `.env`, say
+`polygon`, `arbitrum` or both. Each needs an operator key (`PAY_OPERATOR_PRIVATE_KEY_<CHAIN>`), and one without a contract
+in `backend/chains.toml` needs `PAY_FACTORY_ADDRESS_<CHAIN>` too. Public RPCs are set already; `PAY_RPC_URLS_<CHAIN>`
+replaces them with your own.
+
+To see real payments on a local copy of Polygon, install [Foundry](https://getfoundry.sh/) and
+[uv](https://docs.astral.sh/uv/) and run:
 
 ```sh
 uv run --project backend playwright install chromium

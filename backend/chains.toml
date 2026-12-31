@@ -2,7 +2,7 @@
 # `PAY_RPC_URLS_<CHAIN>` (comma separated), `PAY_PRICE_RPC_URLS_<CHAIN>` and `PAY_FACTORY_ADDRESS_<CHAIN>` override
 # `rpc_urls`, `price_rpc_urls` and `factory_address`; nothing else here is environment-specific.
 #
-# Per chain: `chain_id` (startup refuses an RPC serving another), `rpc_urls` in failover order, `explorer_url`,
+# Per chain: `chain_id` (an RPC serving another stops the start, or is never used if it was down then), `rpc_urls` in failover order, `explorer_url`,
 # `finality_tag` (only `finalized` is supported), `poll_interval_seconds` (watcher tick), `rescan_interval_seconds`
 # (every recent deposit, all assets: one whose invoice is younger than `recent_deposit_window_seconds` or not closed
 # yet), `old_deposit_rescan_interval_seconds` (every other deposit ever made, all assets), the static deposit scan's

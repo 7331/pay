@@ -282,6 +282,7 @@ function InvoiceCreationForm() {
         />
       )
     }
+    if (listedChains?.length === 0) return <ErrorAlert id="no_networks_message">No networks are turned on here yet, so no one can be paid.</ErrorAlert>
     if (acceptingNetworks.length === 0) return <ErrorAlert>No network is available for this invoice.</ErrorAlert>
     return (
       <AcceptedCoinsRow

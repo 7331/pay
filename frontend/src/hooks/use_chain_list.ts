@@ -1,4 +1,5 @@
-// GET /api/v1/chains, once per page load: the chains and their coins in the server's order.
+// GET /api/v1/chains, once per page load: the chains and their coins in the server's order. An empty list is an answer
+// too: a server can run with no network turned on.
 import { useEffect, useState } from "react"
 
 import { describeError, fetchApiJson } from "@/lib/api_client"
@@ -8,10 +9,7 @@ let chainListRequest: Promise<ListedChain[]> | null = null
 
 function loadChainListOnce(): Promise<ListedChain[]> {
   chainListRequest ??= fetchApiJson<ChainListResponse>("/api/v1/chains")
-    .then(({ items }) => {
-      if (items.length === 0) throw new Error("No chain can take invoices yet.")
-      return items
-    })
+    .then(({ items }) => items)
     .catch((failure: unknown) => {
       chainListRequest = null
       throw failure
