@@ -176,6 +176,20 @@ class SecondOpinionTests(IsolatedAsyncioTestCase):
             await self.agree_on_finalized_number(FakeEndpoint("a.one"), sibling, FakeEndpoint("b.two", is_down=True))
         self.assertEqual(sibling.read_count, 0)
 
+    async def test_a_finalized_block_is_agreed_on_once(self) -> None:
+        source, other = FakeEndpoint("a.one"), FakeEndpoint("b.two")
+        client = self.open_client(source, other)
+        read_counts = []
+        # The same block again, then a newer one, then the newer one's number on another fork.
+        for finalized_number, fork in ((100, ""), (100, ""), (101, ""), (101, "fork")):
+            source.finalized_number, source.fork = finalized_number, fork
+            other.finalized_number, other.fork = finalized_number, fork
+            await client.agree_on_finalized_block(
+                source, block_heads=await source.read_block_heads(), lowest_block_number=None
+            )
+            read_counts.append(other.read_count)
+        self.assertEqual(read_counts, [2, 2, 4, 6])
+
     async def test_a_trusted_source_asks_nobody(self) -> None:
         own_node = FakeEndpoint("node.own", is_trusted=True)
         other = FakeEndpoint("b.two", is_down=True)

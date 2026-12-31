@@ -11,6 +11,7 @@ import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import (
+    BlockHead,
     BlockHeads,
     ChainTransfer,
     LogEntry,
@@ -70,6 +71,8 @@ class EVMRPCClient:
             *(EVMRPCEndpoint(rpc_url, chain_id=chain_id) for rpc_url in rpc_urls),
         ]
         self.current_endpoint_index = 0
+        # Arbitrum's stays the same for minutes, so most ticks need not ask a second provider again.
+        self.agreed_finalized_block: BlockHead | None = None
 
     def endpoint_for_tick(self) -> EVMRPCEndpoint:
         return self.endpoints[self.current_endpoint_index]
@@ -162,7 +165,7 @@ class EVMRPCClient:
     ) -> BlockHeads:
         """``block_heads`` with the lower of the two finalized blocks ``source`` and another provider name, once both
         have that same block. A provider still below ``lowest_block_number`` is passed over."""
-        if source.is_trusted:
+        if source.is_trusted or block_heads.finalized == self.agreed_finalized_block:
             return block_heads
         last_error: httpx.HTTPError | None = None
         for endpoint in self.list_endpoints_of_other_providers(source):
@@ -179,6 +182,7 @@ class EVMRPCClient:
                 last_error = error
                 continue
             if same_block.hash == agreed_block.hash:
+                self.agreed_finalized_block = agreed_block
                 return BlockHeads(latest=block_heads.latest, finalized=agreed_block)
             self.log_disagreement(source, other_endpoint=endpoint, subject="finalized block")
             if endpoint.is_trusted:
