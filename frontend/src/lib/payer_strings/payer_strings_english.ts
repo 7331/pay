@@ -31,6 +31,7 @@ export const englishPayerStrings: PayerStrings = {
   statusChooseHowToPay: "Choose how to pay",
   statusExpired: "Expired",
   statusTimesUp: "Time's up",
+  statusNetworkOff: "This network is turned off",
   statusAwaitingPayment: "Awaiting payment",
   statusConfirming: "Confirming",
   statusRefundHeldUp: "Refund held up",
@@ -124,6 +125,7 @@ export const englishPayerStrings: PayerStrings = {
 
   confirmingReceived: (amountText) => `${amountText} received.`,
   finalInAFewSeconds: "Final in a few seconds.",
+  networkDelayed: (chainName) => `${chainName} is having trouble right now, so your payment may take longer to show up.`,
   usuallyFinalWithinMinutes: (minuteCount) => `Usually final within about ${minuteCount} minutes.`,
   moneroInPool: (minuteCount) => `Your payment is in the Monero pool. Confirming starts with the next block, in about ${minuteCount} minutes.`,
   moneroFinalAnyMoment: (amountText) => `${amountText} received. Final any moment now.`,
@@ -142,6 +144,7 @@ export const englishPayerStrings: PayerStrings = {
   underpaidRefundCantBeChecked: "Getting it back can't be checked right now. Try again in a few minutes.",
   checkingLastSecondPayment: "Checking for a last-second payment. Don't send anything now.",
   linkExpiredAskForNew: "This link expired. Ask the seller for a new one.",
+  networkOffDontSend: "Don't send anything now: nobody would notice the payment. Ask the seller for a new link, or about a payment you already sent.",
   yourAmountWentBackTo: (amountText, recipientText) => `Your ${amountText} went back to ${recipientText}`,
   yourAmountGoingBackTo: (amountText, recipientText) => `Your ${amountText} is on its way back to ${recipientText}.`,
   refundHeldUpSellerFollowsUp: "Sending your money back is held up. The seller follows up.",

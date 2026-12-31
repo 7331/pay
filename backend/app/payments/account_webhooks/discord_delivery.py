@@ -8,14 +8,13 @@ import math
 from urllib.parse import urlencode
 
 import httpx
-from pydantic import ConfigDict, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.payments.account_webhooks.configuration import ATTEMPT_TIMEOUT_SECONDS
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason
 from app.payments.account_webhooks.models import (
     AttemptOutcome,
     CheckedReceiverAddress,
-    DiscordErrorBody,
     DiscordMessageAnswer,
     DiscordWebhookAddress,
 )
@@ -45,6 +44,17 @@ MINIMUM_RATE_LIMIT_WAIT_SECONDS = 1.0
 MAXIMUM_RATE_LIMIT_WAIT_SECONDS = 3600.0
 # Strict: a JSON true or a number written as text is no wait.
 NUMBER_ADAPTER = TypeAdapter(int | float, config=ConfigDict(strict=True))
+
+
+class DiscordErrorBody(BaseModel):
+    """The parts read from the JSON object Discord answers an unsent message with, each as it came: a part missing or of
+    another type is the reader's to judge."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: object = None
+    retry_after: object = None
+    is_global: object = Field(default=None, alias="global")
 
 
 class AccountDiscordMessageSender:
@@ -155,27 +165,28 @@ class AccountDiscordMessageSender:
     def read_error_body(self, response: httpx.Response) -> DiscordErrorBody | None:
         """Discord's JSON answer (an error's ``code`` and ``message``, a 429's ``retry_after`` and ``global``), else None."""
         try:
-            return DiscordErrorBody.model_validate(response.json())
-        except ValueError:
+            return DiscordErrorBody.model_validate_json(response.content)
+        except ValidationError:
             return None
 
     def read_retry_after_seconds(self, response: httpx.Response, *, body: DiscordErrorBody | None) -> float:
         """A 429's wait: the JSON ``retry_after`` (fractional seconds), else ``Retry-After``, else the minimum."""
-        try:
-            body_retry_after = NUMBER_ADAPTER.validate_python(body.retry_after if body is not None else None)
-        except ValidationError:
+        wait_seconds: float | None = None
+        if body is not None and body.retry_after is not None:
+            try:
+                wait_seconds = self.read_wait_seconds(NUMBER_ADAPTER.validate_python(body.retry_after))
+            except ValidationError:
+                wait_seconds = None
+        if wait_seconds is None:
             wait_seconds = self.read_wait_seconds(response.headers.get("Retry-After"))
-        else:
-            wait_seconds = self.read_wait_seconds(body_retry_after)
         return wait_seconds if wait_seconds is not None else MINIMUM_RATE_LIMIT_WAIT_SECONDS
 
     def read_spent_bucket_reset_seconds(self, response: httpx.Response) -> float | None:
         """Seconds until the bucket refills when this answer spent its last request, else None."""
         if response.headers.get("X-RateLimit-Remaining") != "0":
             return None
-        return (
-            self.read_wait_seconds(response.headers.get("X-RateLimit-Reset-After")) or MINIMUM_RATE_LIMIT_WAIT_SECONDS
-        )
+        wait_seconds = self.read_wait_seconds(response.headers.get("X-RateLimit-Reset-After"))
+        return wait_seconds if wait_seconds is not None else MINIMUM_RATE_LIMIT_WAIT_SECONDS
 
     def read_discord_answer(self, response: httpx.Response, *, receiver_host: str) -> DiscordMessageAnswer:
         """One answer's outcome, when the account's next message may go, and whether it counts as an invalid request or

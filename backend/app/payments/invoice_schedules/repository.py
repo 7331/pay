@@ -5,10 +5,10 @@ from datetime import datetime
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.invoice_schedules.enums import ScheduleStatus
+from app.payments.invoice_schedules.enums import LIVE_SCHEDULE_STATUSES, ScheduleStatus
 from app.payments.invoice_schedules.tables import InvoiceSchedule
 
-LIVE_STATUSES = [ScheduleStatus.ACTIVE.value, ScheduleStatus.PAUSED.value]
+LIVE_STATUSES = [status.value for status in LIVE_SCHEDULE_STATUSES]
 
 
 class InvoiceScheduleRepository:

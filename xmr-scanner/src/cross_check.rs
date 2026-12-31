@@ -5,7 +5,8 @@
 //!
 //! Every node of another operator is asked until one confirms: `confirmed` as soon as one does, `mismatch` only when
 //! at least one disagreed and none confirmed, else undecided (stays `pending` for the next tick). One lagging or lying
-//! operator therefore cannot hold a payment that another operator vouches for.
+//! operator therefore cannot hold a payment that another operator vouches for. A trusted node (the operator's own) is
+//! asked first and its verdict stands alone, also on what it served itself.
 //!
 //! The final check (at `confirmations_final`) also reads that node's own tip (`get_height`) and stays undecided until
 //! the block is `confirmations_final` deep there too, so finality never rests on the source node's tip alone.
@@ -63,10 +64,10 @@ pub async fn cross_check_payment_on_another_operator(
     source_operator: &str,
     payment: &PaymentToCrossCheck<'_>,
 ) -> CrossCheckOutcome {
-    let other_operator_node_indexes = node_pool.node_indexes_of_other_operators(source_operator);
+    let confirming_node_indexes = node_pool.node_indexes_that_can_confirm(source_operator);
     let mut first_mismatch: Option<(String, &'static str)> = None;
     let mut last_reason = "no node of another operator is configured";
-    for node_index in other_operator_node_indexes {
+    for node_index in confirming_node_indexes {
         let operator = node_pool.node_operator(node_index).to_owned();
         match check_payment_on_node(node_pool, node_index, payment).await {
             Ok(NodeVerdict::Confirmed) => return CrossCheckOutcome::Confirmed { operator },
@@ -79,6 +80,9 @@ pub async fn cross_check_payment_on_another_operator(
                     transaction_hash = %hex::encode(payment.transaction_hash),
                     reason,
                 );
+                if node_pool.node_is_trusted(node_index) {
+                    return CrossCheckOutcome::Mismatch { operator, reason };
+                }
                 first_mismatch.get_or_insert((operator, reason));
             }
             Ok(NodeVerdict::Inconclusive(reason)) => last_reason = reason,

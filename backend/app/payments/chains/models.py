@@ -4,10 +4,11 @@
 """
 
 from decimal import Decimal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.payments.chains.enums import ChainKind, MoneroNetwork, OperatorKeyRole
+from app.payments.chains.enums import ChainKind, ChainStatus, MoneroNetwork, OperatorKeyRole
 from app.shared.models import APIResponse
 
 
@@ -56,7 +57,7 @@ class TreasuryConfiguration(BaseModel):
 
     # None: treasury off (no top-ups, no treasury returns).
     treasury_safe_address: str | None
-    # None where the module is not deployed (Amoy): the treasury cannot be turned on there.
+    # None where the module is not deployed: the treasury cannot be turned on there.
     allowance_module_address: str | None
     safe_singleton_address: str
     safe_proxy_factory_address: str
@@ -100,7 +101,11 @@ class ChainConfiguration(BaseModel):
 class EVMChainConfiguration(ChainConfiguration):
     kind: ChainKind = ChainKind.EVM
     chain_id: int
+    # Nodes anyone may run: no payment counts on one provider's word, so at least two providers unless a node below is
+    # trusted.
     rpc_urls: list[str]
+    # The operator's own nodes, asked first and believed alone.
+    trusted_rpc_urls: list[str] = []
     finality_tag: str
     # The rescan's two tiers (chain_watcher/rescan_service.py, 2026-10-13): deposits whose invoice is younger than
     # `recent_deposit_window_seconds` or not closed yet are reread every `rescan_interval_seconds`, every other one
@@ -132,12 +137,14 @@ class EVMChainConfiguration(ChainConfiguration):
 
 
 class MoneroNodeConfiguration(BaseModel):
-    """One restricted-RPC node. Two nodes of one ``operator`` count once toward the cross-check."""
+    """One restricted-RPC node. Two nodes of one ``operator`` count once toward the cross-check, and a trusted one, the
+    operator's own, is enough alone."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     url: str
     operator: str
+    is_trusted: bool = False
 
 
 class MoneroChainConfiguration(ChainConfiguration):
@@ -186,6 +193,9 @@ class InvoiceChain(APIResponse):
 class ListedChainResponse(InvoiceChain):
     """One entry of ``GET /chains``: the chain, its coins and the ones a new invoice starts with ticked."""
 
+    # `delayed`: this server has trouble reading the network, so a payment on it counts later than usual. Null while the
+    # status itself cannot be read.
+    status: ChainStatus | None
     assets: list[ChainAsset]
     # The coins a new invoice starts with ticked (signed out, or an account that saved none).
     default_accepted_assets: list[str]
@@ -193,6 +203,18 @@ class ListedChainResponse(InvoiceChain):
     # when neither its maker nor its account set one.
     default_invoice_lifetime_seconds: int
     default_underpayment_tolerance_percent: str
+
+
+# 30 minutes by default; 5 minutes to 12 hours, as Cryptomus.
+DEFAULT_INVOICE_LIFETIME_SECONDS = 30 * 60
+MINIMUM_INVOICE_LIFETIME_SECONDS = 5 * 60
+MAXIMUM_INVOICE_LIFETIME_SECONDS = 12 * 60 * 60
+# Paid once the shortfall is at most this share of the amount (Cryptomus `accuracy_payment_percent`); 0 to 5.
+DEFAULT_ACCURACY_PERCENT = Decimal("1.0")
+
+InvoiceLifetimeSeconds = Annotated[int, Field(ge=MINIMUM_INVOICE_LIFETIME_SECONDS, le=MAXIMUM_INVOICE_LIFETIME_SECONDS)]
+# A JSON number or a decimal string, at most two decimals.
+AccuracyPercent = Annotated[Decimal, Field(ge=0, le=5, max_digits=4, decimal_places=2)]
 
 
 class ChainListResponse(APIResponse):

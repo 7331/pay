@@ -17,7 +17,7 @@ from eth_account.signers.local import LocalAccount
 from eth_utils import keccak
 from flow_checks import FlowChecks
 import httpx
-from live_flow import ArbitrumLiveSettings, LiveDatabase, LiveFlowLog
+from live_flow import ArbitrumLiveSettings, LiveDatabase, LiveFlowLog, has_secret_value, scrub_request_headers
 import uvloop
 
 CHAIN_ID = 42161
@@ -239,7 +239,20 @@ class ArbitrumLiveGateway:
             "Cookie": f"__Host-pay_account_session={settings.account_session_token.get_secret_value()}",
             "Origin": settings.public_base_url.rstrip("/"),
         }
-        self.operator_account_headers = {"Authorization": f"Bearer {settings.operator_api_token.get_secret_value()}"}
+        self.operator_account_headers = (
+            {"Authorization": f"Bearer {settings.operator_api_token.get_secret_value()}"}
+            if settings.operator_api_token is not None and settings.operator_api_token.get_secret_value()
+            else None
+        )
+
+    async def send(
+        self, method: str, *, url: str, headers: dict[str, str] | None = None, json: object = None
+    ) -> httpx.Response:
+        http_request = self.http_client.build_request(method, url, headers=headers, json=json)
+        try:
+            return await self.http_client.send(http_request)
+        finally:
+            scrub_request_headers(http_request)
 
     async def request(
         self,
@@ -255,8 +268,8 @@ class ArbitrumLiveGateway:
         while True:
             attempts_left -= 1
             try:
-                response = await self.http_client.request(
-                    method, API_URL + path, headers=headers or self.account_headers, json=body
+                response = await self.send(
+                    method, url=API_URL + path, headers=self.account_headers if headers is None else headers, json=body
                 )
             except httpx.TransportError:
                 if attempts_left == 0:
@@ -355,7 +368,7 @@ class ArbitrumLiveFlow:
         await self.fund_payer()
         try:
             invoices = [await self.pay_native_invoice(), await self.pay_link_invoice()]
-            if self.settings.operator_api_token.get_secret_value():
+            if has_secret_value(self.settings.operator_api_token):
                 invoices.append(await self.overpay_operator_invoice())
             else:
                 self.log.write(
@@ -420,8 +433,9 @@ class ArbitrumLiveFlow:
         transaction_hash = await self.send_payer_token(
             "USDT", recipient=invoice["deposit_address"], base_units=base_units
         )
-        second_payer_reply = await self.http_client.post(
-            API_URL + link_invoices_path,
+        second_payer_reply = await self.gateway.send(
+            "POST",
+            url=API_URL + link_invoices_path,
             headers=self.gateway.account_headers,
             json={"chain_id": "polygon", "asset_symbol": "USDT"},
         )

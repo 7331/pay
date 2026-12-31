@@ -5,10 +5,10 @@ from collections import Counter
 from datetime import timedelta
 
 from app.infrastructure.safe_api.client import SafeAPIClient
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration, TopUpRule
+from app.payments.chains.service import convert_to_base_units
 from app.payments.settlements.enums import (
     SENDER_FAILURE_REASONS,
     OperationFailureReason,
@@ -39,7 +39,6 @@ class OperatorKeyMaintenanceDecisions:
         self.key_addresses = key_addresses
         self.operation_gas_service = operation_gas_service
         self.chain_facts_service = ChainFactsService()
-        self.asset_facts_service = AssetFactsService()
         self.safe_api_client = SafeAPIClient()
         self.decimal_amount_formatter = DecimalAmountFormatter()
         self.has_enabled_treasury = self.chain_facts_service.has_enabled_treasury(chain)
@@ -54,7 +53,10 @@ class OperatorKeyMaintenanceDecisions:
         findings: list[ReconciliationFinding] = []
         # What each sending key and the Safe have left once the top-ups booked before and those already decided this
         # look took their gas and their amount.
-        remaining_native_by_sender = self.compute_remaining_native_by_sender(readings)
+        sender_addresses = self.list_top_up_sender_addresses(readings)
+        remaining_native_by_sender = self.compute_remaining_native_by_sender(
+            readings, sender_addresses=sender_addresses
+        )
         remaining_treasury_balances = self.compute_remaining_treasury_balances(readings)
         for address in self.key_addresses:
             if (status := self.get_key_status(address, readings=readings)) == OperatorKeyStatus.RETIRED:
@@ -74,6 +76,7 @@ class OperatorKeyMaintenanceDecisions:
                 key_top_ups, key_findings = self.decide_top_ups(
                     address,
                     readings=readings,
+                    sender_addresses=sender_addresses,
                     remaining_native_by_sender=remaining_native_by_sender,
                     remaining_treasury_balances=remaining_treasury_balances,
                 )
@@ -164,7 +167,9 @@ class OperatorKeyMaintenanceDecisions:
             and address not in failed_sender_addresses
         ]
 
-    def compute_remaining_native_by_sender(self, readings: OperatorKeyReadings) -> dict[str, int]:
+    def compute_remaining_native_by_sender(
+        self, readings: OperatorKeyReadings, *, sender_addresses: list[str]
+    ) -> dict[str, int]:
         """The native coin each sending key has free: what it holds less what its unmined transactions may cost and the
         gas of its booked top-ups. A key whose balance could not be read is left out."""
         # A ``broadcast`` one's gas is in the unmined cost already.
@@ -177,7 +182,7 @@ class OperatorKeyMaintenanceDecisions:
             address: native_balance
             - readings.unmined_native_cost_by_address.get(address, 0)
             - booked_top_up_counts[address] * TOP_UP_GAS_ESTIMATE * readings.gas_price
-            for address in self.list_top_up_sender_addresses(readings)
+            for address in sender_addresses
             if (native_balance := readings.balances[address][self.native_asset.symbol]) is not None
         }
 
@@ -267,6 +272,7 @@ class OperatorKeyMaintenanceDecisions:
         address: str,
         *,
         readings: OperatorKeyReadings,
+        sender_addresses: list[str],
         remaining_native_by_sender: dict[str, int],
         remaining_treasury_balances: dict[str, int],
     ) -> tuple[list[OutgoingOperation], list[ReconciliationFinding]]:
@@ -281,7 +287,7 @@ class OperatorKeyMaintenanceDecisions:
             asset = self.assets_by_symbol[rule.asset_symbol]
             if (
                 (balance := balances[rule.asset_symbol]) is None
-                or balance >= self.asset_facts_service.convert_to_base_units(asset, amount=rule.low_amount)
+                or balance >= convert_to_base_units(asset, amount=rule.low_amount)
                 or rule.asset_symbol in busy_symbols
             ):
                 continue
@@ -293,9 +299,7 @@ class OperatorKeyMaintenanceDecisions:
             )
             if sender_address is None:
                 # A key whose native balance could not be read may still have the gas: the next look knows.
-                if len(remaining_native_by_sender) == len(
-                    self.list_top_up_sender_addresses(readings)
-                ) and not self.can_top_itself_up_later(
+                if len(remaining_native_by_sender) == len(sender_addresses) and not self.can_top_itself_up_later(
                     address,
                     gas_cost=gas_cost,
                     readings=readings,
@@ -343,7 +347,7 @@ class OperatorKeyMaintenanceDecisions:
             # next look.
             if (treasury_balance := remaining_treasury_balances.get(asset.symbol)) is None or (
                 amount := min(
-                    self.asset_facts_service.convert_to_base_units(asset, amount=rule.target_amount) - balance,
+                    convert_to_base_units(asset, amount=rule.target_amount) - balance,
                     available,
                     treasury_balance,
                 )
@@ -460,7 +464,7 @@ class OperatorKeyMaintenanceDecisions:
         findings: list[ReconciliationFinding] = []
         for asset in self.chain_facts_service.list_top_up_assets(self.chain):
             needed = sum(
-                self.asset_facts_service.convert_to_base_units(asset, amount=rule.daily_allowance_amount)
+                convert_to_base_units(asset, amount=rule.daily_allowance_amount)
                 for address, role in self.key_addresses.items()
                 if self.get_key_status(address, readings=readings) == OperatorKeyStatus.ACTIVE
                 for rule in self.chain_facts_service.list_top_up_rules(self.chain, role=role)

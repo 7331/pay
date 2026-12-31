@@ -206,6 +206,7 @@ const apiErrorSentences: Record<string, string> = {
   service_unavailable: "The server can't finish that right now. Try again in a minute.",
   factory_not_deployed: "Payments aren't set up on this network yet.",
   chain_not_enabled: "That network isn't available here.",
+  chain_turned_off: "You turned that network off. Turn it on in Settings, under Coins and networks.",
   asset_not_supported: "That coin isn't available here.",
   unauthorized: "Sign in with your passkey first.",
   account_gone: "This account no longer exists. Sign up again.",

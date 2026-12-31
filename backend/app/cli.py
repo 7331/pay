@@ -30,7 +30,7 @@ from app.payments.chain_watcher.operator_alert_recorder import (
 from app.payments.invoices.configuration import InvoiceConfigurationReader
 from app.payments.invoices.models import DepositRecoveryRequest
 from app.payments.settlements.models import ReconciliationFinding
-from app.shared.logging_configurator import LoggingConfigurator
+from app.shared.logging_configurator import configure_logging
 
 cli_application = typer.Typer(no_args_is_help=True, add_completion=False)
 refunds_application = typer.Typer(no_args_is_help=True, help="Refunds that wait for the owner (needs_owner).")
@@ -85,7 +85,7 @@ def read_transaction_hash(transaction_hash: str | None) -> str | None:
 
 @cli_application.command("download-coin-logos")
 def download_coin_logos_command(
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Write each configured asset's logo to frontend/public/coin_logos/ from CoinGecko's token list (by hand)."""
     with printed_errors():
@@ -99,7 +99,7 @@ def recover_deposit_command(
         str | None, typer.Option(help="The invoice's destination address.", show_default=False)
     ] = None,
     chain: Annotated[
-        str | None, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.", show_default="polygon")
+        str | None, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.", show_default=False)
     ] = None,
     from_log: Annotated[
         typer.FileText | None,
@@ -116,12 +116,14 @@ def recover_deposit_command(
         if not (recovery_requests := InvoiceCommands().read_logged_invoice_creations(from_log)):
             typer.echo("no invoice_create line naming a deposit address in that log", err=True)
             raise typer.Exit(1)
-    elif invoice_id is not None and destination is not None:
+    elif invoice_id is not None and destination is not None and chain is not None:
         recovery_requests = [
-            DepositRecoveryRequest(invoice_id=invoice_id, chain_key=chain or "polygon", destination_address=destination)
+            DepositRecoveryRequest(invoice_id=invoice_id, chain_key=chain, destination_address=destination)
         ]
     else:
-        raise typer.BadParameter("give --invoice-id and --destination, or --from-log", param_hint="--invoice-id")
+        raise typer.BadParameter(
+            "give --invoice-id, --destination and --chain, or --from-log", param_hint="--invoice-id"
+        )
     if not uvloop.run(InvoiceCommands().recover_deposits(recovery_requests)):
         raise typer.Exit(1)
 
@@ -176,7 +178,7 @@ def record_stray_payment_from_transaction_command(
         str,
         typer.Argument(help="A final transaction that sent another coin to a deposit.", callback=read_transaction_hash),
     ],
-    chain: Annotated[str, typer.Option(help="The chain key in chains.toml.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="The chain key in chains.toml.")],
 ) -> None:
     """Record money in a coin an invoice did not ask for from its transaction, so it goes back by itself."""
     with printed_errors(tells_chain_errors=True):
@@ -255,7 +257,7 @@ def mint_passkey_enrollment_link_command(
 
 @cli_application.command("reconcile")
 def reconcile_command(
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Read-only check of everything that needs the operator; exit 1 when anything does."""
     CommandArgumentReader().get_enabled_chain(chain)
@@ -317,7 +319,7 @@ def record_operator_alert_command(
 
 @operator_keys_application.command("list-keys")
 def list_keys_command(
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Every operator key of the chain with its state, balances and allowances; exit 1 when one needs the operator."""
     CommandArgumentReader().require_chain_with_operator_keys(chain)
@@ -328,7 +330,7 @@ def list_keys_command(
 @operator_keys_application.command("retire-key")
 def retire_key_command(
     address: Annotated[str, typer.Option(help="The key's address (never its private key).")],
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """No new work for the key; what it holds goes back to the configured treasury Safe."""
     CommandArgumentReader().require_chain_with_operator_keys(chain)
@@ -344,7 +346,7 @@ def retire_key_command(
 def unfreeze_key_command(
     address: Annotated[str, typer.Option(help="The key's address (never its private key).")],
     reason: Annotated[str, typer.Option(help="Why the use outside pay-7331 was the owner's own; kept on the key.")],
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Active again after a freeze, only when that use was the owner's own."""
     if not reason.strip():
@@ -363,7 +365,7 @@ def unfreeze_key_command(
 @operator_keys_application.command("fill-abandoned-nonces")
 def fill_abandoned_nonces_command(
     address: Annotated[str, typer.Option(help="The key's address (never its private key).")],
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Use each nonce a frozen key was handed but never used, with a 0-value transfer to itself; exit 1 when not all
     of them mined in time."""
@@ -379,7 +381,7 @@ def fill_abandoned_nonces_command(
 @treasury_application.command("create-safe")
 def create_safe_command(
     owner_address: Annotated[str, typer.Option(help="The Safe's one owner (threshold 1), e.g. a hardware wallet.")],
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Create the treasury Safe (the watcher sends it from the refund key); prints its address."""
     CommandArgumentReader().require_chain_with_operator_keys(chain)
@@ -396,7 +398,7 @@ def create_safe_command(
 
 @treasury_application.command("setup-transactions")
 def setup_transactions_command(
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """The setup still missing, as a Safe Transaction Builder batch file on stdout."""
     CommandArgumentReader().require_chain_with_operator_keys(chain)
@@ -409,7 +411,7 @@ def execute_setup_command(
     owner_key_environment_variable: Annotated[
         str, typer.Option(help="The environment variable holding the owner's private key (never the key itself).")
     ],
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Send the setup batch with the owner's key. Fork e2e and test Safes only: a Safe holding real money is set up
     in the Safe app from ``setup-transactions``, its owner key never on this host."""
@@ -423,7 +425,7 @@ def execute_setup_command(
 
 @treasury_application.command("status")
 def status_command(
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")] = "polygon",
+    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """The Safe's owners, module, delegates and balances and each key's allowance; exit 1 when something is missing."""
     CommandArgumentReader().require_chain_with_operator_keys(chain)
@@ -434,5 +436,5 @@ def status_command(
 
 
 if __name__ == "__main__":
-    LoggingConfigurator().configure_logging(LoggingSettings().log_level)
+    configure_logging(LoggingSettings().log_level)
     cli_application()

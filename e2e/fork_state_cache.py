@@ -61,8 +61,12 @@ class ForkStateCache:
         """One request or a batch."""
         match from_json(await http_request.body()):
             case list() as requests:
-                answers = [self.answer(self.object_reader.validate_python(request)) for request in requests]
-                return self.build_response(await asyncio.gather(*answers))
+                async with asyncio.TaskGroup() as task_group:
+                    tasks = [
+                        task_group.create_task(self.answer(self.object_reader.validate_python(request)))
+                        for request in requests
+                    ]
+                return self.build_response([task.result() for task in tasks])
             case request:
                 return self.build_response(await self.answer(self.object_reader.validate_python(request)))
 

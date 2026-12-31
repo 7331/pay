@@ -14,7 +14,7 @@ from app.payments.accounts.api_token_service import AccountAPITokenService
 from app.payments.accounts.models import ACCOUNT_SESSION_COOKIE_NAME, AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.service import AccountService
-from app.shared.request import RequestReader
+from app.shared.request import read_bearer_api_token
 
 # The 401 for a missing cookie or a dead session on a route that takes only the session cookie. A 401 must carry a
 # challenge (RFC 9110 section 15.5.2, https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2); no registered scheme
@@ -128,7 +128,7 @@ async def require_account_or_api_token_access(
     decides, cookie or not), else the session cookie as on every account route."""
     # Read here and not from HTTPBearer, which answers None for a bare "Bearer" with no token: that is still a try at
     # one, so it is 401 api_token_invalid and never handed on to the cookie.
-    if (api_token := RequestReader().read_bearer_api_token(request)) is not None:
+    if (api_token := read_bearer_api_token(request)) is not None:
         return await account_api_token_service.authenticate_api_token(api_token)
     return await account_service.authenticate_account(
         session_token,

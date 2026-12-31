@@ -12,9 +12,9 @@ import structlog
 
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import ChainConfiguration
+from app.payments.chains.service import present_chain
 from app.payments.invoices.service import InvoiceService
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressErrorCode, UncreditedReason
 from app.payments.static_deposit_addresses.models import (
@@ -28,7 +28,7 @@ from app.payments.static_deposit_addresses.repository import StaticDepositAddres
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
 from app.shared.decimal_amount_formatter import DecimalAmountFormatter
 from app.shared.enums import RequestErrorCode
-from app.shared.identifiers import PublicIDGenerator
+from app.shared.identifiers import generate_public_id
 from app.shared.page_cursor_codec import PageCursorCodec
 
 logger = structlog.get_logger(__name__)
@@ -43,12 +43,11 @@ NO_TOTALS = StaticDepositAddressTotals(received_usd=Decimal("0.00"), payment_cou
 class StaticDepositAddressService:
     """An account's static deposit addresses and how the API shows them and their payments, on one session."""
 
-    def __init__(self, invoice_service: InvoiceService) -> None:
+    def __init__(self, invoice_service: InvoiceService, *, maximum_addresses: int = 1_000) -> None:
         self.repository = StaticDepositAddressRepository(session=invoice_service.repository.session)
         self.invoice_service = invoice_service
         self.chains_service = invoice_service.chains_service
-
-    # Presenting
+        self.maximum_addresses = maximum_addresses
 
     def present_payment(
         self, payment: StaticDepositPayment, *, chain: ChainConfiguration | None
@@ -83,7 +82,7 @@ class StaticDepositAddressService:
         return DepositAddressResponse(
             id=static_deposit_address.id,
             customer_reference=static_deposit_address.customer_reference,
-            chain=ChainPresenter().present_chain(chain) if chain is not None else None,
+            chain=present_chain(chain) if chain is not None else None,
             asset_symbols=list(static_deposit_address.assets),
             address=static_deposit_address.deposit_address,
             destination_address=static_deposit_address.destination_address,
@@ -102,8 +101,6 @@ class StaticDepositAddressService:
         return self.present(
             static_deposit_address, totals=totals_by_id.get(static_deposit_address.id, NO_TOTALS), payments=payments
         )
-
-    # Account use cases
 
     def encode_salt_field(self, text: str) -> bytes:
         encoded = text.encode("utf-8")
@@ -127,11 +124,18 @@ class StaticDepositAddressService:
         creation_request: CreateDepositAddressRequest,
         *,
         account_access: AccountAccess | AccountAPITokenAccess,
-        maximum_addresses: int,
     ) -> DepositAddressResponse:
         """The account's address for the customer on the chain: the one already made, or a new one."""
         chain_key = (
-            creation_request.chain_id or self.invoice_service.invoice_offers.list_invoiceable_evm_chain_keys()[0]
+            creation_request.chain_id
+            if creation_request.chain_id is not None
+            else next(
+                iter(
+                    self.invoice_service.invoice_offers.resolve_requested_assets(
+                        None, accepted_asset_symbols_by_chain=account_access.accepted_asset_symbols_by_chain
+                    )
+                )
+            )
         )
         chain = self.chains_service.get_evm_chain(chain_key)
         if chain.key not in self.invoice_service.wiring.factory_clients:
@@ -144,7 +148,9 @@ class StaticDepositAddressService:
             )
         ) is not None:
             return await self.present_with_totals(existing)
-        if await self.repository.count_account_static_deposit_addresses(account_id) >= maximum_addresses:
+        if not (saved_asset_symbols := account_access.accepted_asset_symbols_by_chain[chain.key]):
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_TURNED_OFF)
+        if await self.repository.count_account_static_deposit_addresses(account_id) >= self.maximum_addresses:
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=StaticDepositAddressErrorCode.DEPOSIT_ADDRESS_LIMIT_REACHED
             )
@@ -155,9 +161,7 @@ class StaticDepositAddressService:
                 chain, asset_symbols=creation_request.asset_symbols
             )
         else:
-            asset_symbols = account_access.accepted_asset_symbols_by_chain.get(
-                chain.key, ChainFactsService().list_default_accepted_asset_symbols(chain)
-            )
+            asset_symbols = saved_asset_symbols
         destination_address, _ = await self.invoice_service.evm_deposit_service.check_destination(
             account_access.payout_address,
             chains=[chain],
@@ -172,7 +176,7 @@ class StaticDepositAddressService:
             destination_address, chain=chain, invoice_salt=deposit_salt
         )
         static_deposit_address = StaticDepositAddress(
-            id=PublicIDGenerator().generate_public_id("sda_"),
+            id=generate_public_id("sda_"),
             account_id=account_id,
             chain_key=chain.key,
             customer_reference=creation_request.customer_reference,

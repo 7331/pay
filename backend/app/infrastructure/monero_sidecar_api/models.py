@@ -17,23 +17,17 @@ class MoneroWalletCheckResult(BaseModel):
     view_key_matches: bool
 
 
-class MoneroSubaddressResult(BaseModel):
-    """``POST /v1/subaddresses``."""
-
-    model_config = ConfigDict(frozen=True)
-
-    subaddress: str
-
-
 class MoneroChainHealthEntry(BaseModel):
     """One chain of the scanner's ``GET /healthz``. ``confirmed_tip_height`` is the lower of
-    our node's tip and another operator's, so one node's tip never makes money final. Both tips are null before the
+    our node's tip and a confirming node's, so one public node's tip never makes money final. Both tips are null before the
     first completed tick, and the confirmed one also when no other operator answered."""
 
     model_config = ConfigDict(frozen=True)
 
     chain_key: str
     healthy_operator_count: int
+    # A trusted node confirms payments alone, so with a healthy one a single operator is enough.
+    trusted_node_is_healthy: bool = False
     tip_height: int | None
     confirmed_tip_height: int | None
     scanned_height: int | None
@@ -41,14 +35,6 @@ class MoneroChainHealthEntry(BaseModel):
     unusable_wallet_count: int
     # Since when (Unix seconds) completed ticks have seen the confirmed tip more than 3 blocks under the tip, or none.
     confirmed_tip_lagging_since: datetime | None = None
-
-
-class MoneroHealthResult(BaseModel):
-    """``GET /healthz``: ``{"chains": [...]}``, one entry per chain the sidecar scans."""
-
-    model_config = ConfigDict(frozen=True)
-
-    chains: list[MoneroChainHealthEntry]
 
 
 class MoneroChainHealth(MoneroChainHealthEntry):

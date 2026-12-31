@@ -12,6 +12,12 @@ export function statusIsUnpaid(invoiceStatus: InvoiceStatus): boolean {
   return invoiceStatus === "awaiting_asset" || invoiceStatus === "awaiting_payment"
 }
 
+// Still open, but its network is switched off here: a payment would go unnoticed, so nothing is asked for.
+export function invoiceWaitsForItsNetwork(invoice: PublicInvoice): boolean {
+  if (!invoice.is_network_off || invoice.closed_at !== null) return false
+  return statusIsUnpaid(invoice.status) || invoice.status === "confirming" || invoice.status === "underpaid"
+}
+
 // It ended without arriving, or without proof that it did: nothing moves until the operator or the seller acts.
 export function refundIsStuck(refund: InvoiceRefund): boolean {
   return refund.status === "failed" || refund.status === "needs_owner"

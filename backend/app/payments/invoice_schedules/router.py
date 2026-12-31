@@ -3,19 +3,20 @@ invoices and quantity links."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Response
+from fastapi import APIRouter, Depends, Path, Response
 
 from app.lifespan.dependencies import ResourcesDependency
 from app.payments.accounts.dependencies import AccountOrAPITokenAccessDependency
 from app.payments.accounts.enums import AccountErrorCode
 from app.payments.chains.enums import ChainErrorCode
-from app.payments.invoice_schedules.dependencies import InvoiceScheduleServiceDependency
 from app.payments.invoice_schedules.enums import InvoiceScheduleErrorCode
 from app.payments.invoice_schedules.models import (
     CreateScheduleRequest,
     SchedulePageResponse,
     ScheduleResponse,
 )
+from app.payments.invoice_schedules.service import InvoiceScheduleService
+from app.payments.invoices.dependencies import InvoiceServiceDependency
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import InvoicePageResponse
 from app.shared.enums import RequestErrorCode
@@ -32,6 +33,15 @@ from app.shared.path_params import (
 invoice_schedules_router = APIRouter(prefix=API_PREFIX, tags=["schedules"])
 
 ScheduleIDPath = Annotated[str, Path(pattern=rf"^sch_{PUBLIC_ID_RANDOM_PART}$")]
+
+
+def get_invoice_schedule_service(
+    *, invoice_service: InvoiceServiceDependency, resources: ResourcesDependency
+) -> InvoiceScheduleService:
+    return InvoiceScheduleService(invoice_service, maximum_schedules=resources.maximum_invoice_schedules_per_account)
+
+
+InvoiceScheduleServiceDependency = Annotated[InvoiceScheduleService, Depends(get_invoice_schedule_service)]
 SCHEDULE_READ_ERRORS = (RequestErrorCode.VALIDATION_ERROR, InvoiceScheduleErrorCode.SCHEDULE_NOT_FOUND)
 SCHEDULE_CHANGE_ERROR_RESPONSES = ErrorResponseDescriber().describe_error_responses(
     *SCHEDULE_READ_ERRORS,
@@ -63,6 +73,7 @@ SCHEDULE_CHANGE_ERROR_RESPONSES = ErrorResponseDescriber().describe_error_respon
         InvoiceErrorCode.DESTINATION_IS_DEPOSIT_ADDRESS,
         InvoiceErrorCode.DESTINATION_NOT_PAYABLE,
         ChainErrorCode.CHAIN_NOT_ENABLED,
+        ChainErrorCode.CHAIN_TURNED_OFF,
         ChainErrorCode.ASSET_NOT_SUPPORTED,
         ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED,
         InvoiceScheduleErrorCode.SCHEDULE_NEEDS_EVM_CHAIN,
@@ -79,15 +90,10 @@ async def create_schedule(
     *,
     account_access: AccountOrAPITokenAccessDependency,
     invoice_schedule_service: InvoiceScheduleServiceDependency,
-    resources: ResourcesDependency,
 ) -> ScheduleResponse:
     """The account's schedule, by session or API token. Made in the browser at a fiat amount, each offered chain's
     coins become the account's starting coins there, as a fiat invoice's do; a server's schedules change no setting."""
-    return await invoice_schedule_service.create_invoice_schedule(
-        schedule_request,
-        account_access=account_access,
-        maximum_schedules=resources.maximum_invoice_schedules_per_account,
-    )
+    return await invoice_schedule_service.create_invoice_schedule(schedule_request, account_access=account_access)
 
 
 @invoice_schedules_router.get(

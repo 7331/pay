@@ -3,7 +3,7 @@
 from redis.asyncio import Redis
 
 from app.infrastructure.ip_api.models import IPAddressReputation
-from app.infrastructure.redis.keys import RedisKeyBuilder
+from app.infrastructure.redis.client import build_redis_key
 
 VERDICT_CACHE_SECONDS = 60 * 60
 # Every lookup while the key is rejected writes it again; the API's check reads it once a minute.
@@ -13,10 +13,10 @@ IP_API_KEY_REJECTION_MARKER_SECONDS = 10 * 60
 class ScreeningStore:
     def __init__(self, *, client: Redis) -> None:
         self.client = client
-        self.ip_api_key_rejection_key = RedisKeyBuilder().build("screening", "v1", "ip_api_key_rejected")
+        self.ip_api_key_rejection_key = build_redis_key("screening", "v1", "ip_api_key_rejected")
 
     def build_reputation_key(self, client_ip_hash: str) -> str:
-        return RedisKeyBuilder().build("screening", "v1", "reputation", client_ip_hash)
+        return build_redis_key("screening", "v1", "reputation", client_ip_hash)
 
     async def find_reputation(self, client_ip_hash: str) -> IPAddressReputation | None:
         cached = await self.client.get(self.build_reputation_key(client_ip_hash))

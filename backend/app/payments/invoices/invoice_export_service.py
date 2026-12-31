@@ -151,7 +151,7 @@ class InvoiceExportService:
         created_before: datetime | None,
     ) -> AsyncIterator[str]:
         """The header, then each batch's rows as CSV text (RFC 4180, CRLF line ends), oldest invoice first."""
-        yield self.write_csv_rows([dict(zip(INVOICE_EXPORT_COLUMNS, INVOICE_EXPORT_COLUMNS, strict=True))])
+        yield self.write_csv_header()
         after: tuple[datetime, str] | None = None
         while True:
             async with self.session_factory() as session:
@@ -221,6 +221,12 @@ class InvoiceExportService:
             quotes_by_invoice=await price_quote_service.list_quotes_by_invoice(invoice_ids),
         )
 
+    def write_csv_header(self) -> str:
+        buffer = io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=INVOICE_EXPORT_COLUMNS, lineterminator="\r\n")
+        writer.writeheader()
+        return buffer.getvalue()
+
     def write_csv_rows(self, rows: list[dict[str, str | None]]) -> str:
         buffer = io.StringIO()
         writer = csv.DictWriter(buffer, fieldnames=INVOICE_EXPORT_COLUMNS, lineterminator="\r\n")
@@ -230,10 +236,10 @@ class InvoiceExportService:
     # An invoice's rows: its own, then one per payment, wrong-coin payment, sweep and refund, each repeating its columns
 
     def build_invoice_rows(self, invoice: Invoice, *, batch: InvoiceExportBatch) -> list[dict[str, str | None]]:
-        chain = self.chains_service.chains_by_key.get(invoice.chain_key)
+        chain = self.chains_service.find_chain_to_show(invoice.chain_key)
         asset = (
             self.chain_facts_service.find_asset(chain, symbol=invoice.asset_symbol)
-            if chain is not None and invoice.asset_symbol
+            if chain is not None and invoice.asset_symbol is not None
             else None
         )
         invoice_columns = self.build_invoice_columns(invoice, asset=asset)
@@ -245,7 +251,7 @@ class InvoiceExportService:
             }
         ]
         if chain is None:
-            # A chain no longer enabled here: its amounts cannot be read without its decimals.
+            # A chain no longer listed here: its amounts cannot be read without its decimals.
             return rows
         quotes = batch.quotes_by_invoice[invoice.id]
         if asset is not None:
@@ -291,7 +297,7 @@ class InvoiceExportService:
             "price_amount": format(invoice.fiat_amount, "f")
             if invoice.fiat_amount is not None
             else self.invoice_presenter.format_optional_base_units(invoice.crypto_amount_base_units, asset=asset),
-            "price_currency": invoice.fiat_currency or asset_symbol,
+            "price_currency": invoice.fiat_currency if invoice.fiat_currency is not None else asset_symbol,
             "chain_id": invoice.chain_key if invoice.asset_symbol is not None else None,
             "asset_symbol": asset_symbol,
             "amount_due": self.invoice_presenter.format_optional_base_units(invoice.amount_due_base_units, asset=asset),

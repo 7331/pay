@@ -200,6 +200,18 @@ function PaymentLinkScreens({ paymentLinkId }: { paymentLinkId: string }) {
   }
 
   const paymentOptions = groupPaymentOptionsByCoin(paymentLink.payment_options)
+  // Every network it offers is switched off here.
+  if (paymentOptions.length === 0) {
+    return (
+      <PageColumn topBar={topBar}>
+        <PaymentLinkAmountHero paymentLink={paymentLink} />
+        <section className="flex flex-col items-center gap-2 text-center">
+          <InvoiceStatusHeading testId="payment_link_status" title={payerStrings.statusNetworkOff} />
+          <p className="text-[15px] text-muted-foreground">{payerStrings.networkOffDontSend}</p>
+        </section>
+      </PageColumn>
+    )
+  }
   const selectedPaymentOption = paymentOptions.find((option) => buildPaymentOptionKey(option) === selectedOptionKey) ?? null
   const trustOption = selectedPaymentOption ?? paymentOptions[0]
   return (

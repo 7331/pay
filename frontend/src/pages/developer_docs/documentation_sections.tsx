@@ -2,7 +2,6 @@ import { useState } from "react"
 import { Link } from "react-router"
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { deploymentIsSandbox } from "@/lib/deployment_mode"
 import {
   acceptPartialPaymentExample,
   cancelInvoiceExample,
@@ -35,6 +34,9 @@ import {
   receiveWebhookExample,
   replaceExpiredOrderExample,
   resumeScheduleExample,
+  runYourOwnExample,
+  sourceCodeURL,
+  useYourOwnServerExample,
   verifyWebhookExample,
 } from "@/pages/developer_docs/developer_docs_examples"
 import {
@@ -77,7 +79,6 @@ export function QuickstartSection() {
   return (
     <>
       <p>Set your payout address and make an API token in <Link to="/settings">Settings</Link>. Keep the token on your server.</p>
-      {deploymentIsSandbox && <p>This is the <a href="#sandbox">sandbox</a>, so no real money moves.</p>}
       <DocumentationCodeBlock title="Install the Python SDK" code={installSdkExample} />
       <h3>1. Create an invoice</h3>
       <DocumentationRequest example={createInvoiceExample} response={createInvoiceResponse} />
@@ -86,6 +87,41 @@ export function QuickstartSection() {
       <h3>3. Check that it’s paid</h3>
       <DocumentationRequest example={readInvoiceExample} response={readInvoiceResponse} />
       <p>Without the SDK, check that <code>status</code> is <code>paid</code> or <code>overpaid</code>.</p>
+    </>
+  )
+}
+
+export function APIBasicsSection() {
+  return (
+    <>
+      <p>The Python SDK handles all of this. In any other language, send JSON over HTTPS:</p>
+      <DocumentationReference>
+        <ReferenceEntry name="https://pay.7331.org/api/v1">Every path on this page comes after this address.</ReferenceEntry>
+        <ReferenceEntry name="Authorization: Bearer pay_tok_...">Send your API token with every request.</ReferenceEntry>
+        <ReferenceEntry name={'"amount": "5.00"'}>Amounts are text, never a JSON number, so no digit gets lost.</ReferenceEntry>
+        <ReferenceEntry name="next_cursor">Lists come in pages. Send this back as <code>cursor</code> for the next one, until it is null.</ReferenceEntry>
+      </DocumentationReference>
+      <h3>Errors</h3>
+      <p>An error is a code: <code>{'{"detail": "invoice_not_found"}'}</code></p>
+      <DocumentationReference>
+        <ReferenceEntry name="400">The code says what’s wrong with the request.</ReferenceEntry>
+        <ReferenceEntry name="401">Wrong or removed token.</ReferenceEntry>
+        <ReferenceEntry name="404">You have nothing with that ID.</ReferenceEntry>
+        <ReferenceEntry name="429">Too many requests or open invoices. Wait for <code>Retry-After</code>.</ReferenceEntry>
+        <ReferenceEntry name="503">Something is down. Try again later.</ReferenceEntry>
+      </DocumentationReference>
+    </>
+  )
+}
+
+export function RunYourOwnSection() {
+  return (
+    <>
+      <p>All the code is on <a href={sourceCodeURL}>GitHub</a>: the API, this website, the contracts, the Monero scanner and the SDK. You need Docker with Compose.</p>
+      <DocumentationCodeBlock title="Start your own server" code={runYourOwnExample} />
+      <p>It starts with no networks. The <a href={`${sourceCodeURL}#run-it`}>README</a> shows how to turn on the ones you want.</p>
+      <p>Then point the SDK at it:</p>
+      <DocumentationCodeBlock title="Use your own server" code={useYourOwnServerExample} />
     </>
   )
 }
@@ -123,7 +159,6 @@ export function InvoicesSection() {
         <DocumentationFold title="List a customer’s paid invoices">
           <p>This works if your order IDs start with the customer, like <code>customer-77:order-1042</code>.</p>
           <DocumentationRequest example={listCustomerInvoicesExample} response={listCustomerInvoicesResponse} />
-          <p>Without the SDK, send <code>next_cursor</code> back as <code>cursor</code> for the next page, until it is null. All lists work this way.</p>
         </DocumentationFold>
         <DocumentationFold title="Replace an expired invoice">
           <p>You get a new invoice with a new payment address. This only works if nothing was paid.</p>
@@ -151,16 +186,6 @@ export function InvoicesSection() {
             <ReferenceEntry name="underpaid_open_until">Last moment to pay the rest. Default: no limit.</ReferenceEntry>
             <ReferenceEntry name="destination_address">Where the money goes. Default: your payout address.</ReferenceEntry>
             <ReferenceEntry name="allow_contract_destination"><code>true</code> if that address is a contract, such as a Safe.</ReferenceEntry>
-          </DocumentationReference>
-        </DocumentationFold>
-        <DocumentationFold title="Errors">
-          <p>An error is a code: <code>{'{"detail": "invoice_not_found"}'}</code></p>
-          <DocumentationReference>
-            <ReferenceEntry name="400">The code says what’s wrong with the request.</ReferenceEntry>
-            <ReferenceEntry name="401">Wrong or removed token.</ReferenceEntry>
-            <ReferenceEntry name="404">You have nothing with that ID.</ReferenceEntry>
-            <ReferenceEntry name="429">Too many requests or open invoices. Wait for <code>Retry-After</code>.</ReferenceEntry>
-            <ReferenceEntry name="503">Something is down. Try again later.</ReferenceEntry>
           </DocumentationReference>
         </DocumentationFold>
       </div>
@@ -253,15 +278,18 @@ export function NetworksSection() {
     <>
       <p>Choose the coins your customer can pay with:</p>
       <DocumentationRequest example={chooseCoinsExample} />
-      {!deploymentIsSandbox && <p>Monero (<code>monero</code>) can’t be mixed with other networks. Set your Monero wallet in Settings first.</p>}
+      <p>Monero (<code>monero</code>) can’t be mixed with other networks. Set your Monero wallet in Settings first.</p>
       <div>
         <DocumentationFold title="List all networks and coins">
           <DocumentationRequest example={listChainsExample} response={listChainsResponse} />
+          <p>While a network’s <code>status</code> is <code>delayed</code>, payments on it take longer to show up.</p>
+          <p>A network you turn off in Settings takes no new invoices. Asking for it answers <code>chain_turned_off</code>.</p>
         </DocumentationFold>
         <DocumentationFold title="Build your own payment page">
           <p>If the status is <code>awaiting_asset</code>, let your customer pick from <code>payment_options</code>, then send the pick. It can’t be changed.</p>
           <DocumentationRequest example={choosePaymentOptionExample} response={choosePaymentOptionResponse} />
           <p>Show <code>amount_due</code>, <code>deposit_address</code> and <code>expires_at</code> from the answer.</p>
+          <p>If <code>is_network_off</code> is true, don’t ask for a payment: the server isn’t watching that network, and an open invoice has no <code>deposit_address</code> until it is back.</p>
         </DocumentationFold>
       </div>
     </>
@@ -332,19 +360,6 @@ export function WebhooksSection() {
           <DocumentationRequest example={listEventsExample} response={listEventsResponse} />
         </DocumentationFold>
       </div>
-    </>
-  )
-}
-
-export function SandboxSection() {
-  return (
-    <>
-      <p>The same app with free test coins. You need a separate account and token here. We keep no backups.</p>
-      <ul className="list-disc space-y-2 pl-5">
-        <li><a href="https://faucet.circle.com/">Get test USDC</a></li>
-        <li><a href="https://faucet.polygon.technology/">Get test POL</a> (pick Amoy)</li>
-        <li><a href="https://docs.arbitrum.io/for-devs/dev-tools-and-resources/chain-info">Get test ETH</a> (Arbitrum Sepolia)</li>
-      </ul>
     </>
   )
 }

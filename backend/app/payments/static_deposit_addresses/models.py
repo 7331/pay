@@ -11,8 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.payments.chains.models import InvoiceChain
 from app.payments.invoices.models import MAXIMUM_INVOICE_ASSETS, AssetSymbol
+from app.payments.static_deposit_addresses.configuration import CUSTOMER_REFERENCE_MAXIMUM_LENGTH
 from app.payments.static_deposit_addresses.enums import UncreditedReason
-from app.payments.static_deposit_addresses.tables import CUSTOMER_REFERENCE_MAXIMUM_LENGTH
 from app.shared.models import APIRequest, APIResponse
 
 
@@ -82,7 +82,7 @@ CUSTOMER_REFERENCE_PATTERN = rf"^[A-Za-z0-9_.:@+\-]{{1,{CUSTOMER_REFERENCE_MAXIM
 class CreateDepositAddressRequest(APIRequest):
     customer_reference: str = Field(pattern=CUSTOMER_REFERENCE_PATTERN, max_length=CUSTOMER_REFERENCE_MAXIMUM_LENGTH)
     # An EVM network; left out, the first one ``GET /chains`` lists.
-    chain_id: str | None = Field(default=None, max_length=32)
+    chain_id: str | None = Field(default=None, min_length=1, max_length=32)
     # The coins it credits; left out, the account's saved coins on that network.
     asset_symbols: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
     # The payout address may be a contract (a Safe) only when this is set, as for an invoice.

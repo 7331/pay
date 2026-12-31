@@ -6,6 +6,7 @@ from typing import TypedDict
 
 from pydantic import BaseModel, ConfigDict
 
+from app.infrastructure.ip_api.client import IPAPIClient
 from app.infrastructure.postgres.client import Database
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.infrastructure.redis.client import RedisClient
@@ -33,6 +34,7 @@ class APIResources(StoreResources):
     rate_limiter: RateLimiter
     trusted_proxy_addresses: frozenset[str]
     invoice_wiring: InvoiceWiring
+    ip_api_client: IPAPIClient | None
     # The API's own loops (``app.lifespan.lifespan``).
     api_alert_checks: APIAlertChecks
     # Sends queued messages to accounts' webhooks every 2 s (2026-10-12).

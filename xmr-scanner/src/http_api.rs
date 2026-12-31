@@ -2,7 +2,8 @@
 //! error message can echo an input (a view key above all); nothing logs a request body.
 //!
 //! - `GET /healthz` -> 200 `{"ok", "chains": [{"chain_key", "ok", "node_count", "healthy_operator_count",
-//!   "tip_height", "confirmed_tip_height", "scanned_height", "last_completed_tick_at", "unusable_wallet_count"}]}`
+//!   "trusted_node_is_healthy", "tip_height", "confirmed_tip_height", "scanned_height", "last_completed_tick_at",
+//!   "confirmed_tip_lagging_since", "unusable_wallet_count"}]}`
 //!   (`chain_health.rs`); `ok` is false when any chain is not ok. Always 200 while the process serves: the Python
 //!   side reads the fields, and the container probe (`xmr-scanner healthcheck`) reads `ok`.
 //! - `POST /v1/wallet-checks` `{"network", "primary_address", "private_view_key"}` -> 200

@@ -12,6 +12,7 @@
 # Polygon one (the two-chain stack of e2e/fork_stack.py, `PAY_E2E_FORK_CHAIN=mixed`), on 127.0.0.1:${PAY_ANVIL_ARBITRUM_PORT}.
 #
 # The `monero` profile adds the Monero scanner sidecar (xmr-scanner/), which needs PAY_INVOICE_SALT_SEED in .env.
+# The `monero-node` profile adds a Monero mainnet node of your own (monero-node/). Optional: public nodes do without it.
 name: pay-7331
 
 x-application: &application
@@ -37,16 +38,12 @@ x-application: &application
 x-environment-without-operator-keys: &environment-without-operator-keys
   <<: *application-environment
   PAY_OPERATOR_PRIVATE_KEY_POLYGON: ""
-  PAY_OPERATOR_PRIVATE_KEY_POLYGON_AMOY: ""
   PAY_OPERATOR_PRIVATE_KEY_LOCAL_FORK: ""
   PAY_OPERATOR_PRIVATE_KEY_ARBITRUM: ""
-  PAY_OPERATOR_PRIVATE_KEY_ARBITRUM_SEPOLIA: ""
   PAY_OPERATOR_PRIVATE_KEY_LOCAL_ARBITRUM_FORK: ""
   PAY_SWEEPER_PRIVATE_KEYS_POLYGON: ""
-  PAY_SWEEPER_PRIVATE_KEYS_POLYGON_AMOY: ""
   PAY_SWEEPER_PRIVATE_KEYS_LOCAL_FORK: ""
   PAY_SWEEPER_PRIVATE_KEYS_ARBITRUM: ""
-  PAY_SWEEPER_PRIVATE_KEYS_ARBITRUM_SEPOLIA: ""
   PAY_SWEEPER_PRIVATE_KEYS_LOCAL_ARBITRUM_FORK: ""
 
 services:
@@ -119,8 +116,9 @@ services:
       # not required otherwise. Started, not healthy: a sidecar holding for an unusable wallet must not keep the EVM
       # chains' watcher down (https://docs.docker.com/reference/compose-file/services/#depends_on, `required`).
       xmr-scanner: { condition: service_started, required: false }
-    # Unhealthy once no chain tick completed for 60 s (the heartbeat the watcher writes to Redis after each tick), two
-    # checks in a row: about 2 minutes without progress. Checks run every 30 s, not 10 s: each leaves slab charged to the
+    # Unhealthy once no chain at all completed a tick for 60 s (the heartbeat the watcher writes to Redis after each
+    # tick), two checks in a row: about 2 minutes without progress. One silent chain is a node's outage, which the api
+    # alerts about, and with no chain enabled the watcher is healthy. Checks run every 30 s, not 10 s: each leaves slab charged to the
     # container, like the api's. The start period covers a boot that waits for the advisory lock
     # (https://docs.docker.com/reference/compose-file/services/#healthcheck; start_interval needs Compose 2.20.2).
     healthcheck:
@@ -148,6 +146,8 @@ services:
       XMR_SCANNER_LISTEN_ADDRESS: 0.0.0.0:8750
       PAY_MONERO_NODES_MONERO: ${PAY_MONERO_NODES_MONERO:-}
       PAY_MONERO_NODES_MONERO_STAGENET: ${PAY_MONERO_NODES_MONERO_STAGENET:-}
+      PAY_TRUSTED_MONERO_NODE_URLS_MONERO: ${PAY_TRUSTED_MONERO_NODE_URLS_MONERO:-}
+      PAY_TRUSTED_MONERO_NODE_URLS_MONERO_STAGENET: ${PAY_TRUSTED_MONERO_NODE_URLS_MONERO_STAGENET:-}
     volumes: ["./backend/chains.toml:/app/chains.toml:ro"]
     read_only: true
     cap_drop: [ALL]
@@ -163,6 +163,46 @@ services:
       retries: 3
       start_period: 30s
       start_interval: 2s
+
+  # A pruned Monero mainnet node of your own, started with `--profile monero-node` only. The scanner asks it once
+  # PAY_TRUSTED_MONERO_NODE_URLS_MONERO=http://monerod:18089 is set, and goes on with the public nodes while it still
+  # syncs, which takes days. Pruned, the chain took 105 GiB in October 2026 and grows; an SSD of 262.5 GiB is recommended
+  # (https://docs.getmonero.org/running-node/monerod-systemd/). No host port, so it has outgoing peers only.
+  monerod:
+    profiles: [monero-node]
+    build: { context: monero-node }
+    image: ${PAY_MONERO_NODE_IMAGE:-pay-7331-monero-node:local}
+    # The unrestricted RPC stays on the container's loopback, for the healthcheck; the scanner gets the restricted one.
+    command:
+      - --non-interactive
+      - --data-dir=/data
+      - --log-file=/dev/null
+      - --prune-blockchain
+      - --sync-pruned-blocks
+      - --rpc-restricted-bind-ip=0.0.0.0
+      - --rpc-restricted-bind-port=18089
+      - --confirm-external-bind
+      - --no-zmq
+      - --hide-my-port
+      - --enable-dns-blocklist
+      - --check-updates=notify
+    volumes: [monero_node_data:/data]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [internal, egress]
+    restart: unless-stopped
+    # It writes its database out before it ends.
+    stop_grace_period: 2m
+    # Healthy once it answers, synced or not: the scanner checks that itself.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/monerod", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+      start_interval: 5s
 
   anvil:
     profiles: [local-chain]
@@ -217,6 +257,8 @@ services:
 
 volumes:
   postgres_data:
+  # Made with the `monero-node` profile only.
+  monero_node_data:
 
 networks:
   # Postgres and Redis sit here only; nothing on it reaches the internet.

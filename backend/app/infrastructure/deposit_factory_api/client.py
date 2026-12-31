@@ -7,34 +7,42 @@ from pathlib import Path
 
 from eth_abi import decode, encode
 from eth_utils import keccak, to_checksum_address
-from pydantic import TypeAdapter
+from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
 
-from app.infrastructure.deposit_factory_api.models import ABIEntry, DepositSweptEvent
+from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import LogEntry
 
 FACTORY_ABI_PATH = Path(__file__).resolve().parents[4] / "contracts" / "abi" / "DepositForwarderFactory.json"
 
 
-class FactoryABI:
-    """The factory's ABI entries, read from ``FACTORY_ABI_PATH``."""
+class ABIEntry(BaseModel):
+    """The parts of a forge ABI entry the signatures are built from."""
 
-    def __init__(self) -> None:
-        self.entries = TypeAdapter(list[ABIEntry]).validate_json(FACTORY_ABI_PATH.read_bytes())
+    model_config = ConfigDict(frozen=True)
 
-    def build_signature(self, name: str, *, entry_type: str) -> tuple[str, list[str]]:
-        """``name(type,...)`` as selectors and topics hash it, and the input types alone."""
-        for entry in self.entries:
-            if entry.type == entry_type and entry.name == name:
-                input_types = [str(argument["type"]) for argument in entry.inputs]
-                return f"{name}({','.join(input_types)})", input_types
-        raise RuntimeError(f"{FACTORY_ABI_PATH} has no {entry_type} {name}")
+    type: str
+    name: str = ""
+    inputs: list[dict[str, JsonValue]] = []
 
 
-FACTORY_ABI = FactoryABI()
-PREDICT_SIGNATURE, PREDICT_INPUT_TYPES = FACTORY_ABI.build_signature("predictDepositAddress", entry_type="function")
-SWEEP_SIGNATURE, SWEEP_INPUT_TYPES = FACTORY_ABI.build_signature("sweepToDestination", entry_type="function")
-DEPOSIT_SWEPT_SIGNATURE, _ = FACTORY_ABI.build_signature("DepositSwept", entry_type="event")
+def read_abi_signature(entries: list[ABIEntry], *, name: str, entry_type: str) -> tuple[str, list[str]]:
+    """``name(type,...)`` as selectors and topics hash it, and the input types alone."""
+    for entry in entries:
+        if entry.type == entry_type and entry.name == name:
+            input_types = [str(argument["type"]) for argument in entry.inputs]
+            return f"{name}({','.join(input_types)})", input_types
+    raise RuntimeError(f"{FACTORY_ABI_PATH} has no {entry_type} {name}")
+
+
+FACTORY_ABI_ENTRIES = TypeAdapter(list[ABIEntry]).validate_json(FACTORY_ABI_PATH.read_bytes())
+PREDICT_SIGNATURE, PREDICT_INPUT_TYPES = read_abi_signature(
+    FACTORY_ABI_ENTRIES, name="predictDepositAddress", entry_type="function"
+)
+SWEEP_SIGNATURE, SWEEP_INPUT_TYPES = read_abi_signature(
+    FACTORY_ABI_ENTRIES, name="sweepToDestination", entry_type="function"
+)
+DEPOSIT_SWEPT_SIGNATURE, _ = read_abi_signature(FACTORY_ABI_ENTRIES, name="DepositSwept", entry_type="event")
 PREDICT_SELECTOR = keccak(text=PREDICT_SIGNATURE)[:4]
 SWEEP_SELECTOR = keccak(text=SWEEP_SIGNATURE)[:4]
 DEPOSIT_SWEPT_TOPIC = "0x" + keccak(text=DEPOSIT_SWEPT_SIGNATURE).hex()
@@ -90,7 +98,22 @@ class DepositFactoryAPIClient:
         log_entries = await endpoint.read_logs(
             addresses=[self.factory_address], topics=[DEPOSIT_SWEPT_TOPIC], from_block=from_block, to_block=to_block
         )
-        if log_entries is None:
-            return None
-        events = [self.decode_deposit_swept(log_entry) for log_entry in log_entries]
-        return [event for event in events if event is not None]
+        return None if log_entries is None else self.list_deposit_swept(log_entries)
+
+    async def read_deposit_swept_events_of_transactions(
+        self, endpoint: EVMRPCEndpoint, *, transaction_hashes: Sequence[str]
+    ) -> list[DepositSweptEvent]:
+        """The same events from the transactions' receipts, which every node serves whatever its log limits."""
+        receipts = await endpoint.read_transaction_receipts(transaction_hashes)
+        return self.list_deposit_swept(
+            [log_entry for receipt in receipts if receipt is not None for log_entry in receipt.logs]
+        )
+
+    def list_deposit_swept(self, log_entries: Sequence[LogEntry]) -> list[DepositSweptEvent]:
+        """In chain order, each once."""
+        events = {
+            (event.block_number, event.log_index): event
+            for log_entry in log_entries
+            if (event := self.decode_deposit_swept(log_entry)) is not None
+        }
+        return [events[position] for position in sorted(events)]

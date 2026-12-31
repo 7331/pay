@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.chainlink_api.client import ChainlinkAPIClient
-from app.infrastructure.redis.keys import RedisKeyBuilder
+from app.infrastructure.redis.client import build_redis_key
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.chains.service import ChainsService
@@ -24,7 +24,6 @@ from app.payments.price_quotes.models import (
     QuoteValue,
     RateListResponse,
 )
-from app.payments.price_quotes.quote_facts_service import QuoteFactsService
 from app.payments.price_quotes.repository import PriceQuoteRepository
 from app.payments.price_quotes.tables import PriceQuote
 from app.shared.base_unit_converter import BaseUnitConverter
@@ -47,6 +46,26 @@ EUR_RATE_QUANTUM = Decimal("0.00000001")
 USD_PEG_TOLERANCE = Decimal("0.005")
 
 
+def get_fiat_price_usd(prices: ChainPrices, *, fiat_currency: str) -> Decimal:
+    match fiat_currency:
+        case "USD":
+            return Decimal(1)
+        case "EUR":
+            return prices.eur_price_usd
+        case _:
+            raise ValueError(f"no price for the fiat currency {fiat_currency!r}")
+
+
+def get_asset_price_in_fiat(quote: QuoteValue) -> Decimal:
+    """Fiat units per whole asset unit."""
+    return quote.asset_price_usd / quote.fiat_price_usd
+
+
+def is_quote_live_at(quote: QuoteValue, *, moment: datetime) -> bool:
+    live_until = min(quote.expires_at, quote.superseded_at) if quote.superseded_at is not None else quote.expires_at
+    return quote.created_at <= moment < live_until
+
+
 class PriceQuoteService:
     def __init__(
         self,
@@ -58,7 +77,6 @@ class PriceQuoteService:
     ) -> None:
         self.repository = PriceQuoteRepository(session=session)
         self.redis = redis
-        self.quote_facts_service = QuoteFactsService()
         self.chains_service = chains_service
         self.chainlink_clients = chainlink_clients
 
@@ -84,10 +102,10 @@ class PriceQuoteService:
         return min(feed_price_usd, Decimal(1))
 
     def build_chain_prices_key(self, chain_key: str) -> str:
-        return RedisKeyBuilder().build("prices", "v2", "chain", chain_key)
+        return build_redis_key("prices", "v2", "chain", chain_key)
 
     def build_unavailable_key(self, chain_key: str) -> str:
-        return RedisKeyBuilder().build("prices", "v1", "unavailable", chain_key)
+        return build_redis_key("prices", "v1", "unavailable", chain_key)
 
     async def find_cached_chain_prices(self, chain_key: str) -> ChainPrices | None:
         cached = await self.redis.get(self.build_chain_prices_key(chain_key))
@@ -161,7 +179,7 @@ class PriceQuoteService:
         return ChainPrices(
             asset_prices_usd={
                 asset.symbol: self.get_pegged_price_usd(asset, feed_price_usd=reading.price)
-                for asset, reading in zip(chain.assets, readings, strict=False)
+                for asset, reading in zip(chain.assets, readings[:-1], strict=True)
             },
             eur_price_usd=readings[-1].price,
         )
@@ -205,7 +223,7 @@ class PriceQuoteService:
         """Supersede the invoice's live quote and make a new one for ``fiat_amount``, live for the lifetime."""
         prices = await self.read_chain_prices(chain_key)
         asset_price_usd = prices.asset_prices_usd[asset.symbol]
-        fiat_price_usd = self.quote_facts_service.get_fiat_price_usd(prices, fiat_currency=fiat_currency)
+        fiat_price_usd = get_fiat_price_usd(prices, fiat_currency=fiat_currency)
         now = datetime.now(UTC)
         await self.repository.supersede_live_quotes(invoice_id, superseded_at=now)
         quote = await self.repository.insert_quote(

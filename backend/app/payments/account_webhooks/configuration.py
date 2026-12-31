@@ -16,19 +16,18 @@ class AccountWebhookSettings(BaseSettings):
     # Off everywhere but the e2e stack, whose receiver is a container on the stack's own network: lets a webhook URL be
     # plain http and resolve to a loopback, private or other non-global address. On in production it would let any
     # account make the API POST into the host's own networks (SSRF), so it is read only through
-    # ``AccountWebhookConfigurationReader``, which ignores it unless only fork chains are enabled.
+    # ``read_local_fork_webhook_switches``, which ignores it unless only fork chains are enabled.
     webhook_allow_private_hosts: bool = False
     # Test-only (e2e/polygon_fork_flow.py): where Discord messages go instead of https://discord.com/api, e.g.
-    # http://pay-7331-e2e-webhook-receiver:8080/api. Read through ``AccountWebhookConfigurationReader`` only.
+    # http://pay-7331-e2e-webhook-receiver:8080/api. Read through ``read_local_fork_webhook_switches`` only.
     e2e_discord_api_base_url: str = ""
 
 
-class AccountWebhookConfigurationReader:
-    def read_local_fork_webhook_switches(self, enabled_chains: list[ChainConfiguration]) -> AccountWebhookSettings:
-        """The test-only switches when every enabled chain is a fork's (the two-chain fork stack enables both), else
-        both off whatever the variables say: private hosts stay out of reach and the stand-in can never take a real
-        account's Discord messages in production."""
-        enabled_chain_keys = {chain.key for chain in enabled_chains}
-        if not enabled_chain_keys or not enabled_chain_keys <= LOCAL_FORK_CHAIN_KEYS:
-            return AccountWebhookSettings(webhook_allow_private_hosts=False, e2e_discord_api_base_url="")
-        return AccountWebhookSettings()
+def read_local_fork_webhook_switches(enabled_chains: list[ChainConfiguration]) -> AccountWebhookSettings:
+    """The test-only switches when every enabled chain is a fork's (the two-chain fork stack enables both), else both
+    off whatever the variables say: private hosts stay out of reach and the stand-in can never take a real account's
+    Discord messages in production."""
+    enabled_chain_keys = {chain.key for chain in enabled_chains}
+    if not enabled_chain_keys or not enabled_chain_keys <= LOCAL_FORK_CHAIN_KEYS:
+        return AccountWebhookSettings(webhook_allow_private_hosts=False, e2e_discord_api_base_url="")
+    return AccountWebhookSettings()

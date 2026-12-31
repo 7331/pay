@@ -27,9 +27,19 @@ class SignUpScreeningService:
         self.ip_api_client = ip_api_client
         self.store = ScreeningStore(client=redis)
         self.settings = settings
+        self.blocked_country_codes = frozenset(
+            code.strip().upper() for code in settings.screening_blocked_country_codes.split(",") if code.strip()
+        )
 
     async def screen_client_ip_address(self, client_ip_address: str) -> None:
         """A 400 with a ``SignUpErrorCode`` for an address the flags block."""
+        if (
+            not self.settings.screening_fail_closed
+            and not self.settings.screening_block_proxy
+            and not self.settings.screening_block_hosting
+            and not self.blocked_country_codes
+        ):
+            return
         try:
             address = ipaddress.ip_address(client_ip_address)
         except ValueError:
@@ -50,9 +60,7 @@ class SignUpScreeningService:
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=SignUpErrorCode.SIGN_UP_DATA_CENTRE_NOT_ALLOWED
             )
-        if reputation.country_code.upper() in {
-            code.strip().upper() for code in self.settings.screening_blocked_country_codes.split(",") if code.strip()
-        }:
+        if reputation.country_code.upper() in self.blocked_country_codes:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=SignUpErrorCode.SIGN_UP_COUNTRY_NOT_ALLOWED)
 
     async def read_reputation(self, client_ip_address: str) -> IPAddressReputation | None:

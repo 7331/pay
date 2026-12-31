@@ -8,9 +8,9 @@ import structlog
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.monero_scanner_health import MoneroScannerHealthService
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
+from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.monero_readings_service import MoneroReadingsService
 from app.payments.invoices.wiring import InvoiceWiring
@@ -52,12 +52,14 @@ class MoneroChainWatcherService:
                     return True
                 case MoneroChainHealth() as chain_health:
                     pass
-            if self.monero_scanner_health_service.is_tick_stale(self.chain, chain_health=chain_health):
+            if (
+                stale_tick_age_seconds := self.monero_scanner_health_service.find_stale_tick_age_seconds(
+                    self.chain, chain_health=chain_health
+                )
+            ) is not None:
                 logger.warning(
                     "The Monero scanner sidecar answered, but its scan loop has not completed a tick within 3 poll intervals; this tick reads and credits nothing",
-                    seconds_since_tick=int(
-                        self.monero_scanner_health_service.count_seconds_since(chain_health.last_completed_tick_at)
-                    ),
+                    seconds_since_tick=int(stale_tick_age_seconds),
                 )
                 return True
             if wallets_are_unusable := chain_health.unusable_wallet_count > 0:

@@ -44,24 +44,28 @@ class WebhookURLChecker:
         try:
             parts = urlsplit(webhook_url)
             hostname = parts.hostname
-            _port = parts.port
+            port = parts.port
         except ValueError as parse_error:
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.WEBHOOK_URL_INVALID
             ) from parse_error
-        if parts.scheme not in allowed_schemes or not hostname:
+        if parts.scheme not in allowed_schemes or not hostname or port == 0:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.WEBHOOK_URL_INVALID)
         if parts.username is not None or parts.password is not None or parts.fragment:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.WEBHOOK_URL_INVALID)
+        if not self.allow_private_hosts:
+            self.check_public_hostname(hostname)
+        return parts, hostname
+
+    def check_public_hostname(self, hostname: str) -> None:
+        if hostname == "localhost" or hostname.endswith(".localhost"):
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.WEBHOOK_URL_NOT_PUBLIC)
         try:
             literal_address = ipaddress.ip_address(hostname)
         except ValueError:
             literal_address = None
-        if literal_address is not None and not self.allow_private_hosts and not self.is_global_address(literal_address):
+        if literal_address is not None and not self.is_global_address(literal_address):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.WEBHOOK_URL_NOT_PUBLIC)
-        if not self.allow_private_hosts and (hostname == "localhost" or hostname.endswith(".localhost")):
-            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.WEBHOOK_URL_NOT_PUBLIC)
-        return parts, hostname
 
     async def resolve_receiver_address(self, webhook_url: str) -> CheckedReceiverAddress | AccountWebhookFailureReason:
         """Resolves the URL's host now and checks every address; when it may not be sent to, the reason a delivery
@@ -72,7 +76,7 @@ class WebhookURLChecker:
             hostname = hostname.encode("idna").decode("ascii")
         except UnicodeError:  # an empty or over-long label: no such host can exist
             return AccountWebhookFailureReason.UNRESOLVABLE_HOST
-        port = parts.port or DEFAULT_PORTS[parts.scheme]
+        port = parts.port if parts.port is not None else DEFAULT_PORTS[parts.scheme]
         try:
             async with asyncio.timeout(RESOLVE_TIMEOUT_SECONDS):
                 address_infos = await asyncio.get_running_loop().getaddrinfo(

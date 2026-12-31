@@ -139,7 +139,8 @@ class Invoices:
         ``lifetime_seconds``: how long the customer has to pay.
         ``underpayment_tolerance_percent``: how much less still counts as paid.
         ``underpaid_open_until``: when an underpaid invoice stops taking top-ups; never, when left out.
-        ``return_url``, ``success_url``: where the page links back to, and where it links after paying.
+        ``return_url``: where the page links back to before paying (and after paying when ``success_url`` is absent).
+        ``success_url``: where the page links after paying.
         ``callback_url``: gets this invoice's events too, signed like your webhook, which must be set.
         ``allow_contract_destination``: needed when ``destination_address`` is a contract, such as a Safe."""
         return self.transport.send(
@@ -547,7 +548,7 @@ class PayClient:
     One client serves a whole process and its threads. Close it with ``close()``, or use it in a ``with`` block.
 
     ``api_token``: the ``pay_tok_...`` token made in Settings. The SDK reads no environment variable.
-    ``base_url``: ``SANDBOX_BASE_URL`` for the sandbox, which has its own accounts and tokens.
+    ``base_url``: your own server's address, when you run one; it has its own accounts and tokens.
     ``timeout``: seconds to wait for a connection and for each read and write, 30 when left out.
     ``http_client``: your own client, for a proxy or other settings. It keeps its own timeouts unless you give
     ``timeout``, and it stays open: closing it is up to you."""

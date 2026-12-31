@@ -113,7 +113,11 @@ class StackEnvironmentFile:
         }
         for chain in self.chains.enabled:
             suffix = chain.chain_key.upper()
-            settings[f"PAY_RPC_URLS_{suffix}"] = f"http://{chain.anvil_service}:8545"
+            # The one anvil as its service and as its container: two public providers, so every flow needs both to agree.
+            settings[f"PAY_RPC_URLS_{suffix}"] = (
+                f"http://{chain.anvil_service}:8545,"
+                f"http://{self.addresses.compose_project}-{chain.anvil_service}-1:8545"
+            )
             settings[f"PAY_FACTORY_ADDRESS_{suffix}"] = ""
             settings[f"PAY_OPERATOR_PRIVATE_KEY_{suffix}"] = DEV_PRIVATE_KEYS[0]
             settings[f"PAY_SWEEPER_PRIVATE_KEYS_{suffix}"] = ",".join(
@@ -498,8 +502,7 @@ class MerchantAccount(BaseModel):
 
     api_token: str
     webhook_secret: str
-    # What its server and its browser send on account routes.
-    bearer_headers: dict[str, str]
+    # What its browser sends on account routes.
     session_headers: dict[str, str]
 
 
@@ -530,7 +533,7 @@ class ForkStack:
             self.addresses.compose_project,
             environment_path=self.environment.path,
             has_second_chain=self.chains.second is not None,
-            uses_fork_state_cache=self.settings.fork_state_network != "",
+            uses_fork_state_cache=bool(self.settings.fork_state_network),
             runner=self.runner,
             log=self.log,
         )
@@ -725,7 +728,6 @@ class ForkStack:
         return MerchantAccount(
             api_token=api_token,
             webhook_secret=webhook_secret,
-            bearer_headers={"Authorization": f"Bearer {api_token}"},
             session_headers=self.passkey_session.build_request_headers(session_token),
         )
 

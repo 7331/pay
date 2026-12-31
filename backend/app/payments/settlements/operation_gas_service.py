@@ -8,9 +8,9 @@ carrying it would ever mine."""
 
 import math
 
+from app.infrastructure.evm_rpc_api import multicall3_codec
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
-from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
@@ -44,7 +44,6 @@ class OperationGasService:
     def __init__(self, *, session_factory: SessionFactory) -> None:
         self.session_factory = session_factory
         self.chain_facts_service = ChainFactsService()
-        self.multicall3_codec = Multicall3Codec()
 
     # Fee caps
 
@@ -206,8 +205,8 @@ class OperationGasService:
                 operation.chain_key, asset_symbol=operation.asset_symbol, excluding_operation_id=operation.id
             )
         (token_balance_result,) = await endpoint.aggregate3(
-            [self.multicall3_codec.encode_token_balance_call(operation.token_address, holder_address=operator_address)],
+            [multicall3_codec.encode_token_balance_call(operation.token_address, holder_address=operator_address)],
             block_hash=None,
         )
-        token_balance = self.multicall3_codec.decode_uint256_result(token_balance_result)
+        token_balance = multicall3_codec.decode_uint256_result(token_balance_result)
         return token_balance is not None and token_balance >= operation.amount_base_units + in_flight

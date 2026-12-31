@@ -1,23 +1,23 @@
-"""The watcher container's health check, ``python -m app.watcher_healthcheck``. It exits 0 while every watched chain
-completed a tick recently, which it reads from the heartbeat in Redis. Monero chains are skipped while
-``PAY_MONERO_SIDECAR_URL`` is empty, since the watcher does not watch them then."""
+"""The watcher container's health check, ``python -m app.watcher_healthcheck``. It exits 0 while any watched chain
+completed a tick recently (the heartbeat in Redis), or while there is none to watch: Monero without a sidecar is not
+watched. One silent chain is its nodes' outage, not a broken watcher, and ``APIAlertChecks`` alerts about it."""
 
 import sys
 
 from redis.exceptions import RedisError
 import uvloop
 
-from app.config import ApplicationConfigurationReader
+from app.config import read_application_settings
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.infrastructure.redis.client import RedisClient
-from app.payments.chain_watcher.heartbeat_service import (
+from app.payments.chains.configuration import EnabledChainsReader
+from app.payments.chains.heartbeat_service import (
     MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS,
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
-from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
-from app.shared.logging_configurator import LoggingConfigurator
+from app.shared.logging_configurator import configure_logging
 
 
 class WatcherHealthCheck:
@@ -44,31 +44,31 @@ class WatcherHealthCheck:
         return maximum_age_seconds_by_chain_key
 
     async def check_heartbeats(self) -> bool:
-        """False when a watched chain's last completed tick is too old or missing, or Redis did not answer."""
+        """False when every watched chain's last completed tick is too old or missing, or Redis did not answer."""
         enabled_chains = EnabledChainsReader().read_enabled_chains()
-        settings = ApplicationConfigurationReader().read_application_settings()
+        settings = read_application_settings()
         redis_client = RedisClient(settings.redis_url, client_name="pay-watcher-healthcheck")
         try:
             heartbeat_service = WatcherHeartbeatService(redis_client.client)
             maximum_age_seconds_by_chain_key = self.list_maximum_heartbeat_age_seconds_by_chain_key(
                 enabled_chains, heartbeat_service=heartbeat_service
             )
-            every_chain_ticking = True
+            any_chain_ticking = not maximum_age_seconds_by_chain_key
             for chain_key, maximum_age_seconds in maximum_age_seconds_by_chain_key.items():
                 seconds_since_tick = await heartbeat_service.find_seconds_since_last_tick(chain_key)
                 ticking = seconds_since_tick is not None and seconds_since_tick <= maximum_age_seconds
                 last_tick_text = "no tick recorded" if seconds_since_tick is None else f"{seconds_since_tick:.0f} s ago"
                 sys.stdout.write(f"{chain_key}: last completed tick {last_tick_text}\n")
-                every_chain_ticking = every_chain_ticking and ticking
+                any_chain_ticking = any_chain_ticking or ticking
         except RedisError as error:
             sys.stdout.write(f"redis did not answer: {type(error).__name__}\n")
             return False
         finally:
             await redis_client.close()
-        return every_chain_ticking
+        return any_chain_ticking
 
 
 if __name__ == "__main__":
     # Its own log lines (the Redis client's) are not health output.
-    LoggingConfigurator().configure_logging("WARNING")
+    configure_logging("WARNING")
     sys.exit(0 if uvloop.run(WatcherHealthCheck().check_heartbeats()) else 1)

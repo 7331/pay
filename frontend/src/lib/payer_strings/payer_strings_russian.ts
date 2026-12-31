@@ -41,6 +41,7 @@ export const russianPayerStrings: TranslatedPayerStrings = {
   statusChooseHowToPay: "Выберите способ оплаты",
   statusExpired: "Истёк",
   statusTimesUp: "Время вышло",
+  statusNetworkOff: "Эта сеть отключена",
   statusAwaitingPayment: "Ждём оплату",
   statusConfirming: "Подтверждение",
   statusRefundHeldUp: "Возврат задержан",
@@ -135,6 +136,7 @@ export const russianPayerStrings: TranslatedPayerStrings = {
 
   confirmingReceived: (amountText) => `Получено ${amountText}.`,
   finalInAFewSeconds: "Окончательно через несколько секунд.",
+  networkDelayed: (chainName) => `В сети ${chainName} сейчас неполадки, поэтому платёж может появиться позже обычного.`,
   usuallyFinalWithinMinutes: (minuteCount) => `Обычно окончательно примерно через ${describeMinuteCount(minuteCount)}.`,
   moneroInPool: (minuteCount) => `Платёж в пуле Monero. Подтверждение начнётся со следующим блоком, примерно через ${describeMinuteCount(minuteCount)}.`,
   moneroFinalAnyMoment: (amountText) => `Получено ${amountText}. Окончательно вот-вот.`,
@@ -153,6 +155,7 @@ export const russianPayerStrings: TranslatedPayerStrings = {
   underpaidRefundCantBeChecked: "Сейчас нельзя проверить возможность возврата. Попробуйте через несколько минут.",
   checkingLastSecondPayment: "Ищем платёж в последнюю секунду. Ничего не отправляйте.",
   linkExpiredAskForNew: "Ссылка истекла. Попросите у продавца новую.",
+  networkOffDontSend: "Сейчас ничего не отправляйте: платёж никто не заметит. Попросите у продавца новую ссылку или спросите его об уже отправленном платеже.",
   yourAmountWentBackTo: (amountText, recipientText) => `Ваши ${amountText} вернулись на ${recipientText}`,
   yourAmountGoingBackTo: (amountText, recipientText) => `Ваши ${amountText} возвращаются на ${recipientText}.`,
   refundHeldUpSellerFollowsUp: "Возврат денег задержан. Продавец разберётся.",
@@ -238,7 +241,7 @@ export const russianPayerStrings: TranslatedPayerStrings = {
   tooManyPeoplePayingNow: "Сейчас платит слишком много людей. Попробуйте через несколько минут.",
   linkCantTakePaymentsNow: "Эта ссылка сейчас не принимает оплату. Напишите продавцу.",
   amountTooSmallForCoin: "Эта сумма слишком мала для этой монеты. Выберите другую.",
-  interfaceLabels: { sandboxBanner: "Песочница: только тестовые деньги", closeButton: "Закрыть", loading: "Загрузка" },
+  interfaceLabels: { closeButton: "Закрыть", loading: "Загрузка" },
   errors: {
     cantReachServer: "Нет связи с сервером. Проверьте подключение.",
     tooManyTries: (waitText) => `Слишком много попыток из вашей сети. Подождите ${waitText} и попробуйте снова.`,

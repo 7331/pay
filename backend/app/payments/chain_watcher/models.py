@@ -1,51 +1,29 @@
 """The watcher's own read types: what one tick works out before it writes."""
 
-from datetime import datetime
-
 from pydantic import BaseModel, ConfigDict
 
-from app.infrastructure.evm_rpc_api.models import BlockHead
-from app.payments.chain_watcher.enums import RescanTier, StaticDepositScanTier
+from app.payments.chain_watcher.enums import RescanTier
+from app.payments.chain_watcher.tables import NativeSenderScan
 from app.payments.invoices.models import (
     AttributedPayment,
-    CanonicalTransactionPayments,
     DepositCreationPosition,
     DepositCreationRange,
 )
 from app.payments.settlements.models import ReconciliationFinding
-from app.payments.static_deposit_addresses.models import ScannedStaticDeposit
-
-
-class ResolvedFinality(BaseModel):
-    """What the canonical chain says about rows whose block is now final: rows confirmed where they are, transactions
-    rebuilt from their receipts, and rows with no transaction whose block left the chain."""
-
-    confirmed: dict[int, BlockHead]
-    canonical_transactions: list[CanonicalTransactionPayments]
-    rows_off_chain: list[int]
-
-
-class NativeScanRange(BaseModel):
-    """The blocks still to read for the sender of native coin that raised one deposit's balance. ``is_stray`` when the
-    deposit's invoice asked for another coin (INC-001)."""
-
-    invoice_id: str
-    deposit_address: str
-    is_stray: bool
-    next_block_number: int
-    last_block_number: int
 
 
 class NativeAttribution(BaseModel):
     """Native money into watched deposits found this tick: payments of native invoices, and native stray payments
     into token invoices' deposits (INC-001)."""
 
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     payments: list[AttributedPayment]
     stray_payments: list[AttributedPayment]
     # Found in blocks an earlier tick left unread: that tick recorded the money with no sender.
     late_stray_payments: list[AttributedPayment]
     # What later ticks read.
-    unfinished_ranges: list[NativeScanRange]
+    unfinished_ranges: list[NativeSenderScan]
     # False when the node did not serve the blocks, so the next tick should use another one.
     blocks_were_read: bool
 
@@ -99,20 +77,3 @@ class ReconciliationCheckResult(BaseModel):
     # Something the operator should know that needs no action and fails nothing (``reconcile`` prints it as the
     # verdict; the watcher's alerts ignore it): a Monero chain idle because no sidecar is configured.
     warning: str | None = None
-
-
-class StaticDepositScanPass(BaseModel):
-    """One pass of a static deposit scan tier over its addresses in (created_at, id) order, held
-    in memory: a restarted watcher starts a fresh one."""
-
-    scan_tier: StaticDepositScanTier
-    # What splits the tiers, fixed when the pass starts.
-    hot_since: datetime
-    # Unix seconds.
-    started_at_timestamp: float
-    addresses_per_tick: int
-    # The last address read; None before the first slice.
-    last_scanned: ScannedStaticDeposit | None = None
-    addresses_read: int = 0
-    addresses_with_new_money: int = 0
-    ticks_taken: int = 0

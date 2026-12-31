@@ -29,6 +29,7 @@ export const chineseSimplifiedPayerStrings: TranslatedPayerStrings = {
   statusChooseHowToPay: "选择付款方式",
   statusExpired: "已过期",
   statusTimesUp: "时间到",
+  statusNetworkOff: "此网络已关闭",
   statusAwaitingPayment: "等待付款",
   statusConfirming: "确认中",
   statusRefundHeldUp: "退款受阻",
@@ -118,6 +119,7 @@ export const chineseSimplifiedPayerStrings: TranslatedPayerStrings = {
 
   confirmingReceived: (amountText) => `已收到 ${amountText}。`,
   finalInAFewSeconds: "几秒后最终确认。",
+  networkDelayed: (chainName) => `${chainName} 目前出现问题，您的付款可能需要更长时间才能显示。`,
   usuallyFinalWithinMinutes: (minuteCount) => `通常约 ${minuteCount} 分钟内最终确认。`,
   moneroInPool: (minuteCount) => `您的付款在 Monero 交易池中。下一个区块开始确认，约 ${minuteCount} 分钟后。`,
   moneroFinalAnyMoment: (amountText) => `已收到 ${amountText}。随时最终确认。`,
@@ -134,6 +136,7 @@ export const chineseSimplifiedPayerStrings: TranslatedPayerStrings = {
   underpaidRefundCantBeChecked: "暂时无法核查能否退回。请几分钟后再试。",
   checkingLastSecondPayment: "正在查找最后一刻的付款。现在请勿发送。",
   linkExpiredAskForNew: "此链接已过期。请向卖家索取新链接。",
+  networkOffDontSend: "请暂时不要付款：系统不会发现这笔付款。请向卖家索取新链接；如果您已经付款，请联系卖家。",
   yourAmountWentBackTo: (amountText, recipientText) => `您的 ${amountText} 已退回至 ${recipientText}`,
   yourAmountGoingBackTo: (amountText, recipientText) => `您的 ${amountText} 正在退回至 ${recipientText}。`,
   refundHeldUpSellerFollowsUp: "退款受阻。卖家会跟进。",
@@ -216,7 +219,7 @@ export const chineseSimplifiedPayerStrings: TranslatedPayerStrings = {
   tooManyPeoplePayingNow: "当前付款的人太多。请过几分钟再试。",
   linkCantTakePaymentsNow: "此链接暂时无法收款。请联系卖家。",
   amountTooSmallForCoin: "金额太小，无法用该币种支付。请换一种币。",
-  interfaceLabels: { sandboxBanner: "沙盒：仅限测试网资金", closeButton: "关闭", loading: "加载中" },
+  interfaceLabels: { closeButton: "关闭", loading: "加载中" },
   errors: {
     cantReachServer: "无法连接服务器。请检查网络连接。",
     tooManyTries: (waitText) => `您的网络尝试次数过多。请等待${waitText}后重试。`,

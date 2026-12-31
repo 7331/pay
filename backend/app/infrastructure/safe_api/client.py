@@ -37,7 +37,6 @@ SETUP_SELECTOR = function_signature_to_4byte_selector(
 EXEC_TRANSACTION_SELECTOR = function_signature_to_4byte_selector(
     "execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)"
 )
-SAFE_NONCE_SELECTOR = function_signature_to_4byte_selector("nonce()")
 GET_OWNERS_SELECTOR = function_signature_to_4byte_selector("getOwners()")
 GET_THRESHOLD_SELECTOR = function_signature_to_4byte_selector("getThreshold()")
 CREATE_PROXY_WITH_NONCE_SELECTOR = function_signature_to_4byte_selector("createProxyWithNonce(address,bytes,uint256)")
@@ -53,7 +52,7 @@ class SafeAPIClient:
 
     def token_or_zero(self, token_address: str | None) -> str:
         """The Allowance Module names the native coin ``address(0)``."""
-        return token_address or ZERO_ADDRESS
+        return ZERO_ADDRESS if token_address is None else token_address
 
     def check_uint96(self, amount: int) -> int:
         if not 0 <= amount <= UINT96_MAXIMUM:

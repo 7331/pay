@@ -15,7 +15,7 @@ from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.postgres.client import SessionFactory
-from app.infrastructure.redis.keys import RedisKeyBuilder
+from app.infrastructure.redis.client import build_redis_key
 from app.payments.chain_watcher.enums import RescanTier
 from app.payments.chain_watcher.models import OldRescanTierState, RescanPass, RescanPassPosition
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
@@ -128,7 +128,7 @@ class DepositRescanService:
         return started_pass
 
     def build_old_rescan_tier_state_key(self) -> str:
-        return RedisKeyBuilder().build("watcher", "v1", "old_rescan_tier_state", self.chain.key)
+        return build_redis_key("watcher", "v1", "old_rescan_tier_state", self.chain.key)
 
     async def restore_old_rescan_tier_state(self) -> None:
         """The old tier's running pass and last start from Redis. Nothing kept, a copy this code no longer reads or a
@@ -261,8 +261,9 @@ class DepositRescanService:
     ) -> dict[str, dict[str, int]]:
         """Each deposit's finalized balance per coin, by invoice id; a coin whose read failed is left out and read again
         next pass."""
-        balances_by_symbol_per_deposit = await self.holder_balance_reader.read_holder_balances(
+        balances_by_symbol_per_deposit = await self.holder_balance_reader.read_confirmed_holder_balances(
             endpoint,
+            rpc_client=self.wiring.rpc_clients[self.chain.key],
             holder_addresses=[deposit.deposit_address for deposit in deposits],
             assets=self.chain.assets,
             block_hash=block_heads.finalized.hash,

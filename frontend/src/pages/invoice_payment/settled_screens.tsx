@@ -5,6 +5,7 @@ import { ArrowUpRight, Clock, Eye, RefreshCw, Store, Undo2, X } from "lucide-rea
 import { useState } from "react"
 
 import { ErrorAlert } from "@/components/error_alert"
+import { NetworkDelayedAlert } from "@/components/network_delayed_alert"
 import { PageColumn } from "@/components/page_column"
 import { RollingNumberText } from "@/components/rolling_number_text"
 import { ConfirmingProgressRing, SuccessCheckMark } from "@/components/success_check_mark"
@@ -65,6 +66,7 @@ export function InvoiceConfirmingScreen({ invoice }: { invoice: PublicInvoice })
           <InvoiceNote invoice={invoice} className="mt-1" />
         </div>
       </section>
+      {invoice.chain ? <NetworkDelayedAlert chain={invoice.chain} /> : null}
       <InvoiceFlagLines invoice={invoice} />
       {invoice.stray_payments.length > 0 ? <SellerSupportLine invoice={invoice} /> : null}
     </PageColumn>
@@ -104,6 +106,7 @@ function MoneroConfirmingScreen({ invoice }: { invoice: PublicInvoice }) {
           <InvoiceNote invoice={invoice} className="mt-1" />
         </div>
       </section>
+      {invoice.chain ? <NetworkDelayedAlert chain={invoice.chain} /> : null}
       <SellerSupportLine invoice={invoice} />
     </PageColumn>
   )

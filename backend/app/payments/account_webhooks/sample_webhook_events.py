@@ -12,10 +12,9 @@ from pydantic import JsonValue
 
 from app.payments.account_webhooks.enums import WebhookTestEventType
 from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.chain_presenter import ChainPresenter
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
-from app.payments.chains.service import ChainsService
+from app.payments.chains.service import ChainsService, present_asset, present_chain
 from app.payments.invoice_schedules.models import DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS
 from app.payments.invoices.enums import (
     SETTLED_BY_PAYMENT_STATUSES,
@@ -74,7 +73,6 @@ class SampleWebhookEventBuilder:
         self.chains_service = chains_service
         self.public_base_url = public_base_url
         self.destination_address = destination_address
-        self.chain_presenter = ChainPresenter()
         self.decimal_amount_formatter = DecimalAmountFormatter()
 
     def choose_sample_chain(self) -> EVMChainConfiguration:
@@ -194,8 +192,9 @@ class SampleWebhookEventBuilder:
             is_partial_payment_accepted=False,
             has_late_payment=event_type == "invoice.late_payment",
             is_sweep_blocked=event_type == "invoice.sweep_failed",
-            chain=self.chain_presenter.present_chain(chain),
-            asset=self.chain_presenter.present_asset(asset),
+            is_network_off=False,
+            chain=present_chain(chain),
+            asset=present_asset(asset),
             payment_options=[],
             deposit_address=SAMPLE_DEPOSIT_ADDRESS,
             amount_due=self.decimal_amount_formatter.format_decimal_text(amount_due),
@@ -266,7 +265,7 @@ class SampleWebhookEventBuilder:
         deposit_address_response = DepositAddressResponse(
             id=SAMPLE_STATIC_DEPOSIT_ADDRESS_ID,
             customer_reference=SAMPLE_CUSTOMER_REFERENCE,
-            chain=self.chain_presenter.present_chain(chain),
+            chain=present_chain(chain),
             asset_symbols=[asset.symbol],
             address=SAMPLE_DEPOSIT_ADDRESS,
             destination_address=self.destination_address,

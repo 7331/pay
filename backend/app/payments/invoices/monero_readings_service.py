@@ -13,7 +13,6 @@ from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import SETTLED_BY_PAYMENT_STATUSES, InvoiceEventType, InvoiceStatus
 from app.payments.invoices.invoice_rules import InvoiceRules
-from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
 from app.payments.invoices.wiring import InvoiceWiring
 
@@ -22,9 +21,9 @@ logger = structlog.get_logger(__name__)
 
 class MoneroReadingsService:
     def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
-        self.repository = InvoiceRepository(session=session)
         self.chain_readings_service = ChainReadingsService(session, redis=redis, wiring=wiring)
         self.invoice_service = self.chain_readings_service.invoice_service
+        self.repository = self.invoice_service.repository
         self.invoice_rules = InvoiceRules()
 
     async def apply_monero_payments(
@@ -165,12 +164,13 @@ class MoneroReadingsService:
             await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.SEEN)
 
     async def record_held_event(self, invoice: Invoice) -> None:
-        if await self.count_events(invoice, event_type=InvoiceEventType.PAYMENT_HELD) == 0:
-            logger.warning(
-                "A Monero output's check on a second node operator disagreed; the invoice is held at confirming",
-                invoice_id=invoice.id,
-            )
-            await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.PAYMENT_HELD)
+        if await self.count_events(invoice, event_type=InvoiceEventType.PAYMENT_HELD) > 0:
+            return
+        logger.warning(
+            "A Monero output's check on a second node operator disagreed; the invoice is held at confirming",
+            invoice_id=invoice.id,
+        )
+        await self.invoice_service.record_invoice_event(invoice, event_type=InvoiceEventType.PAYMENT_HELD)
 
     # Late payments
 

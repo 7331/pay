@@ -104,7 +104,7 @@ function SignedInAccountSettings({ accountSession }: { accountSession: AccountSe
             valueIsMonospace
             onOpen={() => setOpenedSheet("payout_address")}
           />
-          <AccountSettingsRow id="settings_accepted_coins_row" title="Coins and networks" valueText={acceptedCoinsText} onOpen={() => setOpenedSheet("accepted_coins")} />
+          <AccountSettingsRow id="settings_accepted_coins_row" title="Coins and networks" valueText={acceptedCoinsText || "None"} onOpen={() => setOpenedSheet("accepted_coins")} />
         </ItemGroup>
         <SettingsGroupHeading>Payer page</SettingsGroupHeading>
         <ItemGroup id="settings_payer_page_rows" className="gap-0 rounded-2xl border">

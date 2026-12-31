@@ -1,3 +1,7 @@
+"""Makes the OpenAPI document say what the server really sends. FastAPI documents a 422 we never send (we answer 400
+``validation_error``) and knows nothing of the sign-in and rate limit errors. The document is not served:
+``tools/dump_openapi.py`` writes it to a file."""
+
 from typing import TypedDict
 
 from fastapi import FastAPI
@@ -14,7 +18,7 @@ from app.shared.openapi_error_responses import (
     RETRY_AFTER_HEADER,
     RETRY_AFTER_HEADER_NAME,
 )
-from app.shared.request import RequestReader
+from app.shared.request import dependant_calls
 
 BAD_REQUEST_RESPONSE_NAME = "BadRequest"
 UNAUTHORIZED_RESPONSE_NAME = "Unauthorized"
@@ -72,140 +76,143 @@ SHARED_ERROR_RESPONSES: dict[str, OpenAPIResponse] = {
 }
 
 
-class OpenAPIContract:
-    """Makes the OpenAPI document say what the server really sends. FastAPI documents a 422 we never send (we answer 400
-    ``validation_error``) and knows nothing of the sign-in and rate limit errors. The document is not served:
-    ``tools/dump_openapi.py`` writes it to a file."""
+def name_operation_after_handler(route: APIRoute) -> str:
+    """The handler's own name as the operation id, so a generated client's functions read like the server's."""
+    return route.name
 
-    def name_operation_after_handler(self, route: APIRoute) -> str:
-        """The handler's own name as the operation id, so a generated client's functions read like the server's."""
-        return route.name
 
-    def strip_schema_titles(self, openapi_schema: dict[str, object]) -> None:
-        """Drops the ``title`` keyword pydantic writes on every model and field: it repeats the name it sits under and
-        no generated client reads it. Only ``paths`` and ``components`` are walked, so the document's own ``info.title``
-        stays."""
-        for section_name in ("paths", "components"):
-            self.strip_titles_below(openapi_schema.get(section_name))
+def strip_title_keyword(schema_object: dict[str, object]) -> None:
+    match schema_object.get("title"):
+        case str():
+            del schema_object["title"]
 
-    def strip_titles_below(self, node: object) -> None:
-        """The walk of ``strip_schema_titles``. A ``properties`` map's keys are property names, not keywords, so a
-        property called ``title`` is stepped over and kept."""
-        match node:
-            case dict():
-                self.strip_title_keyword(node)
-                for key, value in node.items():
-                    match key, value:
-                        case "properties", dict():
-                            for property_schema in value.values():
-                                self.strip_titles_below(property_schema)
-                        case _:
-                            self.strip_titles_below(value)
-            case list():
-                for item in node:
-                    self.strip_titles_below(item)
 
-    def strip_title_keyword(self, schema_object: dict[str, object]) -> None:
-        match schema_object.get("title"):
-            case str():
-                del schema_object["title"]
+def strip_titles_below(node: object) -> None:
+    """The walk of ``strip_schema_titles``. A ``properties`` map's keys are property names, not keywords, so a
+    property called ``title`` is stepped over and kept."""
+    match node:
+        case dict():
+            strip_title_keyword(node)
+            for key, value in node.items():
+                match key, value:
+                    case "properties", dict():
+                        for property_schema in value.values():
+                            strip_titles_below(property_schema)
+                    case _:
+                        strip_titles_below(value)
+        case list():
+            for item in node:
+                strip_titles_below(item)
 
-    def is_rate_limited_path(self, path: str) -> bool:
-        """The paths ``RateLimitRequestsMiddleware`` budgets: all but the ones it lets through unbudgeted."""
-        return path not in UNLIMITED_PATHS and not path.startswith(UNLIMITED_PREFIX)
 
-    def reference_shared_response(self, response_name: str) -> OpenAPIResponse:
-        return {"$ref": f"#/components/responses/{response_name}"}
+def strip_schema_titles(openapi_schema: dict[str, object]) -> None:
+    """Drops the ``title`` keyword pydantic writes on every model and field: it repeats the name it sits under and
+    no generated client reads it. Only ``paths`` and ``components`` are walked, so the document's own ``info.title``
+    stays."""
+    for section_name in ("paths", "components"):
+        strip_titles_below(openapi_schema.get(section_name))
 
-    def find_optional_session_operations(self, application: FastAPI) -> frozenset[tuple[str, str]]:
-        """The ``(path, method)`` of every route that depends on ``find_optional_account_access``: it works signed out
-        and uses the session cookie only when one is live."""
-        operations: set[tuple[str, str]] = set()
-        for route_context in iter_route_contexts(application.routes):
-            route = route_context.original_route
-            path_format = route_context.path_format
-            match route:
-                case APIRoute() if (
-                    path_format is not None
-                    and route_context.methods
-                    and RequestReader().dependant_calls(route.dependant, dependency_call=find_optional_account_access)
-                ):
-                    operations.update((path_format, method.lower()) for method in route_context.methods)
-        return frozenset(operations)
 
-    def document_operation_errors(
-        self,
-        operation: OpenAPIOperation,
-        *,
-        path: str,
-        method: str,
-        optional_session_operations: frozenset[tuple[str, str]],
-    ) -> None:
-        """Replaces the generated 422 with the real 400 and adds the errors the auth and the rate limiter send."""
-        responses = operation.setdefault("responses", {})
-        if responses.pop("422", None) is not None:
-            responses.setdefault("400", self.reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
-        if security_requirements := operation.get("security"):
-            # One route may read the cookie through two dependencies; FastAPI then lists its requirement twice.
-            security_requirements = [
-                requirement
-                for index, requirement in enumerate(security_requirements)
-                if requirement not in security_requirements[:index]
-            ]
-            if (path, method) in optional_session_operations:
-                # An empty requirement object: no credentials needed (OpenAPI 3.1, Security Requirement Object). Signed
-                # out is fine here, and a dead session counts as signed out: never a 401.
-                security_requirements.append({})
-            else:
-                responses.setdefault("401", self.reference_shared_response(UNAUTHORIZED_RESPONSE_NAME))
-            # The session's Origin check runs only on methods that change something.
-            if method.upper() not in SAFE_HTTP_METHODS:
-                responses.setdefault("400", self.reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
-            operation["security"] = security_requirements
-        if self.is_rate_limited_path(path):
-            # The limiter answers any such route with ``rate_limited``; a route that lists its own 429 codes gets it added.
-            if (own_rate_limited_response := responses.get("429")) is None:
-                responses["429"] = self.reference_shared_response(RATE_LIMITED_RESPONSE_NAME)
-            elif "`rate_limited`" not in own_rate_limited_response.get("description", "`rate_limited`"):
-                own_rate_limited_response["description"] = (
-                    own_rate_limited_response["description"].removesuffix(".") + ", `rate_limited`."
+def is_rate_limited_path(path: str) -> bool:
+    """The paths ``RateLimitRequestsMiddleware`` budgets: all but the ones it lets through unbudgeted."""
+    return path not in UNLIMITED_PATHS and not path.startswith(UNLIMITED_PREFIX)
+
+
+def reference_shared_response(response_name: str) -> OpenAPIResponse:
+    return {"$ref": f"#/components/responses/{response_name}"}
+
+
+def find_optional_session_operations(application: FastAPI) -> frozenset[tuple[str, str]]:
+    """The ``(path, method)`` of every route that depends on ``find_optional_account_access``: it works signed out
+    and uses the session cookie only when one is live."""
+    operations: set[tuple[str, str]] = set()
+    for route_context in iter_route_contexts(application.routes):
+        route = route_context.original_route
+        path_format = route_context.path_format
+        match route:
+            case APIRoute() if (
+                path_format is not None
+                and route_context.methods
+                and dependant_calls(route.dependant, dependency_call=find_optional_account_access)
+            ):
+                operations.update((path_format, method.lower()) for method in route_context.methods)
+    return frozenset(operations)
+
+
+def document_operation_errors(
+    operation: OpenAPIOperation,
+    *,
+    path: str,
+    method: str,
+    optional_session_operations: frozenset[tuple[str, str]],
+) -> None:
+    """Replaces the generated 422 with the real 400 and adds the errors the auth and the rate limiter send."""
+    responses = operation.setdefault("responses", {})
+    if responses.pop("422", None) is not None:
+        responses.setdefault("400", reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
+    if security_requirements := operation.get("security"):
+        # One route may read the cookie through two dependencies; FastAPI then lists its requirement twice.
+        security_requirements = [
+            requirement
+            for index, requirement in enumerate(security_requirements)
+            if requirement not in security_requirements[:index]
+        ]
+        if (path, method) in optional_session_operations:
+            # An empty requirement object: no credentials needed (OpenAPI 3.1, Security Requirement Object). Signed
+            # out is fine here, and a dead session counts as signed out: never a 401.
+            security_requirements.append({})
+        else:
+            responses.setdefault("401", reference_shared_response(UNAUTHORIZED_RESPONSE_NAME))
+        # The session's Origin check runs only on methods that change something.
+        if method.upper() not in SAFE_HTTP_METHODS:
+            responses.setdefault("400", reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
+        operation["security"] = security_requirements
+    if is_rate_limited_path(path):
+        # The limiter answers any such route with ``rate_limited``; a route that lists its own 429 codes gets it added.
+        if (own_rate_limited_response := responses.get("429")) is None:
+            responses["429"] = reference_shared_response(RATE_LIMITED_RESPONSE_NAME)
+        elif (
+            description := own_rate_limited_response.get("description")
+        ) is not None and "`rate_limited`" not in description:
+            own_rate_limited_response["description"] = description.removesuffix(".") + ", `rate_limited`."
+
+
+def replace_event_stream_item_schemas_with_text(operation: OpenAPIOperation) -> None:
+    """Describes an event stream as plain text. FastAPI writes ``itemSchema``, which exists only since OpenAPI 3.2
+    (https://spec.openapis.org/oas/v3.2.0.html#media-type-object), and this document says 3.1."""
+    for response in operation["responses"].values():
+        match response:
+            case {"content": {"text/event-stream": {"itemSchema": _} as event_stream_content}}:
+                del event_stream_content["itemSchema"]
+                event_stream_content["schema"] = {"type": "string"}
+
+
+def install_openapi_contract(application: FastAPI) -> None:
+    """Wraps ``application.openapi`` (FastAPI's documented override point,
+    https://fastapi.tiangolo.com/how-to/extending-openapi/) so the generated document carries the real error
+    contract. The result is cached on the application like FastAPI's own."""
+    generate_default_openapi = application.openapi
+
+    def generate_contract_openapi() -> dict[str, object]:
+        if application.openapi_schema is not None:
+            return application.openapi_schema
+        openapi_schema = generate_default_openapi()
+        components = openapi_schema.setdefault("components", {})
+        component_schemas = components.setdefault("schemas", {})
+        component_schemas.pop("HTTPValidationError", None)
+        component_schemas.pop("ValidationError", None)
+        component_schemas[ERROR_SCHEMA_NAME] = ERROR_SCHEMA
+        components.setdefault("responses", {}).update(SHARED_ERROR_RESPONSES)
+        components.setdefault("headers", {})[RETRY_AFTER_HEADER_NAME] = RETRY_AFTER_HEADER
+        optional_session_operations = find_optional_session_operations(application)
+        for path, path_item in openapi_schema["paths"].items():
+            for method, operation in path_item.items():
+                document_operation_errors(
+                    operation, path=path, method=method, optional_session_operations=optional_session_operations
                 )
+                replace_event_stream_item_schemas_with_text(operation)
+        strip_schema_titles(openapi_schema)
+        application.openapi_schema = openapi_schema
+        return openapi_schema
 
-    def replace_event_stream_item_schemas_with_text(self, operation: OpenAPIOperation) -> None:
-        """Describes an event stream as plain text. FastAPI writes ``itemSchema``, which exists only since OpenAPI 3.2
-        (https://spec.openapis.org/oas/v3.2.0.html#media-type-object), and this document says 3.1."""
-        for response in operation["responses"].values():
-            match response:
-                case {"content": {"text/event-stream": {"itemSchema": _} as event_stream_content}}:
-                    del event_stream_content["itemSchema"]
-                    event_stream_content["schema"] = {"type": "string"}
-
-    def install_openapi_contract(self, application: FastAPI) -> None:
-        """Wraps ``application.openapi`` (FastAPI's documented override point,
-        https://fastapi.tiangolo.com/how-to/extending-openapi/) so the generated document carries the real error
-        contract. The result is cached on the application like FastAPI's own."""
-        generate_default_openapi = application.openapi
-
-        def generate_contract_openapi() -> dict[str, object]:
-            if application.openapi_schema is not None:
-                return application.openapi_schema
-            openapi_schema = generate_default_openapi()
-            components = openapi_schema.setdefault("components", {})
-            component_schemas = components.setdefault("schemas", {})
-            component_schemas.pop("HTTPValidationError", None)
-            component_schemas.pop("ValidationError", None)
-            component_schemas[ERROR_SCHEMA_NAME] = ERROR_SCHEMA
-            components.setdefault("responses", {}).update(SHARED_ERROR_RESPONSES)
-            components.setdefault("headers", {})[RETRY_AFTER_HEADER_NAME] = RETRY_AFTER_HEADER
-            optional_session_operations = self.find_optional_session_operations(application)
-            for path, path_item in openapi_schema["paths"].items():
-                for method, operation in path_item.items():
-                    self.document_operation_errors(
-                        operation, path=path, method=method, optional_session_operations=optional_session_operations
-                    )
-                    self.replace_event_stream_item_schemas_with_text(operation)
-            self.strip_schema_titles(openapi_schema)
-            application.openapi_schema = openapi_schema
-            return openapi_schema
-
-        application.openapi = generate_contract_openapi  # ty: ignore[invalid-assignment]  # FastAPI's override point
+    application.openapi = generate_contract_openapi  # ty: ignore[invalid-assignment]  # FastAPI's override point

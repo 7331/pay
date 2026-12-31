@@ -20,6 +20,7 @@ pub struct ChainHealthSnapshot {
     pub node_count: usize,
     /// Operators with at least one node whose last call succeeded.
     pub healthy_operator_count: usize,
+    pub trusted_node_is_healthy: bool,
     /// The tip the last completed tick read from its preferred node; `None` until a tick completed.
     pub tip_height: Option<u64>,
     /// The lower of that tip and the tip a node of another operator reported in the same tick: what final counting
@@ -41,6 +42,7 @@ pub struct ChainHealthReport {
     pub ok: bool,
     pub node_count: usize,
     pub healthy_operator_count: usize,
+    pub trusted_node_is_healthy: bool,
     pub tip_height: Option<u64>,
     pub confirmed_tip_height: Option<u64>,
     pub scanned_height: Option<u64>,
@@ -70,6 +72,7 @@ impl ChainHealthSnapshot {
             ok: tick_is_recent && self.unusable_wallet_count == 0,
             node_count: self.node_count,
             healthy_operator_count: self.healthy_operator_count,
+            trusted_node_is_healthy: self.trusted_node_is_healthy,
             tip_height: self.tip_height,
             confirmed_tip_height: self.confirmed_tip_height,
             scanned_height: self.scanned_height,

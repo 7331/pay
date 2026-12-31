@@ -163,7 +163,7 @@ class InvoiceScheduleScenarios:
                 session_list.status_code == 200 and session_list.json() == {"items": [], "next_cursor": None},
                 message=f"list by session: {session_list.status_code} {session_list.text[:200]}",
             )
-            schedules = InvoiceSchedules(self.stack, bearer_headers=merchant.bearer_headers)
+            schedules = InvoiceSchedules(self.stack, bearer_headers={"Authorization": f"Bearer {merchant.api_token}"})
             action_captures, summary = await self.run_daily_schedule(schedules, webhook_secret=merchant.webhook_secret)
             documented_captures, order_ids = await self.run_documented_and_counted_schedules(schedules)
             docs_responses_path = DocsResponses(self.stack).write(

@@ -7,6 +7,7 @@ import { motion } from "motion/react"
 import { useEffect, useRef, useState } from "react"
 
 import { CoinLogo } from "@/components/coin_logo"
+import { NetworkDelayedAlert } from "@/components/network_delayed_alert"
 import { PageColumn } from "@/components/page_column"
 import { RiseInEntrance } from "@/components/rise_in_entrance"
 import { RollingNumberText } from "@/components/rolling_number_text"
@@ -326,6 +327,7 @@ export function InvoiceSendPaymentScreen({
         <InvoiceNote invoice={invoice} className="mt-1" />
         {/* Up here, in view: a payer who sent the wrong coin must not think it vanished. */}
         <StrayPaymentAlert invoice={invoice} className="mt-3" />
+        <NetworkDelayedAlert chain={chain} className="mt-3" />
         {isUnderpaid ? (
           // The heading stays for screen readers; this says it in words a payer reads, with the two amounts once each.
           <Alert data-testid="invoice_underpaid_line" className="mt-3 border-warning/40 bg-warning/10 text-foreground">

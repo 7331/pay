@@ -11,19 +11,20 @@ from app.payments.chains.models import AssetConfiguration
 from app.payments.invoices.enums import SETTLED_BY_PAYMENT_STATUSES, InvoiceStatus
 from app.payments.invoices.models import InvoiceSnapshot
 from app.payments.invoices.tables import Invoice, InvoicePayment
-from app.payments.price_quotes.quote_facts_service import QuoteFactsService
+from app.payments.price_quotes.service import get_asset_price_in_fiat
 from app.shared.base_unit_converter import BaseUnitConverter
 
 HUNDRED = Decimal(100)
 
 
 class CreditPrices(BaseModel):
-    """Prices a credit is valued at: fiat units (of the invoice's currency) and USD, each per whole asset unit."""
+    """Prices a credit is valued at: fiat units (of a fiat invoice's currency, None on a coin-priced invoice) and USD,
+    each per whole asset unit."""
 
     model_config = ConfigDict(frozen=True)
 
-    asset_price_in_fiat: Decimal
     asset_price_usd: Decimal
+    asset_price_in_fiat: Decimal | None = None
 
 
 class SenderRefundable(BaseModel):
@@ -69,15 +70,17 @@ class InvoiceAccountingService:
         was_paid = invoice.status in SETTLED_BY_PAYMENT_STATUSES
         share_to_pay = 1 - invoice.accuracy_percent / HUNDRED
         if invoice.fiat_amount is not None:
+            if (asset_price_in_fiat := prices.asset_price_in_fiat) is None:
+                raise ValueError(f"invoice {invoice.id} needs a fiat price to credit")
             credited_fiat = invoice.credited_fiat_amount + (
-                self.convert_to_whole_units(credit_base_units, decimals=asset.decimals) * prices.asset_price_in_fiat
+                self.convert_to_whole_units(credit_base_units, decimals=asset.decimals) * asset_price_in_fiat
             )
             is_paid = was_paid or credited_fiat >= invoice.fiat_amount * share_to_pay
             invoice.credited_fiat_amount = credited_fiat
             if was_paid:
                 invoice.excess_base_units += credit_base_units
             elif is_paid and (over_fiat := credited_fiat - invoice.fiat_amount) > 0:
-                over_base_units = (over_fiat / prices.asset_price_in_fiat).scaleb(asset.decimals)
+                over_base_units = (over_fiat / asset_price_in_fiat).scaleb(asset.decimals)
                 invoice.excess_base_units += min(credit_base_units, int(over_base_units.to_integral_value(ROUND_FLOOR)))
         else:
             due = self.get_crypto_amount(invoice)
@@ -114,7 +117,7 @@ class InvoiceAccountingService:
             remaining = 0
         else:
             remaining = BaseUnitConverter().ceil_to_base_units(
-                remaining_fiat / QuoteFactsService().get_asset_price_in_fiat(snapshot.latest_quote),
+                remaining_fiat / get_asset_price_in_fiat(snapshot.latest_quote),
                 decimals=asset.decimals,
                 quote_decimals=asset.quote_decimals,
             )

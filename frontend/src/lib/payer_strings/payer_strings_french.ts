@@ -31,6 +31,7 @@ export const frenchPayerStrings: TranslatedPayerStrings = {
   statusChooseHowToPay: "Choisissez comment payer",
   statusExpired: "Expirée",
   statusTimesUp: "Temps écoulé",
+  statusNetworkOff: "Ce réseau est désactivé",
   statusAwaitingPayment: "En attente de paiement",
   statusConfirming: "Confirmation",
   statusRefundHeldUp: "Remboursement bloqué",
@@ -126,6 +127,7 @@ export const frenchPayerStrings: TranslatedPayerStrings = {
 
   confirmingReceived: (amountText) => `${amountText} reçus.`,
   finalInAFewSeconds: "Définitif dans quelques secondes.",
+  networkDelayed: (chainName) => `${chainName} rencontre des problèmes en ce moment, votre paiement peut donc mettre plus de temps à apparaître.`,
   usuallyFinalWithinMinutes: (minuteCount) => `Définitif en général en ${describeMinuteCount(minuteCount)} environ.`,
   moneroInPool: (minuteCount) => `Votre paiement est dans le pool Monero. La confirmation commence au prochain bloc, dans ${describeMinuteCount(minuteCount)} environ.`,
   moneroFinalAnyMoment: (amountText) => `${amountText} reçus. Définitif d'un instant à l'autre.`,
@@ -144,6 +146,7 @@ export const frenchPayerStrings: TranslatedPayerStrings = {
   underpaidRefundCantBeChecked: "Impossible de vérifier un remboursement pour l'instant. Réessayez dans quelques minutes.",
   checkingLastSecondPayment: "Recherche d'un paiement de dernière seconde. N'envoyez rien maintenant.",
   linkExpiredAskForNew: "Ce lien a expiré. Demandez-en un nouveau au vendeur.",
+  networkOffDontSend: "N'envoyez rien pour l'instant : personne ne verrait le paiement. Demandez un nouveau lien au vendeur, ou parlez-lui d'un paiement déjà envoyé.",
   yourAmountWentBackTo: (amountText, recipientText) => `Vos ${amountText} sont retournés à ${recipientText}`,
   yourAmountGoingBackTo: (amountText, recipientText) => `Vos ${amountText} sont en route vers ${recipientText}.`,
   refundHeldUpSellerFollowsUp: "Le remboursement est bloqué. Le vendeur s'en occupe.",
@@ -233,7 +236,7 @@ export const frenchPayerStrings: TranslatedPayerStrings = {
   tooManyPeoplePayingNow: "Trop de personnes paient en ce moment. Réessayez dans quelques minutes.",
   linkCantTakePaymentsNow: "Ce lien ne peut pas recevoir de paiement pour l'instant. Contactez le vendeur.",
   amountTooSmallForCoin: "Ce montant est trop petit pour cette crypto. Choisissez-en une autre.",
-  interfaceLabels: { sandboxBanner: "Sandbox : argent de testnet uniquement", closeButton: "Fermer", loading: "Chargement" },
+  interfaceLabels: { closeButton: "Fermer", loading: "Chargement" },
   errors: {
     cantReachServer: "Serveur injoignable. Vérifiez votre connexion.",
     tooManyTries: (waitText) => `Trop d'essais depuis votre réseau. Attendez ${waitText} et réessayez.`,

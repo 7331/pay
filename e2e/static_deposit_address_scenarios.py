@@ -117,9 +117,10 @@ class StaticDepositAddressScenarios:
         await webhook_receiver.start(receiver_environment={})
         try:
             merchant = await self.stack.sign_up_merchant(payout_address)
-            addresses = StaticDepositAddresses(self.stack, bearer_headers=merchant.bearer_headers)
+            bearer_headers = {"Authorization": f"Bearer {merchant.api_token}"}
+            addresses = StaticDepositAddresses(self.stack, bearer_headers=bearer_headers)
             static_deposit_address = await self.create_customer_address_twice(
-                customer_reference, bearer_headers=merchant.bearer_headers, payout_address=payout_address
+                customer_reference, bearer_headers=bearer_headers, payout_address=payout_address
             )
             static_deposit_address_id = str(static_deposit_address["id"])
             deposit_address = str(static_deposit_address["address"])
@@ -154,7 +155,7 @@ class StaticDepositAddressScenarios:
             await self.check_payment_webhook(
                 static_deposit_address_id, webhook_secret=merchant.webhook_secret, payment_hash=first_payment_hash
             )
-            await self.check_token_events(static_deposit_address_id, bearer_headers=merchant.bearer_headers)
+            await self.check_token_events(static_deposit_address_id, bearer_headers=bearer_headers)
             await self.move_to_cold_tier(static_deposit_address_id)
             self.checks.require(
                 datetime.now(UTC) - await self.read_last_received_at(static_deposit_address_id) > COLD_TIER_AGE / 2,

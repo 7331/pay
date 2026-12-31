@@ -5,6 +5,7 @@ import { ArrowLeft } from "lucide-react"
 import type { ReactNode } from "react"
 
 import { ErrorAlert } from "@/components/error_alert"
+import { NetworkDelayedAlert } from "@/components/network_delayed_alert"
 import { RiseInEntrance } from "@/components/rise_in_entrance"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -41,6 +42,7 @@ export function CoinNetworkPayFooter({
     : payerStrings.payWithCoinOnChain(asset.symbol, chain.name)
   return (
     <RiseInEntrance className="flex flex-col gap-2">
+      <NetworkDelayedAlert chain={chain} />
       <ErrorAlert>{errorMessage}</ErrorAlert>
       <Button
         id="pay_with_coin_button"

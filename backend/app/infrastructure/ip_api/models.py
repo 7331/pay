@@ -5,20 +5,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.infrastructure.ip_api.enums import IPAPIFailureKind
 
 
-class IPAPIRecord(BaseModel):
-    """The two fields that say whether a lookup worked. Any JSON object is one: both are typed ``object`` because a wrong
-    type in either is a failed lookup of its own kind, not an unreadable body."""
-
-    model_config = ConfigDict(frozen=True)
-
-    status: object = None
-    message: object = None
-
-
 class IPAddressReputation(BaseModel):
     """``proxy`` covers proxies, VPNs and Tor exits; ``hosting`` covers data centres (https://members.ip-api.com/docs/json)."""
 
-    model_config = ConfigDict(frozen=True, populate_by_name=True)
+    model_config = ConfigDict(frozen=True, validate_by_name=True)
 
     proxy: bool
     hosting: bool

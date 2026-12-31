@@ -226,7 +226,10 @@ class QuantityLinkPageScenarios:
                 "note": "Browser e2e: the last one",
             },
         )
-        race_link_reply.raise_for_status()
+        self.checks.require(
+            race_link_reply.status_code == 201,
+            message=f"race link: {race_link_reply.status_code} {race_link_reply.text}",
+        )
         race_link_id = str(race_link_reply.json()["id"])
         race_replies = await self.request_last_slot_twice_at_once(race_link_id)
         race_statuses = sorted(reply.status_code for reply in race_replies)

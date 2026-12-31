@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the backend image from this checkout and start the production stack (migrate, then api and watcher, and the
-# Monero sidecar when the env file sets PAY_MONERO_SIDECAR_URL).
+# Monero sidecar when the env file sets PAY_MONERO_SIDECAR_URL, and a Monero node when it names monerod as trusted).
 # Usage: deploy/deploy.sh   (from any directory; settings in PAY_DEPLOY_ENVIRONMENT_FILE, deploy/host_paths.env)
 # No rollback: a bad release is fixed forward with a new commit.
 set -euo pipefail
@@ -32,8 +32,7 @@ fi
 compose=(docker compose -p pay-7331 --env-file "${environment_file}"
   -f "${repository_root}/docker-compose.yml" -f "${repository_root}/deploy/docker-compose.production.yml")
 services=(postgres redis migrate api watcher)
-# A watcher told where the Monero sidecar is needs it running, or its Monero ticks write no heartbeat and `up --wait`
-# fails: with a non-empty PAY_MONERO_SIDECAR_URL the monero profile is built and xmr-scanner started too, before the
+# A watcher told where the Monero sidecar is needs it running, or no Monero payment is seen: with a non-empty PAY_MONERO_SIDECAR_URL the monero profile is built and xmr-scanner started too, before the
 # watcher (its depends_on). Reads whether the variable has a value, never prints it.
 if grep -qE '^PAY_MONERO_SIDECAR_URL=("[^"]+"|'"'"'[^'"'"']+'"'"'|[^"'"'"'[:space:]#])' "${environment_file}"; then
   compose+=(--profile monero)
@@ -41,6 +40,11 @@ if grep -qE '^PAY_MONERO_SIDECAR_URL=("[^"]+"|'"'"'[^'"'"']+'"'"'|[^"'"'"'[:spac
   # The sidecar runs as nonroot and bind-mounts this public configuration read-only. A checkout created under
   # umask 077 otherwise leaves the host file unreadable to it, so its first boot exits before serving health.
   chmod a+r "${repository_root}/backend/chains.toml"
+fi
+# Naming the stack's own Monero node starts it too. It needs a disk with well over 105 GiB free (docker-compose.yml).
+if grep -qE '^PAY_TRUSTED_MONERO_NODE_URLS_MONERO=.*//monerod:' "${environment_file}"; then
+  compose+=(--profile monero-node)
+  services+=(monerod)
 fi
 
 # A backup right before `migrate` is the way back from a migration gone wrong; one right after keeps the weekly

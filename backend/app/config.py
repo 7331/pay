@@ -18,21 +18,16 @@ class ApplicationSettings(BaseSettings):
     public_base_url: str = Field(validation_alias="PAY_PUBLIC_BASE_URL")
     # Comma-separated peer IPs whose X-Real-IP is the client IP (the host Caddy, app/shared/request.py); empty: none.
     trusted_proxy_addresses_text: str = Field(default="", validation_alias="PAY_TRUSTED_PROXY_ADDRESSES")
-    # true on the testnet sandbox (pay-sandbox.7331.org): every page tells the visitor that its money is testnet money
-    # (app/payments/pages/service.py marks the page for the app).
-    sandbox: bool = Field(default=False, validation_alias="PAY_SANDBOX")
 
 
-class ApplicationConfigurationReader:
+def read_application_settings() -> ApplicationSettings:
     """Checks the site's origin before opening any database or network connections."""
-
-    def read_application_settings(self) -> ApplicationSettings:
-        settings = ApplicationSettings()
-        settings.public_base_url = settings.public_base_url.strip().rstrip("/")
-        origin = urlsplit(settings.public_base_url)
-        if origin.scheme not in {"https", "http"} or not origin.hostname:
-            raise ValueError("PAY_PUBLIC_BASE_URL must be an https:// or http:// URL with a host")
-        return settings
+    settings = ApplicationSettings()
+    settings.public_base_url = settings.public_base_url.strip().rstrip("/")
+    origin = urlsplit(settings.public_base_url)
+    if origin.scheme not in {"https", "http"} or not origin.hostname:
+        raise ValueError("PAY_PUBLIC_BASE_URL must be an https:// or http:// URL with a host")
+    return settings
 
 
 class LogLevel(StrEnum):

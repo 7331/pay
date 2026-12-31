@@ -10,14 +10,14 @@ from eth_utils import function_signature_to_4byte_selector, to_checksum_address
 from hexbytes import HexBytes
 
 from app.infrastructure.deposit_factory_api.client import DepositFactoryAPIClient
+from app.infrastructure.evm_rpc_api import multicall3_codec
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.multicall3_codec import Multicall3Codec
 from app.infrastructure.safe_api.client import SafeAPIClient
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import EVMChainConfiguration
+from app.payments.settlements.configuration import OperatorKeyRing
 from app.payments.settlements.enums import OperationKind
 from app.payments.settlements.models import TransactionCall
-from app.payments.settlements.operator_keys import OperatorKeyRing
 from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 
 TRANSFER_SELECTOR = function_signature_to_4byte_selector("transfer(address,uint256)")
@@ -33,7 +33,6 @@ class OperationTransactionBuilder:
         self.factory_clients = factory_clients
         # A top-up sent for another key signs with that key's account, the module's delegate.
         self.operator_key_rings = operator_key_rings
-        self.multicall3_codec = Multicall3Codec()
         self.safe_api_client = SafeAPIClient()
 
     async def read_held_token_addresses(
@@ -51,7 +50,7 @@ class OperationTransactionBuilder:
             return listable_token_addresses
         results = await endpoint.aggregate3(
             [
-                self.multicall3_codec.encode_token_balance_call(token_address, holder_address=operation.deposit_address)
+                multicall3_codec.encode_token_balance_call(token_address, holder_address=operation.deposit_address)
                 for token_address in listable_token_addresses
             ],
             block_hash=None,
@@ -59,7 +58,7 @@ class OperationTransactionBuilder:
         return [
             token_address
             for token_address, result in zip(listable_token_addresses, results, strict=True)
-            if (balance := self.multicall3_codec.decode_uint256_result(result)) is None or balance > 0
+            if (balance := multicall3_codec.decode_uint256_result(result)) is None or balance > 0
         ]
 
     async def build_transaction_call(

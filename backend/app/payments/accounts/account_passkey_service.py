@@ -99,10 +99,12 @@ class AccountPasskeyService:
         )
         if challenge_row.account_id != account_access.account_id:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED)
-        verified_registration = self.account_service.verify_new_passkey(credential_json, challenge=challenge)
+        verified_registration, transports = self.account_service.verify_new_passkey(
+            credential_json, challenge=challenge
+        )
         account_passkey = await self.account_service.insert_verified_passkey(
             verified_registration,
-            credential_json=credential_json,
+            transports=transports,
             account_id=account_access.account_id,
             label=label,
         )
@@ -240,9 +242,11 @@ class AccountPasskeyService:
             raise HTTPException(
                 status_code=HTTPStatus.NOT_FOUND, detail=AccountErrorCode.PASSKEY_ENROLLMENT_LINK_NOT_FOUND
             )
-        verified_registration = self.account_service.verify_new_passkey(credential_json, challenge=challenge)
+        verified_registration, transports = self.account_service.verify_new_passkey(
+            credential_json, challenge=challenge
+        )
         account_passkey = await self.account_service.insert_verified_passkey(
-            verified_registration, credential_json=credential_json, account_id=account.id, label=label
+            verified_registration, transports=transports, account_id=account.id, label=label
         )
         await self.repository.mark_passkey_enrollment_link_used(enrollment_link.id, used_at=datetime.now(UTC))
         logger.info(

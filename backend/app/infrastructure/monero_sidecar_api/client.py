@@ -2,14 +2,14 @@
 they are never logged and never put in an error: a failure comes back as a ``MoneroSidecarFailureKind``."""
 
 import httpx
-from pydantic import BaseModel, Secret, ValidationError
+from pydantic import BaseModel, ConfigDict, Secret, ValidationError
+from pydantic_core import to_json
 import structlog
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import (
     MoneroChainHealth,
-    MoneroHealthResult,
-    MoneroSubaddressResult,
+    MoneroChainHealthEntry,
     MoneroTransactionCheck,
     MoneroWalletCheckResult,
 )
@@ -26,10 +26,26 @@ TRANSACTION_CHECKS_ROUTE = "/v1/transaction-checks"
 HTTP_STATUS_BAD_REQUEST = 400
 
 
+class MoneroSubaddressResponse(BaseModel):
+    """``POST /v1/subaddresses``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    subaddress: str
+
+
+class MoneroHealthResponse(BaseModel):
+    """``GET /healthz``: ``{"chains": [...]}``, one entry per chain the sidecar scans."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chains: list[MoneroChainHealthEntry]
+
+
 class MoneroSidecarAPIClient:
     """The xmr-scanner sidecar's HTTP API: Monero address and view key checks, subaddress
-    derivation, the scanner's chain health and txid checks, done in Rust on monero-oxide, never in Python. With an empty
-    ``base_url`` there is no sidecar, and every call answers ``not_configured``."""
+    derivation, the scanner's chain health and transaction checks, done in Rust on monero-oxide, never in Python. With
+    an empty ``base_url`` there is no sidecar, and every call answers ``not_configured``."""
 
     def __init__(self, *, http_client: httpx.AsyncClient, base_url: str) -> None:
         self.http_client = http_client
@@ -56,9 +72,11 @@ class MoneroSidecarAPIClient:
         """The parsed answer, or why there is none. ``not_configured`` and ``input_invalid`` (a 400) are not logged."""
         if not self.base_url:
             return MoneroSidecarFailureKind.NOT_CONFIGURED
+        content = to_json(json_body) if json_body is not None else None
+        headers = {"Content-Type": "application/json"} if content is not None else None
         try:
             response = await self.http_client.request(
-                method, f"{self.base_url}{route}", json=json_body, timeout=request_timeout
+                method, f"{self.base_url}{route}", content=content, headers=headers, timeout=request_timeout
             )
         except httpx.HTTPError:
             return self.report_sidecar_failure(MoneroSidecarFailureKind.UNREACHABLE, route=route)
@@ -95,11 +113,11 @@ class MoneroSidecarAPIClient:
         network: str,
         major_index: int,
         minor_index: int,
-    ) -> MoneroSubaddressResult | MoneroSidecarFailureKind:
-        return await self.request_sidecar(
+    ) -> str | MoneroSidecarFailureKind:
+        match await self.request_sidecar(
             SUBADDRESSES_ROUTE,
             method="POST",
-            result_model=MoneroSubaddressResult,
+            result_model=MoneroSubaddressResponse,
             json_body={
                 "network": network,
                 "primary_address": primary_address,
@@ -107,15 +125,19 @@ class MoneroSidecarAPIClient:
                 "major_index": major_index,
                 "minor_index": minor_index,
             },
-        )
+        ):
+            case MoneroSidecarFailureKind() as failure_kind:
+                return failure_kind
+            case MoneroSubaddressResponse(subaddress=subaddress):
+                return subaddress
 
     async def read_chain_health(self, chain_key: str) -> MoneroChainHealth | MoneroSidecarFailureKind:
         """The chain's entry of ``/healthz``; ``chain_not_followed`` when the sidecar does not scan the chain or has not
         completed a tick of it yet. Whether the scan is stale is the caller's call (``monero_scanner_health.py``)."""
-        match await self.request_sidecar(HEALTH_ROUTE, method="GET", result_model=MoneroHealthResult):
+        match await self.request_sidecar(HEALTH_ROUTE, method="GET", result_model=MoneroHealthResponse):
             case MoneroSidecarFailureKind() as failure_kind:
                 return failure_kind
-            case MoneroHealthResult(chains=chain_entries):
+            case MoneroHealthResponse(chains=chain_entries):
                 pass
         for chain_entry in chain_entries:
             if (
@@ -123,16 +145,26 @@ class MoneroSidecarAPIClient:
                 and chain_entry.tip_height is not None
                 and chain_entry.last_completed_tick_at is not None
             ):
-                return MoneroChainHealth(**chain_entry.model_dump())
+                return MoneroChainHealth(
+                    chain_key=chain_entry.chain_key,
+                    healthy_operator_count=chain_entry.healthy_operator_count,
+                    trusted_node_is_healthy=chain_entry.trusted_node_is_healthy,
+                    tip_height=chain_entry.tip_height,
+                    confirmed_tip_height=chain_entry.confirmed_tip_height,
+                    scanned_height=chain_entry.scanned_height,
+                    last_completed_tick_at=chain_entry.last_completed_tick_at,
+                    unusable_wallet_count=chain_entry.unusable_wallet_count,
+                    confirmed_tip_lagging_since=chain_entry.confirmed_tip_lagging_since,
+                )
         return self.report_sidecar_failure(MoneroSidecarFailureKind.CHAIN_NOT_FOLLOWED, route=HEALTH_ROUTE)
 
     async def check_transaction(
-        self, chain_key: str, *, txid: str, invoice_id: str
+        self, chain_key: str, *, transaction_id: str, invoice_id: str
     ) -> MoneroTransactionCheck | MoneroSidecarFailureKind:
         return await self.request_sidecar(
             TRANSACTION_CHECKS_ROUTE,
             method="POST",
             result_model=MoneroTransactionCheck,
-            json_body={"chain_key": chain_key, "txid": txid, "invoice_id": invoice_id},
+            json_body={"chain_key": chain_key, "txid": transaction_id, "invoice_id": invoice_id},
             request_timeout=TRANSACTION_CHECK_TIMEOUT,
         )

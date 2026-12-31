@@ -11,6 +11,14 @@ class ChainKind(StrEnum):
     MONERO = "monero"
 
 
+class ChainStatus(StrEnum):
+    """Whether payments on a network are noticed right now."""
+
+    WORKING = "working"
+    # The watcher has not read the network for a while: a payment made now counts once it reads again.
+    DELAYED = "delayed"
+
+
 class MoneroNetwork(StrEnum):
     """Explicit in every derivation and address: a stagenet address is never read as a mainnet one."""
 
@@ -32,6 +40,8 @@ class ChainErrorCode(StrEnum):
     # The chain is of the other kind (EVM or Monero), or a Monero invoice has no account with a Monero wallet.
     CHAIN_KIND_NOT_SUPPORTED = "chain_kind_not_supported"
     CHAIN_NOT_ENABLED = "chain_not_enabled"
+    # The account turned this chain off in its own settings.
+    CHAIN_TURNED_OFF = "chain_turned_off"
     # No deposit factory is configured on the chain yet.
     FACTORY_NOT_DEPLOYED = "factory_not_deployed"
     NO_ASSET_PICKED = "no_asset_picked"

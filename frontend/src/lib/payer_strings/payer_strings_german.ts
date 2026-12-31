@@ -31,6 +31,7 @@ export const germanPayerStrings: TranslatedPayerStrings = {
   statusChooseHowToPay: "Wähle, wie du zahlst",
   statusExpired: "Abgelaufen",
   statusTimesUp: "Zeit abgelaufen",
+  statusNetworkOff: "Dieses Netzwerk ist abgeschaltet",
   statusAwaitingPayment: "Warte auf Zahlung",
   statusConfirming: "Wird bestätigt",
   statusRefundHeldUp: "Rückzahlung hängt",
@@ -125,6 +126,7 @@ export const germanPayerStrings: TranslatedPayerStrings = {
 
   confirmingReceived: (amountText) => `${amountText} empfangen.`,
   finalInAFewSeconds: "In wenigen Sekunden endgültig.",
+  networkDelayed: (chainName) => `${chainName} hat gerade Probleme, deshalb kann es länger dauern, bis deine Zahlung erscheint.`,
   usuallyFinalWithinMinutes: (minuteCount) => `Meist in etwa ${describeMinuteCount(minuteCount)} endgültig.`,
   moneroInPool: (minuteCount) => `Deine Zahlung ist im Monero-Pool. Die Bestätigung beginnt mit dem nächsten Block, in etwa ${describeMinuteCount(minuteCount)}.`,
   moneroFinalAnyMoment: (amountText) => `${amountText} empfangen. Gleich endgültig.`,
@@ -143,6 +145,7 @@ export const germanPayerStrings: TranslatedPayerStrings = {
   underpaidRefundCantBeChecked: "Eine Rückzahlung lässt sich gerade nicht prüfen. Versuch es in ein paar Minuten erneut.",
   checkingLastSecondPayment: "Suche nach einer Zahlung in letzter Sekunde. Sende jetzt nichts.",
   linkExpiredAskForNew: "Dieser Link ist abgelaufen. Bitte den Verkäufer um einen neuen.",
+  networkOffDontSend: "Sende jetzt nichts: Niemand würde die Zahlung bemerken. Bitte den Verkäufer um einen neuen Link oder frag ihn nach einer Zahlung, die du schon gesendet hast.",
   yourAmountWentBackTo: (amountText, recipientText) => `Deine ${amountText} gingen zurück an ${recipientText}`,
   yourAmountGoingBackTo: (amountText, recipientText) => `Deine ${amountText} sind auf dem Weg zurück an ${recipientText}.`,
   refundHeldUpSellerFollowsUp: "Die Rückzahlung hängt. Der Verkäufer kümmert sich.",
@@ -229,7 +232,7 @@ export const germanPayerStrings: TranslatedPayerStrings = {
   tooManyPeoplePayingNow: "Gerade zahlen zu viele Leute. Versuch es in ein paar Minuten erneut.",
   linkCantTakePaymentsNow: "Dieser Link kann gerade keine Zahlungen annehmen. Kontaktiere den Verkäufer.",
   amountTooSmallForCoin: "Dieser Betrag ist zu klein für diese Coin. Wähle eine andere.",
-  interfaceLabels: { sandboxBanner: "Sandbox – nur Testnet-Geld", closeButton: "Schließen", loading: "Lädt" },
+  interfaceLabels: { closeButton: "Schließen", loading: "Lädt" },
   errors: {
     cantReachServer: "Server nicht erreichbar. Prüfe deine Verbindung.",
     tooManyTries: (waitText) => `Zu viele Versuche aus deinem Netzwerk. Warte ${waitText} und versuch es erneut.`,

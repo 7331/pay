@@ -16,9 +16,6 @@ from fork_stack import ForkStack
 import httpx
 import uvloop
 
-# Standalone runner, like the other manually invoked fork flows.
-# ruff: noqa: INP001
-
 UPTIME_FEED_ADDRESS = "0xFdB631F5EE196F0ed6FAa767959853A9F217697D"
 
 

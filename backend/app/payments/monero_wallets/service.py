@@ -13,7 +13,7 @@ import structlog
 
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
-from app.infrastructure.monero_sidecar_api.models import MoneroSubaddressResult, MoneroWalletCheckResult
+from app.infrastructure.monero_sidecar_api.models import MoneroWalletCheckResult
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
@@ -244,8 +244,7 @@ class MoneroWalletService:
             or await self.repository.find_active_wallet(account_id, chain_key=chain_key, lock=True)
         ) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=MoneroWalletErrorCode.MONERO_WALLET_MISSING)
-        wallet_value = self.present_wallet_value(wallet)
-        unreceived_minor_gap = self.count_unreceived_minors(wallet_value, last_received_minor=last_received_minor)
+        unreceived_minor_gap = max(wallet.next_minor_index - 1 - last_received_minor, 0)
         if unreceived_minor_gap >= wallet.confirmed_lookahead_minor_count - 1:
             logger.warning(
                 "No new Monero invoice was made: the gap past the last received output reached the lookahead limit",
@@ -258,7 +257,7 @@ class MoneroWalletService:
             )
         subaddress_minor = await self.repository.take_next_minor(wallet.id)
         logger.info("Monero subaddress minor allocated", wallet_id=wallet.id, subaddress_minor=subaddress_minor)
-        if self.is_past_lookahead_warning(wallet_value, last_received_minor=last_received_minor):
+        if unreceived_minor_gap >= wallet.confirmed_lookahead_minor_count - LOOKAHEAD_WARNING_MARGIN_MINOR_COUNT:
             logger.warning(
                 "A Monero wallet's gap of subaddresses past its last received output reached the lookahead warning",
                 wallet_id=wallet.id,
@@ -300,7 +299,7 @@ class MoneroWalletService:
                 raise HTTPException(
                     status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.MONERO_SIDECAR_UNAVAILABLE
                 )
-            case MoneroSubaddressResult(subaddress=subaddress):
+            case str() as subaddress:
                 pass
         if len(subaddress) != SUBADDRESS_LENGTH or not subaddress.startswith(
             SUBADDRESS_FIRST_CHARACTER_BY_NETWORK[wallet.network]

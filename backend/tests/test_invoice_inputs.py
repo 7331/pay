@@ -6,7 +6,7 @@ from unittest.mock import patch
 from fastapi.exceptions import RequestValidationError
 from pydantic import JsonValue, ValidationError
 
-from app.config import ApplicationConfigurationReader
+from app.config import read_application_settings
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
 from app.payments.invoice_schedules.models import CreateScheduleRequest
 from app.payments.invoices.configuration import InvoiceConfigurationReader
@@ -37,14 +37,13 @@ class ConfigurationTests(TestCase):
                 InvoiceConfigurationReader().read_invoice_settings()
 
     def test_public_origin_is_checked_and_trimmed_at_startup(self) -> None:
-        reader = ApplicationConfigurationReader()
         with patch.dict(os.environ, {"DATABASE_URL": "local", "REDIS_URL": "local"}, clear=True):
             os.environ["PAY_PUBLIC_BASE_URL"] = " HTTP://localhost:18080/// "
-            self.assertEqual(reader.read_application_settings().public_base_url, "HTTP://localhost:18080")
+            self.assertEqual(read_application_settings().public_base_url, "HTTP://localhost:18080")
             for value in ("https://", "https://[", "https://:8080", "ftp://shop.example"):
                 os.environ["PAY_PUBLIC_BASE_URL"] = value
                 with self.subTest(value=value), self.assertRaises(ValueError):
-                    reader.read_application_settings()
+                    read_application_settings()
 
     def test_billing_interval_defaults_to_fifteen_seconds(self) -> None:
         with patch.dict(os.environ, clear=True):

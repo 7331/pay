@@ -23,8 +23,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.infrastructure.postgres.base import Base, BaseUnits
-from app.infrastructure.postgres.enum_type_builder import PostgresEnumTypeBuilder
+from app.infrastructure.postgres.base import Base, BaseUnits, build_postgres_enum
 from app.payments.invoices.enums import InvoiceStatus, MoneroCrossCheckState
 
 ADDRESS_LENGTH = 42
@@ -109,7 +108,7 @@ class Invoice(Base):
     id: Mapped[str] = mapped_column(String(26), primary_key=True)
     # The first offered chain until the payer picks on an invoice offering several, then the chosen chain.
     chain_key: Mapped[str] = mapped_column(String(32))
-    status: Mapped[InvoiceStatus] = mapped_column(PostgresEnumTypeBuilder().build(InvoiceStatus, name="invoice_status"))
+    status: Mapped[InvoiceStatus] = mapped_column(build_postgres_enum(InvoiceStatus, name="invoice_status"))
     partial: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     late_payment: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     sweep_blocked: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
@@ -319,12 +318,12 @@ class MoneroPayment(Base):
     credited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The second operator's check before crediting, and again at the final confirmation.
     cross_check_state: Mapped[MoneroCrossCheckState] = mapped_column(
-        PostgresEnumTypeBuilder().build(MoneroCrossCheckState, name="monero_cross_check_state"),
+        build_postgres_enum(MoneroCrossCheckState, name="monero_cross_check_state"),
         server_default=MoneroCrossCheckState.PENDING.value,
     )
     cross_check_operator: Mapped[str | None] = mapped_column(String(64))
     final_cross_check_state: Mapped[MoneroCrossCheckState] = mapped_column(
-        PostgresEnumTypeBuilder().build(MoneroCrossCheckState, name="monero_cross_check_state"),
+        build_postgres_enum(MoneroCrossCheckState, name="monero_cross_check_state"),
         server_default=MoneroCrossCheckState.PENDING.value,
     )
 

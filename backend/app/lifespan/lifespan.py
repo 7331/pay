@@ -7,20 +7,22 @@ from fastapi import FastAPI
 import httpx
 import structlog
 
-from app.config import ApplicationConfigurationReader
+from app.config import read_application_settings
+from app.infrastructure.ip_api.client import IPAPIClient
+from app.infrastructure.ip_api.configuration import IPAPISettings
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
 from app.lifespan.process_loop_runner import ProcessLoopRunner
 from app.lifespan.resources import APILifespanState, APIResources
 from app.lifespan.store_opener import StoreOpener
 from app.payments.account_events.stream_service import POLL_INTERVAL_SECONDS, AccountEventStreamService
-from app.payments.account_webhooks.configuration import AccountWebhookConfigurationReader
+from app.payments.account_webhooks.configuration import read_local_fork_webhook_switches
 from app.payments.account_webhooks.delivery_service import DELIVERY_INTERVAL_SECONDS, AccountWebhookDeliveryService
 from app.payments.chain_watcher.api_alert_checks import APIAlertChecks
 from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
 from app.payments.pages.service import PageService
-from app.payments.settlements.configuration import SettlementConfigurationReader
+from app.payments.settlements.configuration import find_set_operator_key_variable_names
 from app.payments.static_deposit_addresses.configuration import StaticDepositAddressSettings
 
 logger = structlog.get_logger(__name__)
@@ -36,7 +38,7 @@ class APILifespan:
 
     def raise_if_operator_keys_are_set(self) -> None:
         """The API faces the internet, so it does not start while an operator key variable is set."""
-        if names := SettlementConfigurationReader().find_set_operator_key_variable_names():
+        if names := find_set_operator_key_variable_names():
             raise RuntimeError(
                 f"the API process must not hold operator keys, but {', '.join(names)} is set: blank it for the api "
                 "service (docker-compose.yml)"
@@ -57,14 +59,15 @@ class APILifespan:
         """Reads every setting first, so a wrong one stops the start before anything is open. The API does not start with
         a schema behind Alembic head or a node on another chain id either. Migrations run in the deploy, never here."""
         self.raise_if_operator_keys_are_set()
-        application_settings = ApplicationConfigurationReader().read_application_settings()
+        application_settings = read_application_settings()
         trusted_proxy_addresses = self.parse_trusted_proxy_addresses(application_settings.trusted_proxy_addresses_text)
         maximum_invoice_schedules_per_account = InvoiceScheduleSettings().maximum_invoice_schedules_per_account
         maximum_static_deposit_addresses_per_account = (
             StaticDepositAddressSettings().maximum_static_deposit_addresses_per_account
         )
         enabled_chains = EnabledChainsReader().read_enabled_chains()
-        webhook_settings = AccountWebhookConfigurationReader().read_local_fork_webhook_switches(enabled_chains)
+        webhook_settings = read_local_fork_webhook_switches(enabled_chains)
+        ip_api_key = IPAPISettings().ip_api_key
         invoice_wiring_opener = InvoiceWiringOpener(application_settings=application_settings)
         async with AsyncExitStack() as exit_stack:
             database, redis_client = await StoreOpener().open_stores(
@@ -94,12 +97,17 @@ class APILifespan:
             discord_http_client = await exit_stack.enter_async_context(
                 httpx.AsyncClient(follow_redirects=False, trust_env=False)
             )
+            ip_api_client: IPAPIClient | None = None
+            if ip_api_key.get_secret_value():
+                ip_api_http_client = await exit_stack.enter_async_context(httpx.AsyncClient(trust_env=False))
+                ip_api_client = IPAPIClient(http_client=ip_api_http_client, api_key=ip_api_key)
             yield APIResources(
                 database=database,
                 redis_client=redis_client,
                 rate_limiter=RateLimiter(redis_client.client),
                 trusted_proxy_addresses=trusted_proxy_addresses,
                 invoice_wiring=invoice_wiring,
+                ip_api_client=ip_api_client,
                 api_alert_checks=APIAlertChecks(
                     redis=redis_client.client,
                     session_factory=database.session_factory,
@@ -115,13 +123,14 @@ class APILifespan:
                 ),
                 account_event_stream_service=AccountEventStreamService(
                     session_factory=database.session_factory,
+                    redis=redis_client.client,
                     public_base_url=invoice_wiring.public_base_url,
                     chains_service=invoice_wiring.chains_service,
                 ),
                 webhook_allow_private_hosts=webhook_settings.webhook_allow_private_hosts,
                 maximum_invoice_schedules_per_account=maximum_invoice_schedules_per_account,
                 maximum_static_deposit_addresses_per_account=maximum_static_deposit_addresses_per_account,
-                page_service=PageService(sandbox=application_settings.sandbox),
+                page_service=PageService(),
             )
 
     async def run_api_loops(self, resources: APIResources) -> None:

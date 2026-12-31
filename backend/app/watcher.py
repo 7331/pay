@@ -8,7 +8,7 @@ import uvloop
 
 from app.config import LoggingSettings
 from app.lifespan.watcher_lifespan import WatcherLifespan
-from app.shared.logging_configurator import LoggingConfigurator
+from app.shared.logging_configurator import configure_logging
 
 
 class WatcherProcess:
@@ -26,5 +26,5 @@ class WatcherProcess:
 
 
 if __name__ == "__main__":
-    LoggingConfigurator().configure_logging(LoggingSettings().log_level)
+    configure_logging(LoggingSettings().log_level)
     uvloop.run(WatcherProcess().run_until_terminated())

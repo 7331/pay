@@ -9,14 +9,13 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import JsonValue, SecretStr
 
-from app.lifespan.dependencies import DatabaseSession, RedisDependency, ResourcesDependency
+from app.lifespan.dependencies import DatabaseSession, ResourcesDependency
 from app.payments.account_events.models import (
     AccountEventPageResponse,
     AccountEventResponse,
     AccountEventsCaughtUpResponse,
 )
 from app.payments.account_events.service import AccountEventService
-from app.payments.account_events.stream_slot_store import AccountEventStreamSlotStore
 from app.payments.accounts.dependencies import (
     AccountAccessDependency,
     AccountOrAPITokenAccessDependency,
@@ -87,9 +86,9 @@ async def list_account_events(
 
 
 async def hold_account_event_stream_slot(
-    *, account_access: AccountAccessDependency, redis: RedisDependency
+    *, account_access: AccountAccessDependency, resources: ResourcesDependency
 ) -> AsyncIterator[None]:
-    async with AccountEventStreamSlotStore(client=redis).hold_stream_slot(account_access.account_session_id):
+    async with resources.account_event_stream_service.hold_stream_slot(account_access.account_session_id):
         yield
 
 
@@ -115,8 +114,8 @@ async def stream_account_events(
         account_access, last_event_public_id=last_event_id
     ):
         match item:
-            case AccountEventResponse():
-                yield ServerSentEvent(data=item, event="account_event", id=str(item.id))
+            case AccountEventResponse(id=event_id):
+                yield ServerSentEvent(data=item, event="account_event", id=event_id)
             case AccountEventsCaughtUpResponse():
                 yield ServerSentEvent(data=item, event="caught_up", retry=RECONNECT_DELAY_MILLISECONDS)
 

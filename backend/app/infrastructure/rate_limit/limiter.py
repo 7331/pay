@@ -7,7 +7,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 import structlog
 
-from app.infrastructure.redis.keys import RedisKeyBuilder
+from app.infrastructure.redis.client import build_redis_key
 
 logger = structlog.get_logger(__name__)
 
@@ -41,7 +41,7 @@ class RateLimiter:
         Fails open: a Redis error logs and admits, so a Redis outage never takes the read API down."""
         try:
             wait_milliseconds = int(
-                await self.script(keys=[RedisKeyBuilder().build("rate", scope)], args=[window_seconds * 1000, limit])
+                await self.script(keys=[build_redis_key("rate", scope)], args=[window_seconds * 1000, limit])
             )
         except (RedisError, TimeoutError):
             logger.warning("Rate limiter could not reach Redis; the budget degraded", scope_kind=scope.split(":", 1)[0])

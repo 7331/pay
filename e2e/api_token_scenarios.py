@@ -44,9 +44,10 @@ class APITokenScenarios:
                 username=self.stack.create_username(), payout_address=payout_address
             ) as page:
                 await page.goto(f"{self.stack.addresses.public_base_url}/settings")
-                api_token = await AccountSettingsPage(page).make_api_token()
-                await AccountSettingsPage(page).close_sheet()
-                webhook_secret = await AccountSettingsPage(page).set_webhook(self.webhook_receiver.url)
+                settings_page = AccountSettingsPage(page)
+                api_token = await settings_page.make_api_token()
+                await settings_page.close_sheet()
+                webhook_secret = await settings_page.set_webhook(self.webhook_receiver.url)
                 await page.click("#settings_send_test_webhook_button")
                 await expect(page.get_by_test_id("settings_webhook_delivery_row").first).to_be_visible()
                 bearer_headers = {"Authorization": f"Bearer {api_token}"}
@@ -82,7 +83,7 @@ class APITokenScenarios:
                     bearer_headers=bearer_headers,
                     invoice_paid_webhook_id=str(delivery_summary["invoice_paid_webhook_id"]),
                 )
-                await AccountSettingsPage(page).close_sheet()
+                await settings_page.close_sheet()
                 await page.click("#settings_api_tokens_row")
                 await page.get_by_test_id("settings_revoke_api_token_button").click()
                 await page.click("#settings_confirm_revoke_api_token_button")
@@ -314,8 +315,9 @@ class APITokenScenarios:
                 username=self.stack.create_username(), payout_address=payout_address
             ) as page:
                 await page.goto(f"{self.stack.addresses.public_base_url}/settings")
-                api_token = await AccountSettingsPage(page).make_api_token()
-                await AccountSettingsPage(page).close_sheet()
+                settings_page = AccountSettingsPage(page)
+                api_token = await settings_page.make_api_token()
+                await settings_page.close_sheet()
                 bearer_headers = {"Authorization": f"Bearer {api_token}"}
                 callback_path = f"/hooks/callback?order=e2e-{secrets.token_hex(4)}"
                 invoice_fields: dict[str, object] = {
@@ -334,8 +336,8 @@ class APITokenScenarios:
                     and no_webhook_reply.json()["detail"] == "callback_url_needs_webhook",
                     message=f"callback_url with no webhook: {no_webhook_reply.status_code} {no_webhook_reply.text[:200]}",
                 )
-                webhook_secret = await AccountSettingsPage(page).set_webhook(self.webhook_receiver.url)
-                await AccountSettingsPage(page).close_sheet()
+                webhook_secret = await settings_page.set_webhook(self.webhook_receiver.url)
+                await settings_page.close_sheet()
                 bad_callback_reply = await self.http_client.post(
                     f"{self.api.url}/invoices",
                     json={**invoice_fields, "callback_url": "ftp://shop.example/hook"},

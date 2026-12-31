@@ -5,10 +5,11 @@ expired key is a 403 whose body says why, and the prepaid key expires without no
 import re
 
 import httpx
-from pydantic import SecretStr, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
+from pydantic_core import from_json
 
 from app.infrastructure.ip_api.enums import IPAPIFailureKind
-from app.infrastructure.ip_api.models import IPAddressReputation, IPAPIFailure, IPAPIRecord
+from app.infrastructure.ip_api.models import IPAddressReputation, IPAPIFailure
 
 # ``message`` is "included only when status is fail" (https://ip-api.com/docs/api:json).
 REPUTATION_FIELDS = "status,message,countryCode,proxy,hosting"
@@ -27,6 +28,16 @@ IP_API_MESSAGE_MAXIMUM_LENGTH = 160
 IP_API_MESSAGE_REDACTION = "[redacted]"
 
 
+class IPAPIRecord(BaseModel):
+    """The two fields that say whether a lookup worked. Any JSON object is one: both are typed ``object`` because a wrong
+    type in either is a failed lookup of its own kind, not an unreadable body."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: object = None
+    message: object = None
+
+
 class IPAPIClient:
     """ip-api.com pro: whether one IP is a proxy, VPN or hosting address, and its country."""
 
@@ -35,12 +46,14 @@ class IPAPIClient:
         self.api_key = api_key
 
     def read_redacted_message(self, record: IPAPIRecord, *, ip_address: str) -> str:
-        """The ``message`` of ip-api's ``fail`` record, empty when it has none, safe to log: the key and the looked-up address replaced (neither
-        is in ip-api's fixed texts, but a body is not ours to trust), control characters dropped, length capped."""
-        try:
-            message = TypeAdapter(str).validate_python(record.message, strict=True)
-        except ValidationError:
-            return ""
+        """The ``message`` of ip-api's ``fail`` record, empty when it has none, safe to log: the key and the looked-up
+        address replaced (neither is in ip-api's fixed texts, but a body is not ours to trust), control characters
+        dropped, length capped."""
+        match record.message:
+            case str() as message:
+                pass
+            case _:
+                return ""
         for secret_text in (self.api_key.get_secret_value(), ip_address):
             if secret_text:
                 message = message.replace(secret_text, IP_API_MESSAGE_REDACTION)
@@ -60,7 +73,7 @@ class IPAPIClient:
         except httpx.HTTPError:
             return IPAPIFailure(kind=IPAPIFailureKind.UNREACHABLE)
         try:
-            body: object = response.json()
+            body: object = from_json(response.content)
         except ValueError:
             body = None
         try:

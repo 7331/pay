@@ -73,6 +73,13 @@ services:
     mem_limit: 256m
     logging: *production-logging
 
+  # Only with `--profile monero-node`. The cap also counts the page cache of its database, which the kernel takes back.
+  monerod:
+    container_name: pay-7331-monerod
+    image: pay-7331-monero-node:production
+    mem_limit: 4g
+    logging: *production-logging
+
 networks:
   reverse_proxy:
     name: "${PAY_REVERSE_PROXY_NETWORK:?}"

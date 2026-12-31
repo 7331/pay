@@ -10,8 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.accounts.models import InvoiceSellerSupportContact
 from app.payments.chains.enums import MoneroNetwork
-from app.payments.chains.invoice_payment_terms import AccuracyPercent, InvoiceLifetimeSeconds
-from app.payments.chains.models import AssetConfiguration, ChainAsset, ChainConfiguration, InvoiceChain
+from app.payments.chains.models import (
+    AccuracyPercent,
+    AssetConfiguration,
+    ChainAsset,
+    ChainConfiguration,
+    InvoiceChain,
+    InvoiceLifetimeSeconds,
+)
 from app.payments.invoices.enums import (
     FiatCurrency,
     InvoiceStatus,
@@ -342,6 +348,20 @@ class InvoiceSettlementState(BaseModel):
     received_base_units: int
 
 
+class SenderlessStrayPayment(BaseModel):
+    """Stray money with no sender (a contract sent it, or the watcher's block scan could not reach it), for
+    reconciliation."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    invoice_id: str
+    asset_symbol: str
+    amount_base_units: int
+    block_number: int
+    final: bool
+
+
 ADDRESS_PATTERN = r"^0x[0-9a-fA-F]{40}$"
 DECIMAL_TEXT_PATTERN = r"^[0-9]+(\.[0-9]+)?$"
 # Room for the whole asset list of chains.toml (10 on Polygon, 2026-10-11) and a few more.
@@ -511,17 +531,12 @@ class InvoiceRefund(APIResponse):
     status: OperationStatus
 
 
-class InvoicePublicStrayPayment(APIResponse):
+class InvoicePublicStrayPayment(InvoicePublicPayment):
     """Money in an asset the invoice did not ask for, seen while it was live: never counted, swept to the receiver with
     the rest. ``from_address`` and ``transaction_hash`` are null when no transaction explains it (a contract sent
     it)."""
 
     asset_symbol: str
-    amount: str
-    from_address: str | None
-    transaction_hash: str | None
-    block_number: int
-    is_final: bool
     # Everything in its asset up to and including it has reached the receiver.
     is_swept: bool
     # Sent back by itself, or who settles it.
@@ -550,6 +565,9 @@ class InvoicePublicResponse(APIResponse):
     has_late_payment: bool
     # A sweep failed and the operator looks into it before another is tried.
     is_sweep_blocked: bool
+    # The server's operator switched its network off (while it is `awaiting_asset`, every network it offers): a payment
+    # would go unnoticed, so an invoice still open has no deposit address, QR code or payment link until it is on again.
+    is_network_off: bool
     # The network and coin it is paid in: both null until the payer picks one of `payment_options`, for good on an
     # invoice that ended before the pick.
     chain: InvoiceChain | None
@@ -691,17 +709,15 @@ class MoneroWalletChangeOptionsRequest(APIRequest):
     the assertion must name the same one."""
 
     chain_id: str = Field(min_length=1, max_length=32)
-    primary_address: str = Field(min_length=1, max_length=106)
-
-
-class SetMoneroWalletRequest(APIRequest):
-    """``PUT /account/monero-wallet``: the wallet and ``credential.toJSON()`` of the passkey check from ``POST
-    /account/monero-wallet/change-options``."""
-
-    chain_id: str = Field(min_length=1, max_length=32)
     # A standard primary address is 95 base58 characters. Only bounded here: the sidecar judges length, checksum and
     # network, so every wrong address is one error, `monero_address_invalid`.
     primary_address: str = Field(min_length=1, max_length=106)
+
+
+class SetMoneroWalletRequest(MoneroWalletChangeOptionsRequest):
+    """``PUT /account/monero-wallet``: the wallet and ``credential.toJSON()`` of the passkey check from ``POST
+    /account/monero-wallet/change-options``."""
+
     # 32 bytes as hex (https://docs.getmonero.org/cryptography/asymmetric/private-key/).
     private_view_key: Secret[Annotated[str, Field(pattern=r"^[0-9a-fA-F]{64}$")]] = Field(
         json_schema_extra={"format": "password", "writeOnly": True}
@@ -725,8 +741,11 @@ class InvoiceSnapshot(BaseModel):
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
     invoice: Invoice
-    # None while the operator has the invoice's chain switched off: its coins and their decimals are unknown then.
+    # Its facts, also while the operator has it switched off; None once chains.toml no longer has it, when its coins and
+    # their decimals are unknown.
     chain: ChainConfiguration | None
+    # The operator switched off the invoice's chain or, while it awaits its pick, every chain it offers.
+    is_network_off: bool
     # The picked coin as the chain configures it; None until a coin is picked.
     asset: AssetConfiguration | None
     payments: list[InvoicePayment]

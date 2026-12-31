@@ -1,21 +1,10 @@
 """How far the watcher has read each chain, and the blocks it still has to read for a sender."""
 
-from enum import StrEnum
-
 from sqlalchemy import BigInteger, Boolean, ForeignKey, Identity, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.infrastructure.postgres.base import Base
-from app.infrastructure.postgres.enum_type_builder import PostgresEnumTypeBuilder
-
-
-class CursorStream(StrEnum):
-    # The last finalized block whose readings were applied.
-    FINALIZED_HEAD = "finalized_head"
-    # DepositSwept logs are read up to here (always a finalized block).
-    DEPOSIT_SWEPT_LOGS = "deposit_swept_logs"
-    # Token Transfer logs to watched deposits are read up to here (a latest block).
-    TOKEN_TRANSFER_LOGS = "token_transfer_logs"  # noqa: S105  # a stream name, not a secret
+from app.infrastructure.postgres.base import Base, build_postgres_enum
+from app.payments.chain_watcher.enums import CursorStream
 
 
 class ChainCursor(Base):
@@ -23,7 +12,7 @@ class ChainCursor(Base):
 
     chain_key: Mapped[str] = mapped_column(String(32), primary_key=True)
     stream_name: Mapped[CursorStream] = mapped_column(
-        PostgresEnumTypeBuilder().build(CursorStream, name="cursor_stream"), primary_key=True
+        build_postgres_enum(CursorStream, name="cursor_stream"), primary_key=True
     )
     last_block_number: Mapped[int] = mapped_column(BigInteger)
 

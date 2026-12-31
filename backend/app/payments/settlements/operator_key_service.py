@@ -9,6 +9,7 @@ import structlog
 
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.settlements.enums import OperatorKeyStatus
+from app.payments.settlements.models import OperatorKeyIdentity
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OperatorKeyState, OperatorNonce
 
@@ -132,7 +133,7 @@ class OperatorKeyService:
 
     async def retire_key(
         self, chain_key: str, *, operator_address: str, latest_transaction_count: int
-    ) -> OperatorKeyState:
+    ) -> OperatorKeyIdentity:
         key_state = await self.lock_key_state(chain_key, operator_address=operator_address)
         if key_state.status == OperatorKeyStatus.RETIRED:
             raise ValueError("that key is already retired")
@@ -140,7 +141,7 @@ class OperatorKeyService:
             chain_key, operator_address=operator_address, latest_transaction_count=latest_transaction_count
         )
         await self.change_status(key_state, status=OperatorKeyStatus.RETIRED, reason="retired by the owner")
-        return key_state
+        return OperatorKeyIdentity(id=key_state.id, role=key_state.role)
 
     async def unfreeze_key(
         self,
@@ -150,7 +151,7 @@ class OperatorKeyService:
         reason: str,
         latest_transaction_count: int,
         pending_transaction_count: int,
-    ) -> OperatorKeyState:
+    ) -> OperatorKeyIdentity:
         """``active`` again, its allocator row moved up to the chain's pending count (the nonces used elsewhere). The
         nonces are checked with the key's row locked, so the watcher gives none up in between."""
         key_state = await self.lock_key_state(chain_key, operator_address=operator_address)
@@ -169,7 +170,7 @@ class OperatorKeyService:
         else:
             nonce_row.next_nonce = max(nonce_row.next_nonce, pending_transaction_count)
         await self.change_status(key_state, status=OperatorKeyStatus.ACTIVE, reason=f"unfrozen by the owner: {reason}")
-        return key_state
+        return OperatorKeyIdentity(id=key_state.id, role=key_state.role)
 
     async def lock_key_state(self, chain_key: str, *, operator_address: str) -> OperatorKeyState:
         if (

@@ -9,7 +9,6 @@ import { type ReactNode, use, useEffect, useState } from "react"
 import { Link, useLocation } from "react-router"
 
 import { PageContentRisesInContext } from "@/components/page_content_rises_in_context"
-import { SandboxBanner } from "@/components/sandbox_banner"
 import { useAccountSession } from "@/hooks/use_account_session"
 import { cn } from "@/lib/class_names"
 import { settleSpring } from "@/lib/motion_presets"
@@ -47,7 +46,6 @@ export function PageColumn({
             contentIsAboveView ? "border-border" : "border-transparent",
           )}
         >
-          <SandboxBanner className="mb-1" />
           {topBar}
         </div>
         {/* Focusable so the keyboard can scroll text below the last control (Safari makes no scroller focusable). */}

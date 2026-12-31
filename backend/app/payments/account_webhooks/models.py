@@ -26,8 +26,8 @@ class AttemptOutcome(BaseModel):
     failure_reason: AccountWebhookFailureReason | None
     # None when no answer came.
     response_status: int | None = None
-    # Empty when the message never reached a host.
-    receiver_host: str = ""
+    # None when the message never reached a host.
+    receiver_host: str | None = None
     # Set for a Discord 429 (its `retry_after`): when it is due again, outside the schedule.
     retry_at: datetime | None = None
     # A webhook receiver's `Retry-After` on a failure, capped: the scheduled retry goes no earlier than this.
@@ -51,15 +51,6 @@ class DiscordMessageAnswer(BaseModel):
     sending_pause_reason: str | None = None
 
 
-class StandardWebhookDeliveryTarget(BaseModel):
-    """A claimed webhook delivery's URL and secret, read in the claim's transaction."""
-
-    model_config = ConfigDict(frozen=True)
-
-    url: str
-    secret: SecretStr
-
-
 class CheckedReceiverAddress(BaseModel):
     """A webhook URL resolved and checked: connect to ``request_url`` (the checked IP), send ``host_header``, verify
     TLS against ``hostname``."""
@@ -79,17 +70,6 @@ class DiscordWebhookAddress(BaseModel):
     discord_webhook_id: str
     discord_webhook_token: SecretStr
     discord_thread_id: str | None
-
-
-class DiscordErrorBody(BaseModel):
-    """The parts read from the JSON object Discord answers an unsent message with, each as it came: a part missing or of
-    another type is the reader's to judge (discord_delivery.py)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    code: object = None
-    retry_after: object = None
-    is_global: object = Field(default=None, alias="global")
 
 
 class SetAccountWebhookRequest(APIRequest):

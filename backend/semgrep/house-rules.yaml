@@ -207,12 +207,7 @@ rules:
       Validate outside data into a Pydantic model (model_validate_json, TypeAdapter) instead of hand-parsing it
       with isinstance checks on builtins.
     paths:
-      exclude:
-        # existing violations at the port (2026-10-21); this list only shrinks
-        - app/payments/account_webhooks/discord_delivery.py
-        - app/payments/account_webhooks/discord_messages.py
-        - app/payments/account_webhooks/service.py
-        - app/payments/accounts/service.py
+      exclude: []
     patterns:
       - pattern-either:
           - pattern: isinstance($VALUE, $TYPE)
@@ -229,18 +224,7 @@ rules:
       owns the behaviour, or let a Pydantic discriminator pick the class. Models hold data only.
       Exception chains are a boundary we do not own, so *Error and *Exception classes are not matched.
     paths:
-      exclude:
-        # existing violations at the port (2026-10-21); this list only shrinks
-        - app/payments/account_events/router.py
-        - app/payments/accounts/preferences_service.py
-        - app/payments/invoice_schedules/router.py
-        - app/payments/invoice_schedules/service.py
-        - app/payments/invoices/invoice_creation.py
-        - app/payments/invoices/payment_checks_service.py
-        - app/payments/invoices/service.py
-        - app/payments/invoices/transaction_readings.py
-        - app/payments/payment_links/router.py
-        - app/payments/payment_links/service.py
+      exclude: []
     # `case C(...)` class patterns are not covered: semgrep 1.176.1 cannot parse `(...)` or `$...ARGS`
     # inside a class pattern, so a rule would only see exact argument lists.
     patterns:

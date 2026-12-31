@@ -11,9 +11,9 @@ import structlog
 from app.infrastructure.deposit_factory_api.models import DepositSweptEvent
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHead
-from app.payments.chains.asset_facts_service import AssetFactsService
 from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
+from app.payments.chains.service import get_minimum_sweep_base_units, select_sweepable_balances
 from app.payments.invoices.accounting_service import CreditPrices, InvoiceAccountingService
 from app.payments.invoices.enums import (
     SETTLED_BY_PAYMENT_STATUSES,
@@ -33,12 +33,11 @@ from app.payments.invoices.models import (
     UnfinalPayment,
     WatchedDeposit,
 )
-from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.tables import Invoice, InvoicePayment, InvoiceStrayPayment
 from app.payments.invoices.transaction_readings import ChainTransactionReader
 from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.price_quotes.quote_facts_service import QuoteFactsService
+from app.payments.price_quotes.service import get_asset_price_in_fiat, get_fiat_price_usd
 from app.payments.settlements.enums import OperationFailureReason, OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
 
@@ -53,8 +52,8 @@ STATUS_EVENTS = {
 
 class ChainReadingsService:
     def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
-        self.repository = InvoiceRepository(session=session)
         self.invoice_service = InvoiceService(session, redis=redis, wiring=wiring)
+        self.repository = self.invoice_service.repository
         self.chains_service = self.invoice_service.chains_service
         self.invoice_rules = InvoiceRules()
 
@@ -189,6 +188,39 @@ class ChainReadingsService:
         )
         await self.record_stray_payment_events(invoice_ids)
 
+    async def record_late_stray_payments(
+        self, stray_payments: list[AttributedPayment], *, finalized_block_number: int
+    ) -> None:
+        """Stray native coin whose sender turned up after its money was recorded with none: the sender's row takes its
+        amount over from that one, so the money is counted once."""
+        if not stray_payments:
+            return
+        invoice_ids = sorted({stray_payment.invoice_id for stray_payment in stray_payments})
+        await self.repository.lock_invoices(invoice_ids)
+        recorded_rows = await self.repository.list_stray_payments(invoice_ids)
+        recorded_transactions = {(row.invoice_id, row.asset_symbol, row.transaction_hash) for row in recorded_rows}
+        new_stray_payments = [
+            stray_payment
+            for stray_payment in stray_payments
+            if (stray_payment.invoice_id, stray_payment.asset_symbol, stray_payment.transaction_hash)
+            not in recorded_transactions
+        ]
+        await self.absorb_sender_less_stray_rows(new_stray_payments, existing_stray_rows=recorded_rows)
+        await self.record_stray_payments(new_stray_payments, finalized_block_number=finalized_block_number)
+
+    async def refund_excess_of_closed_invoices(self, payments: list[AttributedPayment]) -> None:
+        """An overpaid invoice can be swept and closed before its sender is found; applying balances skips it from then
+        on, so its excess is decided here."""
+        if not payments:
+            return
+        invoice_ids = sorted({payment.invoice_id for payment in payments})
+        for invoice in await self.repository.lock_invoices(invoice_ids):
+            if invoice.closed_at is not None:
+                self.defer_automatic_refunds(
+                    invoice,
+                    asset_symbols=await self.invoice_service.refund_overpaid_excess_automatically(invoice),
+                )
+
     async def record_stray_payment_events(self, invoice_ids: list[str]) -> None:
         """``invoice.stray_payment`` once a stray row is final, then the automatic refund to its sender where the
         rules allow one (its stray rows say how it is handled); a row reorged away before finality never alarms
@@ -291,7 +323,7 @@ class ChainReadingsService:
         ]
         for payment in stray_payments:
             logger.info(
-                "Stray payment recorded by the operator from a transaction hash",
+                "Stray payment recorded from a transaction hash",
                 invoice_id=payment.invoice_id,
                 transaction_hash=reading.transaction_hash,
                 asset_symbol=payment.asset_symbol,
@@ -398,7 +430,7 @@ class ChainReadingsService:
         invoice.late_payment = True
         for symbol, late_base_units in late_by_symbol.items():
             logger.info(
-                "Money found on a closed invoice or in an asset it did not ask for",
+                "Money found on a closed invoice",
                 invoice_id=invoice.id,
                 asset_symbol=symbol,
                 late_base_units=str(late_base_units),
@@ -477,7 +509,7 @@ class ChainReadingsService:
             # again only for more than dust. A third party's sweep does not count (2026-10-09, live: after one, a
             # payer's 0.3 POL top-up, under the 0.5 floor, was left in the deposit).
             if reading.finalized_balance_base_units > 0 and (
-                reading.finalized_balance_base_units >= AssetFactsService().get_minimum_sweep_base_units(asset)
+                reading.finalized_balance_base_units >= get_minimum_sweep_base_units(asset)
                 or not await self.invoice_service.settlement_service.has_final_sweep(invoice.id)
             ):
                 await self.invoice_service.request_sweep(invoice)
@@ -504,14 +536,18 @@ class ChainReadingsService:
         quotes = await self.invoice_service.price_quote_service.list_quotes(invoice.id)
         if (live_quote := self.invoice_rules.find_live_quote(quotes, moment=block_time)) is not None:
             return CreditPrices(
-                asset_price_in_fiat=QuoteFactsService().get_asset_price_in_fiat(live_quote),
+                asset_price_in_fiat=get_asset_price_in_fiat(live_quote),
                 asset_price_usd=live_quote.asset_price_usd,
             )
         if (prices := await self.invoice_service.price_quote_service.find_chain_prices(invoice.chain_key)) is None:
             return None
         asset_price_usd = prices.asset_prices_usd[asset.symbol]
-        fiat_price_usd = QuoteFactsService().get_fiat_price_usd(prices, fiat_currency=invoice.fiat_currency or "USD")
-        return CreditPrices(asset_price_in_fiat=asset_price_usd / fiat_price_usd, asset_price_usd=asset_price_usd)
+        asset_price_in_fiat = (
+            asset_price_usd / get_fiat_price_usd(prices, fiat_currency=invoice.fiat_currency)
+            if invoice.fiat_currency is not None
+            else None
+        )
+        return CreditPrices(asset_price_in_fiat=asset_price_in_fiat, asset_price_usd=asset_price_usd)
 
     async def find_rise_block_timestamp(self, invoice: Invoice, *, finalized: BlockHead) -> int:
         """The block time of the newest final payment in the rise, which decides the quote it is valued at. Someone who
@@ -591,7 +627,7 @@ class ChainReadingsService:
                 continue
             chain = self.chains_service.get_chain(invoice.chain_key)
             # Dust is not a late payment and not worth a sweep's gas (anyone can send 1 wei to an old deposit).
-            held = AssetFactsService().select_sweepable_balances(balances_by_invoice[invoice.id], assets=chain.assets)
+            held = select_sweepable_balances(balances_by_invoice[invoice.id], assets=chain.assets)
             # A sweep under way (a closing underpaid deposit's, say) is about to move what is held.
             if not held or await self.invoice_service.settlement_service.has_active_sweep(invoice.id):
                 continue
@@ -632,7 +668,7 @@ class ChainReadingsService:
                 (deposit_address, asset.token_address), 0
             )
             uncounted_by_symbol[asset.symbol] = ever_reached_deposit - counted_by_invoice
-        return AssetFactsService().select_sweepable_balances(uncounted_by_symbol, assets=assets)
+        return select_sweepable_balances(uncounted_by_symbol, assets=assets)
 
     # Automatic refunds that waited for a price (2026-10-12)
 

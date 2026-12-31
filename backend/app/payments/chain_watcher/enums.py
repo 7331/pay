@@ -3,6 +3,15 @@
 from enum import StrEnum
 
 
+class CursorStream(StrEnum):
+    # The last finalized block whose readings were applied.
+    FINALIZED_HEAD = "finalized_head"
+    # DepositSwept logs are read up to here (always a finalized block).
+    DEPOSIT_SWEPT_LOGS = "deposit_swept_logs"
+    # Token Transfer logs to watched deposits are read up to here (a latest block).
+    TOKEN_TRANSFER_LOGS = "token_transfer_logs"  # noqa: S105  # a stream name, not a secret
+
+
 class RescanTier(StrEnum):
     """The rescan's two tiers (``rescan_service.py``, 2026-10-13), each with its own pass and interval."""
 

@@ -99,7 +99,7 @@ class Database:
         lock goes with the connection, so a process that dies releases it."""
         async with self.engine.connect() as connection:
             taken = bool(
-                await connection.scalar(text("SELECT pg_try_advisory_lock(:lock_key)"), {"lock_key": lock_key})
+                (await connection.scalars(text("SELECT pg_try_advisory_lock(:lock_key)"), {"lock_key": lock_key})).one()
             )
             await connection.commit()
             try:

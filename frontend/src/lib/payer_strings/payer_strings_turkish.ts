@@ -29,6 +29,7 @@ export const turkishPayerStrings: TranslatedPayerStrings = {
   statusChooseHowToPay: "Nasıl ödeyeceğinizi seçin",
   statusExpired: "Süresi doldu",
   statusTimesUp: "Süre bitti",
+  statusNetworkOff: "Bu ağ kapalı",
   statusAwaitingPayment: "Ödeme bekleniyor",
   statusConfirming: "Onaylanıyor",
   statusRefundHeldUp: "İade bekletiliyor",
@@ -123,6 +124,7 @@ export const turkishPayerStrings: TranslatedPayerStrings = {
 
   confirmingReceived: (amountText) => `${amountText} alındı.`,
   finalInAFewSeconds: "Birkaç saniye içinde kesinleşir.",
+  networkDelayed: (chainName) => `${chainName} ağında şu anda sorun var, bu yüzden ödemenizin görünmesi daha uzun sürebilir.`,
   usuallyFinalWithinMinutes: (minuteCount) => `Genellikle yaklaşık ${minuteCount} dakika içinde kesinleşir.`,
   moneroInPool: (minuteCount) => `Ödemeniz Monero havuzunda. Onay, yaklaşık ${minuteCount} dakika içinde gelecek bir sonraki blokla başlar.`,
   moneroFinalAnyMoment: (amountText) => `${amountText} alındı. Her an kesinleşebilir.`,
@@ -141,6 +143,7 @@ export const turkishPayerStrings: TranslatedPayerStrings = {
   underpaidRefundCantBeChecked: "İade şu anda kontrol edilemiyor. Birkaç dakika sonra tekrar deneyin.",
   checkingLastSecondPayment: "Son saniye ödemesi kontrol ediliyor. Şimdi bir şey göndermeyin.",
   linkExpiredAskForNew: "Bu bağlantının süresi doldu. Satıcıdan yenisini isteyin.",
+  networkOffDontSend: "Şimdi hiçbir şey göndermeyin: ödeme fark edilmez. Satıcıdan yeni bir bağlantı isteyin ya da daha önce gönderdiğiniz ödemeyi ona sorun.",
   yourAmountWentBackTo: (amountText, recipientText) => `${amountText} tutarınız şuraya geri gönderildi: ${recipientText}`,
   yourAmountGoingBackTo: (amountText, recipientText) => `${amountText} tutarınız şuraya geri gönderiliyor: ${recipientText}.`,
   refundHeldUpSellerFollowsUp: "Paranızın iadesi bekletiliyor. Satıcı ilgilenecek.",
@@ -227,7 +230,7 @@ export const turkishPayerStrings: TranslatedPayerStrings = {
   tooManyPeoplePayingNow: "Şu anda çok fazla kişi ödeme yapıyor. Birkaç dakika sonra tekrar deneyin.",
   linkCantTakePaymentsNow: "Bu bağlantı şu anda ödeme alamıyor. Satıcıya ulaşın.",
   amountTooSmallForCoin: "Bu tutar bu coin için çok küçük. Başka bir coin seçin.",
-  interfaceLabels: { sandboxBanner: "Sandbox: yalnızca testnet parası", closeButton: "Kapat", loading: "Yükleniyor" },
+  interfaceLabels: { closeButton: "Kapat", loading: "Yükleniyor" },
   errors: {
     cantReachServer: "Sunucuya ulaşılamıyor. Bağlantınızı kontrol edin.",
     tooManyTries: (waitText) => `Ağınızdan çok fazla deneme yapıldı. ${waitText} bekleyip tekrar deneyin.`,

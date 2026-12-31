@@ -73,7 +73,9 @@ class AccountService:
         # A passkey belongs to the host of ``PAY_PUBLIC_BASE_URL``, checked at startup. The host
         # can't be an IP address, so it is ``localhost`` locally (https://www.w3.org/TR/webauthn-3/#rp-id).
         public_origin = urlsplit(public_base_url)
-        self.relying_party_id = str(public_origin.hostname)
+        if (hostname := public_origin.hostname) is None:
+            raise ValueError("public_base_url must carry a host")
+        self.relying_party_id = hostname
         # scheme://host[:port], exactly as a browser writes it in clientDataJSON and the Origin header.
         self.expected_origin = f"{public_origin.scheme}://{public_origin.netloc}".lower()
         self.account_preferences_service = AccountPreferencesService(session, chains_service=chains_service)
@@ -160,10 +162,13 @@ class AccountService:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED)
         return challenge, challenge_row
 
-    def verify_new_passkey(self, credential_json: dict[str, JsonValue], *, challenge: bytes) -> VerifiedRegistration:
+    def verify_new_passkey(
+        self, credential_json: dict[str, JsonValue], *, challenge: bytes
+    ) -> tuple[VerifiedRegistration, list[str]]:
         try:
+            credential = parse_registration_credential_json(credential_json)
             verified_registration = verify_registration_response(
-                credential=parse_registration_credential_json(credential_json),
+                credential=credential,
                 expected_challenge=challenge,
                 expected_rp_id=self.relying_party_id,
                 expected_origin=self.expected_origin,
@@ -175,13 +180,17 @@ class AccountService:
             ) from verification_error
         if len(verified_registration.credential_id) > MAXIMUM_CREDENTIAL_ID_BYTES:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PASSKEY_RESPONSE_INVALID)
-        return verified_registration
+        # A browser may leave them out.
+        transports = (
+            [transport.value for transport in credential.response.transports] if credential.response.transports else []
+        )
+        return verified_registration, transports
 
     async def insert_verified_passkey(
         self,
         verified_registration: VerifiedRegistration,
         *,
-        credential_json: dict[str, JsonValue],
+        transports: list[str],
         account_id: int,
         label: str,
     ) -> AccountPasskey:
@@ -192,12 +201,9 @@ class AccountService:
             credential_id=verified_registration.credential_id,
             public_key=verified_registration.credential_public_key,
             sign_count=verified_registration.sign_count,
-            transports=[],
+            transports=transports,
             label=label,
         )
-        # A browser may leave them out.
-        if transports := parse_registration_credential_json(credential_json).response.transports:
-            passkey.transports = [transport.value for transport in transports]
         try:
             return await self.repository.insert_passkey(passkey)
         except IntegrityError as duplicate_error:
@@ -243,9 +249,9 @@ class AccountService:
         return options_to_json_dict(options)
 
     def normalize_payout_address(self, payout_address: str) -> str:
-        if not is_address(payout_address) or to_checksum_address(payout_address) == ZERO_ADDRESS:
+        if not is_address(payout_address) or (checksummed := to_checksum_address(payout_address)) == ZERO_ADDRESS:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PAYOUT_ADDRESS_INVALID)
-        return to_checksum_address(payout_address)
+        return checksummed
 
     async def raise_if_gateway_deposit_address(
         self, payout_address: str, *, gateway_deposit_address_check: GatewayDepositAddressCheck
@@ -288,13 +294,13 @@ class AccountService:
         challenge, challenge_row = await self.consume_signed_challenge(
             credential_json, purpose=ChallengePurpose.SIGN_UP
         )
-        verified_registration = self.verify_new_passkey(credential_json, challenge=challenge)
         if (
             challenge_row.sign_up_username is None
             or challenge_row.sign_up_payout_address is None
             or challenge_row.sign_up_user_handle is None
         ):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED)
+        verified_registration, transports = self.verify_new_passkey(credential_json, challenge=challenge)
         if await self.repository.username_exists(challenge_row.sign_up_username):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.USERNAME_TAKEN)
         try:
@@ -310,7 +316,7 @@ class AccountService:
                 status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.USERNAME_TAKEN
             ) from duplicate_error
         account_passkey = await self.insert_verified_passkey(
-            verified_registration, credential_json=credential_json, account_id=account.id, label=label
+            verified_registration, transports=transports, account_id=account.id, label=label
         )
         logger.info(
             "Account created with its first passkey", account_id=account.id, account_passkey_id=account_passkey.id
@@ -378,6 +384,7 @@ class AccountService:
         account's row locked. Once it verifies the challenge is used up for good, even when the request fails later, so
         run every check that needs no lock before this one."""
         challenge = self.read_signed_challenge(credential_json)
+        credential = self.parse_passkey_answer(credential_json)
         challenge_row = await self.repository.find_unexpired_challenge(
             self.hash_challenge(challenge), purpose=purpose.value, now=datetime.now(UTC)
         )
@@ -388,7 +395,6 @@ class AccountService:
             or challenge_row.requested_change_digest != requested_change_digest
         ):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED)
-        credential = self.parse_passkey_answer(credential_json)
         if (account := await self.repository.find_account_for_update(account_access.account_id)) is None:
             raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=RequestErrorCode.ACCOUNT_GONE)
         account_passkey = await self.repository.find_passkey_by_credential_id(credential.raw_id)
@@ -488,10 +494,10 @@ class AccountService:
 
     async def sign_in_with_passkey(self, credential_json: dict[str, JsonValue]) -> tuple[AccountAccess, SecretStr]:
         """The account and the new session's token."""
+        credential = self.parse_passkey_answer(credential_json)
         challenge, _challenge_row = await self.consume_signed_challenge(
             credential_json, purpose=ChallengePurpose.SIGN_IN
         )
-        credential = self.parse_passkey_answer(credential_json)
         if (account_passkey := await self.repository.find_passkey_by_credential_id(credential.raw_id)) is None:
             raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=RequestErrorCode.PASSKEY_UNKNOWN)
         new_sign_count = self.verify_passkey_answer(credential, account_passkey=account_passkey, challenge=challenge)

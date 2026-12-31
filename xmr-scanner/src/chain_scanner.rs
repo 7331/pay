@@ -195,6 +195,7 @@ impl ChainScanner {
             scanner_started_at: self.scanner_started_at,
             node_count: self.node_pool.node_count(),
             healthy_operator_count: self.node_pool.healthy_operator_count(),
+            trusted_node_is_healthy: self.node_pool.trusted_node_is_healthy(),
             tip_height: self.completed_tick.as_ref().map(|tick| tick.tip_height),
             confirmed_tip_height: self.completed_tick.as_ref().and_then(|tick| tick.confirmed_tip_height),
             scanned_height: self.next_height_to_scan.and_then(|height| height.checked_sub(1)),
@@ -221,11 +222,7 @@ impl ChainScanner {
 
         let (tip_height, tip_node_index) = self.node_pool.call_with_failover(fetch_tip_height).await?;
         let tip_operator = self.node_pool.node_operator(tip_node_index).to_owned();
-        let confirmed_tip_height = match self
-            .node_pool
-            .fetch_tip_from_another_operator(&tip_operator, tip_height)
-            .await
-        {
+        let confirmed_tip_height = match self.node_pool.fetch_confirming_tip(&tip_operator, tip_height).await {
             Some((other_tip_height, _)) => Some(tip_height.min(other_tip_height)),
             None => {
                 tracing::warn!(

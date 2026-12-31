@@ -2,6 +2,7 @@
 reads: it never changes a row or sends a transaction. ``reconcile`` runs every check, the watcher only the cheap
 ones."""
 
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -14,14 +15,14 @@ from app.infrastructure.postgres.models import WALArchiverStatus
 from app.infrastructure.postgres.wal_archiver import WALArchiverStatusReader
 from app.payments.account_events.service import AccountEventService
 from app.payments.chain_watcher.deposit_balance_reconciliation import DepositBalanceReconciliationService
-from app.payments.chain_watcher.heartbeat_service import (
+from app.payments.chain_watcher.enums import CursorStream
+from app.payments.chain_watcher.models import ReconciliationCheckResult
+from app.payments.chain_watcher.repository import ChainWatcherRepository
+from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.heartbeat_service import (
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
-from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chain_watcher.repository import ChainWatcherRepository
-from app.payments.chain_watcher.tables import CursorStream
-from app.payments.chains.chain_facts_service import ChainFactsService
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus
@@ -128,8 +129,6 @@ class ReconciliationService:
             return f"{base_units} base units of {symbol}"
         return f"{DecimalAmountFormatter().format_base_units(base_units, decimals=asset.decimals)} {symbol}"
 
-    # Watcher progress
-
     async def check_watcher_progress(
         self, chain: EVMChainConfiguration, *, include_heartbeat: bool
     ) -> ReconciliationCheckResult:
@@ -151,9 +150,8 @@ class ReconciliationService:
             heartbeat_text, silent_findings = await self.check_heartbeat(chain)
             summary_parts.append(heartbeat_text)
             findings.extend(silent_findings)
-        return ReconciliationCheckResult(
-            check_name="watcher_progress", summary="; ".join(summary_parts) or "chain unreadable", findings=findings
-        )
+        summary = "; ".join(summary_parts) if summary_parts else "chain unreadable"
+        return ReconciliationCheckResult(check_name="watcher_progress", summary=summary, findings=findings)
 
     async def compare_applied_with_finalized(
         self, chain: EVMChainConfiguration, *, finalized_block_number: int
@@ -210,8 +208,6 @@ class ReconciliationService:
             columns={"chain": chain.key, "check": check_name, "state": "no endpoint answered"},
         )
 
-    # Price feeds
-
     async def check_price_feeds(self, chain: ChainConfiguration) -> ReconciliationCheckResult:
         """Each Chainlink feed's age against its own heartbeat plus a grace minute; a feed that reverts or answers
         nonsense; a rollup's sequencer reported down or just back."""
@@ -240,6 +236,7 @@ class ReconciliationService:
                 sequencer_uptime_feed=chain.sequencer_uptime_feed,
             )
         except httpx.HTTPError as error:
+            error_type = type(error).__name__
             return ReconciliationCheckResult(
                 check_name="price_feeds",
                 summary=f"{len(feed_addresses)} feeds, not readable",
@@ -247,9 +244,9 @@ class ReconciliationService:
                     ReconciliationFinding(
                         problem_key=f"price_feed_unreadable:{chain.key}",
                         alert_kind="price_feed_unreadable",
-                        message=f"The {chain.name} prices cannot be used: {error}. No price, no quote and no "
+                        message=f"The {chain.name} prices cannot be used ({error_type}). No price, no quote and no "
                         "automatic refund until this is over.",
-                        columns={"chain": chain.key, "error": str(error)},
+                        columns={"chain": chain.key, "error": error_type},
                     )
                 ],
             )
@@ -261,18 +258,15 @@ class ReconciliationService:
             if age_seconds <= heartbeat_seconds + PRICE_FEED_STALE_GRACE_SECONDS:
                 continue
             pair_names = ", ".join(labels_by_feed[reading.feed_address])
+            age_text = self.describe_seconds(age_seconds)
             findings.append(
                 ReconciliationFinding(
                     problem_key=f"price_feed_stale:{chain.key}:{reading.feed_address}",
                     alert_kind="price_feed_stale",
-                    message=f"The {pair_names} price feed on {chain.name} last updated "
-                    f"{self.describe_seconds(age_seconds)} ago (heartbeat {heartbeat_seconds} s); no "
-                    f"quote uses it past {self.describe_seconds(maximum_price_age_seconds_by_feed[reading.feed_address])}.",
-                    columns={
-                        "feed": pair_names,
-                        "address": reading.feed_address,
-                        "updated": f"{self.describe_seconds(age_seconds)} ago",
-                    },
+                    message=f"The {pair_names} price feed on {chain.name} last updated {age_text} ago "
+                    f"(heartbeat {heartbeat_seconds} s); no quote uses it past "
+                    f"{self.describe_seconds(maximum_price_age_seconds_by_feed[reading.feed_address])}.",
+                    columns={"feed": pair_names, "address": reading.feed_address, "updated": f"{age_text} ago"},
                 )
             )
         return ReconciliationCheckResult(
@@ -282,8 +276,6 @@ class ReconciliationService:
             findings=findings,
         )
 
-    # WAL archiving
-
     async def check_wal_archiving(self) -> ReconciliationCheckResult:
         if (status := await WALArchiverStatusReader(self.session).read_status()).archive_mode == "off":
             return ReconciliationCheckResult(
@@ -291,10 +283,11 @@ class ReconciliationService:
             )
         now = status.database_time
         waiting_text = self.describe_waiting_segments(status)
+        last_archived_text = self.describe_age(status.last_archived_time, now=now)
+        last_failed_text = self.describe_age(status.last_failed_time, now=now)
         summary = (
-            f"archive_mode {status.archive_mode}; {status.archived_count} archived, last "
-            f"{self.describe_age(status.last_archived_time, now=now)}; {status.failed_count} failed, last "
-            f"{self.describe_age(status.last_failed_time, now=now)}; {waiting_text}"
+            f"archive_mode {status.archive_mode}; {status.archived_count} archived, last {last_archived_text}; "
+            f"{status.failed_count} failed, last {last_failed_text}; {waiting_text}"
         )
         since_last_archived = now - (status.last_archived_time or status.server_started_time)
         failing = (
@@ -304,8 +297,8 @@ class ReconciliationService:
         )
         stalled = not failing and status.ready_segment_count != 0 and since_last_archived > WAL_ARCHIVING_STALLED_AFTER
         columns = {
-            "last archived": self.describe_age(status.last_archived_time, now=now),
-            "last failure": self.describe_age(status.last_failed_time, now=now),
+            "last archived": last_archived_text,
+            "last failure": last_failed_text,
             "failed in total": str(status.failed_count),
             "waiting": waiting_text,
         }
@@ -319,9 +312,8 @@ class ReconciliationService:
                 ReconciliationFinding(
                     problem_key="wal_archiving_failing",
                     alert_kind="wal_archiving_failing",
-                    message=f"WAL archiving is failing: last success "
-                    f"{self.describe_age(status.last_archived_time, now=now)}, last failure "
-                    f"{self.describe_age(status.last_failed_time, now=now)}. {consequence}",
+                    message=f"WAL archiving is failing: last success {last_archived_text}, "
+                    f"last failure {last_failed_text}. {consequence}",
                     columns=columns,
                 )
             )
@@ -330,8 +322,8 @@ class ReconciliationService:
                 ReconciliationFinding(
                     problem_key="wal_archiving_stalled",
                     alert_kind="wal_archiving_stalled",
-                    message="WAL archiving has stalled with no failure recorded (archive_command hanging?): last "
-                    f"success {self.describe_age(status.last_archived_time, now=now)}. {consequence}",
+                    message="WAL archiving has stalled with no failure recorded (archive_command hanging?): "
+                    f"last success {last_archived_text}. {consequence}",
                     columns=columns,
                 )
             )
@@ -352,8 +344,6 @@ class ReconciliationService:
 
     def describe_age(self, moment: datetime | None, *, now: datetime) -> str:
         return "never" if moment is None else f"{self.describe_seconds((now - moment).total_seconds())} ago"
-
-    # Outgoing operations
 
     async def check_outgoing_operations(
         self, chain: EVMChainConfiguration, *, refunds_needing_owner: list[RefundNeedingOwner]
@@ -470,22 +460,20 @@ class ReconciliationService:
             findings=findings,
         )
 
-    # Operator float
-
     async def check_operator_float(
         self, chain: EVMChainConfiguration, *, refunds_needing_owner: list[RefundNeedingOwner]
     ) -> ReconciliationCheckResult:
         # Refunds are paid by the refund key alone; the sweepers' gas is the operator key check's.
         operator_address = self.settlement_service.get_refund_key_address(chain.key)
         needed_by_symbol: dict[str, int] = {}
-        waiting_count_by_symbol: dict[str, int] = {}
+        waiting_count_by_symbol: Counter[str] = Counter()
         for refund in refunds_needing_owner:
             if refund.status != OperationStatus.WAITING_FOR_FLOAT:
                 continue
-            needed_by_symbol[refund.asset_symbol] = needed_by_symbol.get(refund.asset_symbol, 0) + (
-                refund.amount_base_units
+            needed_by_symbol[refund.asset_symbol] = (
+                needed_by_symbol.get(refund.asset_symbol, 0) + refund.amount_base_units
             )
-            waiting_count_by_symbol[refund.asset_symbol] = waiting_count_by_symbol.get(refund.asset_symbol, 0) + 1
+            waiting_count_by_symbol[refund.asset_symbol] += 1
         if operator_address == ZERO_ADDRESS:
             return ReconciliationCheckResult(
                 check_name="operator_float",
@@ -549,8 +537,6 @@ class ReconciliationService:
             findings=findings,
         )
 
-    # Outcomes committed on an operation but never applied to its invoice
-
     async def check_unapplied_outcomes(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         operation_counts = [
             count
@@ -600,24 +586,22 @@ class ReconciliationService:
             findings=findings,
         )
 
-    # Settlement consistency
-
     async def check_settlement_consistency(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         counts = await self.settlement_service.count_operations_by_invoice(
             chain.key, statuses=[OperationStatus.FAILED, OperationStatus.FINAL]
         )
         invoice_ids_with_failed_sweep = sorted(
             {
-                count.invoice_id
-                for count in counts
-                if count.kind == OperationKind.SWEEP and count.status == OperationStatus.FAILED
+                row.invoice_id
+                for row in counts
+                if row.kind == OperationKind.SWEEP and row.status == OperationStatus.FAILED
             }
         )
         invoice_ids_with_final_refund = sorted(
             {
-                count.invoice_id
-                for count in counts
-                if count.kind == OperationKind.REFUND and count.status == OperationStatus.FINAL
+                row.invoice_id
+                for row in counts
+                if row.kind == OperationKind.REFUND and row.status == OperationStatus.FINAL
             }
         )
         invoice_ids = sorted({*invoice_ids_with_failed_sweep, *invoice_ids_with_final_refund})
@@ -672,7 +656,8 @@ class ReconciliationService:
         since: the failure looks unapplied. None for a blocked or a since swept one."""
         if state is None or state.sweep_blocked:
             return None  # A blocked sweep is the outgoing operations check's.
-        last_failed_sweep = self.get_last_failed_sweep(operations)
+        if (last_failed_sweep := self.find_last_failed_sweep(operations)) is None:
+            return None
         if self.is_swept_after(
             last_failed_sweep,
             operations=operations,
@@ -692,17 +677,15 @@ class ReconciliationService:
             },
         )
 
-    def get_last_failed_sweep(self, operations: list[OperationValue]) -> OperationValue:
-        return max(
-            (
-                operation
-                for operation in operations
-                if operation.kind == OperationKind.SWEEP
-                and operation.status == OperationStatus.FAILED
-                and operation.failure_reason != OperationFailureReason.OPERATOR_KEY_FROZEN
-            ),
-            key=lambda operation: operation.operation_id,
-        )
+    def find_last_failed_sweep(self, operations: list[OperationValue]) -> OperationValue | None:
+        failed_sweeps = [
+            operation
+            for operation in operations
+            if operation.kind == OperationKind.SWEEP
+            and operation.status == OperationStatus.FAILED
+            and operation.failure_reason != OperationFailureReason.OPERATOR_KEY_FROZEN
+        ]
+        return max(failed_sweeps, key=lambda operation: operation.operation_id) if failed_sweeps else None
 
     def is_swept_after(
         self, failed_sweep: OperationValue, *, operations: list[OperationValue], sweep_transactions: set[str]
@@ -766,33 +749,28 @@ class ReconciliationService:
             },
         )
 
-    # Stray money with no sender
-
     async def check_sender_less_stray_payments(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         rows = await self.invoice_reconciliation_service.list_sender_less_stray_payments(chain.key)
-        findings: list[ReconciliationFinding] = []
-        for row in rows:
-            amount_text = self.describe_amount(row.amount_base_units, chain=chain, symbol=row.asset_symbol)
-            findings.append(
-                ReconciliationFinding(
-                    problem_key=f"stray_without_sender:{row.id}",
-                    invoice_id=row.invoice_id,
-                    message=f"{amount_text} reached {row.invoice_id} with no sender (block {row.block_number}): "
-                    "settle it with the payer, or prove its transaction with `record-stray-payment-from-transaction`.",
-                    columns={
-                        "row": str(row.id),
-                        "invoice": row.invoice_id,
-                        "amount": amount_text,
-                        "block": str(row.block_number),
-                        "final": "yes" if row.final else "no",
-                    },
-                )
+        findings = [
+            ReconciliationFinding(
+                problem_key=f"stray_without_sender:{row.id}",
+                invoice_id=row.invoice_id,
+                message=f"{(amount_text := self.describe_amount(row.amount_base_units, chain=chain, symbol=row.asset_symbol))} "
+                f"reached {row.invoice_id} with no sender (block {row.block_number}): settle it with the payer, or "
+                "prove its transaction with `record-stray-payment-from-transaction`.",
+                columns={
+                    "row": str(row.id),
+                    "invoice": row.invoice_id,
+                    "amount": amount_text,
+                    "block": str(row.block_number),
+                    "final": "yes" if row.final else "no",
+                },
             )
+            for row in rows
+        ]
         return ReconciliationCheckResult(
             check_name="stray_without_sender", summary=f"{len(rows)} stray rows with no sender", findings=findings
         )
-
-    # Automatic refunds waiting for a price
 
     async def check_deferred_automatic_refunds(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
         now = datetime.now(UTC)
@@ -804,11 +782,11 @@ class ReconciliationService:
                 problem_key=f"refund_deferred:{invoice_id}",
                 invoice_id=invoice_id,
                 message=f"{invoice_id}'s automatic refund has waited for a price for "
-                f"{self.describe_seconds((now - deferred_since).total_seconds())}.",
+                f"{(waited_text := self.describe_seconds((now - deferred_since).total_seconds()))}.",
                 columns={
                     "invoice": invoice_id,
                     "deferred since": deferred_since.isoformat(),
-                    "waited": self.describe_seconds((now - deferred_since).total_seconds()),
+                    "waited": waited_text,
                 },
             )
             for invoice_id, deferred_since in deferred.items()

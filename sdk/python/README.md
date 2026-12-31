@@ -106,15 +106,6 @@ We never retry for you. Creating an invoice again with the same `order_id` is sa
 
 `list` gets one page, `iterate` gets everything. Amounts are text, `Decimal` or `int`, never `float`.
 
-## Sandbox
-
-```python
-from pay_7331.api_protocol import SANDBOX_BASE_URL
-from pay_7331.client import PayClient
-
-pay = PayClient("pay_tok_...", base_url=SANDBOX_BASE_URL)
-```
-
 ## Working on the SDK
 
 ```sh

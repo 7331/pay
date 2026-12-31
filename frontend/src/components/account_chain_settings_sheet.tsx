@@ -1,5 +1,6 @@
 // `/settings`' "Coins and networks" sheet, one section per network that takes invoices: its coins, then its defaults
-// for invoices made without them, and on a Monero network its wallet and confirmations. Only an empty field means the
+// for invoices made without them, and on a Monero network its wallet and confirmations. A network the account turned off
+// accepts no coin, so it shows only its switch. Only an empty field means the
 // server's default; text the browser could not read is a field error. "Save" sends only what changed, in one
 // `PATCH /api/v1/account`; invoices already made keep the terms they were made with.
 import { type FormEvent, useState } from "react"
@@ -10,13 +11,16 @@ import { AccountMoneroWalletSettings } from "@/components/account_monero_wallet_
 import { ErrorAlert } from "@/components/error_alert"
 import { LoadState } from "@/components/load_state"
 import { ResponsiveSheet } from "@/components/responsive_sheet"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { useAccountSession } from "@/hooks/use_account_session"
-import { useChainList } from "@/hooks/use_chain_list"
+import { useChainList, useChainStatuses } from "@/hooks/use_chain_list"
 import { describeError } from "@/lib/api_client"
 import type { AccountChainSettings, AccountSession, ListedChain, UpdateAccountRequest } from "@/lib/api_types"
 import { primaryActionButtonClassName } from "@/lib/button_size_class_names"
@@ -108,6 +112,7 @@ function collectChangedChainSettings(typedSettings: TypedChainSettings, savedSet
 export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: { accountSession: AccountSession; isOpen: boolean; onClose(): void }) {
   const { saveAccountSettings } = useAccountSession()
   const { chains, chainLoadError, retryChainList } = useChainList()
+  const chainStatuses = useChainStatuses({ isWatching: isOpen })
   const [typedSettingsByChain, setTypedSettingsByChain] = useState<Record<string, TypedChainSettings>>({})
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
@@ -128,6 +133,14 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
 
   function changeTypedSettings(chainId: string, changedFields: TypedChainSettings) {
     setTypedSettingsByChain((currentSettings) => ({ ...currentSettings, [chainId]: { ...currentSettings[chainId], ...changedFields } }))
+    setSaveError("")
+  }
+
+  // Turning a network off forgets what else was typed on it: its fields go away, and a wrong one would block "Save" unseen.
+  function changeNetwork(chain: ListedChain, { isOn }: { isOn: boolean }) {
+    const savedSymbols = accountSession.chain_settings[chain.id]?.accepted_assets
+    const startingSymbols = savedSymbols?.length ? savedSymbols : chain.default_accepted_assets
+    setTypedSettingsByChain((currentSettings) => ({ ...currentSettings, [chain.id]: { acceptedSymbols: isOn ? startingSymbols : [] } }))
     setSaveError("")
   }
 
@@ -171,13 +184,22 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
             skeleton={<Skeleton className="h-11 w-full rounded-full" />}
             onRetry={retryChainList}
           />
+          {chains?.length === 0 ? (
+            <Empty className="p-4">
+              <EmptyHeader>
+                <EmptyTitle>No networks are turned on here yet</EmptyTitle>
+              </EmptyHeader>
+            </Empty>
+          ) : null}
           {chains?.map((chain) => (
             <ChainSettingsSection
               key={chain.id}
               chain={chain}
+              chainStatus={chainStatuses[chain.id]}
               savedSettings={accountSession.chain_settings[chain.id]}
               typedSettings={typedSettingsByChain[chain.id]}
               onTypedSettingsChange={(changedFields) => changeTypedSettings(chain.id, changedFields)}
+              onNetworkChange={(isOn) => changeNetwork(chain, { isOn })}
             />
           ))}
         </div>
@@ -200,28 +222,56 @@ export function AccountChainSettingsSheet({ accountSession, isOpen, onClose }: {
 
 function ChainSettingsSection({
   chain,
+  chainStatus,
   savedSettings,
   typedSettings,
   onTypedSettingsChange,
+  onNetworkChange,
 }: {
   chain: ListedChain
+  chainStatus: ListedChain["status"] | undefined
   savedSettings: AccountChainSettings | undefined
   typedSettings: TypedChainSettings | undefined
   onTypedSettingsChange(changedFields: TypedChainSettings): void
+  onNetworkChange(isOn: boolean): void
 }) {
   const isMonero = chain.kind === "monero"
   const problems = typedSettings && describeChainSettingsProblems(typedSettings)
   const { lifetimeMinutesText, underpaymentTolerancePercentText, confirmationsText } = { ...formatSavedTexts(savedSettings), ...typedSettings }
-  // A Monero network has no coins until the account has a wallet there, and takes no invoices before.
+  // Null on a Monero network until the account has a wallet there, which takes no invoices before; empty once turned off.
   const acceptedSymbols = typedSettings?.acceptedSymbols ?? savedSettings?.accepted_assets
   const defaultLifetimeMinutes = chain.default_invoice_lifetime_seconds / secondsPerMinute
   return (
     <section id={`settings_chain_section_${chain.id}`} aria-labelledby={`settings_chain_title_${chain.id}`} className="flex min-w-0 flex-col gap-4">
-      <h3 id={`settings_chain_title_${chain.id}`} className="text-base font-semibold">
-        {chain.name}
-      </h3>
+      <div className="flex min-h-11 items-center gap-2">
+        <h3 id={`settings_chain_title_${chain.id}`} className="text-base font-semibold">
+          {chain.name}
+        </h3>
+        {acceptedSymbols?.length && chainStatus ? (
+          <Badge data-testid={`settings_chain_status_${chain.id}`} variant="secondary" className={cn(chainStatus === "delayed" && "bg-warning/10 text-warning")}>
+            {chainStatus === "delayed" ? "Having trouble" : "Working"}
+          </Badge>
+        ) : null}
+        {acceptedSymbols ? (
+          // Its own flex box: Radix puts the switch's hidden form input one width left of where its row starts, which would be
+          // off a phone's screen.
+          <span className="ml-auto flex">
+            <Switch
+              id={`settings_chain_switch_${chain.id}`}
+              aria-label={`Get paid on ${chain.name}`}
+              checked={acceptedSymbols.length > 0}
+              onCheckedChange={onNetworkChange}
+            />
+          </span>
+        ) : null}
+      </div>
       {isMonero ? <AccountMoneroWalletSettings moneroChainId={chain.id} /> : null}
-      {acceptedSymbols ? (
+      {acceptedSymbols?.length === 0 ? (
+        <p id={`settings_chain_off_note_${chain.id}`} className="text-sm text-muted-foreground">
+          Off. New invoices and links leave {chain.name} out. Those you already made still work.
+        </p>
+      ) : null}
+      {acceptedSymbols?.length ? (
         <>
           <AcceptedCoinPicker
             network={chain}
@@ -301,9 +351,8 @@ function ChainSettingsSection({
             </p>
           )}
         </>
-      ) : isMonero ? (
-        <p className="text-sm text-muted-foreground">Set a wallet to take XMR on this network.</p>
       ) : null}
+      {isMonero && !acceptedSymbols ? <p className="text-sm text-muted-foreground">Set a wallet to take XMR on this network.</p> : null}
     </section>
   )
 }

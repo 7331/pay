@@ -10,7 +10,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.lifespan.resources import APIResources
-from app.shared.request import RequestReader
+from app.shared.request import read_client_ip_address
 
 
 def get_resources(request: Request) -> APIResources:
@@ -22,7 +22,7 @@ ResourcesDependency = Annotated[APIResources, Depends(get_resources)]
 
 
 def get_client_ip_address(request: Request, *, resources: ResourcesDependency) -> str:
-    return RequestReader().read_client_ip_address(request, trusted_proxy_addresses=resources.trusted_proxy_addresses)
+    return read_client_ip_address(request, trusted_proxy_addresses=resources.trusted_proxy_addresses)
 
 
 ClientIPAddressDependency = Annotated[str, Depends(get_client_ip_address)]

@@ -541,7 +541,8 @@ export interface paths {
         };
         /**
          * List Chains
-         * @description Every chain a new invoice can go to, with its coins and the ones a new invoice starts with ticked.
+         * @description Every chain a new invoice can go to, whether it works right now, its coins and the ones a new invoice starts with
+         *     ticked.
          */
         get: operations["list_chains"];
         put?: never;
@@ -1440,6 +1441,11 @@ export interface components {
             next_cursor: string | null;
         };
         /**
+         * @description Whether payments on a network are noticed right now.
+         * @enum {string}
+         */
+        ChainStatus: "working" | "delayed";
+        /**
          * @description PUT /account/payout-address: the same address and `credential.toJSON()` of the PublicKeyCredential
          *     that navigator.credentials.get() returned for those options.
          */
@@ -1664,6 +1670,7 @@ export interface components {
             expires_at: string | null;
             has_late_payment: boolean;
             id: string;
+            is_network_off: boolean;
             is_partial_payment_accepted: boolean;
             is_payment_seen: boolean;
             is_sweep_blocked: boolean;
@@ -1749,6 +1756,7 @@ export interface components {
             expires_at: string | null;
             has_late_payment: boolean;
             id: string;
+            is_network_off: boolean;
             is_partial_payment_accepted: boolean;
             is_payment_seen: boolean;
             is_sweep_blocked: boolean;
@@ -1843,6 +1851,7 @@ export interface components {
             kind: components["schemas"]["ChainKind"];
             name: string;
             required_confirmations: number | null;
+            status: components["schemas"]["ChainStatus"] | null;
         };
         /** @description An enabled Monero chain an account can set a wallet on. */
         MoneroChainSummary: {
@@ -3338,7 +3347,7 @@ export interface operations {
                     "application/json": components["schemas"]["DepositAddressResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `origin_mismatch`, `deposit_address_limit_reached`, `factory_not_deployed`. */
+            /** @description Codes: `validation_error`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `chain_turned_off`, `asset_not_supported`, `chain_kind_not_supported`, `origin_mismatch`, `deposit_address_limit_reached`, `factory_not_deployed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3521,7 +3530,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvoiceAccountResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `crypto_price_needs_one_asset`, `no_asset_picked`, `monero_with_other_chains`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `factory_not_deployed`, `callback_url_needs_webhook`, `webhook_url_invalid`, `webhook_url_not_public`, `origin_mismatch`, `invoice_not_replaceable`, `monero_wallet_missing`, `monero_wallet_change_conflict`, `monero_lookahead_exhausted`. */
+            /** @description Codes: `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `crypto_price_needs_one_asset`, `no_asset_picked`, `monero_with_other_chains`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `chain_turned_off`, `asset_not_supported`, `chain_kind_not_supported`, `factory_not_deployed`, `callback_url_needs_webhook`, `webhook_url_invalid`, `webhook_url_not_public`, `origin_mismatch`, `invoice_not_replaceable`, `monero_wallet_missing`, `monero_wallet_change_conflict`, `monero_lookahead_exhausted`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3903,7 +3912,7 @@ export interface operations {
                     "application/json": components["schemas"]["PaymentLinkAccountResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `no_asset_picked`, `monero_with_other_chains`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `origin_mismatch`, `monero_wallet_missing`, `factory_not_deployed`. */
+            /** @description Codes: `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `no_asset_picked`, `monero_with_other_chains`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `chain_turned_off`, `asset_not_supported`, `chain_kind_not_supported`, `origin_mismatch`, `monero_wallet_missing`, `factory_not_deployed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4076,7 +4085,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvoicePublicResponse"];
                 };
             };
-            /** @description Codes: `destination_required`, `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `crypto_price_needs_one_asset`, `no_asset_picked`, `monero_with_other_chains`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `factory_not_deployed`, `origin_mismatch`. */
+            /** @description Codes: `destination_required`, `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `crypto_price_needs_one_asset`, `no_asset_picked`, `monero_with_other_chains`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `chain_turned_off`, `asset_not_supported`, `chain_kind_not_supported`, `factory_not_deployed`, `origin_mismatch`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4277,7 +4286,7 @@ export interface operations {
                     "image/svg+xml": string;
                 };
             };
-            /** @description Codes: `validation_error`, `asset_not_picked`. */
+            /** @description Codes: `validation_error`, `asset_not_picked`, `chain_not_enabled`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4624,7 +4633,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleResponse"];
                 };
             };
-            /** @description Codes: `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `crypto_price_needs_one_asset`, `monero_with_other_chains`, `no_asset_picked`, `conflicting_fields`, `time_range_invalid`, `callback_url_needs_webhook`, `webhook_url_invalid`, `webhook_url_not_public`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `asset_not_supported`, `chain_kind_not_supported`, `schedule_needs_evm_chain`, `origin_mismatch`, `too_many_schedules`, `order_id_prefix_used_by_invoice`, `order_id_prefix_used_by_schedule`, `factory_not_deployed`. */
+            /** @description Codes: `validation_error`, `amount_invalid`, `amount_has_too_many_decimals`, `amount_below_minimum`, `amount_below_asset_minimum`, `crypto_price_needs_one_asset`, `monero_with_other_chains`, `no_asset_picked`, `conflicting_fields`, `time_range_invalid`, `callback_url_needs_webhook`, `webhook_url_invalid`, `webhook_url_not_public`, `destination_required`, `destination_is_contract`, `destination_is_deposit_address`, `destination_not_payable`, `chain_not_enabled`, `chain_turned_off`, `asset_not_supported`, `chain_kind_not_supported`, `schedule_needs_evm_chain`, `origin_mismatch`, `too_many_schedules`, `order_id_prefix_used_by_invoice`, `order_id_prefix_used_by_schedule`, `factory_not_deployed`. */
             400: {
                 headers: {
                     [name: string]: unknown;
