@@ -9,7 +9,6 @@ from pydantic import BaseModel, SecretStr
 from pay_7331.models import RequestFields
 
 PRODUCTION_BASE_URL = "https://pay.7331.org"
-SANDBOX_BASE_URL = "https://pay-sandbox.7331.org"
 DEFAULT_TIMEOUT_SECONDS = 30
 # What a token made in Settings looks like. Checked before the token goes into a header, so that one with a stray
 # newline or space fails at once and shows up in no message.

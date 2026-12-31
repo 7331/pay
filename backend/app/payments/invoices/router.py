@@ -69,6 +69,7 @@ INVOICE_CREATION_ERRORS = (
     InvoiceErrorCode.DESTINATION_IS_DEPOSIT_ADDRESS,
     InvoiceErrorCode.DESTINATION_NOT_PAYABLE,
     ChainErrorCode.CHAIN_NOT_ENABLED,
+    ChainErrorCode.CHAIN_TURNED_OFF,
     ChainErrorCode.ASSET_NOT_SUPPORTED,
     ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED,
     RequestErrorCode.TOO_MANY_OPEN_INVOICES,
@@ -321,7 +322,7 @@ async def read_public_invoice(
     "/public/invoices/{invoice_id}/qr.svg",
     response_class=SVGImageResponse,
     responses=ErrorResponseDescriber().describe_error_responses(
-        *PUBLIC_INVOICE_ERRORS, InvoiceErrorCode.ASSET_NOT_PICKED
+        *PUBLIC_INVOICE_ERRORS, InvoiceErrorCode.ASSET_NOT_PICKED, ChainErrorCode.CHAIN_NOT_ENABLED
     ),
 )
 async def read_invoice_qr_code(

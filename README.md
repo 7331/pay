@@ -3,7 +3,6 @@
 Take crypto payments straight to your own wallet: https://pay.7331.org
 
 - **Use it:** [docs](https://pay.7331.org/docs) and the [Python SDK](sdk/python/README.md)
-- **Try it with test coins:** https://pay-sandbox.7331.org
 - **Coins:** Polygon, Arbitrum One and Monero
 - **Safe by design:** each invoice has its own address, and its contract can only pay the receiver
 
@@ -31,6 +30,10 @@ in `backend/chains.toml` needs `PAY_FACTORY_ADDRESS_<CHAIN>` too. Public nodes a
 money counts once two of their providers agree. Your own node goes in `PAY_TRUSTED_RPC_URLS_<CHAIN>` and is believed
 alone.
 
+Before you take a network out of `PAY_ENABLED_CHAINS`, let its open invoices finish: nothing watches them after that. Its
+old invoices stay readable. Each account can also turn a network off for itself in Settings, and open invoices then go on
+as usual.
+
 To see real payments on a local copy of Polygon, install [Foundry](https://getfoundry.sh/) and
 [uv](https://docs.astral.sh/uv/) and run:
 
@@ -54,6 +57,6 @@ uvx pre-commit run --hook-stage pre-push --all-files   # every check
 | `xmr-scanner/` | Monero scanner |
 | `sdk/python/` | Python SDK |
 | `e2e/` | End-to-end tests |
-| `deploy/` | Production and sandbox |
+| `deploy/` | Production |
 
 To report a security problem, see [SECURITY.md](SECURITY.md).

@@ -144,8 +144,8 @@ class AccountChainSettingsResponse(APIResponse):
     stands at the server's default, which ``GET /chains`` lists per network. ``required_confirmations`` is always null on
     any other network, and ``accepted_assets`` is null only on a Monero network the account has no wallet on."""
 
-    # The symbols of the coins its invoices start with ticked: saved, else the network's defaults. Null: its invoices
-    # cannot offer that network.
+    # The symbols of the coins its invoices start with ticked: saved, else the network's defaults. Empty: the account
+    # turned the network off, so nothing new can be made on it. Null: its invoices cannot offer that network.
     accepted_assets: list[str] | None
     # The accepted shortfall in percent, a decimal string.
     underpayment_tolerance_percent: str | None
@@ -164,10 +164,8 @@ class AccountSessionResponse(APIResponse):
     support_contact: str | None
 
 
-# One network's coins: 1 to 16 symbols, matched case-insensitively.
-AcceptedAssetSymbols = Annotated[
-    list[Annotated[str, Field(min_length=1, max_length=20)]], Field(min_length=1, max_length=16)
-]
+# One network's coins: at most 16 symbols, matched case-insensitively.
+AcceptedAssetSymbols = Annotated[list[Annotated[str, Field(min_length=1, max_length=20)]], Field(max_length=16)]
 
 # One Monero chain's confirmations before an output counts final: 1 is trusting, the chain default is chains.toml's.
 RequiredConfirmations = Annotated[int, Field(ge=1, le=100)]
@@ -177,7 +175,8 @@ class AccountChainSettingsRequest(APIRequest):
     """One network's settings: a field left out keeps its saved value, and null clears it back to the server's default.
     ``accepted_assets`` takes no null. On a network that is not Monero ``required_confirmations`` is an error, null too."""
 
-    # Never empty when sent, so the empty list stands for a field left out.
+    # An empty list turns the network off: no new invoice, link, schedule or deposit address goes on it, and those already
+    # made keep it.
     accepted_assets: AcceptedAssetSymbols = Field(default_factory=list)
     # The accepted shortfall of the account's invoices, quantity links and schedules made without one: 0 to 5 percent, a
     # number or a decimal string. Invoices already made keep theirs, here and below.

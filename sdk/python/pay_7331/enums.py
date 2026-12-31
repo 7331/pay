@@ -89,6 +89,13 @@ class ChainKind(APIEnum):
     MONERO = "monero"
 
 
+class ChainStatus(APIEnum):
+    """Whether payments on a network show up right now."""
+
+    WORKING = "working"
+    DELAYED = "delayed"
+
+
 class SweepStatus(APIEnum):
     """How far the transfer from the deposit address to the receiver is."""
 

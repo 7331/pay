@@ -1,13 +1,26 @@
 // The code the developer docs show.
-import { deploymentIsSandbox } from "@/lib/deployment_mode"
 import { buildDownloadExample, buildRequestExample } from "@/pages/developer_docs/request_example_builder"
 
-const polygonChainId = deploymentIsSandbox ? "polygon_amoy" : "polygon"
-const arbitrumChainId = deploymentIsSandbox ? "arbitrum_sepolia" : "arbitrum"
+const polygonChainId = "polygon"
+const arbitrumChainId = "arbitrum"
 const fiveDollars = { amount: "5", currency: "USD" }
 const sdkFiveDollars = 'price={"amount": "5", "currency": "USD"}'
 
-export const installSdkExample = `pip install "pay-7331 @ git+https://github.com/7331/pay-7331.git#subdirectory=sdk/python"`
+export const sourceCodeURL = "https://github.com/7331/pay-7331"
+
+export const installSdkExample = `pip install "pay-7331 @ git+${sourceCodeURL}.git#subdirectory=sdk/python"`
+
+// The README's steps.
+export const runYourOwnExample = `git clone --recurse-submodules ${sourceCodeURL}.git
+cd pay-7331
+cp .env.example .env
+chmod 600 .env
+# In .env, set POSTGRES_PASSWORD, PAY_INVOICE_SALT_SEED and PAY_IP_HASH_SALT, then:
+docker compose up -d --build --wait   # http://localhost:18080`
+
+export const useYourOwnServerExample = `from pay_7331.client import PayClient
+
+pay = PayClient("pay_tok_...", base_url="https://pay.example.com")`
 
 export const createInvoiceExample = buildRequestExample({
   method: "POST", path: "/invoices", body: { price: fiveDollars }, authenticated: true,

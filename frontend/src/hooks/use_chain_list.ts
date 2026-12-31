@@ -40,11 +40,40 @@ export function useChainList() {
   return { chains, chainLoadError, retryChainList }
 }
 
-// The chains this maker can make a link on: every EVM chain, and a Monero chain only for an account with a Monero
-// wallet on it, which is exactly when the session has accepted coins for that chain.
+const chainStatusReadIntervalMilliseconds = 60_000
+
+// Each network's status by its id, read again every minute while watched, since the list above is read only once. Empty
+// until the first answer; a failed read keeps the last one.
+export function useChainStatuses({ isWatching }: { isWatching: boolean }): Record<string, ListedChain["status"]> {
+  const [statusesByChainID, setStatusesByChainID] = useState<Record<string, ListedChain["status"]>>({})
+  useEffect(() => {
+    if (!isWatching) return undefined
+    let isCurrent = true
+    async function readStatuses() {
+      if (document.hidden) return
+      try {
+        const { items } = await fetchApiJson<ChainListResponse>("/api/v1/chains")
+        if (isCurrent) setStatusesByChainID(Object.fromEntries(items.map((chain) => [chain.id, chain.status])))
+      } catch (readFailure) {
+        console.warn("Couldn't read whether the networks work.", readFailure)
+      }
+    }
+    void readStatuses()
+    const readTimer = window.setInterval(() => void readStatuses(), chainStatusReadIntervalMilliseconds)
+    return () => {
+      isCurrent = false
+      window.clearInterval(readTimer)
+    }
+  }, [isWatching])
+  return statusesByChainID
+}
+
+// The chains this maker can make a link on. Signed out every EVM chain; signed in those with accepted coins, so not one
+// the account turned off (it accepts none) nor a Monero chain it has no wallet on (null).
 export function listChainsForMaker(chains: ListedChain[] | null, accountSession: AccountSession | null): ListedChain[] | null {
   if (chains === null) return null
-  return chains.filter((chain) => chain.kind === "evm" || Boolean(accountSession?.chain_settings[chain.id]?.accepted_assets))
+  if (accountSession === null) return chains.filter((chain) => chain.kind === "evm")
+  return chains.filter((chain) => Boolean(accountSession.chain_settings[chain.id]?.accepted_assets?.length))
 }
 
 // The networks a new link starts on: every EVM network the maker can use (the payer picks one), else the first the maker

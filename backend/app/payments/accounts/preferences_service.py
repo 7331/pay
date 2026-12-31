@@ -96,7 +96,7 @@ class AccountPreferencesService:
         if accepted_asset_symbols_by_chain := {
             chain_key: chain_settings.accepted_assets
             for chain_key, chain_settings in settings_by_chain.items()
-            if chain_settings.accepted_assets
+            if "accepted_assets" in chain_settings.model_fields_set
         }:
             await self.save_accepted_asset_symbols(
                 account_access, accepted_asset_symbols_by_chain=accepted_asset_symbols_by_chain
@@ -125,10 +125,10 @@ class AccountPreferencesService:
     async def resolve_accepted_asset_symbols_by_chain(
         self, account_id: int, *, saved_by_chain: dict[str, list[str]]
     ) -> dict[str, list[str]]:
-        """Every enabled chain's starting coins: the saved ones the chain still lists, in its order, else its
-        defaults. A saved chain that is not enabled here is left out (kept in the row), and so is a Monero chain the
-        account has no active wallet on: XMR invoices need one, so XMR is never offered without
-        it. The wallet read runs only while a Monero chain is enabled."""
+        """Every enabled chain's starting coins: the saved ones the chain still lists, in its order, else its defaults;
+        none on a chain the account turned off, which is saved as an empty list. A saved chain that is not enabled here
+        is left out (kept in the row), and so is a Monero chain the account has no active wallet on: XMR invoices need
+        one, so XMR is never offered without it. The wallet read runs only while a Monero chain is enabled."""
         chain_keys_without_wallet: set[str] = set()
         if monero_chains := self.chains_service.monero_chains:
             chain_keys_without_wallet = {chain.key for chain in monero_chains} - await ActiveMoneroWalletChainsService(
@@ -138,21 +138,20 @@ class AccountPreferencesService:
         for chain in self.chains_service.chains:
             if chain.key in chain_keys_without_wallet:
                 continue
-            saved_symbols = (
-                ChainFactsService().order_accepted_asset_symbols(chain, asset_symbols=raw_symbols)
-                if (raw_symbols := saved_by_chain.get(chain.key))
-                else []
-            )
-            resolved_by_chain[chain.key] = saved_symbols or ChainFactsService().list_default_accepted_asset_symbols(
-                chain
-            )
+            default_symbols = ChainFactsService().list_default_accepted_asset_symbols(chain)
+            if (saved_symbols := saved_by_chain.get(chain.key)) is None:
+                resolved_by_chain[chain.key] = default_symbols
+                continue
+            listed_symbols = ChainFactsService().order_accepted_asset_symbols(chain, asset_symbols=saved_symbols)
+            # Saved coins the chain no longer lists never turn it off.
+            resolved_by_chain[chain.key] = default_symbols if saved_symbols and not listed_symbols else listed_symbols
         return resolved_by_chain
 
     async def save_accepted_asset_symbols(
         self, account_access: AccountAccess, *, accepted_asset_symbols_by_chain: dict[str, list[str]]
     ) -> None:
-        """Saves the named chains' coins, at least one each, as the account's starting ticks (an unknown symbol is
-        400)."""
+        """Saves the named chains' coins as the account's starting ticks (an unknown symbol is 400); no coin turns the
+        chain off."""
         normalized_by_chain: dict[str, list[str]] = {}
         for chain_key, asset_symbols in accepted_asset_symbols_by_chain.items():
             chain = self.chains_service.get_chain(chain_key)

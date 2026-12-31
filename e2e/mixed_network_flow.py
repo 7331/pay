@@ -13,6 +13,7 @@ from flow_command import FlowCommand, Scenarios
 from fork_stack import ForkStack
 from network_page_scenarios import NetworkPageScenarios
 from network_quote_scenarios import NetworkQuoteScenarios
+from network_switch_scenarios import NetworkSwitchScenarios
 from playwright.async_api import Browser
 import uvloop
 
@@ -24,6 +25,7 @@ class MixedNetworkScenarios:
         # All made before the stack starts: each registers its payers, which the start gives the native coin.
         self.quotes = NetworkQuoteScenarios(stack)
         self.pages = NetworkPageScenarios(stack, browser=browser)
+        self.switches = NetworkSwitchScenarios(stack, browser=browser, page_scenarios=self.pages)
 
     def scenarios(self) -> Scenarios:
         in_order = [
@@ -35,6 +37,8 @@ class MixedNetworkScenarios:
             self.pages.scenario_pair_is_one_way_and_a_racing_second_pick_fails,
             self.pages.scenario_maker_ticks_coins_per_network_and_they_are_saved_exactly,
             self.pages.scenario_coin_priced_usdc_maker_leaves_two_networks_then_switches_to_arbitrum,
+            self.switches.scenario_account_turns_a_network_off_for_itself,
+            self.switches.scenario_operator_switches_a_network_off_and_on,
         ]
         return {scenario.__name__: scenario for scenario in in_order}
 

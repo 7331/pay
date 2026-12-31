@@ -11,8 +11,8 @@ from app.config import read_application_settings
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
-from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.configuration import EnabledChainsReader
+from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.service import ChainsService
 from app.watcher_healthcheck import WatcherHealthCheck
 from tests.rpc_replies import answer_chain_id
@@ -130,7 +130,7 @@ class ChainClientsTests(IsolatedAsyncioTestCase):
             "PAY_IP_HASH_SALT": "ab" * 32,
         }
         with patch.dict(os.environ, environment, clear=True):
-            chains_service = ChainsService(chains=EnabledChainsReader().read_enabled_chains())
+            chains_service = ChainsService(chains=EnabledChainsReader().read_enabled_chains(), switched_off_chains=[])
             opener = InvoiceWiringOpener(application_settings=read_application_settings())
         with patch.object(EVMRPCClient, "check_endpoints", AsyncMock(return_value=wrong_hosts)) as check_endpoints:
             async with AsyncExitStack() as exit_stack:

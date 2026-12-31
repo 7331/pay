@@ -12,13 +12,13 @@ from app.lifespan.resources import WatcherResources
 from app.lifespan.store_opener import StoreOpener
 from app.payments.account_webhooks.configuration import read_local_fork_webhook_switches
 from app.payments.accounts.service import AccountService
-from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.monero_service import MoneroChainWatcherService
 from app.payments.chain_watcher.operator_alert_checks import OperatorAlertChecks
 from app.payments.chain_watcher.rescan_service import DepositRescanService
 from app.payments.chain_watcher.service import ChainWatcherService
 from app.payments.chain_watcher.static_deposit_scan_service import StaticDepositScanService
 from app.payments.chains.configuration import EnabledChainsReader
+from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner

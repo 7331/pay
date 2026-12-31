@@ -6,6 +6,7 @@
     "is_partial_payment_accepted": false,
     "has_late_payment": false,
     "is_sweep_blocked": false,
+    "is_network_off": false,
     "chain": null,
     "asset": null,
     "payment_options": [
@@ -118,6 +119,7 @@
     "is_partial_payment_accepted": false,
     "has_late_payment": false,
     "is_sweep_blocked": false,
+    "is_network_off": false,
     "chain": {
       "id": "polygon",
       "name": "Polygon",
@@ -182,6 +184,7 @@
         "is_partial_payment_accepted": false,
         "has_late_payment": false,
         "is_sweep_blocked": false,
+        "is_network_off": false,
         "chain": {
           "id": "polygon",
           "name": "Polygon",
@@ -277,6 +280,7 @@
         "is_partial_payment_accepted": false,
         "has_late_payment": false,
         "is_sweep_blocked": false,
+        "is_network_off": false,
         "chain": {
           "id": "polygon",
           "name": "Polygon",
@@ -373,6 +377,7 @@
         "explorer_url": "https://polygonscan.com",
         "expected_finality_seconds": 5,
         "required_confirmations": null,
+        "status": "working",
         "assets": [
           {
             "symbol": "POL",
@@ -453,6 +458,7 @@
     "is_partial_payment_accepted": false,
     "has_late_payment": false,
     "is_sweep_blocked": false,
+    "is_network_off": false,
     "chain": null,
     "asset": null,
     "payment_options": [],
@@ -510,6 +516,7 @@
     "is_partial_payment_accepted": false,
     "has_late_payment": false,
     "is_sweep_blocked": false,
+    "is_network_off": false,
     "chain": null,
     "asset": null,
     "payment_options": [
@@ -622,6 +629,7 @@
     "is_partial_payment_accepted": false,
     "has_late_payment": false,
     "is_sweep_blocked": false,
+    "is_network_off": false,
     "chain": null,
     "asset": null,
     "payment_options": [
@@ -782,6 +790,7 @@
             "amount_remaining": null,
             "has_late_payment": false,
             "is_sweep_blocked": false,
+            "is_network_off": false,
             "destination_address": "0x0101010101010101010101010101010101010101",
             "replaces_invoice_id": null,
             "underpaid_open_until": null,
@@ -847,6 +856,7 @@
             "amount_remaining": null,
             "has_late_payment": false,
             "is_sweep_blocked": false,
+            "is_network_off": false,
             "destination_address": "0x0101010101010101010101010101010101010101",
             "replaces_invoice_id": null,
             "underpaid_open_until": null,
@@ -1084,6 +1094,7 @@
     "is_partial_payment_accepted": false,
     "has_late_payment": false,
     "is_sweep_blocked": false,
+    "is_network_off": false,
     "chain": {
       "id": "polygon",
       "name": "Polygon",
@@ -1264,6 +1275,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -1355,6 +1367,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -1446,6 +1459,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -1537,6 +1551,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -1628,6 +1643,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -1711,6 +1727,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -1794,6 +1811,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -1892,6 +1910,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": true,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -1990,6 +2009,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": true,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -2080,6 +2100,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -2174,6 +2195,7 @@
           "is_partial_payment_accepted": false,
           "has_late_payment": false,
           "is_sweep_blocked": false,
+          "is_network_off": false,
           "chain": {
             "id": "polygon",
             "name": "Polygon",
@@ -2484,6 +2506,7 @@
         "is_partial_payment_accepted": false,
         "has_late_payment": false,
         "is_sweep_blocked": false,
+        "is_network_off": false,
         "chain": {
           "id": "polygon",
           "name": "Polygon",

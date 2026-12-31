@@ -9,11 +9,11 @@ from redis.exceptions import RedisError
 
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
-from app.payments.chain_watcher.heartbeat_service import (
+from app.payments.chain_watcher.models import ReconciliationCheckResult
+from app.payments.chains.heartbeat_service import (
     MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS,
     WatcherHeartbeatService,
 )
-from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding

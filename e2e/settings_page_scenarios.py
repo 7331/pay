@@ -43,8 +43,10 @@ class SettingsPageScenarios:
         """/settings at 375 px: the groups in order, every row's sheet within the screen; the Coins sheet's per-network
         time to pay and shortfall saved and taken by an invoice made on / with Options left empty, an account invoice
         and a quantity link's payer invoice made without them over the API, but not by an invoice that names its own; an
-        unknown network and an out-of-bounds shortfall are errors; everything cleared again at the end."""
+        unknown network and an out-of-bounds shortfall are errors; the network turned off and on; everything cleared
+        again at the end."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="settings_widths")
+        listed_chains = (await self.stack.http_client.get(f"{self.api.url}/chains")).json()
         page = await run.open_phone_page(viewport=NARROW_PHONE_VIEWPORT, signed_in=True)
         try:
             await self.check_settings_sheets_fit(page, run=run)
@@ -69,15 +71,22 @@ class SettingsPageScenarios:
             )
             link_invoice_id = await self.check_link_payer_invoice_takes_chain_defaults()
             await self.check_chain_default_errors()
+            await self.turn_only_network_off_and_on(page, run=run)
             run.check_no_page_errors()
             return {"form_invoice_id": form_invoice["id"], "defaulted_invoice_id": defaulted_invoice["id"],
                     "explicit_invoice_id": explicit_invoice["id"], "link_invoice_id": link_invoice_id,
                     "screenshots": run.screenshot_paths}  # fmt: skip
         finally:
-            # Every later scenario expects the server's 30 minutes and 1%.
+            # Every later scenario expects the network on, with the server's 30 minutes and 1%.
             cleared = await self.save_account_settings(
                 chain_settings={
-                    self.network.chain_key: {"invoice_lifetime_seconds": None, "underpayment_tolerance_percent": None}
+                    self.network.chain_key: {
+                        "accepted_assets": self.documents.read_list(
+                            listed_chains, "items", 0, "default_accepted_assets"
+                        ),
+                        "invoice_lifetime_seconds": None,
+                        "underpayment_tolerance_percent": None,
+                    }
                 },
             )
             self.checks.require(
@@ -163,6 +172,36 @@ class SettingsPageScenarios:
         await expect(page.get_by_test_id("creator_share_overlay")).to_be_visible()
         await self.pages.check_open_sheets_fit_the_screen(page, what="the share Drawer")
         return self.pages.read_invoice_id(page.url)
+
+    async def turn_only_network_off_and_on(self, page: Page, *, run: BrowserScenarioRun) -> None:
+        """The Coins sheet's switch: with the one network off, / says where to turn it on and the API makes no invoice;
+        on again, / makes links as before."""
+        await self.press_network_switch(page, run=run)
+        await page.goto(f"{self.public_base_url}/")
+        await expect(page.locator("#networks_turned_off_message")).to_be_visible(timeout=30_000)
+        await expect(page.locator("#create_button")).to_be_disabled()
+        await run.take_screenshot(page, moment="front_page_network_off")
+        reply = await self.stack.http_client.post(
+            f"{self.api.url}/invoices",
+            headers=self.api.account_headers,
+            json={"price": {"amount": "2", "currency": "USD"}},
+        )
+        self.checks.require(
+            reply.status_code == 400 and reply.json()["detail"] == "chain_turned_off",
+            message=f"an invoice with every network off: {reply.status_code} {reply.text}",
+        )
+        await self.press_network_switch(page, run=run)
+        await page.goto(f"{self.public_base_url}/")
+        await expect(page.locator("#create_button")).to_be_enabled(timeout=30_000)
+        await expect(page.locator("#networks_turned_off_message")).to_have_count(0)
+
+    async def press_network_switch(self, page: Page, *, run: BrowserScenarioRun) -> None:
+        await page.goto(f"{self.public_base_url}/settings")
+        await page.click("#settings_accepted_coins_row")
+        await page.click(f"#settings_chain_switch_{self.network.chain_key}")
+        await run.take_screenshot(page, moment="coins_sheet_switched")
+        await page.click("#settings_save_accepted_coins_button")
+        await expect(page.get_by_role("dialog")).to_have_count(0)
 
     async def check_link_payer_invoice_takes_chain_defaults(self) -> str:
         """A quantity link made without terms reads null and gives its payer's invoice the network's; returns its id."""

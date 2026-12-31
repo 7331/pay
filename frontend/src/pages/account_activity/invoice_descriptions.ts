@@ -2,7 +2,7 @@ import { formatDecimalForDisplay, formatFiatAmount, shortenMiddle, sumSeenAmount
 import type { AccountEvent, DepositAddressAccountEvent, OperatorAlertAccountEvent, PublicInvoice } from "@/lib/api_types"
 import { formatPrice } from "@/lib/invoice_price"
 import { formatShortTime } from "@/lib/time_formatting"
-import { listInvoiceAssetRefunds, listRefundsUnderway, refundIsStuck, statusIsPaid } from "@/pages/invoice_payment/invoice_rules"
+import { invoiceWaitsForItsNetwork, listInvoiceAssetRefunds, listRefundsUnderway, refundIsStuck, statusIsPaid } from "@/pages/invoice_payment/invoice_rules"
 
 export const accountEventTitles: Record<AccountEvent["type"], string> = {
   "invoice.payment_detected": "Payment seen",
@@ -71,13 +71,14 @@ export function describeInvoiceAmount(invoice: PublicInvoice): string {
 }
 
 // "97.0822 of 97.0822 POL" while money is arriving or short; nothing once paid (the badge says it) or before any
-// money is seen. Then the note.
+// money is seen. Then what its network holds up, and the note.
 export function describeInvoiceLine(invoice: PublicInvoice): string {
   const lineParts: string[] = []
   const seenAmount = sumSeenAmount(invoice)
   if (seenAmount && invoice.amount_due && invoice.asset && !statusIsPaid(invoice.status)) {
     lineParts.push(`${formatDecimalForDisplay(seenAmount)} of ${formatDecimalForDisplay(invoice.amount_due)} ${invoice.asset.symbol}`)
   }
+  if (invoiceWaitsForItsNetwork(invoice)) lineParts.push("Network switched off")
   if (invoice.note) lineParts.push(invoice.note)
   return lineParts.join(" · ")
 }
@@ -112,6 +113,7 @@ export function describeInvoiceNeedingAccount(invoice: PublicInvoice, nowMillise
   if (ownRefunds.some((refund) => refund.status === "failed") && invoice.refund_offer.is_available) return "A refund didn't go through. Send it again."
   if (
     invoice.status === "underpaid" &&
+    !invoice.is_network_off &&
     listRefundsUnderway(invoice).length === 0 &&
     invoice.expires_at !== null &&
     new Date(invoice.expires_at).getTime() <= nowMilliseconds

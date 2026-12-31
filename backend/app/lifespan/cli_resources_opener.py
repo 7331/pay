@@ -50,7 +50,10 @@ class CLIResourcesOpener:
     async def open_cli_database(self) -> AsyncGenerator[CLIDatabaseResources]:
         """Postgres alone, with no Redis or RPC: ``record-operator-alert`` must work while either is down."""
         application_settings = read_application_settings()
-        chains_service = ChainsService(chains=EnabledChainsReader().read_enabled_chains())
+        chains_reader = EnabledChainsReader()
+        chains_service = ChainsService(
+            chains=chains_reader.read_enabled_chains(), switched_off_chains=chains_reader.read_switched_off_chains()
+        )
         database = Database(
             application_settings.database_url,
             application_name="pay-cli",

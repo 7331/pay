@@ -8,7 +8,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.payments.chains.enums import ChainKind, MoneroNetwork, OperatorKeyRole
+from app.payments.chains.enums import ChainKind, ChainStatus, MoneroNetwork, OperatorKeyRole
 from app.shared.models import APIResponse
 
 
@@ -57,7 +57,7 @@ class TreasuryConfiguration(BaseModel):
 
     # None: treasury off (no top-ups, no treasury returns).
     treasury_safe_address: str | None
-    # None where the module is not deployed (Amoy): the treasury cannot be turned on there.
+    # None where the module is not deployed: the treasury cannot be turned on there.
     allowance_module_address: str | None
     safe_singleton_address: str
     safe_proxy_factory_address: str
@@ -193,6 +193,9 @@ class InvoiceChain(APIResponse):
 class ListedChainResponse(InvoiceChain):
     """One entry of ``GET /chains``: the chain, its coins and the ones a new invoice starts with ticked."""
 
+    # `delayed`: this server has trouble reading the network, so a payment on it counts later than usual. Null while the
+    # status itself cannot be read.
+    status: ChainStatus | None
     assets: list[ChainAsset]
     # The coins a new invoice starts with ticked (signed out, or an account that saved none).
     default_accepted_assets: list[str]

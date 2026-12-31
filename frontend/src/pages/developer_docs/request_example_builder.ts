@@ -1,8 +1,6 @@
 // Writes one API request as SDK, requests, aiohttp, httpx and curl code, laid out as `ruff format` lays out Python.
-import { deploymentIsSandbox } from "@/lib/deployment_mode"
 
-// The sandbox's docs call the sandbox, so a copied request never sends a sandbox token to production.
-const apiOrigin = deploymentIsSandbox ? "https://pay-sandbox.7331.org" : "https://pay.7331.org"
+const apiOrigin = "https://pay.7331.org"
 const apiPathPrefix = "/api/v1"
 const apiBaseUrl = `${apiOrigin}${apiPathPrefix}`
 const pythonLineLength = 88
@@ -61,13 +59,12 @@ function buildSDKExample({ pathVariables = {}, sdkLines, sdkImports = [] }: APIR
   const lines = [
     ...sdkImports.filter((importLine) => !importLine.includes("pay_7331")),
     ...(sdkImports.some((importLine) => !importLine.includes("pay_7331")) ? [""] : []),
-    ...(deploymentIsSandbox ? ["from pay_7331.api_protocol import SANDBOX_BASE_URL"] : []),
     "from pay_7331.client import PayClient",
     ...sdkImports.filter((importLine) => importLine.includes("pay_7331")),
     "",
     ...placeholderNames.map((placeholderName) => `${placeholderName} = "${placeholderValues[placeholderName]}"`),
     "",
-    `with PayClient(${deploymentIsSandbox ? "PAY_API_TOKEN, base_url=SANDBOX_BASE_URL" : "PAY_API_TOKEN"}) as pay:`,
+    "with PayClient(PAY_API_TOKEN) as pay:",
     ...sdkLines.map((line) => `    ${line}`),
   ]
   return { sdk: lines.join("\n") }

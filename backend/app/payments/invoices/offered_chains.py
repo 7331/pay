@@ -49,23 +49,53 @@ class InvoiceOffers:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.FACTORY_NOT_DEPLOYED)
         return chain_keys
 
-    def resolve_public_invoice_offer(self, accepted_assets: dict[str, list[str] | None] | None) -> InvoiceOffer:
-        """A public invoice's: the networks ``accepted_assets`` names, in its order, or without it every enabled EVM
-        chain with a factory (``defaulted_chains``); a network with no coins of its own (null) takes every coin it
-        lists."""
-        if accepted_assets is None:
-            chain_keys = self.list_invoiceable_evm_chain_keys()
-            return InvoiceOffer(
-                chain_keys=chain_keys, defaulted_chains=True, assets=self.list_every_asset_symbol(chain_keys=chain_keys)
-            )
+    def resolve_requested_assets(
+        self,
+        accepted_assets: dict[str, list[str] | None] | None,
+        *,
+        accepted_asset_symbols_by_chain: dict[str, list[str]],
+    ) -> Mapping[str, list[str] | None]:
+        """The networks ``accepted_assets`` names, in its order, or without it every enabled EVM chain with a factory. One
+        the account turned off (it accepts no coin there) is an error when named and left out when not."""
+        turned_off_chain_keys = {
+            chain_key for chain_key, asset_symbols in accepted_asset_symbols_by_chain.items() if not asset_symbols
+        }
+        if accepted_assets is not None:
+            if not turned_off_chain_keys.isdisjoint(accepted_assets):
+                raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_TURNED_OFF)
+            return accepted_assets
+        if not (
+            chain_keys := [
+                chain_key
+                for chain_key in self.list_invoiceable_evm_chain_keys()
+                if chain_key not in turned_off_chain_keys
+            ]
+        ):
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_TURNED_OFF)
+        return dict.fromkeys(chain_keys)
+
+    def resolve_public_invoice_offer(
+        self,
+        accepted_assets: dict[str, list[str] | None] | None,
+        *,
+        accepted_asset_symbols_by_chain: dict[str, list[str]],
+    ) -> InvoiceOffer:
+        """A public invoice's: a network with no coins of its own (null) takes every coin it lists. Signed out
+        ``accepted_asset_symbols_by_chain`` is empty."""
+        requested_assets_by_chain = self.resolve_requested_assets(
+            accepted_assets, accepted_asset_symbols_by_chain=accepted_asset_symbols_by_chain
+        )
         return InvoiceOffer(
-            chain_keys=list(accepted_assets),
+            chain_keys=list(requested_assets_by_chain),
+            defaulted_chains=accepted_assets is None,
             assets=self.list_every_asset_symbol(
-                chain_keys=[chain_key for chain_key, asset_symbols in accepted_assets.items() if asset_symbols is None]
+                chain_keys=[
+                    chain_key for chain_key, asset_symbols in requested_assets_by_chain.items() if asset_symbols is None
+                ]
             ),
             assets_by_chain={
                 chain_key: asset_symbols
-                for chain_key, asset_symbols in accepted_assets.items()
+                for chain_key, asset_symbols in requested_assets_by_chain.items()
                 if asset_symbols is not None
             },
         )
@@ -77,12 +107,10 @@ class InvoiceOffers:
         currency: str,
         accepted_asset_symbols_by_chain: dict[str, list[str]],
     ) -> InvoiceOffer:
-        """The networks ``accepted_assets`` names, in its order, or without it every enabled EVM chain with a factory
-        (``defaulted_chains``). A network with no coins of its own (null) takes the account's saved ones for a fiat
-        price and the price's own coin for a coin price, so a price alone makes an invoice. ``currency`` is upper
-        case."""
-        requested_assets_by_chain: Mapping[str, list[str] | None] = (
-            dict.fromkeys(self.list_invoiceable_evm_chain_keys()) if accepted_assets is None else accepted_assets
+        """A network with no coins of its own (null) takes the account's saved ones for a fiat price and the price's own
+        coin for a coin price, so a price alone makes an invoice. ``currency`` is upper case."""
+        requested_assets_by_chain = self.resolve_requested_assets(
+            accepted_assets, accepted_asset_symbols_by_chain=accepted_asset_symbols_by_chain
         )
         assets_by_chain: dict[str, list[str]] = {}
         shared_assets: list[str] = []

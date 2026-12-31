@@ -13,6 +13,7 @@ from pydantic import AliasPath, BaseModel, ConfigDict, Field, JsonValue, PlainSe
 
 from pay_7331.enums import (
     ChainKind,
+    ChainStatus,
     EventType,
     InvoiceStatus,
     PaymentLinkStatus,
@@ -84,6 +85,8 @@ class ListedChain(Chain):
     """A network a new invoice can use, its coins, and what an invoice on it takes when neither the request nor the
     account says otherwise."""
 
+    # ``delayed``: payments on it take longer to show up. None while the server cannot tell.
+    status: Annotated[ChainStatus | str | None, Field(union_mode="left_to_right")]
     assets: list[Asset]
     default_accepted_assets: list[str]
     default_invoice_lifetime_seconds: int
@@ -201,6 +204,9 @@ class Invoice(InvoiceTerms):
     # Your own keys and values; the payer never sees them.
     metadata: dict[str, JsonValue] | None
     estimated_value: EstimatedValue
+    # The gateway's operator switched its network off, so a payment would go unnoticed: while the invoice is open it has
+    # no ``deposit_address`` and no ``payment_uri`` until the network is on again.
+    is_network_off: bool
     # What the payer picked; both None until then.
     chain: Chain | None
     asset: Asset | None

@@ -73,6 +73,7 @@ SCHEDULE_CHANGE_ERROR_RESPONSES = ErrorResponseDescriber().describe_error_respon
         InvoiceErrorCode.DESTINATION_IS_DEPOSIT_ADDRESS,
         InvoiceErrorCode.DESTINATION_NOT_PAYABLE,
         ChainErrorCode.CHAIN_NOT_ENABLED,
+        ChainErrorCode.CHAIN_TURNED_OFF,
         ChainErrorCode.ASSET_NOT_SUPPORTED,
         ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED,
         InvoiceScheduleErrorCode.SCHEDULE_NEEDS_EVM_CHAIN,

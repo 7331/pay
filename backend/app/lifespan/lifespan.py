@@ -130,7 +130,7 @@ class APILifespan:
                 webhook_allow_private_hosts=webhook_settings.webhook_allow_private_hosts,
                 maximum_invoice_schedules_per_account=maximum_invoice_schedules_per_account,
                 maximum_static_deposit_addresses_per_account=maximum_static_deposit_addresses_per_account,
-                page_service=PageService(sandbox=application_settings.sandbox),
+                page_service=PageService(),
             )
 
     async def run_api_loops(self, resources: APIResources) -> None:

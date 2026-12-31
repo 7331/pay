@@ -16,13 +16,13 @@ from app.infrastructure.postgres.wal_archiver import WALArchiverStatusReader
 from app.payments.account_events.service import AccountEventService
 from app.payments.chain_watcher.deposit_balance_reconciliation import DepositBalanceReconciliationService
 from app.payments.chain_watcher.enums import CursorStream
-from app.payments.chain_watcher.heartbeat_service import (
-    WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
-    WatcherHeartbeatService,
-)
 from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.heartbeat_service import (
+    WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
+    WatcherHeartbeatService,
+)
 from app.payments.chains.holder_balance_reader import HolderBalanceReader
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceEventType, InvoiceStatus

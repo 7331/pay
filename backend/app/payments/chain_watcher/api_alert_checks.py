@@ -10,11 +10,11 @@ from redis.exceptions import RedisError
 import structlog
 
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chain_watcher.heartbeat_service import WatcherHeartbeatService
 from app.payments.chain_watcher.operator_alert_recorder import (
     IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
     OperatorAlertRecorder,
 )
+from app.payments.chains.heartbeat_service import CHAIN_DELAYED_AFTER_SECONDS, WatcherHeartbeatService
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.wiring import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
@@ -23,9 +23,6 @@ from app.payments.sign_up_screening.service import SignUpScreeningService
 logger = structlog.get_logger(__name__)
 
 API_ALERT_CHECK_INTERVAL_SECONDS = 60
-# Twice the container healthcheck's limit (WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS): a deploy that recreates the watcher
-# (about a minute with its lock and RPC checks) does not alert, a watcher down for two minutes does.
-WATCHER_SILENT_ALERT_AFTER_SECONDS = 120
 IP_API_MESSAGE_MARKUP_PATTERN = re.compile(r"[\[\]<>`]")
 IP_API_KEY_REJECTED_ALERT_KIND = "ip_api_key_rejected"
 
@@ -64,7 +61,7 @@ class APIAlertChecks:
     async def check_watcher_heartbeats(self) -> None:
         """One pass: an alert for each watched chain whose watcher has not completed a tick lately."""
         # A stack that is just starting gets time for its first tick.
-        if time.monotonic() - self.started_monotonic < WATCHER_SILENT_ALERT_AFTER_SECONDS:
+        if time.monotonic() - self.started_monotonic < CHAIN_DELAYED_AFTER_SECONDS:
             return
         for chain in self.watched_chains:
             try:
@@ -75,7 +72,7 @@ class APIAlertChecks:
                     chain_key=chain.key,
                 )
                 continue
-            if seconds_since_tick is not None and seconds_since_tick <= WATCHER_SILENT_ALERT_AFTER_SECONDS:
+            if seconds_since_tick is not None and seconds_since_tick <= CHAIN_DELAYED_AFTER_SECONDS:
                 continue
             match chain:
                 case MoneroChainConfiguration():

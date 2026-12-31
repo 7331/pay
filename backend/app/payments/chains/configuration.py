@@ -77,23 +77,42 @@ class EnabledChainsReader:
     def read_enabled_chains(self) -> list[ChainConfiguration]:
         """The enabled chains, in ``PAY_ENABLED_CHAINS`` order; an unknown key fails the start."""
         tables = tomllib.loads(CHAINS_FILE.read_text())["chains"]
-        enabled_keys = [key.strip() for key in ChainsSettings().enabled_chains.split(",") if key.strip()]
+        enabled_keys = self.list_enabled_keys()
         if unknown_keys := [key for key in enabled_keys if key not in tables]:
             raise ValueError(f"PAY_ENABLED_CHAINS names unknown chains {unknown_keys} (known: {sorted(tables)})")
-        return [self.read_chain(key, table=dict(tables[key])) for key in enabled_keys]
+        return [
+            self.read_chain(key, table=dict(tables[key]), overrides=self.read_environment_overrides(key))
+            for key in enabled_keys
+        ]
 
-    def read_chain(self, chain_key: str, *, table: dict[str, object]) -> ChainConfiguration:
+    def read_switched_off_chains(self) -> list[ChainConfiguration]:
+        """Every other chain of chains.toml as it stands there: a chain's overrides may have gone bad or away since it
+        was switched off, and only its names, coins and decimals are read."""
+        enabled_keys = self.list_enabled_keys()
+        return [
+            self.read_chain(key, table=dict(table), overrides=ChainEnvironmentOverrides())
+            for key, table in tomllib.loads(CHAINS_FILE.read_text())["chains"].items()
+            if key not in enabled_keys
+        ]
+
+    def list_enabled_keys(self) -> list[str]:
+        return [key.strip() for key in ChainsSettings().enabled_chains.split(",") if key.strip()]
+
+    def read_chain(
+        self, chain_key: str, *, table: dict[str, object], overrides: ChainEnvironmentOverrides
+    ) -> ChainConfiguration:
         """Dispatch on ``kind`` (``evm`` when absent); each kind's class rejects the other kind's fields."""
         match table.pop("kind", "evm"):
             case "evm":
-                return self.read_evm_chain(chain_key, table=table)
+                return self.read_evm_chain(chain_key, table=table, overrides=overrides)
             case "monero":
-                return self.read_monero_chain(chain_key, table=table)
+                return self.read_monero_chain(chain_key, table=table, overrides=overrides)
             case kind:
                 raise ValueError(f"chains.{chain_key}: unknown kind {kind!r} (evm or monero)")
 
-    def read_evm_chain(self, chain_key: str, *, table: dict[str, object]) -> EVMChainConfiguration:
-        overrides = self.read_environment_overrides(chain_key)
+    def read_evm_chain(
+        self, chain_key: str, *, table: dict[str, object], overrides: ChainEnvironmentOverrides
+    ) -> EVMChainConfiguration:
         treasury = self.read_treasury(
             chain_key, table=table.pop("treasury"), safe_override=overrides.treasury_safe_address
         )
@@ -148,9 +167,13 @@ class EnabledChainsReader:
                 f"own node in {variable_name}"
             )
 
-    def read_monero_chain(self, chain_key: str, *, table: dict[str, object]) -> MoneroChainConfiguration:
-        nodes_override = self.read_monero_nodes_override(chain_key, network=table.get("network"))
-        trusted_nodes = self.read_trusted_monero_nodes(chain_key)
+    def read_monero_chain(
+        self, chain_key: str, *, table: dict[str, object], overrides: ChainEnvironmentOverrides
+    ) -> MoneroChainConfiguration:
+        nodes_override = self.read_monero_nodes_override(
+            chain_key, joined_nodes=overrides.monero_nodes, network=table.get("network")
+        )
+        trusted_nodes = self.read_trusted_monero_nodes(chain_key, joined_urls=overrides.trusted_monero_node_urls)
         chain = MoneroChainConfiguration.model_validate(
             {
                 **table,
@@ -230,7 +253,9 @@ class EnabledChainsReader:
             for asset in asset_tables
         ]
 
-    def read_monero_nodes_override(self, chain_key: str, *, network: object) -> list[MoneroNodeConfiguration]:
+    def read_monero_nodes_override(
+        self, chain_key: str, *, joined_nodes: str, network: object
+    ) -> list[MoneroNodeConfiguration]:
         """``PAY_MONERO_NODES_<CHAIN>`` as ``url=operator`` pairs with commas between them, or an empty list when
         it is empty (chains.toml's ``nodes`` then apply). Two hosts of one operator must carry the same name, because the
         cross-check counts operators. Mainnet takes https only, and stagenet http too, since some of its nodes have
@@ -239,7 +264,7 @@ class EnabledChainsReader:
         allowed_schemes = {"https"} if network == MoneroNetwork.MAINNET else {"https", "http"}
         nodes: list[MoneroNodeConfiguration] = []
         # Errors name an entry by its position, never its text: a URL may carry credentials.
-        for position, entry in enumerate(self.read_environment_overrides(chain_key).monero_nodes.split(","), start=1):
+        for position, entry in enumerate(joined_nodes.split(","), start=1):
             if not entry.strip():
                 continue
             node_url, separator, operator = (part.strip() for part in entry.rpartition("="))
@@ -254,9 +279,9 @@ class EnabledChainsReader:
             nodes.append(MoneroNodeConfiguration(url=node_url, operator=operator))
         return nodes
 
-    def read_trusted_monero_nodes(self, chain_key: str) -> list[MoneroNodeConfiguration]:
+    def read_trusted_monero_nodes(self, chain_key: str, *, joined_urls: str) -> list[MoneroNodeConfiguration]:
         """``PAY_TRUSTED_MONERO_NODE_URLS_<CHAIN>``: the operator's own nodes, in failover order before all others."""
-        node_urls = self.split_urls(self.read_environment_overrides(chain_key).trusted_monero_node_urls)
+        node_urls = self.split_urls(joined_urls)
         for position, node_url in enumerate(node_urls, start=1):
             if not is_private_or_encrypted(node_url) or urlparse(node_url).query:
                 raise ValueError(

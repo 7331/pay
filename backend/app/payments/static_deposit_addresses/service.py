@@ -129,7 +129,13 @@ class StaticDepositAddressService:
         chain_key = (
             creation_request.chain_id
             if creation_request.chain_id is not None
-            else self.invoice_service.invoice_offers.list_invoiceable_evm_chain_keys()[0]
+            else next(
+                iter(
+                    self.invoice_service.invoice_offers.resolve_requested_assets(
+                        None, accepted_asset_symbols_by_chain=account_access.accepted_asset_symbols_by_chain
+                    )
+                )
+            )
         )
         chain = self.chains_service.get_evm_chain(chain_key)
         if chain.key not in self.invoice_service.wiring.factory_clients:
@@ -142,6 +148,8 @@ class StaticDepositAddressService:
             )
         ) is not None:
             return await self.present_with_totals(existing)
+        if not (saved_asset_symbols := account_access.accepted_asset_symbols_by_chain[chain.key]):
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_TURNED_OFF)
         if await self.repository.count_account_static_deposit_addresses(account_id) >= self.maximum_addresses:
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=StaticDepositAddressErrorCode.DEPOSIT_ADDRESS_LIMIT_REACHED
@@ -153,9 +161,7 @@ class StaticDepositAddressService:
                 chain, asset_symbols=creation_request.asset_symbols
             )
         else:
-            asset_symbols = account_access.accepted_asset_symbols_by_chain.get(
-                chain.key, ChainFactsService().list_default_accepted_asset_symbols(chain)
-            )
+            asset_symbols = saved_asset_symbols
         destination_address, _ = await self.invoice_service.evm_deposit_service.check_destination(
             account_access.payout_address,
             chains=[chain],

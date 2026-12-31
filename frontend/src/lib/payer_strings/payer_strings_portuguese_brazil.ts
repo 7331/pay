@@ -31,6 +31,7 @@ export const portugueseBrazilPayerStrings: TranslatedPayerStrings = {
   statusChooseHowToPay: "Escolha como pagar",
   statusExpired: "Expirada",
   statusTimesUp: "Tempo esgotado",
+  statusNetworkOff: "Esta rede está desativada",
   statusAwaitingPayment: "Aguardando pagamento",
   statusConfirming: "Confirmando",
   statusRefundHeldUp: "Reembolso retido",
@@ -125,6 +126,7 @@ export const portugueseBrazilPayerStrings: TranslatedPayerStrings = {
 
   confirmingReceived: (amountText) => `Recebido: ${amountText}.`,
   finalInAFewSeconds: "Final em alguns segundos.",
+  networkDelayed: (chainName) => `${chainName} está com problemas agora, então seu pagamento pode demorar mais para aparecer.`,
   usuallyFinalWithinMinutes: (minuteCount) => `Costuma ficar final em uns ${describeMinuteCount(minuteCount)}.`,
   moneroInPool: (minuteCount) => `Seu pagamento está no pool do Monero. A confirmação começa no próximo bloco, em uns ${describeMinuteCount(minuteCount)}.`,
   moneroFinalAnyMoment: (amountText) => `Recebido: ${amountText}. Final a qualquer momento.`,
@@ -143,6 +145,7 @@ export const portugueseBrazilPayerStrings: TranslatedPayerStrings = {
   underpaidRefundCantBeChecked: "Agora não dá para ver se é possível devolver. Tente de novo em alguns minutos.",
   checkingLastSecondPayment: "Procurando um pagamento de último segundo. Não envie nada agora.",
   linkExpiredAskForNew: "Este link expirou. Peça um novo ao vendedor.",
+  networkOffDontSend: "Não envie nada agora: ninguém veria o pagamento. Peça um novo link ao vendedor, ou fale com ele sobre um pagamento já enviado.",
   yourAmountWentBackTo: (amountText, recipientText) => `Seus ${amountText} voltaram para ${recipientText}`,
   yourAmountGoingBackTo: (amountText, recipientText) => `Seus ${amountText} estão voltando para ${recipientText}.`,
   refundHeldUpSellerFollowsUp: "A devolução do seu dinheiro está retida. O vendedor acompanha.",
@@ -230,7 +233,7 @@ export const portugueseBrazilPayerStrings: TranslatedPayerStrings = {
   tooManyPeoplePayingNow: "Muita gente está pagando agora. Tente de novo em alguns minutos.",
   linkCantTakePaymentsNow: "Este link não pode receber pagamentos agora. Fale com o vendedor.",
   amountTooSmallForCoin: "Este valor é baixo demais para essa moeda. Escolha outra.",
-  interfaceLabels: { sandboxBanner: "Sandbox: só dinheiro de testnet", closeButton: "Fechar", loading: "Carregando" },
+  interfaceLabels: { closeButton: "Fechar", loading: "Carregando" },
   errors: {
     cantReachServer: "Não foi possível falar com o servidor. Confira sua conexão.",
     tooManyTries: (waitText) => `Muitas tentativas da sua rede. Espere ${waitText} e tente de novo.`,

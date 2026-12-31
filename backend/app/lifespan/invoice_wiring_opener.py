@@ -13,6 +13,7 @@ from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.monero_sidecar_api.client import MoneroSidecarAPIClient
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.payments.account_webhooks.service import AccountWebhookService
+from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.chains.service import ChainsService
@@ -93,7 +94,7 @@ class InvoiceWiringOpener:
                 trusted_rpc_urls=chain.trusted_rpc_urls,
             )
             rpc_clients[chain.key] = rpc_client
-            # An EVM chain prices over its own client unless it names price endpoints (Amoy reads mainnet feeds).
+            # An EVM chain prices over its own client unless it names price endpoints of its own.
             if chain.price_rpc_urls:
                 rpc_client = self.open_rpc_client(
                     exit_stack, chain_id=chain.price_chain_id, rpc_urls=chain.price_rpc_urls
@@ -137,7 +138,9 @@ class InvoiceWiringOpener:
                 "No chain is enabled; nobody can make an invoice and no payment is watched",
                 missing_setting="PAY_ENABLED_CHAINS",
             )
-        chains_service = ChainsService(chains=enabled_chains)
+        chains_service = ChainsService(
+            chains=enabled_chains, switched_off_chains=EnabledChainsReader().read_switched_off_chains()
+        )
         rpc_clients, chainlink_clients = await self.open_chain_clients(exit_stack, chains_service=chains_service)
         monero_sidecar = await self.open_monero_sidecar(exit_stack, chains_service=chains_service)
         return InvoiceWiring(

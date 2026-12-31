@@ -560,7 +560,7 @@ class AsyncPayClient:
     One client serves a whole event loop. Close it with ``await pay.close()``, or use it in an ``async with`` block.
 
     ``api_token``: the ``pay_tok_...`` token made in Settings. The SDK reads no environment variable.
-    ``base_url``: ``SANDBOX_BASE_URL`` for the sandbox, which has its own accounts and tokens.
+    ``base_url``: your own server's address, when you run one; it has its own accounts and tokens.
     ``timeout``: seconds to wait for a connection and for each read and write, 30 when left out.
     ``http_client``: your own client, for a proxy or other settings. It keeps its own timeouts unless you give
     ``timeout``, and it stays open: closing it is up to you."""

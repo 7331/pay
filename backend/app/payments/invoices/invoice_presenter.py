@@ -14,7 +14,7 @@ from app.payments.chains.models import (
 )
 from app.payments.chains.service import present_asset, present_chain
 from app.payments.invoices.accounting_service import InvoiceAccountingService
-from app.payments.invoices.enums import InvoiceStatus, InvoiceSweepStatus
+from app.payments.invoices.enums import PAYMENT_WINDOW_OVER_STATUSES, InvoiceStatus, InvoiceSweepStatus
 from app.payments.invoices.invoice_rules import InvoiceRules
 from app.payments.invoices.models import (
     EstimatedValue,
@@ -53,6 +53,8 @@ class InvoicePresenter:
         chain = snapshot.chain
         # Nothing about the payment shows before the payer's pick.
         asset = snapshot.asset if invoice.status != InvoiceStatus.AWAITING_ASSET else None
+        # Nobody pays into an address that nothing watches.
+        takes_no_payment = snapshot.is_network_off and invoice.status not in PAYMENT_WINDOW_OVER_STATUSES
         amount_due, remaining = self.invoice_accounting_service.compute_amount_due_and_remaining(snapshot)
         quote = snapshot.latest_quote
         confirmations, required_confirmations = (
@@ -65,12 +67,13 @@ class InvoicePresenter:
             is_partial_payment_accepted=invoice.partial,
             has_late_payment=invoice.late_payment,
             is_sweep_blocked=invoice.sweep_blocked,
-            # By the pick itself: a coin the gateway no longer lists still names its network. A network switched off
-            # has nothing to show.
+            is_network_off=snapshot.is_network_off,
+            # By the pick itself: a coin the gateway no longer lists still names its network. A network it no longer
+            # lists has nothing to show.
             chain=present_chain(chain) if chain is not None and invoice.asset_symbol is not None else None,
             asset=present_asset(asset) if asset is not None else None,
             payment_options=self.present_invoice_payment_options(snapshot),
-            deposit_address=invoice.deposit_address if asset is not None else None,
+            deposit_address=invoice.deposit_address if asset is not None and not takes_no_payment else None,
             amount_due=self.format_optional_base_units(amount_due, asset=asset),
             amount_received=self.format_optional_base_units(invoice.received_base_units, asset=asset),
             amount_remaining=self.format_optional_base_units(remaining, asset=asset),
@@ -94,7 +97,7 @@ class InvoicePresenter:
                 amount=remaining,
                 note=invoice.note,
             )
-            if chain is not None and asset is not None and remaining is not None
+            if chain is not None and asset is not None and remaining is not None and not snapshot.is_network_off
             else None,
             payments=self.present_public_payments(snapshot),
             sweeps=self.present_sweeps(snapshot),
@@ -133,6 +136,7 @@ class InvoicePresenter:
             is_partial_payment_accepted=public_invoice_response.is_partial_payment_accepted,
             has_late_payment=public_invoice_response.has_late_payment,
             is_sweep_blocked=public_invoice_response.is_sweep_blocked,
+            is_network_off=public_invoice_response.is_network_off,
             chain=public_invoice_response.chain,
             asset=public_invoice_response.asset,
             payment_options=public_invoice_response.payment_options,
@@ -401,7 +405,7 @@ class InvoicePresenter:
 
     def present_stray_payments(self, snapshot: InvoiceSnapshot) -> list[InvoicePublicStrayPayment]:
         """Each stray row, ``is_swept`` once the finalized sweeps in its asset cover it and everything before it, and what
-        becomes of it (``refund_handling``); none on a chain that is switched off, whose decimals are unknown."""
+        becomes of it (``refund_handling``); none on a chain no longer listed, whose decimals are unknown."""
         if snapshot.chain is None:
             return []
         swept = self.invoice_rules.sum_swept(snapshot.sweep_events)
@@ -491,9 +495,9 @@ class InvoicePresenter:
         )
 
     def present_refunds(self, snapshot: InvoiceSnapshot, *, hide_superseded_failures: bool) -> list[InvoiceRefund]:
-        """Every refund attempt, oldest first; none on a chain that is switched off or in a coin no longer listed, whose
-        decimals are unknown. With ``hide_superseded_failures`` (the payer's view) a failed attempt is left out once a
-        later one to the same sender in the same coin replaced it."""
+        """Every refund attempt, oldest first; none on a chain or in a coin no longer listed, whose decimals are unknown.
+        With ``hide_superseded_failures`` (the payer's view) a failed attempt is left out once a later one to the same
+        sender in the same coin replaced it."""
         if snapshot.chain is None:
             return []
         refund_operations = [operation for operation in snapshot.operations if operation.kind == OperationKind.REFUND]

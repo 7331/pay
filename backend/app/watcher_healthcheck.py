@@ -10,12 +10,12 @@ import uvloop
 from app.config import read_application_settings
 from app.infrastructure.monero_sidecar_api.configuration import MoneroSidecarSettings
 from app.infrastructure.redis.client import RedisClient
-from app.payments.chain_watcher.heartbeat_service import (
+from app.payments.chains.configuration import EnabledChainsReader
+from app.payments.chains.heartbeat_service import (
     MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS,
     WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
     WatcherHeartbeatService,
 )
-from app.payments.chains.configuration import EnabledChainsReader
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 from app.shared.logging_configurator import configure_logging
 

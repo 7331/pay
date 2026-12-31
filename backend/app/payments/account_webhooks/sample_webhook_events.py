@@ -192,6 +192,7 @@ class SampleWebhookEventBuilder:
             is_partial_payment_accepted=False,
             has_late_payment=event_type == "invoice.late_payment",
             is_sweep_blocked=event_type == "invoice.sweep_failed",
+            is_network_off=False,
             chain=present_chain(chain),
             asset=present_asset(asset),
             payment_options=[],

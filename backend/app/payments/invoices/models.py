@@ -565,6 +565,9 @@ class InvoicePublicResponse(APIResponse):
     has_late_payment: bool
     # A sweep failed and the operator looks into it before another is tried.
     is_sweep_blocked: bool
+    # The server's operator switched its network off (while it is `awaiting_asset`, every network it offers): a payment
+    # would go unnoticed, so an invoice still open has no deposit address, QR code or payment link until it is on again.
+    is_network_off: bool
     # The network and coin it is paid in: both null until the payer picks one of `payment_options`, for good on an
     # invoice that ended before the pick.
     chain: InvoiceChain | None
@@ -738,8 +741,11 @@ class InvoiceSnapshot(BaseModel):
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
     invoice: Invoice
-    # None while the operator has the invoice's chain switched off: its coins and their decimals are unknown then.
+    # Its facts, also while the operator has it switched off; None once chains.toml no longer has it, when its coins and
+    # their decimals are unknown.
     chain: ChainConfiguration | None
+    # The operator switched off the invoice's chain or, while it awaits its pick, every chain it offers.
+    is_network_off: bool
     # The picked coin as the chain configures it; None until a coin is picked.
     asset: AssetConfiguration | None
     payments: list[InvoicePayment]

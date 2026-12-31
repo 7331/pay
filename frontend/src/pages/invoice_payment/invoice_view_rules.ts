@@ -18,6 +18,7 @@ import type { StrayPaymentOutcome } from "@/lib/payer_strings/payer_strings_type
 import { invoiceHasCoin } from "@/lib/payment_options"
 import { deadlineHasPassed, formatLocalDateTime } from "@/lib/time_formatting"
 import {
+  invoiceWaitsForItsNetwork,
   invoiceWasRefunded,
   listInvoiceAssetRefunds,
   listRefundsUnderway,
@@ -102,6 +103,7 @@ export function describeMoneroConfirmingLine(blocksLeft: number | null, amountSe
 }
 
 export function classifyInvoiceView(invoice: PublicInvoice): InvoiceViewKind {
+  if (invoiceWaitsForItsNetwork(invoice)) return "closed"
   if (invoice.status === "awaiting_asset") return invoiceExpiredBeforeCoinChosen(invoice) ? "closed" : "choose_coin"
   if (listRefundsUnderway(invoice).length > 0) return "refund_underway"
   if (listInvoiceAssetRefunds(invoice).length === 0 && paymentIsOnItsWay(invoice)) return "confirming"
@@ -115,6 +117,7 @@ export function classifyInvoiceView(invoice: PublicInvoice): InvoiceViewKind {
 
 export function describeInvoiceStatusTitle(invoice: PublicInvoice): string {
   const payerStrings = readPayerStrings()
+  if (invoiceWaitsForItsNetwork(invoice)) return payerStrings.statusNetworkOff
   if (classifyInvoiceView(invoice) === "confirming") {
     return invoiceIsOnMonero(invoice) ? describeMoneroConfirmationProgress(invoice).title : payerStrings.statusConfirming
   }
@@ -197,6 +200,7 @@ function plainSentence(text: string): OutcomeSentence {
 
 export function describeClosedInvoiceLine(invoice: PublicInvoice): OutcomeSentence {
   const payerStrings = readPayerStrings()
+  if (invoiceWaitsForItsNetwork(invoice)) return plainSentence(payerStrings.networkOffDontSend)
   if (invoice.status === "awaiting_payment") return plainSentence(payerStrings.checkingLastSecondPayment)
   if (invoice.status === "awaiting_asset" || (invoice.status === "expired" && invoice.payments.length === 0)) {
     return plainSentence(payerStrings.linkExpiredAskForNew)

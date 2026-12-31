@@ -236,7 +236,7 @@ class InvoiceExportService:
     # An invoice's rows: its own, then one per payment, wrong-coin payment, sweep and refund, each repeating its columns
 
     def build_invoice_rows(self, invoice: Invoice, *, batch: InvoiceExportBatch) -> list[dict[str, str | None]]:
-        chain = self.chains_service.chains_by_key.get(invoice.chain_key)
+        chain = self.chains_service.find_chain_to_show(invoice.chain_key)
         asset = (
             self.chain_facts_service.find_asset(chain, symbol=invoice.asset_symbol)
             if chain is not None and invoice.asset_symbol is not None
@@ -251,7 +251,7 @@ class InvoiceExportService:
             }
         ]
         if chain is None:
-            # A chain no longer enabled here: its amounts cannot be read without its decimals.
+            # A chain no longer listed here: its amounts cannot be read without its decimals.
             return rows
         quotes = batch.quotes_by_invoice[invoice.id]
         if asset is not None:

@@ -11,12 +11,11 @@ A useful report says what is affected, how to reproduce it, and what an attacker
 ## Scope
 
 - https://pay.7331.org (production)
-- https://pay-sandbox.7331.org (the testnet sandbox)
 - The code in this repository: the backend, the frontend, the contracts, the Monero scanner and the Python SDK
 
 ## Rules for testing
 
-- Test on the sandbox, with testnet coins, wherever you can.
+- Test on a copy you run yourself ([README.md](README.md)) wherever you can.
 - Use only your own accounts, invoices and funds. Do not pay into, cancel, refund or otherwise touch other people's
   invoices, deposit addresses or funds.
 - Do not run denial-of-service or load tests, spam sign-ups or invoices, or social-engineer anyone.

@@ -20,6 +20,7 @@ from app.payments.account_events.service import AccountEventService
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.enums import ChainErrorCode, ChainKind
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.chains.service import get_minimum_sweep_base_units
 from app.payments.invoices.enums import (
@@ -109,8 +110,9 @@ class InvoiceService:
         return invoice
 
     async def load_snapshot(self, invoice: Invoice) -> InvoiceSnapshot:
-        chain = self.chains_service.chains_by_key.get(invoice.chain_key)
-        prices = await self.price_quote_service.find_chain_prices(invoice.chain_key) if chain is not None else None
+        chain = self.chains_service.find_chain_to_show(invoice.chain_key)
+        is_network_off = invoice.chain_key not in self.chains_service.chains_by_key
+        prices = None if is_network_off else await self.price_quote_service.find_chain_prices(invoice.chain_key)
         offered_chains: dict[str, ChainConfiguration] = {}
         option_prices_by_chain: dict[str, ChainPrices] = {}
         if invoice.status == InvoiceStatus.AWAITING_ASSET:
@@ -125,14 +127,16 @@ class InvoiceService:
             )
             if prices is not None:
                 option_prices_by_chain[invoice.chain_key] = prices
+            is_network_off = not offered_chains
         return InvoiceSnapshot(
             invoice=invoice,
             chain=chain,
+            is_network_off=is_network_off,
             asset=ChainFactsService().find_asset(chain, symbol=invoice.asset_symbol)
             if chain is not None and invoice.asset_symbol is not None
             else None,
             monero_payments=await self.repository.list_monero_payments([invoice.id])
-            if chain in self.chains_service.monero_chains
+            if chain is not None and chain.kind == ChainKind.MONERO
             else [],
             payments=await self.repository.list_payments([invoice.id]),
             stray_payments=await self.repository.list_stray_payments([invoice.id]),
@@ -318,6 +322,8 @@ class InvoiceService:
         if (invoice := await self.get_invoice(invoice_id)).asset_symbol is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         view = InvoicePresenter().present_public_invoice(await self.load_snapshot(invoice))
+        if view.is_network_off:
+            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_NOT_ENABLED)
         if (text := view.deposit_address if kind == QRKind.ADDRESS else view.payment_uri) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.ASSET_NOT_PICKED)
         buffer = BytesIO()
@@ -358,7 +364,12 @@ class InvoiceService:
             NewInvoice(
                 amount=BaseUnitConverter().parse_decimal_amount(invoice_request.price.amount),
                 currency=invoice_request.price.currency.value,
-                offer=self.invoice_offers.resolve_public_invoice_offer(invoice_request.accepted_assets),
+                offer=self.invoice_offers.resolve_public_invoice_offer(
+                    invoice_request.accepted_assets,
+                    accepted_asset_symbols_by_chain=account_access.accepted_asset_symbols_by_chain
+                    if account_access is not None
+                    else {},
+                ),
                 destination_address=destination_address,
                 account_id=account_access.account_id if account_access is not None else None,
                 note=invoice_request.note,

@@ -79,6 +79,7 @@ export interface PayerStrings {
   statusChooseHowToPay: string
   statusExpired: string
   statusTimesUp: string
+  statusNetworkOff: string
   statusAwaitingPayment: string
   statusConfirming: string
   statusRefundHeldUp: string
@@ -171,6 +172,7 @@ export interface PayerStrings {
   // Confirming, paid, closed and a lapsed price.
   confirmingReceived(amountText: string): string
   finalInAFewSeconds: string
+  networkDelayed(chainName: string): string
   usuallyFinalWithinMinutes(minuteCount: number): string
   moneroInPool(minuteCount: number): string
   moneroFinalAnyMoment(amountText: string): string
@@ -187,6 +189,7 @@ export interface PayerStrings {
   underpaidRefundCantBeChecked: string
   checkingLastSecondPayment: string
   linkExpiredAskForNew: string
+  networkOffDontSend: string
   yourAmountWentBackTo(amountText: string, recipientText: string): string
   yourAmountGoingBackTo(amountText: string, recipientText: string): string
   refundHeldUpSellerFollowsUp: string
@@ -266,7 +269,7 @@ export interface PayerStrings {
   tooManyPeoplePayingNow: string
   linkCantTakePaymentsNow: string
   amountTooSmallForCoin: string
-  // What the shared components say on their own (sandbox strip, dialog close, spinner), given to them on payer pages.
+  // What the shared components say on their own (dialog close, spinner), given to them on payer pages.
   interfaceLabels: InterfaceLabels
   // Null in English only (see PayerErrorSentences).
   errors: PayerErrorSentences | null

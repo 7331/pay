@@ -22,7 +22,7 @@ import { listOfferedSymbols } from "@/lib/payment_options"
 import { formatClockTime, formatDayHeading, formatLocalDateTime } from "@/lib/time_formatting"
 import { InvoiceStatusBadge, PagedListView, RowSkeletons } from "@/pages/account_activity/account_list_parts"
 import { describeInvoiceAmount, describeSettleWithPayerLine, describeStrayHandlingForAccount } from "@/pages/account_activity/invoice_descriptions"
-import { listRefundsUnderway, statusIsPaid, statusIsUnpaid } from "@/pages/invoice_payment/invoice_rules"
+import { invoiceWaitsForItsNetwork, listRefundsUnderway, statusIsPaid, statusIsUnpaid } from "@/pages/invoice_payment/invoice_rules"
 
 // An invoice the payer has not picked a coin for names its accepted coins up to this many, else how many.
 const acceptedCoinsNamedAtMost = 3
@@ -46,8 +46,9 @@ function describeInvoiceCoins(invoice: AccountInvoice): string {
 }
 
 // Under the note: the coins and the time; for an invoice a payer made from a quantity link, that link's sales instead
-// of the coins.
+// of the coins; for an open one whose network is switched off, that.
 function describeInvoiceRowLine(invoice: AccountInvoice, paymentLinkById: Map<string, AccountPaymentLink>): string {
+  if (invoiceWaitsForItsNetwork(invoice)) return `Network switched off · ${formatClockTime(invoice.created_at)}`
   const paymentLink = invoice.payment_link_id === null ? undefined : paymentLinkById.get(invoice.payment_link_id)
   const leadText = paymentLink ? `Link · ${paymentLink.paid_count} of ${paymentLink.quantity} sold` : describeInvoiceCoins(invoice)
   return [leadText, formatClockTime(invoice.created_at)].filter(Boolean).join(" · ")
@@ -163,11 +164,13 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
 
   const settleWithPayerLine = describeSettleWithPayerLine(invoice)
   const receivedText = describeReceivedAmount(invoice)
+  // Nobody can pay it and the server settles nothing there until the network is back.
+  const isWaitingForNetwork = invoiceWaitsForItsNetwork(invoice)
   // Nothing paid yet: sharing the link is the job, so Share is the primary.
-  const shareIsPrimary = statusIsUnpaid(invoice.status)
+  const shareIsPrimary = statusIsUnpaid(invoice.status) && !isWaitingForNetwork
   const canCancel = shareIsPrimary && !invoice.is_payment_seen && sumSeenAmount(invoice) === null
   // The API accepts no invoice whose own coin is being or was given back (any refund not `failed`).
-  const canAcceptPartial = invoice.status === "underpaid" && listRefundsUnderway(invoice).length === 0
+  const canAcceptPartial = invoice.status === "underpaid" && !isWaitingForNetwork && listRefundsUnderway(invoice).length === 0
   // Only what the API offers (operator-destination invoices, past the window, plain-account senders, over the minimum);
   // it sends no other refund.
   const { asset, refund_offer: refundOffer } = invoice
@@ -201,7 +204,7 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
   let secondLinkButton: ReactNode = null
   if (shareIsPrimary) secondLinkButton = renderOpenInvoiceButton("secondary")
   // A payer can still top up an underpaid invoice; a closed one's link only shows its end.
-  else if (invoice.status === "underpaid" && browserCanShare) secondLinkButton = renderShareLinkButton("secondary")
+  else if (invoice.status === "underpaid" && !isWaitingForNetwork && browserCanShare) secondLinkButton = renderShareLinkButton("secondary")
 
   return (
     <div className="flex flex-col">
@@ -221,6 +224,12 @@ function InvoiceActions({ invoice, onInvoiceChange }: { invoice: AccountInvoice;
           <dd>{formatLocalDateTime(invoice.created_at)}</dd>
         </div>
       </dl>
+      {isWaitingForNetwork ? (
+        <p data-testid="invoice_network_off_line" className="mt-3 flex items-start gap-2 rounded-2xl border border-warning/40 bg-warning/10 p-4 text-sm">
+          <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" /> This network is switched off on this server. Nobody can pay this invoice, and you can't
+          settle it, until it's back on.
+        </p>
+      ) : null}
       {settleWithPayerLine ? (
         <p data-testid="settle_with_payer_line" className="mt-3 flex items-start gap-2 rounded-2xl border border-warning/40 bg-warning/10 p-4 text-sm">
           <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" /> {settleWithPayerLine}
