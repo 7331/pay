@@ -25,13 +25,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, BaseUnits, build_postgres_enum
 from app.payments.invoices.enums import InvoiceStatus, MoneroCrossCheckState
+from app.shared.configuration import EVM_ADDRESS_LENGTH, EVM_HASH_LENGTH
 
-ADDRESS_LENGTH = 42
 # The address columns an XMR invoice writes (its subaddress and its receiver's primary address). A
 # standard address or a subaddress is 95 characters, an integrated address 106
 # (https://docs.getmonero.org/public-address/standard-address/): the column takes the longest Monero address.
 MONERO_ADDRESS_COLUMN_LENGTH = 106
-HASH_LENGTH = 66
 MONERO_HASH_LENGTH = 64
 
 
@@ -116,14 +115,14 @@ class Invoice(Base):
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
     # Every offered chain and the coins it accepts, in the maker's order; fixed at creation, so
     # the pick is checked against it. ``{}`` on a row the release before migration 0027 wrote: read it through
-    # ``InvoiceRules.get_offered_assets_by_chain``.
+    # ``invoice_rules.get_offered_assets_by_chain``.
     offered_assets_by_chain: Mapped[dict[str, list[str]]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     # None while awaiting_asset.
     asset_symbol: Mapped[str | None] = mapped_column(String(16))
     invoice_salt: Mapped[bytes] = mapped_column(LargeBinary(32))
     # None until the payer picks a (chain, asset) pair on an invoice offering several chains: the deposit is that
     # chain's factory's clone for the salt and destination. Never set to a placeholder, never shown
-    # or scanned while None; read it through ``InvoiceRules.require_deposit_address`` wherever a coin is picked.
+    # or scanned while None; read it through ``invoice_rules.require_deposit_address`` wherever a coin is picked.
     deposit_address: Mapped[str | None] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH), unique=True)
     destination_address: Mapped[str] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH))
     # A Monero invoice's subaddress minor of its wallet (major index 1, minors from 1, never reused) and the wallet it
@@ -134,7 +133,7 @@ class Invoice(Base):
     # The confirmations an XMR invoice's outputs count final at, taken from the receiver's setting or the chain
     # default when the deposit was allocated, and read by the watcher and the scanner sidecar after that
     # (migration 0028). Null on EVM invoices, on Monero invoices of the previous release (they stand at the
-    # chain default) and while the pick is open; read it through ``InvoiceRules.get_invoice_confirmations_final``.
+    # chain default) and while the pick is open; read it through ``invoice_rules.get_invoice_confirmations_final``.
     confirmations_final: Mapped[int | None] = mapped_column(Integer)
     # A fiat invoice has currency and amount; a crypto one has crypto_amount_base_units instead.
     fiat_currency: Mapped[str | None] = mapped_column(String(3))
@@ -215,16 +214,16 @@ class InvoicePayment(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     invoice_id: Mapped[str] = mapped_column(ForeignKey("invoices.id"), index=True)
-    transaction_hash: Mapped[str | None] = mapped_column(String(HASH_LENGTH))
+    transaction_hash: Mapped[str | None] = mapped_column(String(EVM_HASH_LENGTH))
     # The Transfer log's index for a token; -1 for a native transaction.
     log_index: Mapped[int] = mapped_column(Integer)
     transaction_index: Mapped[int] = mapped_column(Integer)
-    sender: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    sender: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     # Read once at attribution: a sender with code (a Safe) cannot personal_sign, so it is refunded by hand.
     sender_has_code: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     amount_base_units: Mapped[int] = mapped_column(BaseUnits)
     block_number: Mapped[int] = mapped_column(BigInteger)
-    block_hash: Mapped[str] = mapped_column(String(HASH_LENGTH))
+    block_hash: Mapped[str] = mapped_column(String(EVM_HASH_LENGTH))
     # Unix seconds of the row's block, rewritten with the block at finality; a credit is valued at the quote live
     # then. None only on rows made before revision 0003 (2026-10-09).
     block_timestamp: Mapped[int | None] = mapped_column(BigInteger)
@@ -246,15 +245,15 @@ class InvoiceStrayPayment(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     invoice_id: Mapped[str] = mapped_column(ForeignKey("invoices.id"), index=True)
     asset_symbol: Mapped[str] = mapped_column(String(16))
-    transaction_hash: Mapped[str | None] = mapped_column(String(HASH_LENGTH))
+    transaction_hash: Mapped[str | None] = mapped_column(String(EVM_HASH_LENGTH))
     # The Transfer log's index for a token; -1 for a native transaction or an unexplained rise.
     log_index: Mapped[int] = mapped_column(Integer)
     transaction_index: Mapped[int] = mapped_column(Integer)
-    sender: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    sender: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     sender_has_code: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     amount_base_units: Mapped[int] = mapped_column(BaseUnits)
     block_number: Mapped[int] = mapped_column(BigInteger)
-    block_hash: Mapped[str] = mapped_column(String(HASH_LENGTH))
+    block_hash: Mapped[str] = mapped_column(String(EVM_HASH_LENGTH))
     block_timestamp: Mapped[int] = mapped_column(BigInteger)
     final: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
@@ -270,15 +269,15 @@ class DepositSweepEvent(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     chain_key: Mapped[str] = mapped_column(String(32))
-    transaction_hash: Mapped[str] = mapped_column(String(HASH_LENGTH))
+    transaction_hash: Mapped[str] = mapped_column(String(EVM_HASH_LENGTH))
     log_index: Mapped[int] = mapped_column(Integer)
-    deposit_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
-    destination_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
+    deposit_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH))
+    destination_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH))
     # None for the native coin.
-    token_address: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    token_address: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     amount_base_units: Mapped[int] = mapped_column(BaseUnits)
     block_number: Mapped[int] = mapped_column(BigInteger)
-    block_hash: Mapped[str] = mapped_column(String(HASH_LENGTH))
+    block_hash: Mapped[str] = mapped_column(String(EVM_HASH_LENGTH))
 
 
 class MoneroPayment(Base):

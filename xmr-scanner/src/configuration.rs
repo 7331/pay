@@ -1,7 +1,7 @@
 //! Settings from the environment and the Monero chains of `backend/chains.toml` (mounted read-only).
 //!
 //! `PAY_MONERO_NODES_<CHAIN>` overrides a chain's `nodes` exactly as `read_monero_nodes_override` in
-//! `backend/app/payments/chains/configuration.py` does: comma-separated `url=operator` pairs, mainnet `https://` only,
+//! `backend/app/payments/chains/enabled_chains.py` does: comma-separated `url=operator` pairs, mainnet `https://` only,
 //! stagenet `http://` too, no query; errors name an entry by its position, never its text (a URL may carry
 //! credentials). `PAY_TRUSTED_MONERO_NODE_URLS_<CHAIN>` adds the operator's own nodes in front, as
 //! `read_trusted_monero_nodes` does there.

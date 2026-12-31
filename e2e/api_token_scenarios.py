@@ -6,6 +6,7 @@ import secrets
 
 from account_passkey_session import AccountSettingsPage
 from eth_account import Account
+from flow_checks import require
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
 from playwright.async_api import expect
@@ -22,7 +23,6 @@ class APITokenScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.api = stack.api
@@ -62,7 +62,7 @@ class APITokenScenarios:
                     bearer_headers=bearer_headers, invoice_fields=invoice_fields
                 )
                 invoice_id = str(invoice["id"])
-                self.checks.require(
+                require(
                     invoice["destination_address"] == payout_address,
                     message="token invoice does not pay the payout address",
                 )
@@ -91,7 +91,7 @@ class APITokenScenarios:
                 revoked_reply = await self.http_client.get(
                     f"{self.api.url}/invoices/{invoice_id}", headers=bearer_headers
                 )
-                self.checks.require(
+                require(
                     revoked_reply.status_code == 401,
                     message=f"revoked token: {revoked_reply.status_code}, expected 401",
                 )
@@ -107,15 +107,13 @@ class APITokenScenarios:
         first_reply = await self.http_client.post(
             f"{self.api.url}/invoices", json=invoice_fields, headers=bearer_headers
         )
-        self.checks.require(
-            first_reply.status_code == 201, message=f"bearer create: {first_reply.status_code} {first_reply.text}"
-        )
+        require(first_reply.status_code == 201, message=f"bearer create: {first_reply.status_code} {first_reply.text}")
         invoice = first_reply.json()
         invoice_id = str(invoice["id"])
         repeat_reply = await self.http_client.post(
             f"{self.api.url}/invoices", json=invoice_fields, headers=bearer_headers
         )
-        self.checks.require(
+        require(
             repeat_reply.status_code == 201 and repeat_reply.json()["id"] == invoice_id,
             message=f"repeated order_id: {repeat_reply.status_code} {repeat_reply.text[:200]}, expected the same invoice",
         )
@@ -123,16 +121,16 @@ class APITokenScenarios:
             f"{self.api.url}/invoices", params={"order_id": str(invoice_fields["order_id"])}, headers=bearer_headers
         )
         found_invoice_ids = [item["id"] for item in found_reply.json()["items"]]
-        self.checks.require(found_invoice_ids == [invoice_id], message=f"?order_id= found {found_invoice_ids}")
+        require(found_invoice_ids == [invoice_id], message=f"?order_id= found {found_invoice_ids}")
         cookie_only_reply = await self.http_client.get(f"{self.api.url}/account/api-tokens", headers=bearer_headers)
-        self.checks.require(
+        require(
             cookie_only_reply.status_code == 401,
             message=f"bearer on a cookie-only route: {cookie_only_reply.status_code}",
         )
         unknown_token_reply = await self.http_client.get(
             f"{self.api.url}/invoices/{invoice_id}", headers={"Authorization": f"Bearer pay_tok_{'A' * 43}"}
         )
-        self.checks.require(
+        require(
             unknown_token_reply.status_code == 401
             and unknown_token_reply.headers["www-authenticate"].startswith("Bearer"),
             message=f"unknown token: {unknown_token_reply.status_code}",
@@ -140,30 +138,30 @@ class APITokenScenarios:
         minimal_reply = await self.http_client.post(
             f"{self.api.url}/invoices", json={"price": {"amount": "5.00", "currency": "USD"}}, headers=bearer_headers
         )
-        self.checks.require(
+        require(
             minimal_reply.status_code == 201, message=f"price only: {minimal_reply.status_code} {minimal_reply.text}"
         )
         minimal_options = [
             (option["chain"]["id"], option["asset"]["symbol"]) for option in minimal_reply.json()["payment_options"]
         ]
-        self.checks.require(
+        require(
             bool(minimal_options) and all(chain_key == self.network.chain_key for chain_key, _ in minimal_options),
             message=f"price only offered {minimal_options}, expected the account's coins on {self.network.chain_key}",
         )
         coin_amount_reply = await self.http_client.post(
             f"{self.api.url}/invoices", json={"price": {"amount": "1", "currency": "POL"}}, headers=bearer_headers
         )
-        self.checks.require(
+        require(
             coin_amount_reply.status_code == 201,
             message=f"POL amount only: {coin_amount_reply.status_code} {coin_amount_reply.text}",
         )
         coin_amount_invoice = coin_amount_reply.json()
-        self.checks.require(
+        require(
             coin_amount_invoice["price"] == {"amount": "1", "currency": "POL"},
             message=f"POL amount only: price {coin_amount_invoice['price']}",
         )
         coin_amount_pair = (coin_amount_invoice["chain"]["id"], coin_amount_invoice["asset"]["symbol"])
-        self.checks.require(
+        require(
             coin_amount_pair == (self.network.chain_key, "POL") and coin_amount_invoice["status"] == "awaiting_payment",
             message=f"POL amount only: {coin_amount_pair} {coin_amount_invoice['status']}, expected POL picked on {self.network.chain_key}",
         )
@@ -185,22 +183,18 @@ class APITokenScenarios:
         )
         paid_records = self.webhook_receiver.select_records(records, event_type="invoice.paid")
         test_records = self.webhook_receiver.select_records(records, event_type="webhook.test")
-        self.checks.require(len(test_records) == 1, message=f"{len(test_records)} webhook.test deliveries, expected 1")
+        require(len(test_records) == 1, message=f"{len(test_records)} webhook.test deliveries, expected 1")
         paid_webhook_ids = self.webhook_receiver.read_webhook_ids(paid_records)
-        self.checks.require(
-            len(paid_webhook_ids) == 1, message=f"invoice.paid retried under webhook-ids {paid_webhook_ids}"
-        )
+        require(len(paid_webhook_ids) == 1, message=f"invoice.paid retried under webhook-ids {paid_webhook_ids}")
         self.webhook_receiver.check_signatures(records, webhook_secret=webhook_secret)
-        self.checks.require(
+        require(
             all(record["path"] == "/hooks/pay?source=e2e" for record in records),
             message="a delivery lost the URL's path",
         )
         paid_event_data = self.documents.read_object(self.webhook_receiver.read_body(paid_records[-1]), "data")
-        self.checks.require(
-            set(paid_event_data) == {"invoice"}, message=f"invoice.paid data holds {sorted(paid_event_data)}"
-        )
+        require(set(paid_event_data) == {"invoice"}, message=f"invoice.paid data holds {sorted(paid_event_data)}")
         paid_data = self.documents.read_object(paid_event_data, "invoice")
-        self.checks.require(
+        require(
             paid_data["id"] == invoice_id
             and paid_data["order_id"] == invoice_fields["order_id"]
             and paid_data["metadata"] == invoice_fields["metadata"]
@@ -220,15 +214,13 @@ class APITokenScenarios:
         it was sent with and pages by the last event's id (an unknown one is 400); the stream catches up at once on a
         ``Last-Event-ID`` that is not an ``evt_`` id, starts over on an unknown one and resumes after one it sent."""
         events_reply = await self.http_client.get(f"{self.api.url}/events", headers=bearer_headers)
-        self.checks.require(
-            events_reply.status_code == 200, message=f"GET /events by token: {events_reply.status_code}"
-        )
+        require(events_reply.status_code == 200, message=f"GET /events by token: {events_reply.status_code}")
         event_ids = [str(event["id"]) for event in events_reply.json()["items"]]
-        self.checks.require(
+        require(
             all(PUBLIC_EVENT_ID_PATTERN.fullmatch(event_id) for event_id in event_ids),
             message=f"event ids {event_ids[:5]}",
         )
-        self.checks.require(
+        require(
             invoice_paid_webhook_id in event_ids, message=f"webhook-id {invoice_paid_webhook_id} is not an event id"
         )
         first_page_reply = await self.http_client.get(
@@ -236,7 +228,7 @@ class APITokenScenarios:
         )
         next_cursor = str(first_page_reply.json()["next_cursor"])
         first_page_event_id = first_page_reply.json()["items"][0]["id"]
-        self.checks.require(
+        require(
             next_cursor == first_page_event_id and PUBLIC_EVENT_ID_PATTERN.fullmatch(next_cursor) is not None,
             message=f"next_cursor {next_cursor}, page event {first_page_event_id}",
         )
@@ -244,7 +236,7 @@ class APITokenScenarios:
             f"{self.api.url}/events", params={"limit": 1, "cursor": next_cursor}, headers=bearer_headers
         )
         older_event_ids = [event["id"] for event in older_page_reply.json()["items"]]
-        self.checks.require(
+        require(
             older_page_reply.status_code == 200
             and len(older_event_ids) == 1
             and older_event_ids[0] != next_cursor
@@ -254,26 +246,26 @@ class APITokenScenarios:
         unknown_cursor_reply = await self.http_client.get(
             f"{self.api.url}/events", params={"cursor": "evt_" + "1" * 22}, headers=bearer_headers
         )
-        self.checks.require(
+        require(
             unknown_cursor_reply.status_code == 400, message=f"unknown event cursor: {unknown_cursor_reply.status_code}"
         )
         # Not an evt_ id (a tab from before random ids): caught up at once, with no backlog.
         for malformed_last_event_id in ("1", "evt_not-an-id"):
             caught_up = await self.read_stream_until_caught_up(last_event_id=malformed_last_event_id)
-            self.checks.require(
+            require(
                 caught_up["sent_ids"] == [] and caught_up["latest_event_id"] is None,
                 message=f"Last-Event-ID {malformed_last_event_id!r}: {caught_up}",
             )
         # Well formed but not one of the account's events: a first connect.
         caught_up = await self.read_stream_until_caught_up(last_event_id="evt_" + "1" * 22)
         sent_ids = [str(sent_id) for sent_id in self.documents.read_list(caught_up, "sent_ids")]
-        self.checks.require(
+        require(
             all(PUBLIC_EVENT_ID_PATTERN.fullmatch(sent_id) for sent_id in sent_ids),
             message=f"unknown id sent {sent_ids[:3]}",
         )
         if caught_up["latest_event_id"] is not None:
             resumed = await self.read_stream_until_caught_up(last_event_id=str(caught_up["latest_event_id"]))
-            self.checks.require(
+            require(
                 PUBLIC_EVENT_ID_PATTERN.fullmatch(str(resumed["latest_event_id"])) is not None,
                 message=f"resumed after {caught_up['latest_event_id']}: {resumed}",
             )
@@ -286,7 +278,7 @@ class APITokenScenarios:
         async with self.http_client.stream(
             "GET", f"{self.api.url}/events/stream", headers=stream_headers, timeout=30
         ) as reply:
-            self.checks.require(
+            require(
                 reply.status_code == 200, message=f"stream with Last-Event-ID {last_event_id!r}: {reply.status_code}"
             )
             event_name = ""
@@ -331,7 +323,7 @@ class APITokenScenarios:
                 no_webhook_reply = await self.http_client.post(
                     f"{self.api.url}/invoices", json=invoice_fields, headers=bearer_headers
                 )
-                self.checks.require(
+                require(
                     no_webhook_reply.status_code == 400
                     and no_webhook_reply.json()["detail"] == "callback_url_needs_webhook",
                     message=f"callback_url with no webhook: {no_webhook_reply.status_code} {no_webhook_reply.text[:200]}",
@@ -343,20 +335,20 @@ class APITokenScenarios:
                     json={**invoice_fields, "callback_url": "ftp://shop.example/hook"},
                     headers=bearer_headers,
                 )
-                self.checks.require(
+                require(
                     bad_callback_reply.status_code == 400,
                     message=f"ftp callback_url: {bad_callback_reply.status_code} {bad_callback_reply.text[:200]}",
                 )
                 create_reply = await self.http_client.post(
                     f"{self.api.url}/invoices", json=invoice_fields, headers=bearer_headers
                 )
-                self.checks.require(
+                require(
                     create_reply.status_code == 201,
                     message=f"token create: {create_reply.status_code} {create_reply.text}",
                 )
                 invoice = create_reply.json()
                 invoice_id = str(invoice["id"])
-                self.checks.require(
+                require(
                     (invoice["return_url"], invoice["success_url"], invoice["callback_url"])
                     == (
                         invoice_fields["return_url"],
@@ -366,7 +358,7 @@ class APITokenScenarios:
                     message=f"account view urls: {invoice['return_url']} {invoice['success_url']} {invoice['callback_url']}",
                 )
                 public_invoice = await self.api.read_public_invoice(invoice_id)
-                self.checks.require(
+                require(
                     public_invoice["success_url"] == invoice_fields["success_url"]
                     and public_invoice["return_url"] == invoice_fields["return_url"]
                     and "callback_url" not in public_invoice,
@@ -392,16 +384,14 @@ class APITokenScenarios:
                 events_reply = await self.http_client.get(
                     f"{self.api.url}/events", params={"limit": 200}, headers=bearer_headers
                 )
-                self.checks.require(
-                    events_reply.status_code == 200, message=f"token events: {events_reply.status_code}"
-                )
+                require(events_reply.status_code == 200, message=f"token events: {events_reply.status_code}")
                 events = events_reply.json()["items"]
                 event_pairs = {(event["invoice_id"], event["type"]) for event in events}
-                self.checks.require(
+                require(
                     all(self.is_event_the_webhook_sends(event) for event in events),
                     message=f"a token read an event the webhook does not send: {sorted(event_pairs)}",
                 )
-                self.checks.require(
+                require(
                     (action_summary["cancelled_invoice_id"], "invoice.cancelled") in event_pairs
                     and (invoice_id, "invoice.paid") in event_pairs,
                     message=f"token events: {sorted(event_pairs)}",
@@ -420,7 +410,7 @@ class APITokenScenarios:
         cancelled_reply = await self.http_client.post(
             f"{self.api.url}/invoices", json={**base_fields, "note": "e2e token cancel"}, headers=bearer_headers
         )
-        self.checks.require(
+        require(
             cancelled_reply.status_code == 201,
             message=f"token create: {cancelled_reply.status_code} {cancelled_reply.text}",
         )
@@ -428,7 +418,7 @@ class APITokenScenarios:
         cancel_reply = await self.http_client.post(
             f"{self.api.url}/invoices/{cancelled_invoice_id}/cancel", headers=bearer_headers
         )
-        self.checks.require(
+        require(
             cancel_reply.status_code == 200 and cancel_reply.json()["status"] == "cancelled",
             message=f"token cancel: {cancel_reply.status_code} {cancel_reply.text[:200]}",
         )
@@ -452,7 +442,7 @@ class APITokenScenarios:
             f"{self.api.url}/invoices/{partial_invoice_id}/accept-partial-payment", headers=bearer_headers
         )
         accepted_invoice = accept_reply.json()
-        self.checks.require(
+        require(
             accept_reply.status_code == 200
             and accepted_invoice["status"] == "paid"
             and accepted_invoice["is_partial_payment_accepted"],
@@ -463,13 +453,11 @@ class APITokenScenarios:
             json={"to_address": payer, "amount": "1"},
             headers=bearer_headers,
         )
-        self.checks.require(
-            refund_reply.status_code == 401, message=f"token on the float refund route: {refund_reply.status_code}"
-        )
+        require(refund_reply.status_code == 401, message=f"token on the float refund route: {refund_reply.status_code}")
         webhook_change_reply = await self.http_client.post(
             f"{self.api.url}/account/webhook/change-options", json={}, headers=bearer_headers
         )
-        self.checks.require(
+        require(
             webhook_change_reply.status_code == 401,
             message=f"token on the webhook change: {webhook_change_reply.status_code}",
         )
@@ -487,27 +475,25 @@ class APITokenScenarios:
                 "note": "e2e token link",
             },
         )
-        self.checks.require(
+        require(
             create_reply.status_code == 201,
             message=f"token link create: {create_reply.status_code} {create_reply.text}",
         )
         payment_link_id = str(create_reply.json()["id"])
         list_reply = await self.http_client.get(f"{self.api.url}/payment-links", headers=bearer_headers)
         listed_ids = [payment_link["id"] for payment_link in list_reply.json()["items"]]
-        self.checks.require(
-            payment_link_id in listed_ids, message=f"token link list: {list_reply.status_code} {listed_ids}"
-        )
+        require(payment_link_id in listed_ids, message=f"token link list: {list_reply.status_code} {listed_ids}")
         read_reply = await self.http_client.get(
             f"{self.api.url}/payment-links/{payment_link_id}", headers=bearer_headers
         )
-        self.checks.require(
+        require(
             read_reply.status_code == 200 and read_reply.json()["slots_left"] == 2,
             message=f"token link read: {read_reply.status_code} {read_reply.text[:200]}",
         )
         close_reply = await self.http_client.post(
             f"{self.api.url}/payment-links/{payment_link_id}/close", headers=bearer_headers
         )
-        self.checks.require(
+        require(
             close_reply.status_code == 200 and close_reply.json()["status"] == "closed",
             message=f"token link close: {close_reply.status_code} {close_reply.text[:200]}",
         )
@@ -541,7 +527,7 @@ class APITokenScenarios:
         )
         self.webhook_receiver.check_signatures(records, webhook_secret=webhook_secret)
         callback_records = [record for record in records if record["path"] == callback_path]
-        self.checks.require(
+        require(
             all(
                 self.documents.read_value(self.webhook_receiver.read_body(record), "data", "invoice", "id")
                 == invoice_id
@@ -552,9 +538,7 @@ class APITokenScenarios:
         paid_webhook_ids = self.webhook_receiver.read_webhook_ids(
             self.webhook_receiver.select_records_about(records, **paid_event)
         )
-        self.checks.require(
-            len(paid_webhook_ids) == 1, message=f"invoice.paid went out under webhook-ids {paid_webhook_ids}"
-        )
+        require(len(paid_webhook_ids) == 1, message=f"invoice.paid went out under webhook-ids {paid_webhook_ids}")
         return {"callback_received": [(self.webhook_receiver.read_record_type(record), record["answered_status"])
                                       for record in callback_records],
                 "invoice_paid_webhook_id": paid_webhook_ids.pop()}  # fmt: skip

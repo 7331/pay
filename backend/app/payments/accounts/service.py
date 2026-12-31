@@ -40,6 +40,7 @@ from webauthn.helpers.structs import (
 from webauthn.registration.verify_registration_response import VerifiedRegistration
 
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
+from app.payments.accounts.configuration import ACCOUNT_SESSION_LIFETIME
 from app.payments.accounts.enums import AccountErrorCode, ChallengePurpose
 from app.payments.accounts.models import AccountAccess, GatewayDepositAddressCheck
 from app.payments.accounts.preferences_service import AccountPreferencesService
@@ -50,19 +51,7 @@ from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-ACCOUNT_SESSION_LIFETIME = timedelta(days=30)
-# W3C WebAuthn Level 3: the ceremony timeout's recommended default is 300,000 ms of a 300,000 to 600,000 ms range
-# (section 15.1, https://www.w3.org/TR/webauthn-3/#sctn-timeout-recommended-range), and challenges "SHOULD be valid
-# for a duration similar to the upper limit" of that range (section 13.4.3,
-# https://www.w3.org/TR/webauthn-3/#sctn-cryptographic-challenges). The challenge outlives the browser's prompt (a
-# hint), so a slow tap still verifies.
-CHALLENGE_LIFETIME = timedelta(minutes=10)
 CEREMONY_TIMEOUT_MILLISECONDS = 300_000
-# "Verify that the credentialId is <= 1023 bytes" (W3C WebAuthn Level 3, section 7.1,
-# https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential).
-MAXIMUM_CREDENTIAL_ID_BYTES = 1023
-USER_HANDLE_BYTES = 32
-RELYING_PARTY_NAME = "pay-7331"
 # Methods that change nothing; any other method on the cookie needs a matching Origin (CSRF, on top of SameSite).
 SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -139,7 +128,12 @@ class AccountService:
             PasskeyChallenge(
                 challenge_hash=self.hash_challenge(challenge),
                 purpose=purpose.value,
-                expires_at=now + CHALLENGE_LIFETIME,
+                # W3C WebAuthn Level 3: the ceremony timeout's recommended default is 300,000 ms of a 300,000 to 600,000
+                # ms range (section 15.1, https://www.w3.org/TR/webauthn-3/#sctn-timeout-recommended-range), and
+                # challenges "SHOULD be valid for a duration similar to the upper limit" of that range (section 13.4.3,
+                # https://www.w3.org/TR/webauthn-3/#sctn-cryptographic-challenges). The challenge outlives the browser's
+                # prompt (a hint), so a slow tap still verifies.
+                expires_at=now + timedelta(minutes=10),
                 account_id=account_id,
                 sign_up_username=sign_up_username,
                 sign_up_payout_address=sign_up_payout_address,
@@ -178,7 +172,9 @@ class AccountService:
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PASSKEY_RESPONSE_INVALID
             ) from verification_error
-        if len(verified_registration.credential_id) > MAXIMUM_CREDENTIAL_ID_BYTES:
+        # "Verify that the credentialId is <= 1023 bytes" (W3C WebAuthn Level 3, section 7.1,
+        # https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential).
+        if len(verified_registration.credential_id) > 1023:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.PASSKEY_RESPONSE_INVALID)
         # A browser may leave them out.
         transports = (
@@ -221,7 +217,7 @@ class AccountService:
     ) -> dict[str, JsonValue]:
         options = generate_registration_options(
             rp_id=self.relying_party_id,
-            rp_name=RELYING_PARTY_NAME,
+            rp_name="pay-7331",
             user_id=user_handle,
             user_name=username,
             user_display_name=username,
@@ -277,7 +273,7 @@ class AccountService:
         )
         if await self.repository.username_exists(normalized_username):
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.USERNAME_TAKEN)
-        user_handle = secrets.token_bytes(USER_HANDLE_BYTES)
+        user_handle = secrets.token_bytes(32)
         challenge = await self.store_new_challenge(
             purpose=ChallengePurpose.SIGN_UP,
             sign_up_username=normalized_username,

@@ -12,9 +12,10 @@ import time
 
 from account_passkey_session import AccountPasskeySession, AccountSettingsPage
 from command_runner import CommandRunner
+from configuration import DISCORD_DELETED_WEBHOOK_ID, SCENARIO_TIMEOUT_SECONDS, SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS
 from eth_abi import encode
 from eth_account import Account
-from flow_checks import FlowChecks
+from flow_checks import require, wait_until
 from flow_command import FlowLog, Scenarios
 from fork_chains import (
     DEV_ADDRESSES,
@@ -25,7 +26,7 @@ from fork_chains import (
     ForkStackSettings,
     StackAccounts,
 )
-from gateway_api import SCENARIO_TIMEOUT_SECONDS, GatewayAPI
+from gateway_api import GatewayAPI
 import httpx
 from json_documents import JSONDocuments
 from playwright.async_api import Browser, async_playwright
@@ -37,12 +38,9 @@ FORGE_BINARY = Path.home() / ".foundry/bin/forge"
 ANVIL_BINARY = Path.home() / ".foundry/versions/foundry-rs/foundry/v1.8.5/anvil"
 # PAY_OPERATOR_ACCOUNT_IDS: the stack's own account is the first signed up on a fresh database (an identity column).
 OPERATOR_ACCOUNT_ID = 1
-# The schedule scenario watches more than one pass for a duplicate invoice.
-SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS = 1
 # The watcher's test-only hook (backend settlements/configuration.py): resolutions named `kind:status` raise after the
 # operation's new status is written and before its invoice effect, so the transaction rolls back whole.
 RESOLVE_FAILURE_HOOK_SETTING = "PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE"
-DISCORD_DELETED_WEBHOOK_ID = "876543210987654321"
 
 
 class StackAddresses:
@@ -220,10 +218,9 @@ class GatewayDatabase:
     """Statements through ``psql`` in the stack's postgres container, and what the watcher recorded there about an
     invoice's settlement."""
 
-    def __init__(self, compose: StackCompose, *, api: GatewayAPI, checks: FlowChecks) -> None:
+    def __init__(self, compose: StackCompose, *, api: GatewayAPI) -> None:
         self.compose = compose
         self.api = api
-        self.checks = checks
 
     async def run_sql(self, statement: str) -> str:
         """What psql prints for a statement: columns apart by ``|``, rows by line breaks, nothing else."""
@@ -248,9 +245,7 @@ class GatewayDatabase:
 
     def check_invoice_id(self, invoice_id: str) -> None:
         """Only a well-formed ``inv_`` id goes into a statement."""
-        self.checks.require(
-            re.fullmatch(r"inv_[0-9A-Za-z]+", invoice_id) is not None, message=f"not an invoice id: {invoice_id!r}"
-        )
+        require(re.fullmatch(r"inv_[0-9A-Za-z]+", invoice_id) is not None, message=f"not an invoice id: {invoice_id!r}")
 
     async def read_account_event_types(self, invoice_id: str) -> list[str]:
         """The invoice's events in the order they were recorded (`account_events`)."""
@@ -263,9 +258,7 @@ class GatewayDatabase:
     async def wait_for_account_events(self, invoice_id: str, *, expected_types: set[str]) -> list[str]:
         deadline = time.monotonic() + 60
         while missing_types := expected_types - set(recorded_types := await self.read_account_event_types(invoice_id)):
-            self.checks.require(
-                time.monotonic() <= deadline, message=f"{invoice_id}: events {sorted(missing_types)} missing"
-            )
+            require(time.monotonic() <= deadline, message=f"{invoice_id}: events {sorted(missing_types)} missing")
             await asyncio.sleep(1)
         return recorded_types
 
@@ -278,7 +271,7 @@ class GatewayDatabase:
         return await self.run_sql(f"SELECT status FROM outgoing_operations WHERE id = {int(operation_id)}")  # noqa: S608
 
     async def age_attempts(self, operation_id: str) -> None:
-        """Move the operation's attempts past NONCE_TAKEN_ELSEWHERE_AFTER (5 min), which the watcher otherwise waits out
+        """Move the operation's attempts past the 5 minutes, which the watcher otherwise waits out
         from the newest one before it decides that another transaction took the nonce."""
         await self.run_sql(
             f"UPDATE outgoing_attempts SET created_at = created_at - interval '6 minutes' WHERE operation_id = {int(operation_id)}"  # noqa: S608
@@ -286,7 +279,7 @@ class GatewayDatabase:
 
     async def wait_for_operation_id(self, invoice_id: str, *, kind: str) -> str:
         self.check_invoice_id(invoice_id)
-        return await self.checks.wait_until(
+        return await wait_until(
             lambda: self.run_sql(
                 f"SELECT id FROM outgoing_operations WHERE invoice_id = '{invoice_id}' AND kind = '{kind}' ORDER BY id LIMIT 1",  # noqa: S608
             ),
@@ -317,7 +310,7 @@ class GatewayDatabase:
     async def wait_for_operator_alert(self, problem_key: str, *, timeout_seconds: float) -> float:
         """Seconds until an ``operator.alert`` with ``problem_key`` is recorded on the operator account."""
         started = time.monotonic()
-        await self.checks.wait_until(
+        await wait_until(
             lambda: self.count_operator_alerts(problem_key=problem_key),
             description=f"operator.alert {problem_key}",
             timeout_seconds=timeout_seconds,
@@ -328,8 +321,7 @@ class GatewayDatabase:
 class WatcherContainer:
     """The watcher service of the stack, as compose and docker see it."""
 
-    def __init__(self, compose: StackCompose, *, environment: StackEnvironmentFile, checks: FlowChecks) -> None:
-        self.checks = checks
+    def __init__(self, compose: StackCompose, *, environment: StackEnvironmentFile) -> None:
         self.compose = compose
         self.environment = environment
         self.documents = JSONDocuments()
@@ -358,7 +350,7 @@ class WatcherContainer:
         """Seconds until the watcher container's health is ``status``."""
         started = time.monotonic()
         while (current_status := await self.read_health(container_id)) != status:
-            self.checks.require(
+            require(
                 time.monotonic() - started < timeout_seconds, message=f"watcher health {current_status}, not {status}"
             )
             await asyncio.sleep(2)
@@ -391,7 +383,7 @@ class WatcherContainer:
             ]
             if failures:
                 return len(failures)
-            self.checks.require(
+            require(
                 time.monotonic() < deadline, message=f"operation {operation_id}: no injected resolve failure logged"
             )
             await asyncio.sleep(3)
@@ -518,7 +510,6 @@ class ForkStack:
         self.addresses = StackAddresses(self.settings)
         self.chains = ForkChains(self.settings)
         self.accounts = StackAccounts(self.settings.account_seed)
-        self.checks = FlowChecks()
         self.log = FlowLog(scratch_folder)
         self.http_client = httpx.AsyncClient(timeout=120)
         self.runner = CommandRunner(scratch_folder / "commands.log")
@@ -550,8 +541,8 @@ class ForkStack:
             forget_rate_limit_budgets=self.compose.forget_rate_limit_budgets,
             log=self.log,
         )
-        self.database = GatewayDatabase(self.compose, api=self.api, checks=self.checks)
-        self.watcher = WatcherContainer(self.compose, environment=self.environment, checks=self.checks)
+        self.database = GatewayDatabase(self.compose, api=self.api)
+        self.watcher = WatcherContainer(self.compose, environment=self.environment)
         self.passkey_session = AccountPasskeySession(self.addresses.public_base_url)
         self.webhook_receiver = WebhookReceiverContainer(
             self.addresses.webhook_receiver_container,
@@ -705,7 +696,7 @@ class ForkStack:
         operator_account_payout_address = await self.database.run_sql(
             f"SELECT payout_address FROM accounts WHERE id = {OPERATOR_ACCOUNT_ID}"  # noqa: S608
         )
-        self.checks.require(
+        require(
             operator_account_payout_address.lower() == self.operator_destination_address.lower(),
             message=f"account {OPERATOR_ACCOUNT_ID} (PAY_OPERATOR_ACCOUNT_IDS) is not the stack's signed-up account",
         )

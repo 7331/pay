@@ -15,9 +15,6 @@ from app.infrastructure.redis.client import build_redis_key
 logger = structlog.get_logger(__name__)
 
 INVALID_DISCORD_REQUEST_WINDOW_SECONDS = 600
-INVALID_DISCORD_REQUESTS_BEFORE_PAUSE = 2000
-UNEXPLAINED_RATE_LIMIT_PAUSE_SECONDS = 600.0
-PAUSE_READ_TIMEOUT_SECONDS = 0.5
 DISCORD_SENDS_PAUSED_KEY = build_redis_key("account_webhooks", "v1", "discord_sends_paused")
 
 
@@ -30,7 +27,7 @@ class DiscordSendPauseStore:
 
     async def is_discord_sending_paused(self) -> bool:
         try:
-            async with asyncio.timeout(PAUSE_READ_TIMEOUT_SECONDS):
+            async with asyncio.timeout(0.5):
                 return bool(await self.client.exists(DISCORD_SENDS_PAUSED_KEY))
         except (RedisError, TimeoutError):
             logger.warning("Discord send pauses could not reach Redis; sends go on unpaused", step="read")
@@ -60,6 +57,6 @@ class DiscordSendPauseStore:
         except (RedisError, TimeoutError):
             logger.warning("Discord send pauses could not reach Redis; sends go on unpaused", step="count")
             return
-        if int(invalid_request_count) >= INVALID_DISCORD_REQUESTS_BEFORE_PAUSE:
+        if int(invalid_request_count) >= 2000:
             window_end = (window_index + 1) * INVALID_DISCORD_REQUEST_WINDOW_SECONDS
             await self.pause_discord_sending(pause_seconds=window_end - now, reason="invalid_request_budget")

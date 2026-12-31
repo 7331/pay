@@ -20,6 +20,7 @@ import re
 from eth_abi import encode
 from eth_account import Account
 from eth_utils import keccak
+from flow_checks import require, wait_until
 from fork_chains import DEV_ADDRESSES
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
@@ -40,7 +41,6 @@ class OperatorKeyScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.payers = [stack.accounts.create() for _ in range(6)]
@@ -58,11 +58,11 @@ class OperatorKeyScenarios:
         invoice_ids = await self.pay_pol_invoices_in_one_block(count=3, note="e2e sweeper pool")
         operator_by_invoice = await self.read_sweep_operator_addresses(invoice_ids)
         sweeper_addresses = {account.address for account in self.stack.accounts.sweepers}
-        self.checks.require(
+        require(
             set(operator_by_invoice.values()) <= sweeper_addresses,
             message=f"a sweep went to a key outside the sweeper pool: {operator_by_invoice}",
         )
-        self.checks.require(
+        require(
             len(set(operator_by_invoice.values())) == 3,
             message=f"three sweeps, not three sweepers: {operator_by_invoice}",
         )
@@ -72,7 +72,7 @@ class OperatorKeyScenarios:
                 f"AND invoice_id = '{invoice_id}' ORDER BY id DESC LIMIT 1",
             )
             sender = await self.read_transaction_sender(transaction_hash)
-            self.checks.require(
+            require(
                 sender.lower() == operator_by_invoice[invoice_id].lower(),
                 message=f"{invoice_id}: sent by {sender}, recorded for {operator_by_invoice[invoice_id]}",
             )
@@ -96,21 +96,19 @@ class OperatorKeyScenarios:
                 )
             )
             safe_balance_after = await self.chain.read_native_balance(safe_address)
-            self.checks.require(
+            require(
                 self.refund_pol_target_wei - self.network.native_unit_wei // 10
                 <= topped_up_balance
                 <= self.refund_pol_target_wei,
                 message=f"refund key holds {topped_up_balance} wei after the top-up, target {self.refund_pol_target_wei}",
             )
-            self.checks.require(
+            require(
                 safe_balance_before - safe_balance_after == moved_wei, message="the Safe lost other than the top-up"
             )
             top_up_count = await self.count_top_ups(
                 REFUND_KEY_ADDRESS, asset_symbol=self.network.native_symbol, after_id=last_operation_id
             )
-            self.checks.require(
-                top_up_count == 1, message=f"{top_up_count} {self.network.native_symbol} top-ups for one drain"
-            )
+            require(top_up_count == 1, message=f"{top_up_count} {self.network.native_symbol} top-ups for one drain")
         finally:
             await self.chain.call("anvil_setBalance", REFUND_KEY_ADDRESS, hex(refund_key_balance))
         return {
@@ -138,15 +136,13 @@ class OperatorKeyScenarios:
                 f"ON a.operation_id = o.id WHERE o.id = {top_up_id} AND a.receipt_succeeded ORDER BY a.id DESC LIMIT 1",
             )
             sender_address, transaction_hash = sender_and_hash.split()
-            self.checks.require(
-                sender_address != sweeper.address, message=f"the empty sweeper sent its own top-up {top_up_id}"
-            )
-            self.checks.require(
+            require(sender_address != sweeper.address, message=f"the empty sweeper sent its own top-up {top_up_id}")
+            require(
                 (await self.read_transaction_sender(transaction_hash)).lower() == sender_address.lower(),
                 message=f"top-up {top_up_id} was not sent by its operation's key {sender_address}",
             )
             sweeper_balance_after = await self.chain.read_native_balance(sweeper.address)
-            self.checks.require(
+            require(
                 sweeper_balance_after == self.sweeper_pol_target_wei,
                 message=f"sweeper holds {sweeper_balance_after} wei after the top-up, "
                 f"target {self.sweeper_pol_target_wei}",
@@ -183,26 +179,26 @@ class OperatorKeyScenarios:
             top_up_count = await self.count_top_ups(
                 REFUND_KEY_ADDRESS, asset_symbol=self.network.native_symbol, after_id=last_operation_id
             )
-            self.checks.require(alert_count == 1, message=f"{alert_count} allowance_exhausted alerts, expected 1")
-            self.checks.require(
+            require(alert_count == 1, message=f"{alert_count} allowance_exhausted alerts, expected 1")
+            require(
                 top_up_count == 0,
                 message=f"{top_up_count} {self.network.native_symbol} top-ups past an exhausted allowance",
             )
-            self.checks.require(
+            require(
                 await self.chain.read_native_balance(safe_address) == safe_balance_before,
                 message="the Safe paid out past the allowance",
             )
         finally:
             await self.chain.call("anvil_setBalance", REFUND_KEY_ADDRESS, hex(refund_key_balance))
         execute_code, execute_output = await self.execute_setup()
-        self.checks.require(execute_code == 0 and "done" in execute_output, message=f"restore: {execute_output[-600:]}")
+        require(execute_code == 0 and "done" in execute_output, message=f"restore: {execute_output[-600:]}")
         return {"problem_key": problem_key, "alerts": alert_count}
 
     async def scenario_sweeper_used_elsewhere_is_frozen(self) -> dict[str, object]:
         """A sweeper key sends a transaction of its own: frozen with one alert, later sweeps go to other keys, and
         ``operator unfreeze-key`` makes it active again for good."""
         sweeper = self.stack.accounts.sweepers[2]
-        await self.checks.wait_until(
+        await wait_until(
             description="the sweeper's nonce row",
             read=lambda: self.database.run_sql(
                 f"SELECT next_nonce FROM operator_nonces WHERE operator_address = '{sweeper.address}'"  # noqa: S608
@@ -211,7 +207,7 @@ class OperatorKeyScenarios:
         )
         await self.chain.pay_native(Account.create().address, sender=sweeper.address, value_wei=1)
 
-        key_id, _ = await self.checks.wait_until(
+        key_id, _ = await wait_until(
             lambda: self.read_key_state(sweeper.address),
             condition=lambda state: state[1] == "frozen",
             description="frozen sweeper",
@@ -220,22 +216,22 @@ class OperatorKeyScenarios:
         problem_key = f"operator_key_used_elsewhere:{self.network.chain_key}:{key_id}"
         await self.database.wait_for_operator_alert(problem_key, timeout_seconds=60)
         list_code, list_output = await self.run_operator_command("list-keys")
-        self.checks.require(list_code == 1 and "frozen" in list_output, message=f"list-keys: {list_output[-800:]}")
+        require(list_code == 1 and "frozen" in list_output, message=f"list-keys: {list_output[-800:]}")
         invoice_ids = await self.pay_pol_invoices_in_one_block(count=3, note="e2e frozen sweeper")
         operator_by_invoice = await self.read_sweep_operator_addresses(invoice_ids)
-        self.checks.require(
+        require(
             sweeper.address not in operator_by_invoice.values(), message=f"a frozen key swept: {operator_by_invoice}"
         )
         unfreeze_code, unfreeze_output = await self.run_operator_command(
             "unfreeze-key", "--address", sweeper.address, "--reason", "e2e: that transaction was the owner's"
         )
-        self.checks.require(
+        require(
             unfreeze_code == 0 and "active again" in unfreeze_output, message=f"unfreeze-key: {unfreeze_output[-600:]}"
         )
         # A look at the keys past the unfreeze: the skipped nonce is not used elsewhere any more.
         await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
         _, status = await self.read_key_state(sweeper.address)
-        self.checks.require(status == "active", message="the unfrozen key was frozen again")
+        require(status == "active", message="the unfrozen key was frozen again")
         return {
             "frozen_key": key_id,
             "sweeps_meanwhile": operator_by_invoice,
@@ -253,40 +249,36 @@ class OperatorKeyScenarios:
         safe_usdc_before = await self.chain.read_usdc_balance(safe_address)
         safe_pol_before = await self.chain.read_native_balance(safe_address)
         retire_code, retire_output = await self.run_operator_command("retire-key", "--address", retired.address)
-        self.checks.require(
-            retire_code == 0 and "retired" in retire_output, message=f"retire-key: {retire_output[-600:]}"
-        )
+        require(retire_code == 0 and "retired" in retire_output, message=f"retire-key: {retire_output[-600:]}")
         invoice_ids = await self.pay_pol_invoices_in_one_block(count=2, note="e2e retired sweeper")
         operator_by_invoice = await self.read_sweep_operator_addresses(invoice_ids)
-        self.checks.require(
+        require(
             retired.address not in operator_by_invoice.values(), message=f"a retired key swept: {operator_by_invoice}"
         )
         usdc_returned = await self.wait_for_final_treasury_return(retired.address, asset_symbol="USDC")
         pol_returned = await self.wait_for_final_treasury_return(retired.address, asset_symbol=native_symbol)
-        self.checks.require(
-            await self.chain.read_usdc_balance(retired.address) == 0, message="the retired key kept USDC"
-        )
-        self.checks.require(
+        require(await self.chain.read_usdc_balance(retired.address) == 0, message="the retired key kept USDC")
+        require(
             usdc_returned == 5 * usdc_base_units, message=f"{usdc_returned} USDC base units returned, expected 5 USDC"
         )
 
         # The same Safe can refill another key during the return. Compare its net balance with both movements.
         usdc_gained = await self.chain.read_usdc_balance(safe_address) - safe_usdc_before
-        self.checks.require(
+        require(
             usdc_gained + await self.sum_final_top_ups("USDC", after_id=baseline_operation_id) == usdc_returned,
             message="the Safe did not get the USDC",
         )
         pol_gained = await self.chain.read_native_balance(safe_address) - safe_pol_before
-        self.checks.require(
+        require(
             pol_gained + await self.sum_final_top_ups(native_symbol, after_id=baseline_operation_id) == pol_returned,
             message=f"the Safe did not get the {native_symbol}",
         )
-        self.checks.require(
+        require(
             await self.chain.read_native_balance(retired.address) < self.network.native_unit_wei // 5,
             message="the retired key kept more than its gas reserve",
         )
         setup_code, setup_output = await self.run_treasury_command("setup-transactions")
-        self.checks.require(
+        require(
             setup_code == 0 and f"removeDelegate({retired.address}" in setup_output,
             message=f"setup-transactions after retiring: {setup_output[-600:]}",
         )
@@ -369,7 +361,7 @@ class OperatorKeyScenarios:
 
     async def wait_for_final_top_up(self, recipient_address: str, *, asset_symbol: str, after_id: int) -> str:
         """The newest final top-up that filled ``recipient_address``, whichever key sent it."""
-        return await self.checks.wait_until(
+        return await wait_until(
             description=f"final {asset_symbol} top-up",
             read=lambda: self.database.run_sql(
                 "SELECT id FROM outgoing_operations WHERE kind = 'top_up' AND status = 'final' "  # noqa: S608
@@ -381,7 +373,7 @@ class OperatorKeyScenarios:
 
     async def wait_for_final_treasury_return(self, operator_address: str, *, asset_symbol: str) -> int:
         """The base units a retired key sent back to the treasury Safe, once that is final."""
-        amount = await self.checks.wait_until(
+        amount = await wait_until(
             description=f"{asset_symbol} return",
             read=lambda: self.database.run_sql(
                 "SELECT amount_base_units FROM outgoing_operations WHERE kind = 'treasury_return' AND status = 'final' "  # noqa: S608
@@ -414,11 +406,9 @@ class OperatorKeyScenarios:
         await self.stack.watcher.recreate()
         setup_call_count = await self.check_setup_batch()
         execute_code, execute_output = await self.execute_setup()
-        self.checks.require(
-            execute_code == 0 and "done" in execute_output, message=f"execute-setup: {execute_output[-600:]}"
-        )
+        require(execute_code == 0 and "done" in execute_output, message=f"execute-setup: {execute_output[-600:]}")
         nothing_code, nothing_output = await self.run_treasury_command("setup-transactions")
-        self.checks.require(
+        require(
             nothing_code == 0 and "nothing to set up" in nothing_output, message=f"setup again: {nothing_output[-600:]}"
         )
         await chain.call("anvil_setBalance", safe_address, hex(100 * chain.network.native_unit_wei))
@@ -431,7 +421,7 @@ class OperatorKeyScenarios:
         """``treasury create-safe`` twice: the watcher deploys the Safe, and the second call finds it; its address."""
         owner_address = self.stack.accounts.treasury_owner.address
         code, output = await self.run_treasury_command("create-safe", "--owner-address", owner_address)
-        self.checks.require(code == 0, message=f"create-safe: {output[-600:]}")
+        require(code == 0, message=f"create-safe: {output[-600:]}")
         if (match := re.search(r"treasury Safe (0x[0-9a-fA-F]{40}): ", output)) is None:
             raise AssertionError(f"create-safe named no Safe: {output[-600:]}")
         safe_address = match.group(1)
@@ -439,9 +429,9 @@ class OperatorKeyScenarios:
         async def has_safe_code() -> bool:
             return await self.chain.call("eth_getCode", safe_address, "latest") not in {"0x", "0x0"}
 
-        await self.checks.wait_until(has_safe_code, description="treasury Safe code", timeout_seconds=120)
+        await wait_until(has_safe_code, description="treasury Safe code", timeout_seconds=120)
         again_code, again_output = await self.run_treasury_command("create-safe", "--owner-address", owner_address)
-        self.checks.require(
+        require(
             again_code == 0 and f"treasury Safe {safe_address}: already deployed" in again_output,
             message=f"create-safe again did not find the same Safe: {again_output[-600:]}",
         )
@@ -450,12 +440,12 @@ class OperatorKeyScenarios:
     async def check_setup_batch(self) -> int:
         """``treasury setup-transactions`` on a Safe with nothing set up; how many calls its batch holds."""
         batch_code, batch_output = await self.run_treasury_command("setup-transactions")
-        self.checks.require(batch_code == 0, message=f"setup-transactions: {batch_output[-800:]}")
+        require(batch_code == 0, message=f"setup-transactions: {batch_output[-800:]}")
         batch = self.read_setup_batch(batch_output)
         transactions = self.documents.read_list(batch, "transactions")
         # enableModule, four addDelegate (the refund key, three sweepers), six setAllowance (the refund key's POL, USDC
         # and USDT; each sweeper's POL).
-        self.checks.require(
+        require(
             len(transactions) == 1 + 4 + 3 + 3 and bool(self.documents.read_object(batch, "meta").get("checksum")),
             message=f"setup-transactions: {batch_output[-800:]}",
         )

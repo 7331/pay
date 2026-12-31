@@ -8,8 +8,6 @@ from pydantic import BaseModel, SecretStr
 
 from pay_7331.models import RequestFields
 
-PRODUCTION_BASE_URL = "https://pay.7331.org"
-DEFAULT_TIMEOUT_SECONDS = 30
 # What a token made in Settings looks like. Checked before the token goes into a header, so that one with a stray
 # newline or space fails at once and shows up in no message.
 API_TOKEN_PATTERN = re.compile(r"pay_tok_[A-Za-z0-9_-]{43,128}")

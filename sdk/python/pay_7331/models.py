@@ -196,7 +196,7 @@ class InvoiceTerms(PayModel):
 
 
 class Invoice(InvoiceTerms):
-    """Fulfil an order when ``InvoiceChecker().is_paid(invoice)``. ``url`` is the page to send the customer to."""
+    """Fulfil an order when ``is_paid(invoice)``. ``url`` is the page to send the customer to."""
 
     url: str
     status: Annotated[InvoiceStatus | str, Field(union_mode="left_to_right")]

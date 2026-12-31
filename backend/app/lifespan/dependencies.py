@@ -9,7 +9,7 @@ from fastapi import Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.lifespan.resources import APIResources
+from app.lifespan.models import APIResources
 from app.shared.request import read_client_ip_address
 
 

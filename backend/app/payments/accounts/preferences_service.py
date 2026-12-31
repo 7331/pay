@@ -21,12 +21,12 @@ from app.payments.accounts.models import (
     UpdateAccountRequest,
 )
 from app.payments.accounts.repository import AccountRepository
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import list_default_accepted_asset_symbols, order_accepted_asset_symbols
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.service import ChainsService
 from app.payments.monero_wallets.active_wallet_chains_service import ActiveMoneroWalletChainsService
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.decimal_amount_formatter import format_decimal_text
 
 logger = structlog.get_logger(__name__)
 
@@ -138,11 +138,11 @@ class AccountPreferencesService:
         for chain in self.chains_service.chains:
             if chain.key in chain_keys_without_wallet:
                 continue
-            default_symbols = ChainFactsService().list_default_accepted_asset_symbols(chain)
+            default_symbols = list_default_accepted_asset_symbols(chain)
             if (saved_symbols := saved_by_chain.get(chain.key)) is None:
                 resolved_by_chain[chain.key] = default_symbols
                 continue
-            listed_symbols = ChainFactsService().order_accepted_asset_symbols(chain, asset_symbols=saved_symbols)
+            listed_symbols = order_accepted_asset_symbols(chain, asset_symbols=saved_symbols)
             # Saved coins the chain no longer lists never turn it off.
             resolved_by_chain[chain.key] = default_symbols if saved_symbols and not listed_symbols else listed_symbols
         return resolved_by_chain
@@ -162,9 +162,7 @@ class AccountPreferencesService:
                 )
             for asset_symbol in asset_symbols:
                 self.chains_service.get_asset(chain.key, symbol=asset_symbol)
-            normalized_by_chain[chain.key] = ChainFactsService().order_accepted_asset_symbols(
-                chain, asset_symbols=asset_symbols
-            )
+            normalized_by_chain[chain.key] = order_accepted_asset_symbols(chain, asset_symbols=asset_symbols)
         await self.repository.merge_accepted_asset_symbols(
             account_access.account_id, accepted_asset_symbols_by_chain=normalized_by_chain
         )
@@ -225,9 +223,7 @@ class AccountPreferencesService:
         """Saves the named chains' payment windows and shortfalls (the request checked their bounds); a `null` clears
         the chain's back to the server's default."""
         accuracy_percent_text_by_chain = {
-            chain_key: DecimalAmountFormatter().format_decimal_text(accuracy_percent)
-            if accuracy_percent is not None
-            else None
+            chain_key: format_decimal_text(accuracy_percent) if accuracy_percent is not None else None
             for chain_key, accuracy_percent in accuracy_percent_by_chain.items()
         }
         await self.repository.merge_invoice_payment_terms_by_chain(

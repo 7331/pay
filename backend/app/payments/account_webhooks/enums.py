@@ -47,7 +47,8 @@ class AccountWebhookFailureReason(StrEnum):
     # from when it was queued has passed (then failed).
     RATE_LIMITED = "rate_limited"
     # Discord answered 404, or JSON code 10015 (Unknown Webhook) or 50027 (Invalid Webhook Token): the webhook (or its
-    # thread) was deleted in Discord or its token is wrong. Nothing more is sent to it until the account sets a Discord webhook again.
+    # thread) was deleted in Discord or its token is wrong. Nothing more is sent to it until the account sets a Discord
+    # webhook again.
     DISCORD_WEBHOOK_DELETED = "discord_webhook_deleted"
     # Discord answered 400 to this message's body: never retried, so it can't hold the account's later messages.
     DISCORD_MESSAGE_INVALID = "discord_message_invalid"

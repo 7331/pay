@@ -12,7 +12,7 @@ Make an API token in [Settings](https://pay.7331.org/settings).
 
 ```python
 from pay_7331.client import PayClient
-from pay_7331.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import is_paid
 
 PAY_API_TOKEN = "pay_tok_..."
 
@@ -21,7 +21,7 @@ with PayClient(PAY_API_TOKEN) as pay:
     print(invoice.url)  # send your customer here
 
     invoice = pay.invoices.get(invoice.id)
-    if InvoiceChecker().is_paid(invoice):
+    if is_paid(invoice):
         ...  # fulfil order-1042
 ```
 
@@ -52,7 +52,7 @@ Set your server's address in Settings and copy the secret. Then run this (`pip i
 
 ```python
 from aiohttp import web
-from pay_7331.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import is_paid
 from pay_7331.webhook_verifier import WebhookVerifier
 
 webhook_verifier = WebhookVerifier("whsec_...")
@@ -63,7 +63,7 @@ async def receive_pay_webhook(request: web.Request) -> web.Response:
     if (event := webhook_verifier.verify(body, headers=request.headers, accept_tests=True)) is None:
         return web.Response(status=400)  # not from us
     invoice = event.invoice
-    if invoice and not event.is_test and InvoiceChecker().is_paid(invoice):
+    if invoice and not event.is_test and is_paid(invoice):
         ...  # fulfil invoice.order_id, once: an event can come twice
     return web.Response(status=204)
 

@@ -6,6 +6,7 @@ import time
 from eth_account import Account
 from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
+from flow_checks import require
 from fork_chains import DEV_ADDRESSES, DEV_PRIVATE_KEYS
 from fork_stack import ForkStack
 import httpx
@@ -27,7 +28,6 @@ class InvoiceRefunds:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.api = stack.api
@@ -39,13 +39,11 @@ class InvoiceRefunds:
         """Ask for an offer, sign the payer's with ``personal_sign`` and send the request. Another caller asking for an
         offer meanwhile gets the same nonce back: it cannot void the one the payer is signing."""
         offer_reply = await self.http_client.post(f"{self.api.url}/public/invoices/{invoice_id}/refund-offers")
-        self.checks.require(
-            offer_reply.status_code == 200, message=f"refund-offers: {offer_reply.status_code} {offer_reply.text}"
-        )
+        require(offer_reply.status_code == 200, message=f"refund-offers: {offer_reply.status_code} {offer_reply.text}")
         offer = next(item for item in offer_reply.json()["items"] if item["to_address"] == payer.address)
         second_reply = await self.http_client.post(f"{self.api.url}/public/invoices/{invoice_id}/refund-offers")
         second_offer = next(item for item in second_reply.json()["items"] if item["to_address"] == payer.address)
-        self.checks.require(
+        require(
             second_offer["nonce"] == offer["nonce"], message="a second refund-offers call replaced the payer's nonce"
         )
         signature = Account.sign_message(encode_defunct(text=offer["message"]), private_key=payer.key).signature
@@ -56,7 +54,7 @@ class InvoiceRefunds:
 
     async def abandon_automatic_attempt(self, *, payer: LocalAccount, note: str) -> AbandonedRefund:
         """An overpaid invoice whose automatic refund's only attempt loses its nonce to another operator transaction.
-        The watcher ends it as ``needs_owner`` ``NONCE_TAKEN_ELSEWHERE_AFTER`` (5 min) after the attempt;
+        The watcher ends it as ``needs_owner`` 5 minutes after the attempt;
         ``GatewayDatabase.age_attempts`` skips that wait."""
         operator = Account.from_key(DEV_PRIVATE_KEYS[0])
         operator_balance = await self.chain.read_native_balance(operator.address)
@@ -92,7 +90,7 @@ class InvoiceRefunds:
                     f"a.operation_id = o.id WHERE o.invoice_id = '{invoice_id}' AND o.kind = 'refund' ORDER BY a.id LIMIT 1",
                 )
             ):
-                self.checks.require(time.monotonic() < deadline, message="the watcher signed no refund attempt in 30 s")
+                require(time.monotonic() < deadline, message="the watcher signed no refund attempt in 30 s")
                 await asyncio.sleep(0.5)
             operation_id, nonce_text, attempt_hash = attempt_row.split("|")
             # The operator key used elsewhere at the same nonce, with fees no bump reaches: the attempt is abandoned. The
@@ -117,7 +115,7 @@ class InvoiceRefunds:
         finally:
             await self.chain.resume_mining()
         await self.chain.wait_for_receipt(taking_hash)
-        self.checks.require(
+        require(
             await self.chain.call("eth_getTransactionReceipt", attempt_hash) is None,
             message="the abandoned refund attempt mined",
         )
@@ -131,7 +129,6 @@ class RefundScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.api = stack.api
@@ -162,58 +159,56 @@ class RefundScenarios:
             condition=lambda current: self.documents.read_value(current, "refunds", -1, "status") == "needs_owner",
             timeout_seconds=60,
         )
-        self.checks.require(
+        require(
             not self.documents.read_value(invoice, "refund_offer", "is_available"),
             message=f"needs_owner must keep the amount reserved: {invoice['refund_offer']}",
         )
         attempt_count = int(
             await self.database.run_sql(f"SELECT count(*) FROM outgoing_attempts WHERE operation_id = {operation_id}")
         )
-        self.checks.require(
-            attempt_count <= 3, message=f"{attempt_count} attempts: the watcher kept bumping a used nonce"
-        )
+        require(attempt_count <= 3, message=f"{attempt_count} attempts: the watcher kept bumping a used nonce")
         await self.database.wait_for_account_events(invoice_id, expected_types={"refund.needs_owner"})
         mark_paid_code, mark_paid_output = await self.compose.run_operator_cli(
             "refunds", "mark-paid", operation_id, "--transaction-hash", abandoned.nonce_taking_hash
         )
-        self.checks.require(
+        require(
             mark_paid_code == 1 and "base units to" in mark_paid_output,
             message="mark-paid accepted a transaction that paid nobody",
         )
         # mark-unpaid needs positive proof that another transaction took the nonce: no flag, or the
         # abandoned attempt's own hash, is an error; the nonce-taking transaction (finalized by now) is accepted.
         no_proof_code, no_proof_output = await self.compose.run_operator_cli("refunds", "mark-unpaid", operation_id)
-        self.checks.require(
+        require(
             no_proof_code == 1 and "--nonce-taken-by" in no_proof_output,
             message=f"mark-unpaid without --nonce-taken-by was no error: {no_proof_output[-400:]}",
         )
         own_attempt_code, own_attempt_output = await self.compose.run_operator_cli(
             "refunds", "mark-unpaid", operation_id, "--nonce-taken-by", abandoned.attempt_hash
         )
-        self.checks.require(
+        require(
             own_attempt_code == 1 and "own attempts" in own_attempt_output,
             message=f"mark-unpaid accepted the abandoned attempt as proof: {own_attempt_output[-400:]}",
         )
         mark_unpaid_code, mark_unpaid_output = await self.compose.run_operator_cli(
             "refunds", "mark-unpaid", operation_id, "--nonce-taken-by", abandoned.nonce_taking_hash
         )
-        self.checks.require(
+        require(
             mark_unpaid_code == 0 and "is now failed" in mark_unpaid_output,
             message=f"mark-unpaid: {mark_unpaid_output[-400:]}",
         )
         await asyncio.sleep(6)  # a few ticks: no automatic second refund to a sender that had one
         invoice = await self.api.read_invoice(invoice_id)
-        self.checks.require(
+        require(
             len(self.documents.read_list(invoice, "refunds")) == 1,
             message=f"an automatic second refund followed mark-unpaid: {invoice['refunds']}",
         )
-        self.checks.require(
+        require(
             bool(self.documents.read_value(invoice, "refund_offer", "is_available")),
             message=f"the freed amount is not offered again: {invoice['refund_offer']}",
         )
         payer_balance_before = await self.chain.read_native_balance(payer.address)
         second_request = await self.refunds.request_signed(invoice_id, payer=payer)
-        self.checks.require(
+        require(
             second_request.status_code == 200,
             message=f"second refund request: {second_request.status_code} {second_request.text}",
         )
@@ -221,11 +216,11 @@ class RefundScenarios:
             invoice_id, description="final refund", condition=self.api.is_last_refund_final
         )
         refunded_wei = await self.chain.read_native_balance(payer.address) - payer_balance_before
-        self.checks.require(
+        require(
             refunded_wei == 38 * self.network.native_unit_wei,
             message=f"payer got {refunded_wei} wei back, expected 38 {self.network.native_symbol}",
         )
-        self.checks.require(
+        require(
             self.documents.read_value(invoice, "refund_offer", "unavailable_reason") == "already_refunded",
             message=f"refund offer {invoice['refund_offer']}",
         )
@@ -285,7 +280,7 @@ class RefundScenarios:
             overpaid_id, description="final refund", condition=self.api.is_last_refund_final
         )
         refunded_wei = await self.chain.read_native_balance(payer.address) - payer_balance_before
-        self.checks.require(
+        require(
             refunded_wei == 38 * self.network.native_unit_wei,
             message=f"payer got {refunded_wei} wei back, expected 38 {self.network.native_symbol}",
         )
@@ -316,7 +311,7 @@ class RefundScenarios:
             invoice_id, description="final refund", condition=self.api.is_last_refund_final
         )
         refunded_wei = await self.chain.read_native_balance(payer.address) - payer_balance_before
-        self.checks.require(
+        require(
             refunded_wei == 38 * self.network.native_unit_wei,
             message=f"payer got {refunded_wei} wei back, expected 38 {self.network.native_symbol}",
         )
@@ -344,19 +339,19 @@ class RefundScenarios:
         invoice = await self.api.wait_for_invoice(
             invoice_id, description="underpaid", condition=lambda current: current["status"] == "underpaid"
         )
-        self.checks.require(
+        require(
             self.documents.read_value(invoice, "refund_offer", "unavailable_reason") == "payment_window_open",
             message=f"refund offer {invoice['refund_offer']}",
         )
         early_reply = await self.http_client.post(f"{self.api.url}/public/invoices/{invoice_id}/refund-offers")
-        self.checks.require(
+        require(
             early_reply.status_code >= 400,
             message=f"a refund-offers call inside the payment window got {early_reply.status_code}",
         )
         # The fork cannot wait out a real window; the window ends in the database instead.
         await self.database.end_payment_window(invoice_id)
         offer_reply = await self.http_client.post(f"{self.api.url}/public/invoices/{invoice_id}/refund-offers")
-        self.checks.require(
+        require(
             offer_reply.status_code == 200,
             message=f"refund-offers after the window: {offer_reply.status_code} {offer_reply.text}",
         )
@@ -368,34 +363,32 @@ class RefundScenarios:
             f"{self.api.url}/public/invoices/{invoice_id}/refund-requests",
             json={"nonce": offer["nonce"], "signature": wrong_signature.to_0x_hex()},
         )
-        self.checks.require(wrong_reply.status_code == 400, message=f"a wrong signer got {wrong_reply.status_code}")
+        require(wrong_reply.status_code == 400, message=f"a wrong signer got {wrong_reply.status_code}")
         payer_balance_before = await self.chain.read_native_balance(payer.address)
         signature = Account.sign_message(encode_defunct(text=offer["message"]), private_key=payer.key).signature
         request_body = {"nonce": offer["nonce"], "signature": signature.to_0x_hex()}
         refund_reply = await self.http_client.post(
             f"{self.api.url}/public/invoices/{invoice_id}/refund-requests", json=request_body
         )
-        self.checks.require(
+        require(
             refund_reply.status_code == 200, message=f"refund-requests: {refund_reply.status_code} {refund_reply.text}"
         )
         replay_reply = await self.http_client.post(
             f"{self.api.url}/public/invoices/{invoice_id}/refund-requests", json=request_body
         )
-        self.checks.require(
-            replay_reply.status_code >= 400, message=f"a replayed refund request got {replay_reply.status_code}"
-        )
+        require(replay_reply.status_code >= 400, message=f"a replayed refund request got {replay_reply.status_code}")
         invoice = await self.api.wait_for_invoice(
             invoice_id,
             description="final refund and sweep",
             condition=lambda current: self.api.is_last_refund_final(current) and self.api.is_last_sweep_final(current),
         )
         refunded_wei = await self.chain.read_native_balance(payer.address) - payer_balance_before
-        self.checks.require(
+        require(
             refunded_wei == 20 * self.network.native_unit_wei,
             message=f"payer got {refunded_wei} wei back, expected 20 {self.network.native_symbol}",
         )
         destination_balance = await self.chain.read_native_balance(destination) - destination_balance_before
-        self.checks.require(
+        require(
             destination_balance == 20 * self.network.native_unit_wei,
             message=f"destination got {destination_balance} wei, expected 20 {self.network.native_symbol}",
         )

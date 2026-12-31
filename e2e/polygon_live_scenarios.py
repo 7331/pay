@@ -9,26 +9,21 @@ from eth_abi import encode
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from eth_utils import function_signature_to_4byte_selector
-from polygon_live_run import API_URL, CHAIN_KEY, GWEI, NATIVE_TRANSFER_GAS, PolygonLiveRun
+from flow_checks import require
+from live_configuration import API_URL, CHAIN_KEY, GWEI, NATIVE_TRANSFER_GAS
+from polygon_live_run import PolygonLiveRun
 
-# A deposit with its forwarder clone runs code on receipt (~23,700 gas); room to spare, no estimate from a lagging node.
-DEPLOYED_DEPOSIT_TRANSFER_GAS = 50_000
 MULTICALL3_ADDRESS = "0xcA11bde05977b3631167028862bE2a173976CA11"
 AGGREGATE3_VALUE_SELECTOR = function_signature_to_4byte_selector("aggregate3Value((address,bool,uint256,bytes)[])")
 FACTORY_ADDRESS = "0x91749BD4e0Db4050D4F0B07f0E8f929Da552a661"
 SWEEP_TO_DESTINATION_SELECTOR = function_signature_to_4byte_selector("sweepToDestination(bytes32,address,address[])")
 RESCAN_WAIT_SECONDS = 720
-# kill_watcher_mid_sweep.sh finds the invoice by it.
-WATCHER_CRASH_NOTE = "live e2e: watcher killed mid-sweep"
-# Five minutes of nonce-taken wait, then every endpoint's receipt check; public endpoints time out.
-NEEDS_OWNER_WAIT_SECONDS = 900
 
 
 class PolygonLivePaymentScenarios:
     """Invoices in POL whose money ends at the operator: what is credited, attributed and swept."""
 
     def __init__(self, live: PolygonLiveRun) -> None:
-        self.checks = live.checks
         self.chain = live.chain
         self.gateway = live.gateway
         self.database = live.database
@@ -47,24 +42,20 @@ class PolygonLivePaymentScenarios:
         )
         await asyncio.sleep(20)
         held_view = await self.gateway.read_invoice(invoice["id"])
-        self.checks.require(
+        require(
             held_view["status"] == "awaiting_payment",
             message=f"status {held_view['status']} while the payment was held back",
         )
-        self.checks.require(
-            await self.chain.read_receipt(held_back_hash) is None, message="the held-back payment mined"
-        )
+        require(await self.chain.read_receipt(held_back_hash) is None, message="the held-back payment mined")
         replacement_hash = await self.chain.send(self.payer, to=deposit_address, value_wei=amount_wei, nonce=nonce)
         invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
         payment_hashes = [payment["transaction_hash"] for payment in invoice["payments"]]
-        self.checks.require(
+        require(
             payment_hashes == [replacement_hash],
             message=f"payments {payment_hashes}, expected only {replacement_hash}",
         )
-        self.checks.require(invoice["amount_received"] == "0.6", message=f"received {invoice['amount_received']}")
-        self.checks.require(
-            await self.chain.read_receipt(held_back_hash) is None, message="the replaced payment has a receipt"
-        )
+        require(invoice["amount_received"] == "0.6", message=f"received {invoice['amount_received']}")
+        require(await self.chain.read_receipt(held_back_hash) is None, message="the replaced payment has a receipt")
         return {"invoice": invoice["id"], "abandoned": held_back_hash, "abandoned_broadcast": held_back_answers,
                 "replacement": replacement_hash}  # fmt: skip
 
@@ -80,17 +71,17 @@ class PolygonLivePaymentScenarios:
         cancel_hash = await self.chain.send(self.payer, to=self.payer.address, value_wei=0, nonce=nonce)
         await asyncio.sleep(15)
         cancelled_view = await self.gateway.read_invoice(invoice["id"])
-        self.checks.require(
+        require(
             cancelled_view["status"] == "awaiting_payment" and not cancelled_view["payments"],
             message=f"after the cancel: {cancelled_view['status']}, payments {cancelled_view['payments']}",
         )
-        self.checks.require(
+        require(
             await self.chain.read_native_balance(deposit_address) == 0,
             message="the deposit holds money after the cancel",
         )
         payment_hash = await self.chain.send(self.payer, to=deposit_address, value_wei=amount_wei)
         invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
-        self.checks.require(
+        require(
             [payment["transaction_hash"] for payment in invoice["payments"]] == [payment_hash],
             message=f"payments {invoice['payments']}",
         )
@@ -135,7 +126,7 @@ class PolygonLivePaymentScenarios:
         started = time.monotonic()
         while time.monotonic() - started < RESCAN_WAIT_SECONDS:
             current = await self.gateway.read_invoice(invoice["id"])
-            self.checks.require(len(current["sweeps"]) == 1, message=f"the dust was swept: {current['sweeps']}")
+            require(len(current["sweeps"]) == 1, message=f"the dust was swept: {current['sweeps']}")
             await asyncio.sleep(10)
         return {"invoice": invoice["id"], "dust": dust_hash, "watched_seconds": RESCAN_WAIT_SECONDS}
 
@@ -146,15 +137,15 @@ class PolygonLivePaymentScenarios:
         invoice = await self.gateway.create_invoice("0.6", note="live e2e: two senders")
         first_hash = await self.chain.send(self.payer, to=invoice["deposit_address"], value_wei=half_wei)
         invoice = await self.wait_until_underpaid(invoice["id"])
-        self.checks.require(invoice["amount_remaining"] == "0.3", message=f"remaining {invoice['amount_remaining']}")
+        require(invoice["amount_remaining"] == "0.3", message=f"remaining {invoice['amount_remaining']}")
         second_hash = await self.chain.send(self.second_payer, to=invoice["deposit_address"], value_wei=half_wei)
         invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
         senders = {payment["transaction_hash"]: payment["from_address"] for payment in invoice["payments"]}
-        self.checks.require(
+        require(
             senders == {first_hash: self.payer.address, second_hash: self.second_payer.address},
             message=f"payments {invoice['payments']}",
         )
-        self.checks.require(len(invoice["sweeps"]) == 1, message=f"sweeps {invoice['sweeps']}")
+        require(len(invoice["sweeps"]) == 1, message=f"sweeps {invoice['sweeps']}")
         return {"invoice": invoice["id"], "payments": invoice["payments"]}
 
     async def scenario_one_contract_call_pays_two_invoices(self) -> dict[str, object]:
@@ -175,7 +166,7 @@ class PolygonLivePaymentScenarios:
         second = await self.gateway.wait_until_paid_and_swept(second["id"])
         for invoice in (first, second):
             # No row: money no direct transaction explains is the unknown sender's share (accounting_service.py).
-            self.checks.require(
+            require(
                 invoice["amount_received"] == "0.6" and invoice["payments"] == [],
                 message=f"{invoice['id']} received {invoice['amount_received']}, payments {invoice['payments']}",
             )
@@ -195,24 +186,20 @@ class PolygonLivePaymentScenarios:
         await self.chain.send(self.payer, to=outside["deposit_address"], value_wei=self.chain.to_wei("0.5939"))
         inside = await self.gateway.wait_until_paid_and_swept(inside["id"])
         outside = await self.wait_until_underpaid(outside["id"])
-        self.checks.require(
-            not inside["is_partial_payment_accepted"], message="a payment inside the buffer is flagged partial"
-        )
-        self.checks.require(not outside["sweeps"], message=f"an underpaid deposit was swept: {outside['sweeps']}")
+        require(not inside["is_partial_payment_accepted"], message="a payment inside the buffer is flagged partial")
+        require(not outside["sweeps"], message=f"an underpaid deposit was swept: {outside['sweeps']}")
         accept_url = f"{API_URL}/invoices/{outside['id']}/accept-partial-payment"
         reply = await self.http_client.post(accept_url, headers=self.gateway.account_headers)
-        self.checks.require(
-            reply.status_code == 200, message=f"accept-partial-payment: {reply.status_code} {reply.text}"
-        )
+        require(reply.status_code == 200, message=f"accept-partial-payment: {reply.status_code} {reply.text}")
         outside = await self.gateway.wait_for_invoice(
             outside["id"], description="partial paid and swept", condition=self.gateway.is_paid_and_swept
         )
-        self.checks.require(
+        require(
             outside["is_partial_payment_accepted"] and outside["amount_received"] == "0.5939",
             message=f"partial {outside['is_partial_payment_accepted']}",
         )
         second_accept = await self.http_client.post(accept_url, headers=self.gateway.account_headers)
-        self.checks.require(
+        require(
             second_accept.status_code == 400, message=f"a second accept-partial-payment got {second_accept.status_code}"
         )
         return {"inside": inside["id"], "outside": outside["id"], "outside_sweeps": outside["sweeps"]}
@@ -234,14 +221,12 @@ class PolygonLivePaymentScenarios:
         if cancel_reply.status_code == 400:
             invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
             return {"invoice": invoice["id"], "cancel": "answered 400", "status": invoice["status"]}
-        self.checks.require(
-            cancel_reply.status_code == 200, message=f"cancel: {cancel_reply.status_code} {cancel_reply.text}"
-        )
+        require(cancel_reply.status_code == 200, message=f"cancel: {cancel_reply.status_code} {cancel_reply.text}")
         invoice = await self.gateway.wait_for_invoice(
             invoice["id"], description="late money swept", timeout_seconds=RESCAN_WAIT_SECONDS,
             condition=lambda current: current["has_late_payment"] and self.gateway.is_swept_final(current),
         )  # fmt: skip
-        self.checks.require(invoice["status"] == "cancelled", message=f"status {invoice['status']}")
+        require(invoice["status"] == "cancelled", message=f"status {invoice['status']}")
         return {"invoice": invoice["id"], "cancel": "won", "sweeps": invoice["sweeps"]}
 
     async def scenario_payment_with_too_little_gas_is_not_credited(self) -> dict[str, object]:
@@ -264,15 +249,16 @@ class PolygonLivePaymentScenarios:
         )  # fmt: skip
         top_up_raw, top_up_hash = self.chain.sign_transaction(
             self.payer, nonce=nonce + 1, to=deposit, value_wei=half_wei, maximum_fee=maximum_fee, tip=tip,
-            gas=DEPLOYED_DEPOSIT_TRANSFER_GAS,
+            # A deposit with its forwarder clone runs code on receipt (~23,700 gas); room to spare, no estimate from a lagging node.
+            gas=50_000,
         )  # fmt: skip
         await self.chain.broadcast_to_every_rpc(reverting_raw)
         await self.chain.broadcast_to_every_rpc(top_up_raw)
         deadline = time.monotonic() + 180
         while (reverting_receipt := await self.chain.read_receipt(reverting_hash)) is None:
-            self.checks.require(time.monotonic() < deadline, message="the 21,000-gas payment was not mined in 180 s")
+            require(time.monotonic() < deadline, message="the 21,000-gas payment was not mined in 180 s")
             await asyncio.sleep(2)
-        self.checks.require(
+        require(
             reverting_receipt["status"] == "0x0",
             message="the 21,000-gas payment to a deployed deposit did not revert",
         )
@@ -287,8 +273,8 @@ class PolygonLivePaymentScenarios:
             ) == Decimal("0.6"),
         )  # fmt: skip
         payment_hashes = [payment["transaction_hash"] for payment in invoice["payments"]]
-        self.checks.require(payment_hashes == [first_hash, top_up_hash], message=f"payments {invoice['payments']}")
-        self.checks.require(invoice["amount_received"] == "0.6", message=f"received {invoice['amount_received']}")
+        require(payment_hashes == [first_hash, top_up_hash], message=f"payments {invoice['payments']}")
+        require(invoice["amount_received"] == "0.6", message=f"received {invoice['amount_received']}")
         if (top_up_receipt := await self.chain.read_receipt(top_up_hash)) is None:
             raise AssertionError(f"{top_up_hash}: the endpoint no longer shows the top-up's receipt")
         return {"invoice": invoice["id"], "third_party_sweep": third_party_sweep_hash, "reverted": reverting_hash,
@@ -306,7 +292,7 @@ class PolygonLivePaymentScenarios:
         )
         deadline = time.monotonic() + 30  # an endpoint's lagging node may not have the sweep's block yet
         while str(await self.chain.call_rpc("eth_getCode", deposit, "latest")) in {"0x", ""}:
-            self.checks.require(time.monotonic() < deadline, message="the third-party sweep deployed no clone")
+            require(time.monotonic() < deadline, message="the third-party sweep deployed no clone")
             await asyncio.sleep(2)
         return sweep_hash
 
@@ -320,7 +306,8 @@ class PolygonLivePaymentScenarios:
     async def scenario_sweep_survives_a_watcher_crash(self) -> dict[str, object]:
         """Run beside e2e/kill_watcher_mid_sweep.sh, which SIGKILLs the watcher once this invoice's sweep attempt is
         stored: the restarted watcher finishes that sweep at its nonce, once."""
-        invoice = await self.gateway.create_invoice("0.6", note=WATCHER_CRASH_NOTE)
+        # kill_watcher_mid_sweep.sh finds the invoice by it.
+        invoice = await self.gateway.create_invoice("0.6", note="live e2e: watcher killed mid-sweep")
         await self.chain.send(self.payer, to=invoice["deposit_address"], value_wei=self.chain.to_wei("0.6"))
         invoice = await self.gateway.wait_for_invoice(
             invoice["id"], description="paid and swept after the crash", condition=self.gateway.is_paid_and_swept,
@@ -330,10 +317,8 @@ class PolygonLivePaymentScenarios:
             "SELECT o.nonce, a.transaction_hash, a.receipt_succeeded, a.last_broadcast_at IS NOT NULL FROM outgoing_attempts a "
             "JOIN outgoing_operations o "
             "ON o.id = a.operation_id WHERE o.invoice_id = %s ORDER BY a.id", parameters=(invoice["id"],))  # fmt: skip
-        self.checks.require(len(invoice["sweeps"]) == 1, message=f"sweeps {invoice['sweeps']}")
-        self.checks.require(
-            len({attempt[0] for attempt in attempts}) == 1, message=f"attempts at more than one nonce: {attempts}"
-        )
+        require(len(invoice["sweeps"]) == 1, message=f"sweeps {invoice['sweeps']}")
+        require(len({attempt[0] for attempt in attempts}) == 1, message=f"attempts at more than one nonce: {attempts}")
         return {"invoice": invoice["id"], "attempts": [list(attempt) for attempt in attempts]}
 
     async def wait_until_underpaid(self, invoice_id: str) -> dict:
@@ -347,7 +332,6 @@ class PolygonLiveRefundScenarios:
 
     def __init__(self, live: PolygonLiveRun) -> None:
         self.live = live
-        self.checks = live.checks
         self.chain = live.chain
         self.gateway = live.gateway
         self.database = live.database
@@ -375,15 +359,13 @@ class PolygonLiveRefundScenarios:
         )
         # wait, not await: a Ctrl-C here must not end a racer that may be about to send.
         await asyncio.wait([racer])
-        self.checks.require("error" not in race, message=str(race.get("error")))
+        require("error" not in race, message=str(race.get("error")))
         attempt_hash, taking_hash = str(race["attempt"]), str(race["taking"])
         deadline = time.monotonic() + 120
         while (attempt_receipt := await self.chain.read_receipt(attempt_hash)) is None and (
             await self.chain.read_receipt(taking_hash)
         ) is None:
-            self.checks.require(
-                time.monotonic() < deadline, message="neither the attempt nor the nonce-taking transaction mined"
-            )
+            require(time.monotonic() < deadline, message="neither the attempt nor the nonce-taking transaction mined")
             await asyncio.sleep(2)
         race["won"] = attempt_receipt is None
         self.live.log.write("race", **race)
@@ -435,10 +417,11 @@ class PolygonLiveRefundScenarios:
         signer gets nothing and the payer's signed request pays it. Also run alone (``settle_abandoned_refund``) to
         finish a run stopped after the race."""
         invoice = await self.gateway.wait_for_invoice(
-            invoice_id, description="needs_owner", timeout_seconds=NEEDS_OWNER_WAIT_SECONDS,
+            # Five minutes of nonce-taken wait, then every endpoint's receipt check; public endpoints time out.
+            invoice_id, description="needs_owner", timeout_seconds=900,
             condition=lambda current: current["refunds"][-1]["status"] == "needs_owner",
         )  # fmt: skip
-        self.checks.require(
+        require(
             not invoice["refund_offer"]["is_available"],
             message=f"needs_owner must keep the amount reserved: {invoice['refund_offer']}",
         )
@@ -447,18 +430,16 @@ class PolygonLiveRefundScenarios:
         attempt_count = await self.free_abandoned_amount(operation_id, nonce_taking_hash=nonce_taking_hash)
         await asyncio.sleep(10)  # a few watcher ticks: no automatic second refund to a sender that had one
         invoice = await self.gateway.read_invoice(invoice_id)
-        self.checks.require(
+        require(
             len(invoice["refunds"]) == 1,
             message=f"an automatic second refund followed mark-unpaid: {invoice['refunds']}",
         )
-        self.checks.require(invoice["refund_offer"]["is_available"], message="the freed amount is not offered again")
+        require(invoice["refund_offer"]["is_available"], message="the freed amount is not offered again")
         wrong_signer_reply = await self.gateway.request_signed_refund(invoice_id, signer=Account.create())
-        self.checks.require(
-            wrong_signer_reply.status_code == 400, message=f"a wrong signer got {wrong_signer_reply.status_code}"
-        )
+        require(wrong_signer_reply.status_code == 400, message=f"a wrong signer got {wrong_signer_reply.status_code}")
         payer_balance_before = await self.chain.read_native_balance(self.payer.address)
         second_reply = await self.gateway.request_signed_refund(invoice_id, signer=self.payer)
-        self.checks.require(
+        require(
             second_reply.status_code == 200,
             message=f"second refund request: {second_reply.status_code} {second_reply.text}",
         )
@@ -467,9 +448,7 @@ class PolygonLiveRefundScenarios:
             lambda: self.chain.read_native_balance(self.payer.address), before=payer_balance_before,
             expected_change=excess_wei,
         )  # fmt: skip
-        self.checks.require(
-            refunded_wei == excess_wei, message=f"the payer got {refunded_wei} wei back, expected {excess_pol} POL"
-        )
+        require(refunded_wei == excess_wei, message=f"the payer got {refunded_wei} wei back, expected {excess_pol} POL")
         return {"invoice": invoice_id, "attempts_on_abandoned_operation": attempt_count, "refunds": invoice["refunds"]}
 
     async def free_abandoned_amount(self, operation_id: int, *, nonce_taking_hash: str) -> int:
@@ -477,21 +456,15 @@ class PolygonLiveRefundScenarios:
         ((attempt_count,),) = await self.database.fetch_rows(
             "SELECT count(*) FROM outgoing_attempts WHERE operation_id = %s", parameters=(operation_id,)
         )
-        self.checks.require(
-            attempt_count <= 3, message=f"{attempt_count} attempts: the watcher kept bumping a used nonce"
-        )
+        require(attempt_count <= 3, message=f"{attempt_count} attempts: the watcher kept bumping a used nonce")
         wrong_paid_code, wrong_paid_output = await self.gateway.run_operator_cli(
             "refunds", "mark-paid", str(operation_id), "--transaction-hash", nonce_taking_hash
         )
-        self.checks.require(
-            wrong_paid_code == 1, message=f"mark-paid accepted the nonce-taking transaction: {wrong_paid_output}"
-        )
+        require(wrong_paid_code == 1, message=f"mark-paid accepted the nonce-taking transaction: {wrong_paid_output}")
         unpaid_code, unpaid_output = await self.gateway.run_operator_cli(
             "refunds", "mark-unpaid", str(operation_id), "--nonce-taken-by", nonce_taking_hash
         )
-        self.checks.require(
-            unpaid_code == 0 and "is now failed" in unpaid_output, message=f"mark-unpaid: {unpaid_output}"
-        )
+        require(unpaid_code == 0 and "is now failed" in unpaid_output, message=f"mark-unpaid: {unpaid_output}")
         return attempt_count
 
     async def wait_for_final_refund(self, invoice_id: str) -> dict:
@@ -517,7 +490,7 @@ class PolygonLiveRefundScenarios:
                 condition=lambda current, received=received_after: current["status"] == "underpaid"
                 and current["amount_received"] == received,
             )  # fmt: skip
-            self.checks.require(not invoice["sweeps"], message=f"an underpaid deposit was swept: {invoice['sweeps']}")
+            require(not invoice["sweeps"], message=f"an underpaid deposit was swept: {invoice['sweeps']}")
         # The 0.15 excess goes back by itself once final when it is worth the minimum refund, else to the destination.
         excess_refunded = await self.live.funds.is_refund_due(Decimal("0.15"))
         input_hashes.append(await self.chain.send(self.payer, to=invoice["deposit_address"], value_wei=input_wei))
@@ -528,23 +501,19 @@ class PolygonLiveRefundScenarios:
                 lambda: self.chain.read_native_balance(self.payer.address), before=payer_balance_after_inputs,
                 expected_change=excess_wei,
             )  # fmt: skip
-            self.checks.require(
-                refunded_wei == excess_wei, message=f"the payer got {refunded_wei} wei back, expected 0.15 POL"
-            )
+            require(refunded_wei == excess_wei, message=f"the payer got {refunded_wei} wei back, expected 0.15 POL")
         else:
             invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
-            self.checks.require(
-                not invoice["refunds"], message=f"an excess under the minimum was refunded: {invoice['refunds']}"
-            )
-        self.checks.require(
+            require(not invoice["refunds"], message=f"an excess under the minimum was refunded: {invoice['refunds']}")
+        require(
             [payment["transaction_hash"] for payment in invoice["payments"]] == input_hashes,
             message=f"payments {invoice['payments']}",
         )
-        self.checks.require(
+        require(
             {payment["from_address"] for payment in invoice["payments"]} == {self.payer.address},
             message="an input attributed elsewhere",
         )
-        self.checks.require(
+        require(
             invoice["amount_received"] == "0.75" and [sweep["amount"] for sweep in invoice["sweeps"]] == ["0.75"],
             message=f"received {invoice['amount_received']}, sweeps {invoice['sweeps']}",
         )
@@ -560,7 +529,6 @@ class PolygonLiveTokenScenarios:
     """Token invoices: attributed from the Transfer log, topped up, and refunded from the token float."""
 
     def __init__(self, live: PolygonLiveRun) -> None:
-        self.checks = live.checks
         self.chain = live.chain
         self.gateway = live.gateway
         self.operator = live.accounts.operator
@@ -571,11 +539,11 @@ class PolygonLiveTokenScenarios:
         invoice = await self.gateway.create_invoice("1", symbol="USDC", note="live e2e: USDC paid exactly")
         payment_hash = await self.pay(invoice, symbol="USDC", amount_text="1")
         invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
-        self.checks.require(
+        require(
             [payment["transaction_hash"] for payment in invoice["payments"]] == [payment_hash],
             message=f"payments {invoice['payments']}",
         )
-        self.checks.require(
+        require(
             invoice["amount_received"] == "1" and [sweep["amount"] for sweep in invoice["sweeps"]] == ["1"],
             message=f"received {invoice['amount_received']}, sweeps {invoice['sweeps']}",
         )
@@ -589,17 +557,15 @@ class PolygonLiveTokenScenarios:
             invoice["id"], description="underpaid",
             condition=lambda current: current["status"] == "underpaid" and current["amount_received"] == "0.4",
         )  # fmt: skip
-        self.checks.require(invoice["amount_remaining"] == "0.6", message=f"remaining {invoice['amount_remaining']}")
-        self.checks.require(not invoice["sweeps"], message=f"an underpaid deposit was swept: {invoice['sweeps']}")
+        require(invoice["amount_remaining"] == "0.6", message=f"remaining {invoice['amount_remaining']}")
+        require(not invoice["sweeps"], message=f"an underpaid deposit was swept: {invoice['sweeps']}")
         top_up_hash = await self.pay(invoice, symbol="USDT", amount_text="0.6")
         invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
-        self.checks.require(
+        require(
             [payment["transaction_hash"] for payment in invoice["payments"]] == [first_hash, top_up_hash],
             message=f"payments {invoice['payments']}",
         )
-        self.checks.require(
-            [sweep["amount"] for sweep in invoice["sweeps"]] == ["1"], message=f"sweeps {invoice['sweeps']}"
-        )
+        require([sweep["amount"] for sweep in invoice["sweeps"]] == ["1"], message=f"sweeps {invoice['sweeps']}")
         return {"invoice": invoice["id"], "payments": [first_hash, top_up_hash], "sweeps": invoice["sweeps"]}
 
     async def scenario_usdc_overpaid_refunded_by_itself(self) -> dict[str, object]:
@@ -618,17 +584,15 @@ class PolygonLiveTokenScenarios:
             lambda: self.chain.read_token_balance(self.payer.address, symbol="USDC"),
             before=payer_balance_before - self.chain.to_token_units("2"), expected_change=excess_units,
         )  # fmt: skip
-        self.checks.require(
+        require(
             refunded_units == excess_units, message=f"the payer got {refunded_units} base units back, expected 1.5 USDC"
         )
-        self.checks.require(
+        require(
             [(refund["amount"], refund["to_address"]) for refund in invoice["refunds"]]
             == [("1.5", self.payer.address)],
             message=f"refunds {invoice['refunds']}",
         )
-        self.checks.require(
-            [sweep["amount"] for sweep in invoice["sweeps"]] == ["2"], message=f"sweeps {invoice['sweeps']}"
-        )
+        require([sweep["amount"] for sweep in invoice["sweeps"]] == ["2"], message=f"sweeps {invoice['sweeps']}")
         return {"invoice": invoice["id"], "payment": payment_hash, "refunds": invoice["refunds"],
                 "sweeps": invoice["sweeps"]}  # fmt: skip
 
@@ -642,7 +606,6 @@ class PolygonLiveInputScenarios:
     """Requests the API must answer with an error. Nothing is paid."""
 
     def __init__(self, live: PolygonLiveRun) -> None:
-        self.checks = live.checks
         self.gateway = live.gateway
         self.http_client = live.http_client
         self.operator = live.accounts.operator
@@ -723,7 +686,5 @@ class PolygonLiveInputScenarios:
         statuses["bearer_key_only"] = wrong_key_reply.status_code
         server_errors = {name: status for name, status in statuses.items() if status >= 500}
         accepted = {name: status for name, status in statuses.items() if status < 400}
-        self.checks.require(
-            not server_errors and not accepted, message=f"server errors {server_errors}, accepted {accepted}"
-        )
+        require(not server_errors and not accepted, message=f"server errors {server_errors}, accepted {accepted}")
         return {"statuses": statuses}

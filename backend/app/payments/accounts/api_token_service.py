@@ -24,12 +24,8 @@ from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-API_TOKEN_PREFIX = "pay_tok_"  # noqa: S105  # the format prefix, not a secret
-API_TOKEN_RANDOM_BYTES = 32
 # The prefix and at least 32 bytes of unpadded base64url; longer is accepted, so a future longer token still parses.
 API_TOKEN_PATTERN = re.compile(r"pay_tok_[A-Za-z0-9_-]{43,128}")
-MAXIMUM_API_TOKENS_PER_ACCOUNT = 20
-LAST_USED_WRITE_INTERVAL = timedelta(minutes=1)
 
 
 class AccountAPITokenService:
@@ -45,7 +41,7 @@ class AccountAPITokenService:
         )
 
     async def raise_if_token_limit_is_reached(self, account_id: int) -> None:
-        if await self.repository.count_account_api_tokens(account_id) >= MAXIMUM_API_TOKENS_PER_ACCOUNT:
+        if await self.repository.count_account_api_tokens(account_id) >= 20:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountErrorCode.TOO_MANY_API_TOKENS)
 
     async def create_api_token(
@@ -59,7 +55,7 @@ class AccountAPITokenService:
         )
         # Under the account row lock the check took, so two creations cannot both pass the limit.
         await self.raise_if_token_limit_is_reached(account.id)
-        token = API_TOKEN_PREFIX + secrets.token_urlsafe(API_TOKEN_RANDOM_BYTES)
+        token = "pay_tok_" + secrets.token_urlsafe(32)
         account_api_token = await self.repository.insert_api_token(
             AccountAPIToken(account_id=account.id, name=name, token_hash=self.account_service.hash_secret_token(token))
         )
@@ -120,7 +116,7 @@ class AccountAPITokenService:
             )
         account_api_token, account = found
         now = datetime.now(UTC)
-        used_before = now - LAST_USED_WRITE_INTERVAL
+        used_before = now - timedelta(minutes=1)
         if account_api_token.last_used_at is None or account_api_token.last_used_at < used_before:
             await self.repository.record_api_token_use_committed(
                 account_api_token.id, used_at=now, used_before=used_before

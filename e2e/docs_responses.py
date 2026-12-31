@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from command_runner import REPOSITORY_ROOT
+from flow_checks import require
 from fork_chains import ForkChains
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
@@ -145,7 +146,7 @@ class DocsResponses:
         committed = {key: committed_responses[key] for key in anonymized if key in committed_responses}
         missing_paths = sorted(self.describe_shape(anonymized) - self.describe_shape(committed))
         stale_paths = sorted(self.describe_shape(committed) - self.describe_shape(anonymized))
-        self.stack.checks.require(
+        require(
             not missing_paths and not stale_paths,
             message=f"the docs' example responses drifted from the API (new {missing_paths[:8]}, "
             f"gone {stale_paths[:8]}); rerun with PAY_E2E_WRITE_DOCS_RESPONSES=1 or copy {capture_path}",

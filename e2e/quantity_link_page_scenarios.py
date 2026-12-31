@@ -5,10 +5,14 @@ from browser_pages import (
     AccountFormEntry,
     BrowserScenarioRun,
     FrontPageForm,
-    GatewayPages,
     InjectedBrowserWallet,
     ScenarioInvoices,
+    check_open_sheets_fit_the_screen,
+    close_share_overlay_and_check_payer_preview,
+    scrolls_sideways,
+    wait_for_status,
 )
+from flow_checks import require
 from fork_stack import ForkStack
 import httpx
 from json_documents import JSONDocuments
@@ -21,14 +25,12 @@ class QuantityLinkPageScenarios:
     def __init__(self, stack: ForkStack, *, browser: Browser) -> None:
         self.stack = stack
         self.browser = browser
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.native_symbol = self.network.native_symbol
         self.api = stack.api
         self.database = stack.database
         self.public_base_url = stack.addresses.public_base_url
-        self.pages = GatewayPages()
         self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
         # Made here, so the stack's warm-up gives each the native coin (ForkStack.warm_fork_state).
@@ -63,20 +65,18 @@ class QuantityLinkPageScenarios:
         await expect(account_page.locator("#create_button")).to_have_text("Create link for 2")
         await account_page.click("#create_button")
         link_url = await run.read_link_from_share_overlay(account_page, who="account", link_path_pattern=r"/l/lnk_")
-        await self.pages.close_share_overlay_and_check_payer_preview(account_page)
+        await close_share_overlay_and_check_payer_preview(account_page)
         await account_page.get_by_test_id("coin_option_USDC").click()
         await expect(account_page.locator("#pay_with_coin_button")).to_be_disabled()
         await account_page.context.close()
         payment_link_id = link_url.rsplit("/", 1)[-1]
         payment_link = await self.api.read_payment_link(payment_link_id)
-        self.checks.require(
-            payment_link["quantity"] == 2 and payment_link["slots_left"] == 2, message=f"new link {payment_link}"
-        )
-        self.checks.require(
+        require(payment_link["quantity"] == 2 and payment_link["slots_left"] == 2, message=f"new link {payment_link}")
+        require(
             payment_link["destination_address"] == destination,
             message=f"link destination {payment_link['destination_address']}",
         )
-        self.checks.require(payment_link["status"] == "open", message=f"new link status {payment_link['status']}")
+        require(payment_link["status"] == "open", message=f"new link status {payment_link['status']}")
 
         # Payer A: USDC from the wallet button.
         usdc_wallet = InjectedBrowserWallet(self.chain, account=self.usdc_payer)
@@ -86,17 +86,15 @@ class QuantityLinkPageScenarios:
             "2 of 2 left", timeout=30_000
         )
         await expect(usdc_payer_page.get_by_test_id("payment_link_note")).to_have_text(note)
-        self.checks.require(
+        require(
             await usdc_payer_page.locator("#payer_preview_bar").count() == 0,
             message="a payer sees the maker's preview bar",
         )
-        self.checks.require(
-            not await self.pages.scrolls_sideways(usdc_payer_page), message="the link page scrolls sideways at 390 px"
-        )
+        require(not await scrolls_sideways(usdc_payer_page), message="the link page scrolls sideways at 390 px")
         await run.take_screenshot(usdc_payer_page, moment="payer_link_open")
         usdc_invoice_id = await run.take_slot_on_link_page(usdc_payer_page, link_url=link_url, asset_symbol="USDC")
         await usdc_payer_page.click("#pay_with_wallet_button")
-        await self.pages.wait_for_status(usdc_payer_page, title="Paid")
+        await wait_for_status(usdc_payer_page, title="Paid")
         # Back on the link: the payer's own invoice again, not a second slot.
         await usdc_payer_page.go_back()
         await expect(usdc_payer_page.get_by_test_id("payment_link_status")).to_have_text(
@@ -118,7 +116,7 @@ class QuantityLinkPageScenarios:
             pol_payer_page, link_url=link_url, asset_symbol=self.native_symbol
         )
         await pol_payer_page.click("#pay_with_wallet_button")
-        await self.pages.wait_for_status(pol_payer_page, title="Paid")
+        await wait_for_status(pol_payer_page, title="Paid")
         await pol_payer_page.context.close()
 
         usdc_invoice, usdc_events = await self.invoices.wait_for_paid_and_swept(
@@ -128,24 +126,22 @@ class QuantityLinkPageScenarios:
             pol_invoice_id, expected_event_types={"invoice.paid", "invoice.swept"}
         )
         for payer_invoice in (usdc_invoice, pol_invoice):
-            self.checks.require(
+            require(
                 payer_invoice["payment_link_id"] == payment_link_id,
                 message=f"invoice link {payer_invoice['payment_link_id']}",
             )
-            self.checks.require(
-                payer_invoice["status"] == "paid", message=f"payer invoice status {payer_invoice['status']}"
-            )
-            self.checks.require(
+            require(payer_invoice["status"] == "paid", message=f"payer invoice status {payer_invoice['status']}")
+            require(
                 self.documents.read_value(payer_invoice, "price", "amount") == "2.00",
                 message=f"payer invoice price {payer_invoice['price']}",
             )
         destination_usdc = await self.chain.read_usdc_balance(destination)
         destination_pol = await self.chain.read_native_balance(destination) - destination_pol_before
-        self.checks.require(
+        require(
             destination_usdc == self.chain.to_base_units(str(usdc_invoice["amount_due"]), decimals=6),
             message=f"destination holds {destination_usdc} USDC base units",
         )
-        self.checks.require(
+        require(
             destination_pol == self.chain.to_base_units(str(pol_invoice["amount_due"]), decimals=18),
             message=f"destination got {destination_pol} wei",
         )
@@ -171,7 +167,7 @@ class QuantityLinkPageScenarios:
             late_payer_page = await run.open_phone_page(color_scheme=color_scheme)
             await late_payer_page.goto(link_url)
             await expect(late_payer_page.get_by_test_id("payment_link_status")).to_have_text("Sold out", timeout=30_000)
-            self.checks.require(
+            require(
                 await late_payer_page.get_by_test_id("coin_option_USDC").count() == 0,
                 message="a sold-out link shows coins",
             )
@@ -180,19 +176,19 @@ class QuantityLinkPageScenarios:
         sold_out_reply = await self.stack.http_client.post(
             f"{self.api.url}/public/payment-links/{payment_link_id}/invoices", json={"asset_symbol": "USDC"}
         )
-        self.checks.require(
+        require(
             sold_out_reply.status_code == 400 and sold_out_reply.json()["detail"] == "sold_out",
             message=f"a fourth slot answered {sold_out_reply.status_code} {sold_out_reply.text}",
         )
         payment_link = await self.api.read_payment_link(payment_link_id)
-        self.checks.require(
+        require(
             payment_link["status"] == "sold_out" and payment_link["paid_count"] == 2,
             message=f"sold link {payment_link}",
         )
         link_invoices = await self.api.read_list_pages(
             f"/payment-links/{payment_link_id}/invoices", headers=self.api.account_headers, limit=1, page_count=3
         )
-        self.checks.require(
+        require(
             {link_invoice["id"] for link_invoice in link_invoices} == paid_invoice_ids,
             message=f"link invoices {link_invoices}",
         )
@@ -207,7 +203,7 @@ class QuantityLinkPageScenarios:
             await run.take_screenshot(activity_page, moment=f"account_links_tab_{color_scheme}")
             await activity_page.get_by_test_id("payment_link_row").first.click()
             await expect(activity_page.locator("#payment_link_invoice_list > *")).to_have_count(2, timeout=30_000)
-            await self.pages.check_open_sheets_fit_the_screen(activity_page, what="the link Drawer on /activity")
+            await check_open_sheets_fit_the_screen(activity_page, what="the link Drawer on /activity")
             await run.take_screenshot(activity_page, moment=f"account_link_drawer_{color_scheme}")
             await activity_page.context.close()
 
@@ -226,7 +222,7 @@ class QuantityLinkPageScenarios:
                 "note": "Browser e2e: the last one",
             },
         )
-        self.checks.require(
+        require(
             race_link_reply.status_code == 201,
             message=f"race link: {race_link_reply.status_code} {race_link_reply.text}",
         )
@@ -236,19 +232,15 @@ class QuantityLinkPageScenarios:
         self.stack.log.write(
             "quantity_link_race", statuses=race_statuses, codes=[reply.json().get("detail") for reply in race_replies]
         )
-        self.checks.require(
-            race_statuses == [201, 400], message=f"two requests for the last slot answered {race_statuses}"
-        )
-        self.checks.require(
+        require(race_statuses == [201, 400], message=f"two requests for the last slot answered {race_statuses}")
+        require(
             next(reply for reply in race_replies if reply.status_code == 400).json()["detail"] == "sold_out",
             message="the losing slot request did not answer sold_out",
         )
         race_invoice_count = await self.database.run_sql(
             f"SELECT count(*) FROM invoices WHERE payment_link_id = '{race_link_id}'"  # noqa: S608
         )
-        self.checks.require(
-            race_invoice_count == "1", message=f"the race link has {race_invoice_count} invoices, wanted 1"
-        )
+        require(race_invoice_count == "1", message=f"the race link has {race_invoice_count} invoices, wanted 1")
         race_link_url = f"{self.public_base_url}/l/{race_link_id}"
         race_payer_page = await run.open_phone_page()
         await race_payer_page.goto(race_link_url)
@@ -275,7 +267,7 @@ class QuantityLinkPageScenarios:
         closed_reply = await self.stack.http_client.post(
             f"{self.api.url}/public/payment-links/{race_link_id}/invoices", json={"asset_symbol": "USDC"}
         )
-        self.checks.require(
+        require(
             closed_reply.status_code == 400 and closed_reply.json()["detail"] == "payment_link_closed",
             message=f"a closed link answered {closed_reply.status_code} {closed_reply.text}",
         )

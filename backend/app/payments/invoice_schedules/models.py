@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import Field, JsonValue
 
-from app.payments.chains.models import MAXIMUM_INVOICE_LIFETIME_SECONDS
+from app.payments.chains.configuration import MAXIMUM_INVOICE_LIFETIME_SECONDS
 from app.payments.invoice_schedules.enums import ScheduleInterval, ScheduleStatus
 from app.payments.invoices.models import InvoicePrice, InvoiceTemplateRequest
 from app.shared.models import APIResponse, IdentifierText
@@ -13,9 +13,6 @@ from app.shared.models import APIResponse, IdentifierText
 # invoice waits the longest an invoice may (12 hours), whatever the account's per-network window says;
 # `replace_expired` on `POST /invoices` makes a new one after.
 DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS = MAXIMUM_INVOICE_LIFETIME_SECONDS
-# An order id is at most 128 characters: the prefix, a dash and eight digits of the day fit.
-MAXIMUM_ORDER_ID_PREFIX_LENGTH = 100
-MAXIMUM_ENDS_AFTER_INVOICE_COUNT = 10_000
 
 
 class CreateScheduleRequest(InvoiceTemplateRequest):
@@ -25,13 +22,16 @@ class CreateScheduleRequest(InvoiceTemplateRequest):
     # Each invoice's ``order_id`` is ``<order_id_prefix>-<YYYYMMDD>`` of its period's start (UTC); the schedule's id
     # when left out.
     order_id_prefix: IdentifierText | None = Field(
-        default=None, min_length=1, max_length=MAXIMUM_ORDER_ID_PREFIX_LENGTH
+        default=None,
+        min_length=1,
+        # An order id is at most 128 characters: the prefix, a dash and eight digits of the day fit.
+        max_length=100,
     )
     interval: ScheduleInterval
     # The first period's start (a time without a zone is UTC); now when left out, so the first invoice comes at once.
     starts_at: datetime | None = None
     # At most one end: after this many invoices, or no period starting at or after this time. Neither: until cancelled.
-    ends_after_invoice_count: int | None = Field(default=None, ge=1, le=MAXIMUM_ENDS_AFTER_INVOICE_COUNT)
+    ends_after_invoice_count: int | None = Field(default=None, ge=1, le=10_000)
     ends_at: datetime | None = None
 
 

@@ -13,19 +13,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 import structlog
 
+from app.infrastructure.postgres.configuration import SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY
+
 logger = structlog.get_logger(__name__)
 
 # backend/alembic.ini, next to the app package in the repository and in the image alike.
 ALEMBIC_INI = Path(__file__).resolve().parents[3] / "alembic.ini"
 
-DATABASE_CONNECT_TIMEOUT_SECONDS = 10
-DATABASE_STATEMENT_TIMEOUT_SECONDS = 30
-DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_SECONDS = 60
-DATABASE_LOCK_TIMEOUT_SECONDS = 10
-
-
-# The key under which a session made by ``Database.session_factory`` finds the side transaction engine.
-SIDE_TRANSACTION_ENGINE_SESSION_INFO_KEY = "side_transaction_engine"
 
 type SessionFactory = Callable[[], AsyncSession]
 
@@ -74,11 +68,9 @@ class Database:
             connect_args={
                 "application_name": application_name,
                 "options": (
-                    f"-c statement_timeout={DATABASE_STATEMENT_TIMEOUT_SECONDS * 1000} "
-                    f"-c idle_in_transaction_session_timeout={DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_SECONDS * 1000} "
-                    f"-c lock_timeout={DATABASE_LOCK_TIMEOUT_SECONDS * 1000}"
+                    "-c statement_timeout=30000 -c idle_in_transaction_session_timeout=60000 -c lock_timeout=10000"
                 ),
-                "connect_timeout": DATABASE_CONNECT_TIMEOUT_SECONDS,
+                "connect_timeout": 10,
             },
             execution_options={"isolation_level": "READ COMMITTED"},
         )

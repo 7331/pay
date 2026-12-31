@@ -11,9 +11,6 @@ from pydantic_core import from_json
 from app.infrastructure.ip_api.enums import IPAPIFailureKind
 from app.infrastructure.ip_api.models import IPAddressReputation, IPAPIFailure
 
-# ``message`` is "included only when status is fail" (https://ip-api.com/docs/api:json).
-REPUTATION_FIELDS = "status,message,countryCode,proxy,hosting"
-LOOKUP_TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 # The failure messages that are about the key, not the address: "What error message can be returned for a failed
 # request?" (https://members.ip-api.com/faq).
 KEY_REJECTION_MESSAGE_PREFIXES = (
@@ -24,7 +21,6 @@ KEY_REJECTION_MESSAGE_PREFIXES = (
     "Calling IP restriction",
 )
 KEY_REJECTION_HTTP_STATUSES = frozenset({401, 403})
-IP_API_MESSAGE_MAXIMUM_LENGTH = 160
 IP_API_MESSAGE_REDACTION = "[redacted]"
 
 
@@ -58,7 +54,8 @@ class IPAPIClient:
             if secret_text:
                 message = message.replace(secret_text, IP_API_MESSAGE_REDACTION)
         message = re.sub(r"[\x00-\x1f\x7f]", " ", message).strip()
-        return message[:IP_API_MESSAGE_MAXIMUM_LENGTH]
+        # Enough to name the problem in an alert.
+        return message[:160]
 
     async def read_ip_address_reputation(self, ip_address: str) -> IPAddressReputation | IPAPIFailure:
         """Whether the address is a proxy or a data centre, and its country. ``ip_address`` goes into the URL as it is,
@@ -67,8 +64,9 @@ class IPAPIClient:
         try:
             response = await self.http_client.get(
                 f"https://pro.ip-api.com/json/{ip_address}",
-                params={"key": self.api_key.get_secret_value(), "fields": REPUTATION_FIELDS},
-                timeout=LOOKUP_TIMEOUT,
+                # ``message`` is "included only when status is fail" (https://ip-api.com/docs/api:json).
+                params={"key": self.api_key.get_secret_value(), "fields": "status,message,countryCode,proxy,hosting"},
+                timeout=httpx.Timeout(5.0, connect=3.0),
             )
         except httpx.HTTPError:
             return IPAPIFailure(kind=IPAPIFailureKind.UNREACHABLE)

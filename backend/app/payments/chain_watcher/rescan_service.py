@@ -11,36 +11,32 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from app.infrastructure.evm_rpc_api.configuration import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
-from app.infrastructure.evm_rpc_api.multicall3_codec import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.postgres.client import SessionFactory
 from app.infrastructure.redis.client import build_redis_key
 from app.payments.chain_watcher.enums import RescanTier
 from app.payments.chain_watcher.models import OldRescanTierState, RescanPass, RescanPassPosition
-from app.payments.chains.holder_balance_reader import HolderBalanceReader
+from app.payments.chains.holder_balance_reader import (
+    count_holders_per_chunk,
+    count_holders_per_tick,
+    read_confirmed_holder_balances,
+)
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.models import (
     DepositCreationRange,
     DepositInCreationOrder,
 )
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 
 logger = structlog.get_logger(__name__)
 
-# At most this many balance calls a tick, both tiers together (6 aggregate3 eth_calls of 500, read one after
-# another), so no tick does unbounded work whatever the asset count: every deposit is read in every configured asset,
-# so Polygon's 10 assets (2026-10-11) make it 300 deposits a tick. Past about 37,000 recent deposits on Polygon (150
-# ticks of 250 while an old pass runs) a recent pass takes longer than half its interval; one longer than the whole
-# interval logs a warning with its tier.
-RESCAN_MAXIMUM_BALANCE_CALLS_PER_TICK = 3_000
 # The recent tier has priority, but while an old pass runs it leaves the old tier one aggregate3 eth_call a tick
 # (50 deposits with 10 assets), so a busy day that fills the budget with recent deposits slows the old pass instead of
 # stopping it. When the recent tier needs less, the old tier takes whatever is left (2026-10-13).
 RESCAN_OLD_TIER_RESERVED_BALANCE_CALLS_PER_TICK = MULTICALL3_CHUNK_SIZE
-# The old tier's Redis copy outlives one interval with no write (a watcher stopped that long) before it expires.
-OLD_RESCAN_TIER_STATE_TTL_SHARE_OF_INTERVAL = 2
 
 
 class DepositRescanService:
@@ -55,7 +51,6 @@ class DepositRescanService:
         self.last_pass_started_at_timestamp_by_tier: dict[RescanTier, float] = {}
         # The old tier's Redis copy is read once, on this process's first rescan.
         self.old_rescan_tier_state_restored = False
-        self.holder_balance_reader = HolderBalanceReader()
 
     def readings_on(self, session: AsyncSession) -> ChainReadingsService:
         return ChainReadingsService(session, redis=self.redis, wiring=self.wiring)
@@ -66,7 +61,7 @@ class DepositRescanService:
         return self.chain.old_deposit_rescan_interval_seconds
 
     async def rescan_when_due(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> None:
-        """One slice of each tier's running pass, within ``RESCAN_MAXIMUM_BALANCE_CALLS_PER_TICK``. A tier's pass
+        """One slice of each tier's running pass, within 3,000 balance calls. A tier's pass
         starts every interval (or right after a pass that overran it)."""
         if not self.old_rescan_tier_state_restored:
             await self.restore_old_rescan_tier_state()
@@ -74,7 +69,12 @@ class DepositRescanService:
         recent_pass = await self.find_or_start_pass(RescanTier.RECENT, now=now)
         old_pass = await self.find_or_start_pass(RescanTier.OLD, now=now)
         asset_count = len(self.chain.assets)
-        balance_calls_left = RESCAN_MAXIMUM_BALANCE_CALLS_PER_TICK
+        # At most this many balance calls a tick, both tiers together (6 aggregate3 eth_calls of 500, read one after
+        # another), so no tick does unbounded work whatever the asset count: every deposit is read in every configured
+        # asset, so Polygon's 10 assets (2026-10-11) make it 300 deposits a tick. Past about 37,000 recent deposits on
+        # Polygon (150 ticks of 250 while an old pass runs) a recent pass takes longer than half its interval; one
+        # longer than the whole interval logs a warning with its tier.
+        balance_calls_left = 3_000
         if recent_pass is not None:
             reserved_balance_calls = RESCAN_OLD_TIER_RESERVED_BALANCE_CALLS_PER_TICK if old_pass is not None else 0
             deposits_read = await self.rescan_slice(
@@ -85,7 +85,7 @@ class DepositRescanService:
                 limit=min(
                     recent_pass.deposits_per_tick,
                     max(
-                        self.holder_balance_reader.count_holders_per_chunk(self.chain),
+                        count_holders_per_chunk(self.chain),
                         (balance_calls_left - reserved_balance_calls) // asset_count,
                     ),
                 ),
@@ -118,7 +118,7 @@ class DepositRescanService:
         started_pass = RescanPass(
             tier=tier,
             started_at_timestamp=now,
-            deposits_per_tick=self.holder_balance_reader.count_holders_per_tick(
+            deposits_per_tick=count_holders_per_tick(
                 self.chain, holder_count=deposit_count, interval_seconds=interval_seconds
             ),
             creation_ranges=creation_ranges,
@@ -164,7 +164,9 @@ class DepositRescanService:
                 self.build_old_rescan_tier_state_key(),
                 state.model_dump_json(),
                 ex=math.ceil(
-                    self.chain.old_deposit_rescan_interval_seconds * OLD_RESCAN_TIER_STATE_TTL_SHARE_OF_INTERVAL
+                    # The old tier's Redis copy outlives one interval with no write (a watcher stopped that long) before
+                    # it expires.
+                    self.chain.old_deposit_rescan_interval_seconds * 2
                 ),
             )
         except RedisError:
@@ -222,7 +224,7 @@ class DepositRescanService:
         )
         if pass_seconds > interval_seconds:
             logger.warning(
-                "A rescan tier's pass took longer than its interval; raise RESCAN_MAXIMUM_BALANCE_CALLS_PER_TICK or shorten recent_deposit_window_seconds",
+                "A rescan tier's pass took longer than its interval; raise the balance calls a tick or shorten recent_deposit_window_seconds",
                 rescan_tier=rescan_pass.tier.value,
                 pass_seconds=round(pass_seconds, 1),
                 tier_interval_seconds=interval_seconds,
@@ -261,7 +263,7 @@ class DepositRescanService:
     ) -> dict[str, dict[str, int]]:
         """Each deposit's finalized balance per coin, by invoice id; a coin whose read failed is left out and read again
         next pass."""
-        balances_by_symbol_per_deposit = await self.holder_balance_reader.read_confirmed_holder_balances(
+        balances_by_symbol_per_deposit = await read_confirmed_holder_balances(
             endpoint,
             rpc_client=self.wiring.rpc_clients[self.chain.key],
             holder_addresses=[deposit.deposit_address for deposit in deposits],

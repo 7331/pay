@@ -5,9 +5,10 @@ from datetime import datetime
 from pathlib import Path
 import re
 
+from configuration import BROWSER_LOCALE, PAGE_STATUS_TIMEOUT_MILLISECONDS
 from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
-from flow_checks import FlowChecks
+from flow_checks import require
 from fork_chains import ForkChainClient
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
@@ -16,10 +17,6 @@ from pydantic import BaseModel
 
 PAYER_PHONE_VIEWPORT: ViewportSize = {"width": 390, "height": 844}
 ACCOUNT_DESKTOP_VIEWPORT: ViewportSize = {"width": 1280, "height": 900}
-# The payer pages speak the browser's language; the e2e reads their English, so every context
-# pins it rather than inheriting the machine's locale.
-BROWSER_LOCALE = "en-US"
-PAGE_STATUS_TIMEOUT_MILLISECONDS = 180_000
 # Every element of every open dialog (a Drawer and a Dialog are both role="dialog") must lie within the viewport, and
 # no scroll area in one may be wider than its view: a sheet's own scroller clips sideways overflow (as on iOS, where a
 # date field once pushed the export sheet off the screen), so the document's width alone would not show it. Text cut
@@ -76,78 +73,79 @@ INJECTED_WALLET_SCRIPT = f"""
 """
 
 
-class GatewayPages:
-    """Reads and checks a page the caller has open: a payer's invoice or link, or any page with a sheet over it."""
+def find_status_title(page: Page) -> Locator:
+    """Every payer screen has one `invoice_status` heading (one of the test ids the frontend keeps for the e2e)."""
+    return page.get_by_test_id("invoice_status").first
 
-    def __init__(self) -> None:
-        self.checks = FlowChecks()
 
-    def find_status_title(self, page: Page) -> Locator:
-        """Every payer screen has one `invoice_status` heading (one of the test ids the frontend keeps for the e2e)."""
-        return page.get_by_test_id("invoice_status").first
+async def wait_for_status(
+    page: Page, *, title: str, timeout_milliseconds: int = PAGE_STATUS_TIMEOUT_MILLISECONDS
+) -> None:
+    await expect(find_status_title(page)).to_have_text(title, timeout=timeout_milliseconds)
 
-    async def wait_for_status(
-        self, page: Page, *, title: str, timeout_milliseconds: int = PAGE_STATUS_TIMEOUT_MILLISECONDS
-    ) -> None:
-        await expect(self.find_status_title(page)).to_have_text(title, timeout=timeout_milliseconds)
 
-    async def expect_pay_with_coin_button_text(
-        self, payer_page: Page, *, asset_symbol: str, chain_name: str | None = None
-    ) -> None:
-        """The coin choice's forward button names the amount, the coin and the network: "Pay 5.00 USDC on Polygon"."""
-        chain_pattern = re.escape(chain_name) + "$" if chain_name else ""
-        await expect(payer_page.locator("#pay_with_coin_button")).to_have_text(
-            re.compile(rf"^Pay [\d,]+\.\d+ {re.escape(asset_symbol)} on {chain_pattern}"), timeout=30_000
-        )
+async def expect_pay_with_coin_button_text(
+    payer_page: Page, *, asset_symbol: str, chain_name: str | None = None
+) -> None:
+    """The coin choice's forward button names the amount, the coin and the network: "Pay 5.00 USDC on Polygon"."""
+    chain_pattern = re.escape(chain_name) + "$" if chain_name else ""
+    await expect(payer_page.locator("#pay_with_coin_button")).to_have_text(
+        re.compile(rf"^Pay [\d,]+\.\d+ {re.escape(asset_symbol)} on {chain_pattern}"), timeout=30_000
+    )
 
-    async def scrolls_sideways(self, page: Page) -> bool:
-        """The document, or PageColumn's content scroller (frontend/src/components/page_column.tsx), is wider than its
-        view. The scroller clips sideways overflow, but its scrollWidth still reports it."""
-        return bool(
-            await page.evaluate(
-                """() => [document.documentElement, document.getElementById("page_column_content")]
+
+async def scrolls_sideways(page: Page) -> bool:
+    """The document, or PageColumn's content scroller (frontend/src/components/page_column.tsx), is wider than its
+    view. The scroller clips sideways overflow, but its scrollWidth still reports it."""
+    return bool(
+        await page.evaluate(
+            """() => [document.documentElement, document.getElementById("page_column_content")]
                     .some((element) => element !== null && element.scrollWidth > element.clientWidth)"""
-            )
         )
+    )
 
-    async def check_open_sheets_fit_the_screen(self, page: Page, *, what: str) -> None:
-        """With a sheet open: nothing in it reaches past the screen's edges, and nothing scrolls sideways."""
-        problems = await page.evaluate(OPEN_SHEET_OVERFLOW_SCRIPT)
-        self.checks.require(not problems, message=f"{what} is wider than the {page.viewport_size} screen: {problems}")
 
-    async def close_share_overlay_and_check_payer_preview(self, maker_page: Page) -> None:
-        """The "Done" button shows the payer view under it, marked for the maker, with the share icon back to the
-        overlay."""
-        await maker_page.click("#close_share_overlay_button")
-        await expect(maker_page.get_by_test_id("creator_share_overlay")).to_have_count(0)
-        await expect(maker_page.locator("#payer_preview_bar")).to_have_text("This is what your payer sees")
-        await expect(maker_page.locator("#reopen_share_overlay_button")).to_be_visible()
+async def check_open_sheets_fit_the_screen(page: Page, *, what: str) -> None:
+    """With a sheet open: nothing in it reaches past the screen's edges, and nothing scrolls sideways."""
+    problems = await page.evaluate(OPEN_SHEET_OVERFLOW_SCRIPT)
+    require(not problems, message=f"{what} is wider than the {page.viewport_size} screen: {problems}")
 
-    def read_invoice_id(self, page_url: str) -> str:
-        """The invoice id in the address of an invoice page."""
-        if (id_match := re.search(r"/i/(inv_[1-9A-HJ-NP-Za-km-z]+)$", page_url)) is None:
-            raise AssertionError(f"{page_url} is not an invoice page")
-        return id_match.group(1)
 
-    async def decode_qr_code(self, qr_locator: Locator, *, screenshot_path: Path) -> str | None:
-        """Screenshot the QR element and decode it with OpenCV; None when OpenCV finds no code."""
-        import cv2  # noqa: PLC0415 (only this check needs it)
+async def close_share_overlay_and_check_payer_preview(maker_page: Page) -> None:
+    """The "Done" button shows the payer view under it, marked for the maker, with the share icon back to the
+    overlay."""
+    await maker_page.click("#close_share_overlay_button")
+    await expect(maker_page.get_by_test_id("creator_share_overlay")).to_have_count(0)
+    await expect(maker_page.locator("#payer_preview_bar")).to_have_text("This is what your payer sees")
+    await expect(maker_page.locator("#reopen_share_overlay_button")).to_be_visible()
 
-        await qr_locator.screenshot(path=screenshot_path)
-        if (image := cv2.imread(str(screenshot_path), cv2.IMREAD_GRAYSCALE)) is None:
-            raise AssertionError(f"OpenCV cannot read {screenshot_path}")
-        # OpenCV's classic detector misses some codes at one size and reads them at another (a 576 px share QR
-        # at 3x), so the ArUco-based detector reads first and the classic one tries a few sizes after it.
-        decoded_text, _, _ = cv2.QRCodeDetectorAruco().detectAndDecode(image)
+
+def read_invoice_id(page_url: str) -> str:
+    """The invoice id in the address of an invoice page."""
+    if (id_match := re.search(r"/i/(inv_[1-9A-HJ-NP-Za-km-z]+)$", page_url)) is None:
+        raise AssertionError(f"{page_url} is not an invoice page")
+    return id_match.group(1)
+
+
+async def decode_qr_code(qr_locator: Locator, *, screenshot_path: Path) -> str | None:
+    """Screenshot the QR element and decode it with OpenCV; None when OpenCV finds no code."""
+    import cv2  # noqa: PLC0415 (only this check needs it)
+
+    await qr_locator.screenshot(path=screenshot_path)
+    if (image := cv2.imread(str(screenshot_path), cv2.IMREAD_GRAYSCALE)) is None:
+        raise AssertionError(f"OpenCV cannot read {screenshot_path}")
+    # OpenCV's classic detector misses some codes at one size and reads them at another (a 576 px share QR
+    # at 3x), so the ArUco-based detector reads first and the classic one tries a few sizes after it.
+    decoded_text, _, _ = cv2.QRCodeDetectorAruco().detectAndDecode(image)
+    if decoded_text:
+        return decoded_text
+    for border, scale in ((40, 1.0), (80, 1.0), (40, 1.5), (80, 0.75), (80, 0.5)):
+        resized = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+        bordered = cv2.copyMakeBorder(resized, border, border, border, border, cv2.BORDER_CONSTANT, value=255)
+        decoded_text, _, _ = cv2.QRCodeDetector().detectAndDecode(bordered)
         if decoded_text:
             return decoded_text
-        for border, scale in ((40, 1.0), (80, 1.0), (40, 1.5), (80, 0.75), (80, 0.5)):
-            resized = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
-            bordered = cv2.copyMakeBorder(resized, border, border, border, border, cv2.BORDER_CONSTANT, value=255)
-            decoded_text, _, _ = cv2.QRCodeDetector().detectAndDecode(bordered)
-            if decoded_text:
-                return decoded_text
-        return None
+    return None
 
 
 class InjectedBrowserWallet:
@@ -209,8 +207,8 @@ class InjectedBrowserWallet:
                     signing_address=str(self.documents.read_value(request, "params", 1)),
                 )
         # A method with no arguments may leave ``params`` out.
-        params = self.documents.read_list(request["params"]) if request.get("params") is not None else []
-        reply = await self.chain.call_raw(method, params=params)
+        parameters = self.documents.read_list(request["params"]) if request.get("params") is not None else []
+        reply = await self.chain.call_raw(method, parameters=parameters)
         if "error" in reply:
             error = self.documents.read_object(reply, "error")
             return self.build_error(str(error.get("message")), code=int(str(error.get("code", -32603))))
@@ -259,8 +257,6 @@ class BrowserScenarioRun:
         self.stack = stack
         self.browser = browser
         self.scenario_name = scenario_name
-        self.pages = GatewayPages()
-        self.checks = stack.checks
         self.screenshot_folder = stack.scratch_folder / "screenshots"
         self.screenshot_paths: list[str] = []
         self.page_errors: list[str] = []
@@ -328,36 +324,34 @@ class BrowserScenarioRun:
         link is the address bar and whose QR reads the link. Returns the link."""
         await maker_page.wait_for_url(re.compile(link_path_pattern))
         await expect(maker_page.get_by_test_id("creator_share_overlay")).to_be_visible()
-        await self.pages.check_open_sheets_fit_the_screen(maker_page, what=f"the {who}'s share overlay")
+        await check_open_sheets_fit_the_screen(maker_page, what=f"the {who}'s share overlay")
         link_url = str(await maker_page.locator("#invoice_link_text").text_content()).strip()
-        self.checks.require(
+        require(
             link_url == maker_page.url,
             message=f"the overlay's link {link_url!r} is not the address bar {maker_page.url!r}",
         )
         await self.take_screenshot(maker_page, moment=f"{who}_share_overlay")
-        decoded_link = await self.pages.decode_qr_code(
+        decoded_link = await decode_qr_code(
             maker_page.locator("#invoice_link_qr"),
             screenshot_path=self.screenshot_folder / f"{self.scenario_name}_{who}_qr.png",
         )
         self.stack.log.write(f"{who}_link_qr", link_url=link_url, decoded=decoded_link)
-        self.checks.require(
+        require(
             decoded_link == link_url, message=f"the {who}'s share QR reads {decoded_link!r}, the link is {link_url!r}"
         )
         return link_url
 
     def check_no_page_errors(self) -> None:
-        self.checks.require(not self.page_errors, message=f"the pages reported errors: {self.page_errors}")
+        require(not self.page_errors, message=f"the pages reported errors: {self.page_errors}")
 
     async def confirm_coin_and_network(self, payer_page: Page, *, asset_symbol: str) -> None:
         """The one tap before the address shows on an invoice whose coin is already fixed (one coin only): the coin row
         shows picked, no address or QR until the payer taps "Pay 5.00 USDC on Polygon"; then the send screen. A coin
         picked on the page commits and confirms with the same tap, so it needs no second one."""
         confirm_button = payer_page.locator("#pay_with_coin_button")
-        await self.pages.expect_pay_with_coin_button_text(payer_page, asset_symbol=asset_symbol)
-        self.checks.require(
-            await payer_page.locator("#coin_choice_back_button").count() == 0, message="a fixed coin offers Back"
-        )
-        self.checks.require(
+        await expect_pay_with_coin_button_text(payer_page, asset_symbol=asset_symbol)
+        require(await payer_page.locator("#coin_choice_back_button").count() == 0, message="a fixed coin offers Back")
+        require(
             await payer_page.get_by_test_id("invoice_deposit_address").count() == 0
             and await payer_page.get_by_test_id("invoice_qr").count() == 0,
             message="the address or QR shows before the coin and network are confirmed",
@@ -366,14 +360,14 @@ class BrowserScenarioRun:
         await expect(payer_page.get_by_test_id("invoice_deposit_address")).to_be_visible(timeout=30_000)
 
     async def check_no_maker_marks(self, payer_page: Page) -> None:
-        self.checks.require(
+        require(
             await payer_page.get_by_test_id("creator_share_overlay").count() == 0,
             message="a payer sees the share overlay",
         )
-        self.checks.require(
+        require(
             await payer_page.locator("#payer_preview_bar").count() == 0, message="a payer sees the maker's preview bar"
         )
-        self.checks.require(
+        require(
             await payer_page.locator("#reopen_share_overlay_button").count() == 0,
             message="a payer sees the maker's share icon",
         )
@@ -384,21 +378,19 @@ class BrowserScenarioRun:
         await payer_page.goto(link_url)
         await expect(payer_page.get_by_test_id("payment_link_status")).to_have_text("Choose how to pay", timeout=30_000)
         await payer_page.get_by_test_id(f"coin_option_{asset_symbol}").click()
-        await self.pages.expect_pay_with_coin_button_text(payer_page, asset_symbol=asset_symbol)
+        await expect_pay_with_coin_button_text(payer_page, asset_symbol=asset_symbol)
         await payer_page.click("#pay_with_coin_button")
         await payer_page.wait_for_url(re.compile(r"/i/inv_"))
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         await expect(payer_page.get_by_test_id("invoice_deposit_address")).to_be_visible(timeout=30_000)
-        return self.pages.read_invoice_id(payer_page.url)
+        return read_invoice_id(payer_page.url)
 
     async def take_layout_shots(self, payer_page: Page, *, moment: str) -> None:
         """The screen at 360 and 430 px besides the default 390: no sideways scroll."""
         for width, height in ((360, 740), (430, 932)):
             await payer_page.set_viewport_size({"width": width, "height": height})
             await payer_page.wait_for_timeout(300)
-            self.checks.require(
-                not await self.pages.scrolls_sideways(payer_page), message=f"{moment} scrolls sideways at {width} px"
-            )
+            require(not await scrolls_sideways(payer_page), message=f"{moment} scrolls sideways at {width} px")
             await self.take_screenshot(payer_page, moment=f"{moment}_{width}px")
         await payer_page.set_viewport_size(PAYER_PHONE_VIEWPORT)
 
@@ -406,7 +398,7 @@ class BrowserScenarioRun:
         self, payer_page: Page, *, transaction_hash_text: str, expected: re.Pattern[str]
     ) -> str:
         """Type a hash into the open "I've paid" sheet, check it, and match the one sentence it answers."""
-        await self.pages.check_open_sheets_fit_the_screen(payer_page, what='the "I\'ve paid" sheet')
+        await check_open_sheets_fit_the_screen(payer_page, what='the "I\'ve paid" sheet')
         await payer_page.locator("#transaction_hash_input").fill(transaction_hash_text)
         await payer_page.click("#check_transaction_hash_button")
         check_message = payer_page.get_by_test_id("payment_check_message")
@@ -431,9 +423,7 @@ class BrowserScenarioRun:
             "Sent. This page updates by itself", timeout=30_000
         )
         await expect(payer_page.locator("#pay_with_wallet_button")).to_have_text("Waiting for confirmation…")
-        self.checks.require(
-            len(wallet.sent_transaction_hashes) == 1, message=f"wallet sent {wallet.sent_transaction_hashes}"
-        )
+        require(len(wallet.sent_transaction_hashes) == 1, message=f"wallet sent {wallet.sent_transaction_hashes}")
         return wallet.sent_transaction_hashes[0]
 
 
@@ -453,8 +443,6 @@ class FrontPageForm:
 
     def __init__(self, run: BrowserScenarioRun) -> None:
         self.run = run
-        self.pages = run.pages
-        self.checks = run.checks
         self.api = run.stack.api
         self.native_symbol = run.stack.chain.network.native_symbol
         self.public_base_url = run.stack.addresses.public_base_url
@@ -466,9 +454,9 @@ class FrontPageForm:
         await self.fill_as_account(account_page, entry=entry)
         await account_page.click("#create_button")
         link_url = await self.run.read_link_from_share_overlay(account_page, who="account")
-        await self.pages.close_share_overlay_and_check_payer_preview(account_page)
+        await close_share_overlay_and_check_payer_preview(account_page)
         # The account's tab bar belongs to its own pages, never to a payer page, even signed in.
-        self.checks.require(
+        require(
             await account_page.locator("#account_tab_new").count() == 0,
             message="the account tab bar shows on the payer page",
         )
@@ -477,7 +465,7 @@ class FrontPageForm:
         owner_page = self.run.watch_page(await account_page.context.new_page())
         await owner_page.goto(link_url)
         await expect(owner_page.locator("#payer_preview_bar")).to_be_visible(timeout=30_000)
-        self.checks.require(
+        require(
             await owner_page.locator("#reopen_share_overlay_button").count() == 0,
             message="a fresh tab got the creating tab's share icon",
         )
@@ -495,15 +483,15 @@ class FrontPageForm:
         await account_page.fill("#amount_input", "")
         await account_page.click("#create_button")
         await expect(account_page.locator("#amount_error")).to_contain_text("amount")
-        self.checks.require(
+        require(
             await account_page.locator("#form_message_area").count() == 0, message="/ put a field's error by the button"
         )
         await self.run.take_screenshot(account_page, moment="account_form_field_error")
         await account_page.click("#invoice_options_button")
         await expect(account_page.locator("#quantity_input")).to_be_visible()
-        await self.pages.check_open_sheets_fit_the_screen(account_page, what="the options sheet")
+        await check_open_sheets_fit_the_screen(account_page, what="the options sheet")
         # The stack enables only local_fork, so the options show no chain picker.
-        self.checks.require(
+        require(
             await account_page.locator("#chain_select").count() == 0,
             message="the options show a chain picker with one chain enabled",
         )
@@ -521,7 +509,7 @@ class FrontPageForm:
         await account_page.click("#accepted_coins_button")
         coin_toggles = account_page.locator('[data-testid^="accepted_coin_toggle_"]')
         await expect(coin_toggles.first).to_be_visible()
-        await self.pages.check_open_sheets_fit_the_screen(account_page, what="the coins sheet on /")
+        await check_open_sheets_fit_the_screen(account_page, what="the coins sheet on /")
         # Tick the wanted coins first, then untick the rest: the picker keeps at least one ticked.
         for wanted in (True, False):
             for coin_toggle in await coin_toggles.all():
@@ -534,7 +522,7 @@ class FrontPageForm:
             for coin_toggle in await coin_toggles.all()
             if await coin_toggle.get_attribute("aria-pressed") == "true"
         ]
-        self.checks.require(
+        require(
             sorted(ticked_assets) == sorted(entry.assets),
             message=f"account form coins {ticked_assets}, wanted {entry.assets}",
         )
@@ -559,7 +547,7 @@ class FrontPageForm:
         await visitor_page.goto(f"{self.public_base_url}/")
         await expect(visitor_page.locator("#account_sheet_trigger")).to_have_text("Sign in")
         await expect(visitor_page.locator("#create_button")).to_be_enabled()
-        self.checks.require(
+        require(
             await visitor_page.locator("#account_tab_new").count() == 0,
             message="a signed-out visitor sees the account tab bar",
         )
@@ -568,7 +556,7 @@ class FrontPageForm:
         await visitor_page.get_by_test_id("quick_amount_1").click()
         await visitor_page.click("#create_button")
         await expect(visitor_page.locator("#receiver_address_error")).to_contain_text("wallet address")
-        self.checks.require(
+        require(
             await visitor_page.locator("#add_note_button").count() == 0,
             message="the note is offered before the address is valid",
         )
@@ -596,21 +584,21 @@ class FrontPageForm:
             usdc_option_box["x"] + usdc_option_box["width"] / 2, usdc_option_box["y"] + usdc_option_box["height"] / 2
         )
         await visitor_page.wait_for_timeout(600)
-        self.checks.require(
+        require(
             await usdc_option.get_attribute("aria-checked") == "false",
             message="a tap through the share Drawer selected a coin",
         )
         if await visitor_page.get_by_test_id("creator_share_overlay").count() == 0:
             await visitor_page.click("#reopen_share_overlay_button")
             await expect(visitor_page.get_by_test_id("creator_share_overlay")).to_be_visible()
-        await self.pages.close_share_overlay_and_check_payer_preview(visitor_page)
+        await close_share_overlay_and_check_payer_preview(visitor_page)
         await self.run.take_screenshot(visitor_page, moment="visitor_payer_preview")
         await usdc_option.click()
         await expect(visitor_page.locator("#pay_with_coin_button")).to_be_disabled()
         await visitor_page.click("#coin_choice_back_button")
         await visitor_page.reload()
         await expect(visitor_page.locator("#reopen_share_overlay_button")).to_be_visible(timeout=30_000)
-        self.checks.require(
+        require(
             await visitor_page.get_by_test_id("creator_share_overlay").count() == 0,
             message="a reload reopened the share Drawer",
         )
@@ -618,7 +606,7 @@ class FrontPageForm:
         await visitor_page.wait_for_url(f"{self.public_base_url}/")
         await expect(visitor_page.locator("#amount_input")).to_have_value("5")
         await expect(visitor_page.locator("#accepted_coins_summary")).to_have_text(f"{self.native_symbol}, USDC, USDT")
-        self.checks.require(
+        require(
             await visitor_page.locator("#receiver_address_input").input_value() == "", message="Back kept the receiver"
         )
         # "Make another" goes back to a form that keeps the receiver.
@@ -629,9 +617,9 @@ class FrontPageForm:
         await expect(visitor_page.locator("#receiver_address_input")).to_have_value(receiver_address)
         await self.run.take_screenshot(visitor_page, moment="visitor_make_another_keeps_receiver")
         await visitor_page.context.close()
-        unpicked_invoice = await self.api.read_public_invoice(self.pages.read_invoice_id(link_url))
-        self.checks.require(unpicked_invoice["status"] == "awaiting_asset", message="the maker's taps committed a coin")
-        self.checks.require(
+        unpicked_invoice = await self.api.read_public_invoice(read_invoice_id(link_url))
+        require(unpicked_invoice["status"] == "awaiting_asset", message="the maker's taps committed a coin")
+        require(
             unpicked_invoice["chain"] is None and unpicked_invoice["asset"] is None,
             message=f"before the pick: network {unpicked_invoice['chain']}, coin {unpicked_invoice['asset']}",
         )

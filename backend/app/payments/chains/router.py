@@ -8,7 +8,7 @@ from app.lifespan.dependencies import ResourcesDependency
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import ChainListResponse
 from app.payments.chains.service import ChainsService
-from app.shared.path_params import API_PREFIX
+from app.shared.configuration import API_PREFIX
 
 chains_router = APIRouter(prefix=API_PREFIX, tags=["chains"])
 

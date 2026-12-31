@@ -11,15 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads
 from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chains.holder_balance_reader import HolderBalanceReader
+from app.payments.chains.holder_balance_reader import read_holder_balances
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import select_sweepable_balances
 from app.payments.invoices.reconciliation_service import InvoiceReconciliationService
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.decimal_amount_formatter import format_base_units
 
 # Deposits per page of the database read.
 DEPOSITS_PER_PAGE = 1_000
@@ -31,7 +31,6 @@ class DepositBalanceReconciliationService:
         self.invoice_reconciliation_service = InvoiceReconciliationService(session)
         self.settlement_service = SettlementService(session, operator_key_addresses=wiring.operator_key_addresses)
         self.static_deposit_readings_service = StaticDepositReadingsService(session, redis=redis, wiring=wiring)
-        self.holder_balance_reader = HolderBalanceReader()
 
     async def read_finalized_balances(
         self, chain: EVMChainConfiguration, *, holder_addresses: Sequence[str]
@@ -41,7 +40,7 @@ class DepositBalanceReconciliationService:
         async def read_on(endpoint: EVMRPCEndpoint) -> tuple[BlockHeads, list[dict[str, int | None]]]:
             # Heads and balances from one endpoint: another may not know the pinned block hash.
             block_heads = await endpoint.read_block_heads()
-            return block_heads, await self.holder_balance_reader.read_holder_balances(
+            return block_heads, await read_holder_balances(
                 endpoint,
                 holder_addresses=holder_addresses,
                 assets=chain.assets,
@@ -54,8 +53,7 @@ class DepositBalanceReconciliationService:
     def describe_holdings(self, chain: EVMChainConfiguration, *, held_by_symbol: dict[str, int]) -> str:
         """Coin by coin in the chain's order ("1.5 USDC, 2 POL")."""
         return ", ".join(
-            f"{DecimalAmountFormatter().format_base_units(held_by_symbol[asset.symbol], decimals=asset.decimals)} "
-            f"{asset.symbol}"
+            f"{format_base_units(held_by_symbol[asset.symbol], decimals=asset.decimals)} {asset.symbol}"
             for asset in chain.assets
             if asset.symbol in held_by_symbol
         )

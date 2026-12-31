@@ -43,14 +43,9 @@ from app.payments.settlements.models import (
 from app.payments.settlements.operator_key_service import OperatorKeyService
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation, RefundOffer
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.decimal_amount_formatter import format_base_units
 
 logger = structlog.get_logger(__name__)
-
-REFUND_OFFER_LIFETIME = timedelta(minutes=15)
-# A live offer with this much left is handed back instead of a new one, so a caller cannot void the nonce a payer is
-# signing; a newer one never deletes it either (2026-10-09).
-REFUND_OFFER_REUSE_MINIMUM_REMAINING = timedelta(minutes=5)
 
 
 def build_operation_value(operation: OutgoingOperation) -> OperationValue:
@@ -316,7 +311,7 @@ class SettlementService:
                 f"Invoice: {invoice_id}",
                 f"Deposit address: {deposit_address}",
                 f"Token: {token_line}",
-                f"Amount: {amount_base_units} base units ({DecimalAmountFormatter().format_base_units(amount_base_units, decimals=asset.decimals)} {asset.symbol})",
+                f"Amount: {amount_base_units} base units ({format_base_units(amount_base_units, decimals=asset.decimals)} {asset.symbol})",
                 f"Recipient: {recipient_address}",
                 f"Nonce: {nonce}",
                 f"Expires: {expires_at.isoformat().replace('+00:00', 'Z')}",
@@ -345,7 +340,7 @@ class SettlementService:
         never deleted, so another caller cannot void the one a payer is signing. Two live offers
         cannot pay twice: the refund rechecks the sender's refundable amount under the invoice lock."""
         now = datetime.now(UTC)
-        expires_at = (now + REFUND_OFFER_LIFETIME).replace(microsecond=0)
+        expires_at = (now + timedelta(minutes=15)).replace(microsecond=0)
         offers: list[RefundOfferValue] = []
         for sender_address, amount_base_units in amount_by_sender.items():
             await self.repository.delete_expired_unconsumed_offers(invoice_id, sender_address=sender_address, now=now)
@@ -356,7 +351,9 @@ class SettlementService:
                 live_offer is not None
                 and live_offer.amount_base_units == amount_base_units
                 and live_offer.asset_symbol == asset.symbol
-                and live_offer.expires_at - now >= REFUND_OFFER_REUSE_MINIMUM_REMAINING
+                # A live offer with this much left is handed back instead of a new one, so a caller cannot void the
+                # nonce a payer is signing; a newer one never deletes it either (2026-10-09).
+                and live_offer.expires_at - now >= timedelta(minutes=5)
             ):
                 offers.append(build_refund_offer_value(live_offer))
                 continue

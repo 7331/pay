@@ -6,6 +6,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.payments.chains.models import ChainConfiguration
 from app.payments.settlements.configuration import LOCAL_FORK_CHAIN_KEYS
 
+WEBHOOK_DELIVERY_INTERVAL_SECONDS = 2.0
+DISCORD_TEST_MESSAGE_EVENT_TYPE = "discord.test"
+# An invoice callback's stored message id: the prefix and the account event's public id (unique beside the webhook's
+# own row).
+INVOICE_CALLBACK_MESSAGE_ID_PREFIX = "callback_"
+UNEXPLAINED_RATE_LIMIT_PAUSE_SECONDS = 600.0
+WEBHOOK_URL_MAXIMUM_LENGTH = 2048
+# A week: a reminder rarer than that is no reminder.
+OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM = 168
+
+
 # One request to a webhook receiver or to Discord.
 ATTEMPT_TIMEOUT_SECONDS = 15.0
 

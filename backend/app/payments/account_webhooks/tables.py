@@ -21,13 +21,11 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
+from app.payments.account_webhooks.configuration import WEBHOOK_URL_MAXIMUM_LENGTH
 from app.shared.identifiers import generate_public_id
 
-WEBHOOK_URL_MAXIMUM_LENGTH = 2048
 ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX = "whd_"
 DISCORD_WEBHOOK_ID_MAXIMUM_LENGTH = 32
-# A week: a reminder rarer than that is no reminder.
-OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM = 168
 
 
 class AccountWebhookEndpoint(Base):

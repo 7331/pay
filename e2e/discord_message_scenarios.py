@@ -4,9 +4,10 @@ import re
 import secrets
 
 from account_passkey_session import PASSKEY_STEP_TIMEOUT_MILLISECONDS, AccountSettingsPage
+from configuration import DISCORD_DELETED_WEBHOOK_ID, SCENARIO_TIMEOUT_SECONDS
 from eth_account import Account
-from fork_stack import DISCORD_DELETED_WEBHOOK_ID, ForkStack
-from gateway_api import SCENARIO_TIMEOUT_SECONDS
+from flow_checks import require
+from fork_stack import ForkStack
 from json_documents import JSONDocuments
 from playwright.async_api import Browser, CDPSession, Page, Route, expect
 
@@ -25,7 +26,6 @@ class OperatorPasskeyPage:
         self.cdp_session = cdp_session
         self.authenticator_id = authenticator_id
         self.public_base_url = stack.addresses.public_base_url
-        self.checks = stack.checks
         self.api = stack.api
         self.http_client = stack.http_client
         self.compose = stack.compose
@@ -35,13 +35,11 @@ class OperatorPasskeyPage:
         """The operator's account lost its only passkey with the browser that signed it up: the operator mints an
         enrollment link from the shell and the page adds a passkey through it, which signs the page in on /settings."""
         session_reply = await self.http_client.get(f"{self.api.url}/sessions/current", headers=self.api.account_headers)
-        self.checks.require(
-            session_reply.status_code == 200, message=f"GET /sessions/current: {session_reply.status_code}"
-        )
+        require(session_reply.status_code == 200, message=f"GET /sessions/current: {session_reply.status_code}")
         exit_code, output = await self.compose.run_operator_cli(
             "mint-passkey-enrollment-link", session_reply.json()["username"]
         )
-        self.checks.require(exit_code == 0, message=f"mint-passkey-enrollment-link exited {exit_code}")
+        require(exit_code == 0, message=f"mint-passkey-enrollment-link exited {exit_code}")
         if (link_match := re.search(r"/enroll-passkey#([A-Za-z0-9_-]{43})", output)) is None:
             raise AssertionError("mint-passkey-enrollment-link printed no link")
         await self.page.goto(f"{self.public_base_url}/enroll-passkey#{link_match.group(1)}")
@@ -77,25 +75,21 @@ class OperatorPasskeyPage:
         passkeys_reply = await self.http_client.get(
             f"{self.api.url}/account/passkeys", headers=self.api.account_headers
         )
-        self.checks.require(
-            passkeys_reply.status_code == 200, message=f"GET /account/passkeys: {passkeys_reply.status_code}"
-        )
+        require(passkeys_reply.status_code == 200, message=f"GET /account/passkeys: {passkeys_reply.status_code}")
         remaining_passkeys = passkeys_reply.json()["items"]
-        self.checks.require(
-            len(remaining_passkeys) == 2, message=f"{len(remaining_passkeys)} passkeys left, expected 2"
-        )
+        require(len(remaining_passkeys) == 2, message=f"{len(remaining_passkeys)} passkeys left, expected 2")
         events_reply = await self.http_client.get(f"{self.api.url}/events", headers=self.api.account_headers)
-        self.checks.require(events_reply.status_code == 200, message=f"GET /events: {events_reply.status_code}")
+        require(events_reply.status_code == 200, message=f"GET /events: {events_reply.status_code}")
         account_event_types = [event["type"] for event in events_reply.json()["items"]]
         for expected_type in ("account.passkey_enrolled_by_link", "account.passkey_added", "account.passkey_deleted"):
-            self.checks.require(
+            require(
                 expected_type in account_event_types, message=f"no {expected_type} event: {account_event_types[:10]}"
             )
         # The session alone no longer deletes a passkey: the old route is gone.
         delete_reply = await self.http_client.delete(
             f"{self.api.url}/account/passkeys/{remaining_passkeys[0]['id']}", headers=self.api.account_headers
         )
-        self.checks.require(
+        require(
             delete_reply.status_code == 405,
             message=f"DELETE /account/passkeys/{{id}} answered {delete_reply.status_code}",
         )
@@ -108,7 +102,7 @@ class OperatorPasskeyPage:
             json={"credential": approval_credential},
             headers=self.api.account_headers,
         )
-        self.checks.require(
+        require(
             replayed_reply.status_code == 400 and replayed_reply.json().get("detail") == "passkey_challenge_expired",
             message=f"replayed approval for new passkey options: {replayed_reply.status_code} {replayed_reply.text[:200]}",
         )
@@ -123,7 +117,7 @@ class OperatorPasskeyPage:
             json={"credential": approval_credential},
             headers=self.api.account_headers,
         )
-        self.checks.require(
+        require(
             deletion_reply.status_code == 400,
             message=f"addition approval sent to delete a passkey: {deletion_reply.status_code} {deletion_reply.text[:200]}",
         )
@@ -131,7 +125,7 @@ class OperatorPasskeyPage:
             f"{self.api.url}/account/passkeys/registration-options", json={}, headers=self.api.account_headers
         )
         # A request body that fails validation is 400 `validation_error` here (app/shared/exception_handlers.py), not 422.
-        self.checks.require(
+        require(
             unapproved_reply.status_code == 400 and unapproved_reply.json().get("detail") == "validation_error",
             message=f"new passkey options with no approval: {unapproved_reply.status_code} {unapproved_reply.text[:200]}",
         )
@@ -142,7 +136,6 @@ class DiscordMessageScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.api = stack.api
@@ -190,9 +183,7 @@ class DiscordMessageScenarios:
                         "note": note,
                     },
                 )
-                self.checks.require(
-                    reply.status_code == 201, message=f"create invoice: {reply.status_code} {reply.text}"
-                )
+                require(reply.status_code == 201, message=f"create invoice: {reply.status_code} {reply.text}")
                 invoice = reply.json()
                 invoice_id = str(invoice["id"])
                 payer = self.payer.address
@@ -223,27 +214,27 @@ class DiscordMessageScenarios:
                 )
                 paid_body = self.webhook_receiver.read_body(paid_record)
                 paid_content = str(paid_body["content"])
-                self.checks.require(
+                require(
                     paid_body["allowed_mentions"] == {"parse": []},
                     message=f"allowed_mentions {paid_body['allowed_mentions']}",
                 )
-                self.checks.require(
+                require(
                     paid_content.startswith("**Paid**: 5.00 USD (5.00 USDC)") and f"/i/{invoice_id}" in paid_content,
                     message=f"Paid content: {paid_content}",
                 )
-                self.checks.require(
+                require(
                     "\\@everyone \\*discord\\* \\<\\@123\\>" in paid_content,
                     message=f"note not escaped: {paid_content}",
                 )
-                self.checks.require(
+                require(
                     all("0x" not in self.read_discord_content(record) for record in active_records),
                     message="an address in a message",
                 )
-                self.checks.require(
+                require(
                     all(str(record["user_agent"]).startswith("DiscordBot (") for record in active_records),
                     message="a message without a DiscordBot User-Agent",
                 )
-                self.checks.require(
+                require(
                     all(f"thread_id={DISCORD_ACTIVE_THREAD_ID}" in str(record["path"]) for record in active_records),
                     message="a message to the active webhook without its thread id",
                 )
@@ -268,14 +259,14 @@ class DiscordMessageScenarios:
                 test_reply = await self.http_client.post(
                     f"{self.api.url}/account/discord-webhook/test-messages", headers=account_headers
                 )
-                self.checks.require(
+                require(
                     test_reply.status_code == 400,
                     message=f"test message to a deleted webhook: {test_reply.status_code}",
                 )
                 deleted_records = self.read_discord_records(
                     await self.webhook_receiver.read_records(), discord_webhook_id=DISCORD_DELETED_WEBHOOK_ID
                 )
-                self.checks.require(
+                require(
                     len(deleted_records) == 1,
                     message=f"{len(deleted_records)} requests to the deleted webhook, expected 1",
                 )
@@ -315,7 +306,7 @@ class DiscordMessageScenarios:
         finally:
             await operator_browser_context.close()
         exit_code, output = await self.compose.run_operator_cli("record-operator-alert", "--kind", "backup_failed")
-        self.checks.require(exit_code == 0, message=f"record-operator-alert exited {exit_code}: {output[-500:]}")
+        require(exit_code == 0, message=f"record-operator-alert exited {exit_code}: {output[-500:]}")
         records = await self.webhook_receiver.wait_for_records(
             description="the operator alert's Discord message",
             condition=lambda records: any(
@@ -330,30 +321,26 @@ class DiscordMessageScenarios:
         )
         alert_body = self.webhook_receiver.read_body(alert_record)
         alert_content = str(alert_body["content"])
-        self.checks.require(
+        require(
             alert_body["allowed_mentions"] == {"parse": []},
             message=f"alert allowed_mentions {alert_body['allowed_mentions']}",
         )
-        self.checks.require(
+        require(
             alert_content.startswith("**Needs the operator** (host, backup failed): The hourly Postgres backup"),
             message=f"alert content: {alert_content}",
         )
-        self.checks.require(
-            alert_body["username"] == "pay-7331", message=f"alert username {alert_body.get('username')}"
-        )
-        self.checks.require(
+        require(alert_body["username"] == "pay-7331", message=f"alert username {alert_body.get('username')}")
+        require(
             alert_content.endswith(
                 f"Reminder every 1 h while it lasts (Settings, Discord) · {self.stack.addresses.public_base_url}/activity"
             ),
             message=f"alert content: {alert_content}",
         )
-        self.checks.require(
+        require(
             "`journalctl -u pay-7331-backup`" in alert_content,
             message=f"alert command not left as code: {alert_content}",
         )
-        self.checks.require(
-            len(alert_content) <= 2000 and "0x" not in alert_content, message=f"alert content: {alert_content}"
-        )
+        require(len(alert_content) <= 2000 and "0x" not in alert_content, message=f"alert content: {alert_content}")
         return alert_content
 
     async def set_discord_webhook_in_settings(

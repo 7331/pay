@@ -6,31 +6,51 @@ from datetime import timedelta
 import re
 from typing import Annotated
 
-from fastapi import HTTPException
-import httpx
-from pydantic import SecretStr
 import typer
-import uvloop
+lazy from fastapi import HTTPException
+lazy import httpx
+lazy from pydantic import SecretStr
+lazy import uvloop
 
-from app.cli_commands.coin_logo_downloader import CoinLogoDownloader
-from app.cli_commands.command_argument_reader import CommandArgumentReader
-from app.cli_commands.invoice_commands import InvoiceCommands
-from app.cli_commands.operator_key_commands import OperatorKeyCommands
-from app.cli_commands.reconciliation_command import ReconciliationCommand
-from app.cli_commands.treasury_commands import TreasuryCommands
-from app.config import LoggingSettings
-from app.lifespan.cli_resources_opener import CLIResourcesOpener
-from app.payments.accounts.account_passkey_service import AccountPasskeyService
-from app.payments.accounts.service import AccountService
-from app.payments.chain_watcher.enums import HostOperatorAlertKind, OperatorAlertOutcome
-from app.payments.chain_watcher.operator_alert_recorder import (
-    HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER,
-    OperatorAlertRecorder,
+lazy from app.cli_commands.command_argument_reader import (
+    get_enabled_chain,
+    read_checksum_address,
+    require_chain_with_operator_keys,
 )
-from app.payments.invoices.configuration import InvoiceConfigurationReader
-from app.payments.invoices.models import DepositRecoveryRequest
-from app.payments.settlements.models import ReconciliationFinding
-from app.shared.logging_configurator import configure_logging
+lazy from app.cli_commands.invoice_commands import (
+    list_refunds_needing_owner,
+    read_logged_invoice_creations,
+    record_stray_payment_from_transaction,
+    recover_deposits,
+    settle_refund_needing_owner,
+    sweep_invoice,
+    sweep_static_deposit_address,
+)
+lazy from app.cli_commands.operator_key_commands import (
+    fill_abandoned_nonces,
+    list_operator_keys,
+    retire_operator_key,
+    unfreeze_operator_key,
+)
+lazy from app.cli_commands.reconciliation_command import reconcile_chains
+lazy from app.cli_commands.treasury_commands import (
+    create_treasury_safe,
+    execute_treasury_setup,
+    print_treasury_setup_transactions,
+    print_treasury_status,
+    read_owner_private_key,
+)
+lazy from app.lifespan.cli_resources_opener import open_cli_database
+lazy from app.payments.accounts.account_passkey_service import AccountPasskeyService
+lazy from app.payments.accounts.service import AccountService
+lazy from app.payments.chain_watcher.configuration import HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER
+lazy from app.payments.chain_watcher.enums import HostOperatorAlertKind, OperatorAlertOutcome
+lazy from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
+lazy from app.payments.invoices.configuration import read_invoice_settings
+lazy from app.payments.invoices.models import DepositRecoveryRequest
+lazy from app.payments.settlements.models import ReconciliationFinding
+lazy from app.shared.configuration import LoggingSettings
+lazy from app.shared.logging_configurator import configure_logging
 
 cli_application = typer.Typer(no_args_is_help=True, add_completion=False)
 refunds_application = typer.Typer(no_args_is_help=True, help="Refunds that wait for the owner (needs_owner).")
@@ -83,15 +103,6 @@ def read_transaction_hash(transaction_hash: str | None) -> str | None:
     return transaction_hash.lower()
 
 
-@cli_application.command("download-coin-logos")
-def download_coin_logos_command(
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
-) -> None:
-    """Write each configured asset's logo to frontend/public/coin_logos/ from CoinGecko's token list (by hand)."""
-    with printed_errors():
-        CoinLogoDownloader().download_coin_logos(chain)
-
-
 @cli_application.command("recover-deposit")
 def recover_deposit_command(
     invoice_id: Annotated[str | None, typer.Option(help="inv_...", show_default=False)] = None,
@@ -113,7 +124,7 @@ def recover_deposit_command(
             raise typer.BadParameter(
                 "give either --from-log or --invoice-id with --destination and --chain", param_hint="--from-log"
             )
-        if not (recovery_requests := InvoiceCommands().read_logged_invoice_creations(from_log)):
+        if not (recovery_requests := read_logged_invoice_creations(from_log)):
             typer.echo("no invoice_create line naming a deposit address in that log", err=True)
             raise typer.Exit(1)
     elif invoice_id is not None and destination is not None and chain is not None:
@@ -124,7 +135,7 @@ def recover_deposit_command(
         raise typer.BadParameter(
             "give --invoice-id, --destination and --chain, or --from-log", param_hint="--invoice-id"
         )
-    if not uvloop.run(InvoiceCommands().recover_deposits(recovery_requests)):
+    if not uvloop.run(recover_deposits(recovery_requests)):
         raise typer.Exit(1)
 
 
@@ -142,7 +153,7 @@ def sweep_invoice_command(
 ) -> None:
     """Clear ``sweep_blocked`` and record a sweep of the invoice's deposit, without the ``--skip-token`` ones."""
     with printed_errors():
-        uvloop.run(InvoiceCommands().sweep_invoice(invoice_id, skipped_asset_symbols=skip_token))
+        uvloop.run(sweep_invoice(invoice_id, skipped_asset_symbols=skip_token))
 
 
 @cli_application.command("sweep-static-deposit-address")
@@ -164,7 +175,7 @@ def sweep_static_deposit_address_command(
     """Clear a static deposit address's ``sweep_blocked`` and record a sweep, without its skipped tokens."""
     with printed_errors():
         uvloop.run(
-            InvoiceCommands().sweep_static_deposit_address(
+            sweep_static_deposit_address(
                 static_deposit_address_id,
                 skipped_asset_symbols=skip_token,
                 clears_skipped_tokens=clear_skipped_tokens,
@@ -182,12 +193,12 @@ def record_stray_payment_from_transaction_command(
 ) -> None:
     """Record money in a coin an invoice did not ask for from its transaction, so it goes back by itself."""
     with printed_errors(tells_chain_errors=True):
-        uvloop.run(InvoiceCommands().record_stray_payment_from_transaction(transaction_hash, chain_key=chain))
+        uvloop.run(record_stray_payment_from_transaction(transaction_hash, chain_key=chain))
 
 
 @refunds_application.command("list-needing-owner")
 def list_refunds_needing_owner_command() -> None:
-    uvloop.run(InvoiceCommands().list_refunds_needing_owner())
+    uvloop.run(list_refunds_needing_owner())
 
 
 @refunds_application.command("mark-paid")
@@ -204,7 +215,7 @@ def mark_refund_paid_command(
 ) -> None:
     with printed_errors(tells_chain_errors=True):
         uvloop.run(
-            InvoiceCommands().settle_refund_needing_owner(
+            settle_refund_needing_owner(
                 operation_id, paid_transaction_hash=transaction_hash, nonce_taking_transaction_hash=None
             )
         )
@@ -226,7 +237,7 @@ def mark_refund_unpaid_command(
     """Mark a refund failed, freeing its reserved amount, once another transaction provably took its nonce."""
     with printed_errors(tells_chain_errors=True):
         uvloop.run(
-            InvoiceCommands().settle_refund_needing_owner(
+            settle_refund_needing_owner(
                 operation_id, paid_transaction_hash=None, nonce_taking_transaction_hash=nonce_taken_by
             )
         )
@@ -234,7 +245,7 @@ def mark_refund_unpaid_command(
 
 async def mint_passkey_enrollment_link(username: str, *, lifetime: timedelta) -> SecretStr:
     async with (
-        CLIResourcesOpener().open_cli_database() as resources,
+        open_cli_database() as resources,
         resources.database.session_factory() as session,
         session.begin(),
     ):
@@ -260,8 +271,8 @@ def reconcile_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Read-only check of everything that needs the operator; exit 1 when anything does."""
-    CommandArgumentReader().get_enabled_chain(chain)
-    if not uvloop.run(ReconciliationCommand().reconcile(chain)):
+    get_enabled_chain(chain)
+    if not uvloop.run(reconcile_chains(chain)):
         raise typer.Exit(1)
 
 
@@ -274,8 +285,8 @@ async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str
         message=f"{message} ({detail})" if detail else message,
         columns={"kind": kind.value},
     )
-    invoice_settings = InvoiceConfigurationReader().read_invoice_settings()
-    async with CLIResourcesOpener().open_cli_database() as resources:
+    invoice_settings = read_invoice_settings()
+    async with open_cli_database() as resources:
         outcome = await OperatorAlertRecorder(
             session_factory=resources.database.session_factory,
             invoice_settings=invoice_settings,
@@ -322,8 +333,8 @@ def list_keys_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Every operator key of the chain with its state, balances and allowances; exit 1 when one needs the operator."""
-    CommandArgumentReader().require_chain_with_operator_keys(chain)
-    if not uvloop.run(OperatorKeyCommands().list_keys(chain)):
+    require_chain_with_operator_keys(chain)
+    if not uvloop.run(list_operator_keys(chain)):
         raise typer.Exit(1)
 
 
@@ -333,13 +344,9 @@ def retire_key_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """No new work for the key; what it holds goes back to the configured treasury Safe."""
-    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    require_chain_with_operator_keys(chain)
     with printed_errors():
-        uvloop.run(
-            OperatorKeyCommands().retire_key(
-                chain, operator_address=CommandArgumentReader().read_checksum_address(address, option_name="--address")
-            )
-        )
+        uvloop.run(retire_operator_key(chain, operator_address=read_checksum_address(address, option_name="--address")))
 
 
 @operator_keys_application.command("unfreeze-key")
@@ -351,12 +358,12 @@ def unfreeze_key_command(
     """Active again after a freeze, only when that use was the owner's own."""
     if not reason.strip():
         raise typer.BadParameter("say why", param_hint="--reason")
-    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    require_chain_with_operator_keys(chain)
     with printed_errors():
         uvloop.run(
-            OperatorKeyCommands().unfreeze_key(
+            unfreeze_operator_key(
                 chain,
-                operator_address=CommandArgumentReader().read_checksum_address(address, option_name="--address"),
+                operator_address=read_checksum_address(address, option_name="--address"),
                 reason=reason,
             )
         )
@@ -369,11 +376,9 @@ def fill_abandoned_nonces_command(
 ) -> None:
     """Use each nonce a frozen key was handed but never used, with a 0-value transfer to itself; exit 1 when not all
     of them mined in time."""
-    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    require_chain_with_operator_keys(chain)
     if not uvloop.run(
-        OperatorKeyCommands().fill_abandoned_nonces(
-            chain, operator_address=CommandArgumentReader().read_checksum_address(address, option_name="--address")
-        )
+        fill_abandoned_nonces(chain, operator_address=read_checksum_address(address, option_name="--address"))
     ):
         raise typer.Exit(1)
 
@@ -384,14 +389,12 @@ def create_safe_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Create the treasury Safe (the watcher sends it from the refund key); prints its address."""
-    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    require_chain_with_operator_keys(chain)
     with printed_errors():
         uvloop.run(
-            TreasuryCommands().create_safe(
+            create_treasury_safe(
                 chain,
-                owner_address=CommandArgumentReader().read_checksum_address(
-                    owner_address, option_name="--owner-address"
-                ),
+                owner_address=read_checksum_address(owner_address, option_name="--owner-address"),
             )
         )
 
@@ -401,9 +404,9 @@ def setup_transactions_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """The setup still missing, as a Safe Transaction Builder batch file on stdout."""
-    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    require_chain_with_operator_keys(chain)
     with printed_errors():
-        uvloop.run(TreasuryCommands().print_setup_transactions(chain))
+        uvloop.run(print_treasury_setup_transactions(chain))
 
 
 @treasury_application.command("execute-setup")
@@ -415,10 +418,10 @@ def execute_setup_command(
 ) -> None:
     """Send the setup batch with the owner's key. Fork e2e and test Safes only: a Safe holding real money is set up
     in the Safe app from ``setup-transactions``, its owner key never on this host."""
-    CommandArgumentReader().require_chain_with_operator_keys(chain)
-    owner_private_key = TreasuryCommands().read_owner_private_key(owner_key_environment_variable)
+    require_chain_with_operator_keys(chain)
+    owner_private_key = read_owner_private_key(owner_key_environment_variable)
     with printed_errors():
-        succeeded = uvloop.run(TreasuryCommands().execute_setup(chain, owner_private_key=owner_private_key))
+        succeeded = uvloop.run(execute_treasury_setup(chain, owner_private_key=owner_private_key))
     if not succeeded:
         raise typer.Exit(1)
 
@@ -428,9 +431,9 @@ def status_command(
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """The Safe's owners, module, delegates and balances and each key's allowance; exit 1 when something is missing."""
-    CommandArgumentReader().require_chain_with_operator_keys(chain)
+    require_chain_with_operator_keys(chain)
     with printed_errors():
-        healthy = uvloop.run(TreasuryCommands().print_status(chain))
+        healthy = uvloop.run(print_treasury_status(chain))
     if not healthy:
         raise typer.Exit(1)
 

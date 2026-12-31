@@ -6,24 +6,23 @@ from unittest.mock import patch
 from fastapi.exceptions import RequestValidationError
 from pydantic import JsonValue, ValidationError
 
-from app.config import read_application_settings
 from app.payments.invoice_schedules.configuration import InvoiceScheduleSettings
 from app.payments.invoice_schedules.models import CreateScheduleRequest
-from app.payments.invoices.configuration import InvoiceConfigurationReader
-from app.payments.invoices.invoice_rules import InvoiceRules
+from app.payments.invoices.configuration import find_operator_alert_account_id, read_invoice_settings
+from app.payments.invoices.invoice_rules import check_invoice_terms, check_metadata, read_time_near_now
 from app.payments.invoices.models import CreateInvoiceRequest, SetMoneroWalletRequest
 from app.payments.payment_links.models import CreatePaymentLinkRequest
+from app.shared.configuration import read_application_settings
 
 
 class ConfigurationTests(TestCase):
     def test_operator_accounts_preserve_order_and_bigint_range(self) -> None:
-        reader = InvoiceConfigurationReader()
         with patch.dict(os.environ, {"PAY_INVOICE_SALT_SEED": "ab" * 32}, clear=True):
-            self.assertIsNone(reader.find_operator_alert_account_id(reader.read_invoice_settings()))
+            self.assertIsNone(find_operator_alert_account_id(read_invoice_settings()))
             os.environ["PAY_OPERATOR_ACCOUNT_IDS"] = " 07, , 2, 9223372036854775807,"
-            settings = reader.read_invoice_settings()
+            settings = read_invoice_settings()
             self.assertEqual(settings.operator_account_ids, (7, 2, 2**63 - 1))
-            self.assertEqual(reader.find_operator_alert_account_id(settings), 7)
+            self.assertEqual(find_operator_alert_account_id(settings), 7)
 
     def test_bad_operator_accounts_stop_startup(self) -> None:
         for value in ("1,1", "1, 01", "0", "-2", "1.5", "1_2", "\N{FULLWIDTH DIGIT TWO}", str(2**63)):
@@ -34,7 +33,7 @@ class ConfigurationTests(TestCase):
                 ),
                 self.assertRaisesRegex(ValueError, "PAY_OPERATOR_ACCOUNT_IDS"),
             ):
-                InvoiceConfigurationReader().read_invoice_settings()
+                read_invoice_settings()
 
     def test_public_origin_is_checked_and_trimmed_at_startup(self) -> None:
         with patch.dict(os.environ, {"DATABASE_URL": "local", "REDIS_URL": "local"}, clear=True):
@@ -70,11 +69,10 @@ class InvoiceInputTests(TestCase):
             CreatePaymentLinkRequest.model_validate({**terms, "quantity": 3, "metadata": {}})
 
     def test_shop_links_require_an_http_host_on_all_three_requests(self) -> None:
-        rules = InvoiceRules()
         price = {"amount": "5", "currency": "USD"}
         url = "https://[::1]:8000/back?a=%2F&b=3"
         invoice = CreateInvoiceRequest.model_validate({"price": price, "success_url": url})
-        rules.check_invoice_terms(invoice)
+        check_invoice_terms(invoice)
         self.assertEqual(invoice.success_url, url)
         for invalid in ("data:text/plain,abc", "javascript:alert(1)", "https://:443", "https://[:::]", "http://["):
             requests = (
@@ -90,13 +88,12 @@ class InvoiceInputTests(TestCase):
             )
             for field, request in requests:
                 with self.subTest(field=field, url=invalid), self.assertRaises(RequestValidationError) as failure:
-                    rules.check_invoice_terms(request)
+                    check_invoice_terms(request)
                 self.assertEqual(failure.exception.errors()[0]["loc"], ("body", field))
                 self.assertNotIn(invalid, str(failure.exception))
 
     def test_invalid_metadata_names_the_field_without_echoing_its_contents(self) -> None:
-        rules = InvoiceRules()
-        rules.check_metadata({"order": ["x" * 500, None, 0]})
+        check_metadata({"order": ["x" * 500, None, 0]})
         invalid_metadata: list[dict[str, JsonValue]] = [
             {"order": [{"bad\x00key": 1}]},
             {"order": ["x" * 501]},
@@ -105,16 +102,15 @@ class InvoiceInputTests(TestCase):
         ]
         for metadata in invalid_metadata:
             with self.subTest(), self.assertRaises(RequestValidationError) as failure:
-                rules.check_metadata(metadata)
+                check_metadata(metadata)
             self.assertEqual(failure.exception.errors()[0]["loc"], ("body", "metadata"))
             self.assertNotIn("order", str(failure.exception))
 
     def test_naive_times_are_utc_and_extreme_years_name_the_field(self) -> None:
-        rules = InvoiceRules()
         now = datetime.now(UTC)
-        self.assertEqual(rules.read_time_near_now(now.replace(tzinfo=None), field="starts_at"), now)
+        self.assertEqual(read_time_near_now(now.replace(tzinfo=None), field="starts_at"), now)
         with self.assertRaises(RequestValidationError) as failure:
-            rules.read_time_near_now(now + timedelta(days=2000), field="ends_at")
+            read_time_near_now(now + timedelta(days=2000), field="ends_at")
         self.assertEqual(failure.exception.errors()[0]["loc"], ("body", "ends_at"))
 
     def test_view_key_is_checked_and_masked(self) -> None:

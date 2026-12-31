@@ -4,9 +4,16 @@ for one slot or one pick, and an invoice is paid and swept on the network picked
 from decimal import Decimal
 import re
 
-from browser_pages import BrowserScenarioRun, GatewayPages
+from browser_pages import (
+    BrowserScenarioRun,
+    close_share_overlay_and_check_payer_preview,
+    expect_pay_with_coin_button_text,
+    read_invoice_id,
+    wait_for_status,
+)
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
+from flow_checks import require
 from fork_chains import ForkChain
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
@@ -14,7 +21,6 @@ from network_choice import NetworkChoice, NetworkChoicePages
 from playwright.async_api import Browser, Locator, Page, Route, expect
 
 COIN_TOGGLE_PREFIX = "accepted_coin_toggle_"
-SLOWED_BLOCK_SECONDS = 10
 
 
 class NetworkPageScenarios:
@@ -24,13 +30,11 @@ class NetworkPageScenarios:
     def __init__(self, stack: ForkStack, *, browser: Browser) -> None:
         self.stack = stack
         self.browser = browser
-        self.checks = stack.checks
         self.api = stack.api
         self.database = stack.database
         self.public_base_url = stack.addresses.public_base_url
         self.polygon = stack.chains.polygon
         self.arbitrum = stack.chains.arbitrum
-        self.pages = GatewayPages()
         self.choice = NetworkChoice(stack)
         self.choice_pages = NetworkChoicePages(stack)
         self.documents = JSONDocuments()
@@ -56,12 +60,10 @@ class NetworkPageScenarios:
                 "note": "Mixed e2e: the last one",
             },
         )
-        self.checks.require(
-            link_reply.status_code == 201, message=f"payment link: {link_reply.status_code} {link_reply.text}"
-        )
+        require(link_reply.status_code == 201, message=f"payment link: {link_reply.status_code} {link_reply.text}")
         link_id = str(link_reply.json()["id"])
         link_url = f"{self.public_base_url}/l/{link_id}"
-        self.checks.require(
+        require(
             sorted(self.choice.list_offered_pairs(link_reply.json()))
             == sorted([(self.polygon.chain_key, "USDC"), (self.arbitrum.chain_key, "USDC")]),
             message="the link's payment options",
@@ -76,48 +78,44 @@ class NetworkPageScenarios:
         )
         statuses = [reply.status_code for reply in replies]
         self.stack.log.write("link_race", statuses=statuses, codes=[reply.json().get("detail") for reply in replies])
-        self.checks.require(
-            sorted(statuses) == [201, 400], message=f"two networks racing for the last slot answered {statuses}"
-        )
+        require(sorted(statuses) == [201, 400], message=f"two networks racing for the last slot answered {statuses}")
         winning_reply = next(reply for reply in replies if reply.status_code == 201)
         losing_reply = next(reply for reply in replies if reply.status_code == 400)
-        self.checks.require(
-            losing_reply.json()["detail"] == "sold_out", message=f"the losing request: {losing_reply.text}"
-        )
+        require(losing_reply.json()["detail"] == "sold_out", message=f"the losing request: {losing_reply.text}")
         holder_invoice_id = str(winning_reply.json()["id"])
         winning_chain = self.polygon if statuses[0] == 201 else self.arbitrum
-        self.checks.require(
+        require(
             self.documents.read_value(winning_reply.json(), "chain", "id") == winning_chain.chain_key,
             message=f"holder chain {winning_reply.json()['chain']}",
         )
-        self.checks.require(
+        require(
             (await self.choice.read_invoice_row(holder_invoice_id))["chain_key"] == winning_chain.chain_key,
             message="holder stored chain",
         )
         invoice_count = await self.database.run_sql(
             f"SELECT count(*) FROM invoices WHERE payment_link_id = '{link_id}'"  # noqa: S608
         )
-        self.checks.require(invoice_count == "1", message=f"the link has {invoice_count} invoices, wanted 1")
+        require(invoice_count == "1", message=f"the link has {invoice_count} invoices, wanted 1")
 
         # The slot stays held while the holder's invoice is open and unpaid.
         held_link = await self.api.read_payment_link(link_id)
-        self.checks.require(
+        require(
             held_link["status"] == "all_taken" and held_link["slots_held"] == 1 and held_link["slots_left"] == 0,
             message=f"held link {held_link['status']} {held_link['slots_held']} {held_link['slots_left']}",
         )
-        self.checks.require(held_link["paid_count"] == 0, message=f"paid_count {held_link['paid_count']}")
+        require(held_link["paid_count"] == 0, message=f"paid_count {held_link['paid_count']}")
         for chain in (self.polygon, self.arbitrum):
             late_reply = await self.stack.http_client.post(
                 slot_url, json={"asset_symbol": "USDC", "chain_id": chain.chain_key}
             )
-            self.checks.require(
+            require(
                 late_reply.status_code == 400 and late_reply.json()["detail"] == "sold_out",
                 message=f"{chain.name}: {late_reply.status_code}",
             )
         payer_page = await run.open_phone_page()
         await payer_page.goto(link_url)
         await expect(payer_page.get_by_test_id("payment_link_status")).to_have_text("All taken for now", timeout=30_000)
-        self.checks.require(
+        require(
             await payer_page.locator('[data-testid^="coin_option_"]').count() == 0,
             message="an all-taken link shows coins",
         )
@@ -126,12 +124,12 @@ class NetworkPageScenarios:
 
         # Zero-pay expiry frees it (the deadline moved like polygon_fork_flow's late scenario; the watcher expires it).
         expired_invoice = await self.database.expire_invoice_now(holder_invoice_id)
-        self.checks.require(
+        require(
             not expired_invoice["has_late_payment"] and not expired_invoice["payments"],
             message="the holder's invoice saw money",
         )
         freed_link = await self.api.read_payment_link(link_id)
-        self.checks.require(
+        require(
             freed_link["status"] == "open" and freed_link["slots_held"] == 0 and freed_link["slots_left"] == 1,
             message=f"freed link {freed_link['status']} {freed_link['slots_held']} {freed_link['slots_left']}",
         )
@@ -140,7 +138,7 @@ class NetworkPageScenarios:
         await payer_page.reload()
         await expect(payer_page.get_by_test_id("payment_link_status")).to_have_text("Choose how to pay", timeout=30_000)
         await self.choice_pages.check_network_rows_side_by_side(payer_page, symbol="USDC")
-        self.checks.require(
+        require(
             await payer_page.get_by_test_id("invoice_deposit_address").count() == 0,
             message="a link page shows an address",
         )
@@ -151,19 +149,17 @@ class NetworkPageScenarios:
         await payer_page.wait_for_url(re.compile(r"/i/inv_"))
         await expect(payer_page.get_by_test_id("invoice_deposit_address")).to_be_visible(timeout=30_000)
         await self.choice_pages.check_phone_page_fits(payer_page, description="the taken slot's send screen")
-        taken_invoice_id = self.pages.read_invoice_id(payer_page.url)
+        taken_invoice_id = read_invoice_id(payer_page.url)
         taken_invoice = await self.api.read_invoice(taken_invoice_id)
-        self.checks.require(
+        require(
             self.documents.read_value(taken_invoice, "chain", "id") == self.arbitrum.chain_key,
             message=f"taken chain {taken_invoice['chain']}",
         )
-        self.checks.require(
+        require(
             taken_invoice["payment_link_id"] == link_id,
             message=f"taken invoice link {taken_invoice['payment_link_id']}",
         )
-        self.checks.require(
-            (await self.api.read_payment_link(link_id))["slots_held"] == 1, message="the freed slot was not taken"
-        )
+        require((await self.api.read_payment_link(link_id))["slots_held"] == 1, message="the freed slot was not taken")
         await run.take_screenshot(payer_page, moment="link_freed_slot_taken_send_screen")
         await payer_page.context.close()
         run.check_no_page_errors()
@@ -188,31 +184,31 @@ class NetworkPageScenarios:
         )
         statuses = [reply.status_code for reply in replies]
         self.stack.log.write("pick_race", statuses=statuses, codes=[reply.json().get("detail") for reply in replies])
-        self.checks.require(sorted(statuses) == [200, 400], message=f"two picks at once answered {statuses}")
+        require(sorted(statuses) == [200, 400], message=f"two picks at once answered {statuses}")
         losing_reply = next(reply for reply in replies if reply.status_code == 400)
-        self.checks.require(
+        require(
             losing_reply.json()["detail"] == "asset_already_picked", message=f"the losing pick: {losing_reply.text}"
         )
         winning_chain = self.polygon if statuses[0] == 200 else self.arbitrum
         losing_chain = self.arbitrum if winning_chain is self.polygon else self.polygon
         won = await self.api.read_public_invoice(invoice_id)
-        self.checks.require(
+        require(
             self.documents.read_value(won, "chain", "id") == winning_chain.chain_key,
             message=f"the invoice moved to {won['chain']}",
         )
         deposit_address = won["deposit_address"]
-        self.checks.require(
+        require(
             deposit_address is not None and won["status"] == "awaiting_payment",
             message=f"after the race {won['status']}",
         )
         for chain in (losing_chain, winning_chain):
             again = await self.choice.pick_pair(invoice_id, chain=chain)
-            self.checks.require(
+            require(
                 again.status_code == 400 and again.json()["detail"] == "asset_already_picked",
                 message=f"a repeat pick on {chain.name}: {again.status_code} {again.text}",
             )
         still = await self.choice.read_invoice_row(invoice_id)
-        self.checks.require(
+        require(
             still["chain_key"] == winning_chain.chain_key and still["deposit_address"] == deposit_address,
             message=f"row {still}",
         )
@@ -225,7 +221,7 @@ class NetworkPageScenarios:
         first_page, stale_page = await run.open_phone_page(), await run.open_phone_page()
         for page in (first_page, stale_page):
             await page.goto(str(tab_invoice["url"]))
-            await self.pages.wait_for_status(page, title="Choose how to pay", timeout_milliseconds=30_000)
+            await wait_for_status(page, title="Choose how to pay", timeout_milliseconds=30_000)
             await self.choice_pages.check_network_rows_side_by_side(page, symbol="USDC")
         # The stale tab's 3-second polls wait unanswered (its own requests, held in the browser), so it cannot learn of
         # the pick.
@@ -239,12 +235,12 @@ class NetworkPageScenarios:
         await expect(stale_page.get_by_role("alert")).to_contain_text(
             "A coin was already picked for this invoice", timeout=30_000
         )
-        self.checks.require(
+        require(
             await stale_page.get_by_test_id("invoice_deposit_address").count() == 0,
             message="the tab that picked too late shows an address",
         )
         await run.take_screenshot(stale_page, moment="stale_tab_error")
-        self.checks.require(
+        require(
             self.documents.read_value(await self.api.read_public_invoice(tab_invoice_id), "chain", "id")
             == self.arbitrum.chain_key,
             message="tab race winner",
@@ -254,17 +250,15 @@ class NetworkPageScenarios:
             await held_poll.continue_()
         await stale_page.unroute_all(behavior="ignoreErrors")
         await stale_page.reload()
-        await self.pages.expect_pay_with_coin_button_text(
-            stale_page, asset_symbol="USDC", chain_name=self.arbitrum.display_name
-        )
+        await expect_pay_with_coin_button_text(stale_page, asset_symbol="USDC", chain_name=self.arbitrum.display_name)
         await expect(stale_page.get_by_test_id("coin_choice_footnote")).to_have_text(
             f"Send on {self.arbitrum.display_name} only."
         )
-        self.checks.require(
+        require(
             await stale_page.locator('[data-testid^="coin_option_"]').count() == 1,
             message="the reloaded tab still offers both networks",
         )
-        self.checks.require(
+        require(
             await stale_page.get_by_test_id("invoice_deposit_address").count() == 0,
             message="an address shows before the confirm tap",
         )
@@ -281,16 +275,16 @@ class NetworkPageScenarios:
         """A pick that comes too late is a 400 the browser logs as a console error; any other page error fails the
         run."""
         unexpected = [error for error in run.page_errors if "status of 400" not in error]
-        self.checks.require(not unexpected, message=f"the pages reported errors: {unexpected}")
+        require(not unexpected, message=f"the pages reported errors: {unexpected}")
 
     async def scenario_visitor_invoice_paid_in_arbitrum_usdc_and_swept(self) -> dict[str, object]:
         """A visitor's `/` invoice, the payer picks Arbitrum USDC: confirming, paid, swept."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="arbitrum_pay")
         destination = Account.create().address
         link_url = await self.create_invoice_as_visitor_on_front_page(run, destination=destination)
-        invoice = await self.api.read_public_invoice(self.pages.read_invoice_id(link_url))
+        invoice = await self.api.read_public_invoice(read_invoice_id(link_url))
         pairs = self.choice.list_offered_pairs(invoice)
-        self.checks.require(
+        require(
             (self.polygon.chain_key, "USDC") in pairs and (self.arbitrum.chain_key, "USDC") in pairs,
             message=f"offered {pairs}",
         )
@@ -354,13 +348,13 @@ class NetworkPageScenarios:
         """A payer on `/i/...` at 390 px: both networks' USDC side by side with no address, the pick, the forward
         button, the send screen, a USDC transfer on ``chain`` ("Confirming" then "Paid"), the final sweep on ``chain``
         only."""
-        invoice_id = self.pages.read_invoice_id(link_url)
+        invoice_id = read_invoice_id(link_url)
         await self.choice.check_nothing_to_pay_to_before_the_pick(await self.api.read_public_invoice(invoice_id))
         payer_page = await run.open_phone_page()
         await payer_page.goto(link_url)
-        await self.pages.wait_for_status(payer_page, title="Choose how to pay", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Choose how to pay", timeout_milliseconds=30_000)
         await self.choice_pages.check_network_rows_side_by_side(payer_page, symbol="USDC")
-        self.checks.require(
+        require(
             await payer_page.get_by_test_id("invoice_deposit_address").count() == 0,
             message="an address shows before the pick",
         )
@@ -371,43 +365,43 @@ class NetworkPageScenarios:
         await run.take_screenshot(payer_page, moment=f"{chain.name}_picked_forward_button")
         deposit_address = await self.choice_pages.commit_pick_and_read_deposit(payer_page)
         invoice = await self.api.read_public_invoice(invoice_id)
-        self.checks.require(
+        require(
             deposit_address == invoice["deposit_address"],
             message=f"page {deposit_address}, API {invoice['deposit_address']}",
         )
-        self.checks.require(
+        require(
             self.documents.read_value(invoice, "chain", "id") == chain.chain_key,
             message=f"picked chain {invoice['chain']}",
         )
-        self.checks.require(
+        require(
             (await self.choice.read_invoice_row(invoice_id))["chain_key"] == chain.chain_key,
             message="stored chain after the pick",
         )
         await self.choice_pages.check_phone_page_fits(payer_page, description="the send screen")
         await run.take_screenshot(payer_page, moment=f"{chain.name}_send_screen")
         base_units = self.chain.to_base_units(str(invoice["amount_due"]), decimals=6)
-        self.checks.require(
+        require(
             base_units == 5 * self.network.usdc_base_units, message=f"a $5 USDC invoice asks {base_units} base units"
         )
         await self.stack.clients[chain.chain_key].fund_with_usdc(payer.address, base_units=base_units)
         try:
             if slows_the_chain:
                 # Blocks every few seconds: the payment is mined, seen at `latest`, and final two blocks later.
-                await self.stack.clients[chain.chain_key].call("evm_setIntervalMining", SLOWED_BLOCK_SECONDS)
+                await self.stack.clients[chain.chain_key].call("evm_setIntervalMining", 10)
             payment_hash = await self.stack.clients[chain.chain_key].send_transaction(
                 sender=payer.address,
                 to=chain.usdc_address,
                 data=self.chain.build_erc20_transfer_data(deposit_address, base_units=base_units),
             )
             if slows_the_chain:
-                await self.pages.wait_for_status(payer_page, title="Confirming", timeout_milliseconds=60_000)
+                await wait_for_status(payer_page, title="Confirming", timeout_milliseconds=60_000)
                 await expect(payer_page.get_by_test_id("invoice_confirming_amount")).to_contain_text("USDC received")
                 await self.choice_pages.check_phone_page_fits(payer_page, description="the confirming screen")
                 await run.take_screenshot(payer_page, moment=f"{chain.name}_confirming")
         finally:
             await self.stack.clients[chain.chain_key].resume_mining()
         await self.stack.clients[chain.chain_key].wait_for_receipt(payment_hash)
-        await self.pages.wait_for_status(payer_page, title="Paid", timeout_milliseconds=90_000)
+        await wait_for_status(payer_page, title="Paid", timeout_milliseconds=90_000)
         await self.choice_pages.check_phone_page_fits(payer_page, description="the paid screen")
         await run.take_screenshot(payer_page, moment=f"{chain.name}_paid")
         await payer_page.context.close()
@@ -425,18 +419,18 @@ class NetworkPageScenarios:
         invoice = await self.api.wait_for_invoice(
             invoice_id, description="final sweep", condition=self.api.is_last_sweep_final, signed_out=True
         )
-        self.checks.require(invoice["status"] == "paid", message=f"{invoice_id} status {invoice['status']}")
-        self.checks.require(
+        require(invoice["status"] == "paid", message=f"{invoice_id} status {invoice['status']}")
+        require(
             self.documents.read_value(invoice, "chain", "id") == chain.chain_key,
             message=f"{invoice_id} chain {invoice['chain']}",
         )
         amount_base_units = self.chain.to_base_units(str(invoice["amount_due"]), decimals=6)
         destination_balance = await self.stack.clients[chain.chain_key].read_usdc_balance(destination)
-        self.checks.require(
+        require(
             destination_balance == amount_base_units, message=f"destination holds {destination_balance} on {chain.name}"
         )
         other_balance = await self.stack.clients[other_chain.chain_key].read_usdc_balance(destination)
-        self.checks.require(other_balance == 0, message=f"destination holds {other_balance} on {other_chain.name}")
+        require(other_balance == 0, message=f"destination holds {other_balance} on {other_chain.name}")
         sweep_hash = str(self.documents.read_value(invoice, "sweeps", -1, "transaction_hash"))
         await self.check_transaction_succeeded_only_on(payment_hash, chain=chain, other_chain=other_chain)
         await self.check_transaction_succeeded_only_on(sweep_hash, chain=chain, other_chain=other_chain)
@@ -455,9 +449,9 @@ class NetworkPageScenarios:
         self, transaction_hash: str, *, chain: ForkChain, other_chain: ForkChain
     ) -> None:
         status = await self.read_transaction_status(transaction_hash, chain=chain)
-        self.checks.require(status == "0x1", message=f"{transaction_hash} on {chain.name}: status {status}")
+        require(status == "0x1", message=f"{transaction_hash} on {chain.name}: status {status}")
         other_status = await self.read_transaction_status(transaction_hash, chain=other_chain)
-        self.checks.require(
+        require(
             other_status is None, message=f"{transaction_hash} also exists on {other_chain.name}: status {other_status}"
         )
 
@@ -489,8 +483,8 @@ class NetworkPageScenarios:
         await account_page.fill("#receiver_address_input", destination)
         await account_page.click("#create_button")
         link_url = await run.read_link_from_share_overlay(account_page, who="maker")
-        await self.pages.close_share_overlay_and_check_payer_preview(account_page)
-        invoice_id = self.pages.read_invoice_id(link_url)
+        await close_share_overlay_and_check_payer_preview(account_page)
+        invoice_id = read_invoice_id(link_url)
         invoice = await self.api.read_invoice(invoice_id)
         expected_pairs = [
             (self.polygon.chain_key, "USDC"),
@@ -498,7 +492,7 @@ class NetworkPageScenarios:
             (self.arbitrum.chain_key, "ETH"),
             (self.arbitrum.chain_key, "USDT"),
         ]
-        self.checks.require(
+        require(
             sorted(self.choice.list_offered_pairs(invoice)) == sorted(expected_pairs),
             message=f"offered {self.choice.list_offered_pairs(invoice)}",
         )
@@ -509,7 +503,7 @@ class NetworkPageScenarios:
             chain_key: chain_settings["accepted_assets"]
             for chain_key, chain_settings in session["chain_settings"].items()
         }
-        self.checks.require(saved_assets == wanted, message=f"saved coins {saved_assets}")
+        require(saved_assets == wanted, message=f"saved coins {saved_assets}")
         # A new visit to `/` starts from what was saved.
         await account_page.goto(f"{self.public_base_url}/")
         await expect(account_page.locator("#accepted_coins_summary")).to_have_text(
@@ -520,9 +514,9 @@ class NetworkPageScenarios:
         await account_page.context.close()
         payer_page = await run.open_phone_page()
         await payer_page.goto(link_url)
-        await self.pages.wait_for_status(payer_page, title="Choose how to pay", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Choose how to pay", timeout_milliseconds=30_000)
         row_keys = await self.choice_pages.list_coin_rows(payer_page)
-        self.checks.require(
+        require(
             sorted(row_keys) == sorted(f"coin_option_{symbol}_{chain_key}" for chain_key, symbol in expected_pairs),
             message=f"the payer's rows {row_keys}",
         )
@@ -568,26 +562,26 @@ class NetworkPageScenarios:
         await run.take_screenshot(account_page, moment="coin_priced_arbitrum")
         await account_page.click("#create_button")
         link_url = await run.read_link_from_share_overlay(account_page, who="maker")
-        invoice_id = self.pages.read_invoice_id(link_url)
+        invoice_id = read_invoice_id(link_url)
         invoice = await self.api.read_invoice(invoice_id)
-        self.checks.require(
+        require(
             self.documents.read_value(invoice, "chain", "id") == self.arbitrum.chain_key,
             message=f"coin-priced invoice chain {invoice['chain']}",
         )
-        self.checks.require(
+        require(
             self.documents.read_value(invoice, "asset", "symbol") == "USDC",
             message=f"coin-priced invoice asset {invoice['asset']}",
         )
-        self.checks.require(
+        require(
             invoice["price"] == {"amount": "5", "currency": "USDC"},
             message=f"coin-priced invoice price {invoice['price']}",
         )
         # A coin-priced invoice may ask its amount only once the payer's tap starts the quote.
-        self.checks.require(
+        require(
             invoice["amount_due"] is None or Decimal(str(invoice["amount_due"])) == 5,
             message=f"coin-priced amount {invoice['amount_due']}",
         )
-        self.checks.require(
+        require(
             (await self.choice.read_invoice_row(invoice_id))["chain_key"] == self.arbitrum.chain_key,
             message="coin-priced stored chain",
         )
@@ -616,7 +610,7 @@ class NetworkPageScenarios:
                 for coin_toggle in await self.list_coin_toggles(account_page, chain_key=chain_key)
                 if await coin_toggle.get_attribute("aria-pressed") == "true"
             ]
-            self.checks.require(
+            require(
                 sorted(ticked) == sorted(wanted_symbols),
                 message=f"{chain_key} ticked {ticked}, wanted {wanted_symbols}",
             )

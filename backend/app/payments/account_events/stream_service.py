@@ -29,18 +29,10 @@ from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-# About one watcher tick (chains.toml `poll_interval_seconds`).
-POLL_INTERVAL_SECONDS = 2.0
-BACKLOG_EVENT_COUNT = 50
 EVENTS_PER_POLL = 200
-# Events one connection may have waiting; a page that falls further behind is closed and reconnects.
-STREAM_QUEUE_EVENT_COUNT = 1000
 # Ids are taken at insert and committed later, so a lower id can appear after a higher one was sent: every read
 # re-reads this window and skips what it already sent.
 LATE_COMMIT_WINDOW = timedelta(minutes=2)
-MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION = 3
-STREAM_SLOT_LEASE_SECONDS = 60
-STREAM_SLOT_RENEW_INTERVAL_SECONDS = 20
 
 # KEYS[1] = the session's sorted set. ARGV: [1] the stream's slot id, [2] lease (ms), [3] most open streams, [4] 1 to
 # claim a slot (not past the cap), 0 to renew one (re-added if it lapsed). Returns 1 when the slot is held, else 0.
@@ -110,7 +102,7 @@ class AccountEventStreamService:
 
     async def renew_stream_slot_until_cancelled(self, account_session_id: int, *, stream_slot_id: str) -> None:
         while True:
-            await asyncio.sleep(STREAM_SLOT_RENEW_INTERVAL_SECONDS)
+            await asyncio.sleep(20)
             await self.run_slot_script(account_session_id, stream_slot_id=stream_slot_id, step=StreamSlotStep.RENEW)
 
     async def release_stream_slot(self, account_session_id: int, *, stream_slot_id: str) -> None:
@@ -128,8 +120,10 @@ class AccountEventStreamService:
                 keys=[self.build_stream_slots_key(account_session_id)],
                 args=[
                     stream_slot_id,
-                    STREAM_SLOT_LEASE_SECONDS * 1000,
-                    MAXIMUM_OPEN_STREAMS_PER_ACCOUNT_SESSION,
+                    # The lease outlives two missed renewals (one every 20 s).
+                    60 * 1000,
+                    # Most streams one session may have open.
+                    3,
                     1 if step is StreamSlotStep.CLAIM else 0,
                 ],
             )
@@ -142,7 +136,8 @@ class AccountEventStreamService:
 
     @asynccontextmanager
     async def subscribe_account(self, account_access: AccountAccess) -> AsyncGenerator[asyncio.Queue[AccountEvent]]:
-        queue: asyncio.Queue[AccountEvent] = asyncio.Queue(maxsize=STREAM_QUEUE_EVENT_COUNT)
+        # Events one connection may have waiting; a page that falls further behind is closed and reconnects.
+        queue: asyncio.Queue[AccountEvent] = asyncio.Queue(maxsize=1000)
         self.account_access_by_queue[queue] = account_access
         self.subscriber_present.set()
         try:
@@ -249,7 +244,7 @@ class AccountEventStreamService:
         if last_event_id is None:
             async with self.session_factory() as session, session.begin():
                 latest_events = await AccountEventRepository(session=session).list_latest_account_events(
-                    account_id, limit=BACKLOG_EVENT_COUNT
+                    account_id, limit=50
                 )
             return None, latest_events, True
         page = await self.read_account_events_after(

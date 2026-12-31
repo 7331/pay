@@ -11,12 +11,11 @@ from urllib.parse import SplitResult, urlsplit
 
 from fastapi import HTTPException
 
+from app.payments.account_webhooks.configuration import WEBHOOK_URL_MAXIMUM_LENGTH
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason
 from app.payments.account_webhooks.models import CheckedReceiverAddress
-from app.payments.account_webhooks.tables import WEBHOOK_URL_MAXIMUM_LENGTH
 from app.shared.enums import RequestErrorCode
 
-RESOLVE_TIMEOUT_SECONDS = 5.0
 DEFAULT_PORTS = {"https": 443, "http": 80}
 
 
@@ -78,7 +77,7 @@ class WebhookURLChecker:
             return AccountWebhookFailureReason.UNRESOLVABLE_HOST
         port = parts.port if parts.port is not None else DEFAULT_PORTS[parts.scheme]
         try:
-            async with asyncio.timeout(RESOLVE_TIMEOUT_SECONDS):
+            async with asyncio.timeout(5.0):
                 address_infos = await asyncio.get_running_loop().getaddrinfo(
                     hostname, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
                 )

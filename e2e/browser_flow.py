@@ -11,6 +11,7 @@ from functools import partial
 import sys
 import time
 
+from flow_checks import require, wait_until
 from flow_command import FlowCommand, Scenarios
 from fork_stack import ForkStack
 from payer_page_scenarios import PayerPageScenarios
@@ -34,7 +35,6 @@ class BrowserScenarios:
         self.quantity_link_page = QuantityLinkPageScenarios(stack, browser=browser)
         self.settings_page = SettingsPageScenarios(stack, browser=browser)
         self.stack = stack
-        self.checks = stack.checks
 
     def scenarios(self) -> Scenarios:
         in_order = [
@@ -58,14 +58,14 @@ class BrowserScenarios:
         # An earlier scenario's watcher pause may already have raised it, and then this stop counts as the same problem.
         count_silence_alerts = partial(self.stack.database.count_operator_alerts, kind="watcher_not_ticking")
         earlier_alert_count = await count_silence_alerts()
-        self.checks.require(
+        require(
             earlier_alert_count == 0,
             message=f"{earlier_alert_count} watcher_not_ticking alerts before the watcher stopped",
         )
         started = time.monotonic()
         await self.stack.watcher.stop()
         try:
-            await self.checks.wait_until(
+            await wait_until(
                 count_silence_alerts,
                 description="watcher_not_ticking alert",
                 timeout_seconds=WATCHER_SILENT_ALERT_TIMEOUT_SECONDS,
@@ -73,7 +73,7 @@ class BrowserScenarios:
         finally:
             await self.stack.compose.run("up", "-d", "--wait", "watcher")
         alert_count = await count_silence_alerts()
-        self.checks.require(alert_count == 1, message=f"{alert_count} watcher_not_ticking alerts recorded, not 1")
+        require(alert_count == 1, message=f"{alert_count} watcher_not_ticking alerts recorded, not 1")
         alert_seconds = f"{time.monotonic() - started:.0f}"
         self.stack.log.write("watcher_not_ticking_alert_recorded", seconds=alert_seconds)
         return {"alert_seconds": alert_seconds}

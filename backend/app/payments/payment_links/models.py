@@ -15,8 +15,6 @@ from app.payments.invoices.models import (
 from app.payments.payment_links.enums import PaymentLinkStatus
 from app.shared.models import APIRequest, APIResponse
 
-MAXIMUM_PAYMENT_LINK_QUANTITY = 1000
-
 
 class PaymentLinkPriceRequest(APIRequest):
     """What each payer's invoice asks, in ``USD`` or ``EUR`` (in any case): a coin-priced link is not offered."""
@@ -32,7 +30,7 @@ class CreatePaymentLinkRequest(InvoiceTermsRequest):
         description="The networks the payer picks from, in order, each with its coins, or null for the account's saved"
         " coins there. Left out or null, every enabled EVM network with the account's saved coins.",
     )
-    quantity: int = Field(ge=1, le=MAXIMUM_PAYMENT_LINK_QUANTITY)
+    quantity: int = Field(ge=1, le=1000)
 
 
 class PaymentLinkPublicResponse(APIResponse):

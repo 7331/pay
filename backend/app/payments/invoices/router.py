@@ -42,10 +42,11 @@ from app.payments.invoices.models import (
 )
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.settlements.enums import SettlementErrorCode
+from app.shared.configuration import API_PREFIX, DEFAULT_PAGE_LIMIT
 from app.shared.enums import RequestErrorCode
 from app.shared.models import SINGLE_LINE_PATTERN
-from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, DEFAULT_PAGE_LIMIT, InvoiceIDPath, PageCursor, PageLimit
+from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.path_parameters import InvoiceIDPath, PageCursor, PageLimit
 
 invoices_router = APIRouter(prefix=API_PREFIX, tags=["invoices"])
 # The account's Monero wallet routes, session only. Here, not in accounts or monero_wallets: the view reads this
@@ -102,7 +103,7 @@ class SVGImageResponse(Response):
 @invoices_router.post(
     "/public/invoices",
     status_code=201,
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         InvoiceErrorCode.DESTINATION_REQUIRED,
         *INVOICE_CREATION_ERRORS,
         AccountErrorCode.ORIGIN_MISMATCH,
@@ -129,7 +130,7 @@ async def create_public_invoice(
 @invoices_router.post(
     "/invoices",
     status_code=201,
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *INVOICE_CREATION_ERRORS,
         RequestErrorCode.CALLBACK_URL_NEEDS_WEBHOOK,
         RequestErrorCode.WEBHOOK_URL_INVALID,
@@ -161,7 +162,7 @@ async def create_account_invoice(
 
 @invoices_router.get(
     "/invoices",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.CONFLICTING_FIELDS, RequestErrorCode.CURSOR_INVALID
     ),
 )
@@ -195,9 +196,7 @@ async def list_account_invoices(
 @invoices_router.get(
     "/invoices/export.csv",
     response_class=CSVStreamingResponse,
-    responses=ErrorResponseDescriber().describe_error_responses(
-        RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.TIME_RANGE_INVALID
-    ),
+    responses=describe_error_responses(RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.TIME_RANGE_INVALID),
 )
 async def export_account_invoices_csv(
     *,
@@ -219,9 +218,7 @@ async def export_account_invoices_csv(
     )
 
 
-@invoices_router.get(
-    "/invoices/{invoice_id}", responses=ErrorResponseDescriber().describe_error_responses(*PUBLIC_INVOICE_ERRORS)
-)
+@invoices_router.get("/invoices/{invoice_id}", responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS))
 async def read_account_invoice(
     invoice_id: InvoiceIDPath,
     *,
@@ -236,7 +233,7 @@ async def read_account_invoice(
 
 @invoices_router.post(
     "/invoices/{invoice_id}/cancel",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         AccountErrorCode.ORIGIN_MISMATCH,
         InvoiceErrorCode.INVOICE_CANCELLED,
@@ -258,7 +255,7 @@ async def cancel_invoice(
 
 @invoices_router.post(
     "/invoices/{invoice_id}/accept-partial-payment",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         AccountErrorCode.ORIGIN_MISMATCH,
         InvoiceErrorCode.INVOICE_NOT_UNDERPAID,
@@ -278,7 +275,7 @@ async def accept_partial_payment(
 
 @invoices_router.post(
     "/invoices/{invoice_id}/refunds",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         AccountErrorCode.ORIGIN_MISMATCH,
         RequestErrorCode.AMOUNT_INVALID,
@@ -308,9 +305,7 @@ async def create_account_refund(
     )
 
 
-@invoices_router.get(
-    "/public/invoices/{invoice_id}", responses=ErrorResponseDescriber().describe_error_responses(*PUBLIC_INVOICE_ERRORS)
-)
+@invoices_router.get("/public/invoices/{invoice_id}", responses=describe_error_responses(*PUBLIC_INVOICE_ERRORS))
 async def read_public_invoice(
     invoice_id: InvoiceIDPath, *, response: Response, invoice_service: InvoiceServiceDependency
 ) -> InvoicePublicResponse:
@@ -321,7 +316,7 @@ async def read_public_invoice(
 @invoices_router.get(
     "/public/invoices/{invoice_id}/qr.svg",
     response_class=SVGImageResponse,
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PUBLIC_INVOICE_ERRORS, InvoiceErrorCode.ASSET_NOT_PICKED, ChainErrorCode.CHAIN_NOT_ENABLED
     ),
 )
@@ -335,7 +330,7 @@ async def read_invoice_qr_code(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/payment-option",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED,
         InvoiceErrorCode.INVOICE_CANCELLED,
@@ -364,7 +359,7 @@ async def choose_invoice_payment_option(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/quote",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         InvoiceErrorCode.QUOTE_NOT_REFRESHABLE,
         InvoiceErrorCode.QUOTE_BLOCKED_BY_REFUND,
@@ -382,7 +377,7 @@ async def refresh_invoice_quote(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/payment-checks",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         InvoiceErrorCode.ASSET_NOT_PICKED,
         ChainErrorCode.CHAIN_NOT_ENABLED,
@@ -405,7 +400,7 @@ async def check_invoice_payment(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/refund-offers",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         InvoiceErrorCode.REFUND_RECEIVER_PAID_DIRECTLY,
         InvoiceErrorCode.REFUND_TOO_EARLY,
@@ -425,7 +420,7 @@ async def create_refund_offers(
 
 @invoices_router.post(
     "/public/invoices/{invoice_id}/refund-requests",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *PUBLIC_INVOICE_ERRORS,
         SettlementErrorCode.REFUND_SIGNATURE_INVALID,
         SettlementErrorCode.REFUND_OFFER_NOT_FOUND,
@@ -452,9 +447,7 @@ async def request_refund(
 # The account's Monero wallet
 
 
-@monero_wallet_router.get(
-    "/account/monero-wallet", responses=ErrorResponseDescriber().describe_error_responses(*MONERO_CHAIN_ERRORS)
-)
+@monero_wallet_router.get("/account/monero-wallet", responses=describe_error_responses(*MONERO_CHAIN_ERRORS))
 async def read_account_monero_wallet(
     *,
     response: Response,
@@ -470,7 +463,7 @@ async def read_account_monero_wallet(
 
 @monero_wallet_router.post(
     "/account/monero-wallet/change-options",
-    responses=ErrorResponseDescriber().describe_error_responses(*MONERO_CHAIN_ERRORS, AccountErrorCode.ORIGIN_MISMATCH),
+    responses=describe_error_responses(*MONERO_CHAIN_ERRORS, AccountErrorCode.ORIGIN_MISMATCH),
 )
 async def create_account_monero_wallet_change_options(
     options_request: MoneroWalletChangeOptionsRequest,
@@ -488,7 +481,7 @@ async def create_account_monero_wallet_change_options(
 
 @monero_wallet_router.put(
     "/account/monero-wallet",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *MONERO_CHAIN_ERRORS,
         MoneroWalletErrorCode.MONERO_ADDRESS_INVALID,
         MoneroWalletErrorCode.MONERO_VIEW_KEY_MISMATCH,
@@ -523,7 +516,7 @@ async def set_account_monero_wallet(
 
 @monero_wallet_router.post(
     "/account/monero-wallet/lookahead-confirmations",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         *MONERO_CHAIN_ERRORS, AccountErrorCode.ORIGIN_MISMATCH, MoneroWalletErrorCode.MONERO_WALLET_MISSING
     ),
 )

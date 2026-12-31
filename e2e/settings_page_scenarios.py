@@ -2,7 +2,14 @@
 
 import re
 
-from browser_pages import BrowserScenarioRun, GatewayPages, ScenarioInvoices
+from browser_pages import (
+    BrowserScenarioRun,
+    ScenarioInvoices,
+    check_open_sheets_fit_the_screen,
+    read_invoice_id,
+    scrolls_sideways,
+)
+from flow_checks import require
 from fork_stack import ForkStack
 from json_documents import JSONDocuments
 from playwright.async_api import Browser, Page, ViewportSize, expect
@@ -31,11 +38,9 @@ class SettingsPageScenarios:
     def __init__(self, stack: ForkStack, *, browser: Browser) -> None:
         self.stack = stack
         self.browser = browser
-        self.checks = stack.checks
         self.network = stack.chain.network
         self.api = stack.api
         self.public_base_url = stack.addresses.public_base_url
-        self.pages = GatewayPages()
         self.documents = JSONDocuments()
         self.invoices = ScenarioInvoices(stack)
 
@@ -64,7 +69,7 @@ class SettingsPageScenarios:
                 lifetime_seconds=600,
                 underpayment_tolerance_percent="0.5",
             )
-            self.checks.require(
+            require(
                 explicit_invoice["underpayment_tolerance_percent"] == "0.5"
                 and abs(self.invoices.measure_lifetime_seconds(explicit_invoice) - 600) < 5,
                 message=f"an API invoice with its own terms: {explicit_invoice}",
@@ -89,7 +94,7 @@ class SettingsPageScenarios:
                     }
                 },
             )
-            self.checks.require(
+            require(
                 self.read_saved_terms(cleared) == {self.network.chain_key: (None, None)},
                 message=f"the defaults did not clear: {cleared}",
             )
@@ -100,8 +105,8 @@ class SettingsPageScenarios:
         await page.goto(f"{self.public_base_url}/settings")
         await expect(page.locator("#settings_accepted_coins_row")).to_be_visible(timeout=30_000)
         headings = [heading.strip() for heading in await page.locator("h2").all_inner_texts()]
-        self.checks.require(headings == SETTINGS_GROUP_HEADINGS, message=f"/settings groups read {headings}")
-        self.checks.require(not await self.pages.scrolls_sideways(page), message="/settings scrolls sideways at 375 px")
+        require(headings == SETTINGS_GROUP_HEADINGS, message=f"/settings groups read {headings}")
+        require(not await scrolls_sideways(page), message="/settings scrolls sideways at 375 px")
         await run.take_screenshot(page, moment="settings")
         for row_id in SETTINGS_SHEET_ROW_IDS:
             await page.click(f"#{row_id}")
@@ -109,7 +114,7 @@ class SettingsPageScenarios:
             if row_id == "settings_invoice_export_row":
                 await page.fill("#settings_invoice_export_from_input", "2026-10-01")
                 await page.fill("#settings_invoice_export_to_input", "2026-10-22")
-            await self.pages.check_open_sheets_fit_the_screen(page, what=f"{row_id}'s sheet")
+            await check_open_sheets_fit_the_screen(page, what=f"{row_id}'s sheet")
             await run.take_screenshot(page, moment=f"{row_id}_sheet")
             await page.keyboard.press("Escape")
             await expect(page.get_by_role("dialog")).to_have_count(0)
@@ -120,7 +125,7 @@ class SettingsPageScenarios:
         await page.click("#settings_accepted_coins_row")
         await expect(page.locator(f"#settings_chain_section_{self.network.chain_key}")).to_be_visible()
         await expect(page.locator(f"#settings_finality_note_{self.network.chain_key}")).to_contain_text("finalized")
-        self.checks.require(
+        require(
             await page.locator(f"#settings_confirmations_input_{self.network.chain_key}").count() == 0,
             message="an EVM network offers a confirmation count",
         )
@@ -133,12 +138,12 @@ class SettingsPageScenarios:
         await page.locator(f"#settings_underpayment_tolerance_percent_input_{self.network.chain_key}").fill(
             CHAIN_ACCURACY_PERCENT.replace(".", ",")
         )
-        await self.pages.check_open_sheets_fit_the_screen(page, what="the filled Coins sheet")
+        await check_open_sheets_fit_the_screen(page, what="the filled Coins sheet")
         await run.take_screenshot(page, moment="coins_sheet_filled")
         await page.click("#settings_save_accepted_coins_button")
         await expect(page.get_by_role("dialog")).to_have_count(0)
         session = await self.read_account_session()
-        self.checks.require(
+        require(
             self.read_saved_terms(session)
             == {self.network.chain_key: (CHAIN_LIFETIME_MINUTES * 60, CHAIN_ACCURACY_PERCENT)},
             message=f"the session after Save: {session}",
@@ -158,20 +163,20 @@ class SettingsPageScenarios:
         await expect(page.locator("#create_button")).to_be_enabled(timeout=30_000)
         await page.click("#invoice_options_button")
         await expect(page.locator("#lifetime_minutes_input")).to_have_attribute("placeholder", "Network default")
-        await self.pages.check_open_sheets_fit_the_screen(page, what="the options sheet on /")
+        await check_open_sheets_fit_the_screen(page, what="the options sheet on /")
         await page.click("#invoice_options_done_button")
         await expect(page.get_by_role("dialog")).to_have_count(0)
         await page.click("#accepted_coins_button")
         await expect(page.locator('[data-testid^="accepted_coin_toggle_"]').first).to_be_visible()
-        await self.pages.check_open_sheets_fit_the_screen(page, what="the coins sheet on /")
+        await check_open_sheets_fit_the_screen(page, what="the coins sheet on /")
         await page.keyboard.press("Escape")
         await expect(page.get_by_role("dialog")).to_have_count(0)
         await page.fill("#amount_input", "2")
         await page.click("#create_button")
         await page.wait_for_url(re.compile(r"/i/inv_"), timeout=30_000)
         await expect(page.get_by_test_id("creator_share_overlay")).to_be_visible()
-        await self.pages.check_open_sheets_fit_the_screen(page, what="the share Drawer")
-        return self.pages.read_invoice_id(page.url)
+        await check_open_sheets_fit_the_screen(page, what="the share Drawer")
+        return read_invoice_id(page.url)
 
     async def turn_only_network_off_and_on(self, page: Page, *, run: BrowserScenarioRun) -> None:
         """The Coins sheet's switch: with the one network off, / says where to turn it on and the API makes no invoice;
@@ -186,7 +191,7 @@ class SettingsPageScenarios:
             headers=self.api.account_headers,
             json={"price": {"amount": "2", "currency": "USD"}},
         )
-        self.checks.require(
+        require(
             reply.status_code == 400 and reply.json()["detail"] == "chain_turned_off",
             message=f"an invoice with every network off: {reply.status_code} {reply.text}",
         )
@@ -215,9 +220,9 @@ class SettingsPageScenarios:
                 "note": "Browser e2e: chain default link",
             },
         )
-        self.checks.require(link_reply.status_code == 201, message=f"link: {link_reply.status_code} {link_reply.text}")
+        require(link_reply.status_code == 201, message=f"link: {link_reply.status_code} {link_reply.text}")
         payment_link = link_reply.json()
-        self.checks.require(
+        require(
             payment_link["lifetime_seconds"] is None and payment_link["underpayment_tolerance_percent"] is None,
             message=f"a link made without terms reads {payment_link['lifetime_seconds']}, "
             f"{payment_link['underpayment_tolerance_percent']}",
@@ -226,15 +231,13 @@ class SettingsPageScenarios:
             f"{self.api.url}/public/payment-links/{payment_link['id']}/invoices",
             json={"asset_symbol": "USDC", "chain_id": self.network.chain_key},
         )
-        self.checks.require(slot_reply.status_code == 201, message=f"slot: {slot_reply.status_code} {slot_reply.text}")
+        require(slot_reply.status_code == 201, message=f"slot: {slot_reply.status_code} {slot_reply.text}")
         link_invoice = await self.api.read_invoice(str(slot_reply.json()["id"]))
         self.check_invoice_takes_chain_defaults(link_invoice, what="the link payer's invoice")
         close_reply = await self.stack.http_client.post(
             f"{self.api.url}/payment-links/{payment_link['id']}/close", headers=self.api.account_headers
         )
-        self.checks.require(
-            close_reply.status_code == 200, message=f"close link: {close_reply.status_code} {close_reply.text}"
-        )
+        require(close_reply.status_code == 200, message=f"close link: {close_reply.status_code} {close_reply.text}")
         return str(link_invoice["id"])
 
     async def check_chain_default_errors(self) -> None:
@@ -244,7 +247,7 @@ class SettingsPageScenarios:
             json={"chain_settings": {"no_such_chain": {"invoice_lifetime_seconds": 600}}},
             headers=self.api.account_headers,
         )
-        self.checks.require(
+        require(
             unknown_reply.status_code == 400 and unknown_reply.json()["detail"] == "chain_not_enabled",
             message=f"an unknown network answered {unknown_reply.status_code} {unknown_reply.text}",
         )
@@ -253,14 +256,14 @@ class SettingsPageScenarios:
             json={"chain_settings": {self.network.chain_key: {"underpayment_tolerance_percent": "5.01"}}},
             headers=self.api.account_headers,
         )
-        self.checks.require(
+        require(
             bounds_reply.status_code in {400, 422},
             message=f"5.01% answered {bounds_reply.status_code} {bounds_reply.text}",
         )
 
     def check_invoice_takes_chain_defaults(self, invoice: dict[str, object], *, what: str) -> None:
         window_seconds = self.invoices.measure_lifetime_seconds(invoice)
-        self.checks.require(
+        require(
             invoice["underpayment_tolerance_percent"] == CHAIN_ACCURACY_PERCENT
             and abs(window_seconds - CHAIN_LIFETIME_MINUTES * 60) < 5,
             message=f"{what}: {invoice['underpayment_tolerance_percent']}% and {window_seconds} s, wanted the network's "
@@ -269,18 +272,14 @@ class SettingsPageScenarios:
 
     async def read_account_session(self) -> dict[str, object]:
         reply = await self.stack.http_client.get(f"{self.api.url}/sessions/current", headers=self.api.account_headers)
-        self.checks.require(
-            reply.status_code == 200, message=f"GET /sessions/current answered {reply.status_code} {reply.text}"
-        )
+        require(reply.status_code == 200, message=f"GET /sessions/current answered {reply.status_code} {reply.text}")
         return reply.json()
 
     async def save_account_settings(self, **fields: object) -> dict[str, object]:
         reply = await self.stack.http_client.patch(
             f"{self.api.url}/account", json=fields, headers=self.api.account_headers
         )
-        self.checks.require(
-            reply.status_code == 200, message=f"PATCH /account {fields} answered {reply.status_code} {reply.text}"
-        )
+        require(reply.status_code == 200, message=f"PATCH /account {fields} answered {reply.status_code} {reply.text}")
         return reply.json()
 
     def read_saved_terms(self, session: dict[str, object]) -> dict[str, tuple[object, object]]:

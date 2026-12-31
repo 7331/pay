@@ -12,12 +12,12 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
-from app.payments.chains.holder_balance_reader import HolderBalanceReader
+from app.payments.chains.holder_balance_reader import read_holder_balances
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import select_sweepable_balances
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import DepositRecoveryRequest, InvoicePaymentTarget, RecoveredDeposit
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.shared.enums import RequestErrorCode
 
 INVOICE_ID_PATTERN = r"inv_[0-9A-Za-z]+"
@@ -28,7 +28,6 @@ class EVMDepositService:
 
     def __init__(self, wiring: InvoiceWiring) -> None:
         self.wiring = wiring
-        self.holder_balance_reader = HolderBalanceReader()
 
     def derive_invoice_salt(self, invoice_id: str) -> bytes:
         """The invoice's 32-byte CREATE2 salt, an HMAC of its id under ``PAY_INVOICE_SALT_SEED``, so the seed gives it back
@@ -119,7 +118,7 @@ class EVMDepositService:
         since the watcher's last pass counts too. 503 ``service_unavailable`` when a coin could not be read and no other
         one says yes."""
         (balance_by_symbol,) = await self.read_from_chain(
-            lambda endpoint: self.holder_balance_reader.read_holder_balances(
+            lambda endpoint: read_holder_balances(
                 endpoint, holder_addresses=[deposit_address], assets=chain.assets, block_hash=None
             ),
             chain=chain,
@@ -147,7 +146,7 @@ class EVMDepositService:
             deposit_address = await factory_client.predict_deposit_address(
                 endpoint, invoice_salt=invoice_salt, destination_address=destination_address
             )
-            (balance_by_symbol,) = await self.holder_balance_reader.read_holder_balances(
+            (balance_by_symbol,) = await read_holder_balances(
                 endpoint, holder_addresses=[deposit_address], assets=chain.assets, block_hash=None
             )
             return deposit_address, balance_by_symbol

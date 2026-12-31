@@ -10,19 +10,17 @@ from redis.exceptions import RedisError
 import structlog
 
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chain_watcher.operator_alert_recorder import (
-    IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
-    OperatorAlertRecorder,
-)
-from app.payments.chains.heartbeat_service import CHAIN_DELAYED_AFTER_SECONDS, WatcherHeartbeatService
+from app.payments.chain_watcher.configuration import IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER
+from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
+from app.payments.chains.configuration import CHAIN_DELAYED_AFTER_SECONDS
+from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import MoneroChainConfiguration
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 from app.payments.sign_up_screening.service import SignUpScreeningService
 
 logger = structlog.get_logger(__name__)
 
-API_ALERT_CHECK_INTERVAL_SECONDS = 60
 IP_API_MESSAGE_MARKUP_PATTERN = re.compile(r"[\[\]<>`]")
 IP_API_KEY_REJECTED_ALERT_KIND = "ip_api_key_rejected"
 
@@ -54,7 +52,7 @@ class APIAlertChecks:
         )
         self.check_interval_seconds = min(
             (chain.operator_check_interval_seconds for chain in self.watched_chains),
-            default=API_ALERT_CHECK_INTERVAL_SECONDS,
+            default=60,
         )
         self.started_monotonic = time.monotonic()
 

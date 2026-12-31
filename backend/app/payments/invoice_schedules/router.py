@@ -19,16 +19,10 @@ from app.payments.invoice_schedules.service import InvoiceScheduleService
 from app.payments.invoices.dependencies import InvoiceServiceDependency
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import InvoicePageResponse
+from app.shared.configuration import API_PREFIX, DEFAULT_PAGE_LIMIT
 from app.shared.enums import RequestErrorCode
-from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import (
-    API_PREFIX,
-    DEFAULT_PAGE_LIMIT,
-    NO_STORE_HEADERS,
-    PUBLIC_ID_RANDOM_PART,
-    PageCursor,
-    PageLimit,
-)
+from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.path_parameters import NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART, PageCursor, PageLimit
 
 invoice_schedules_router = APIRouter(prefix=API_PREFIX, tags=["schedules"])
 
@@ -43,7 +37,7 @@ def get_invoice_schedule_service(
 
 InvoiceScheduleServiceDependency = Annotated[InvoiceScheduleService, Depends(get_invoice_schedule_service)]
 SCHEDULE_READ_ERRORS = (RequestErrorCode.VALIDATION_ERROR, InvoiceScheduleErrorCode.SCHEDULE_NOT_FOUND)
-SCHEDULE_CHANGE_ERROR_RESPONSES = ErrorResponseDescriber().describe_error_responses(
+SCHEDULE_CHANGE_ERROR_RESPONSES = describe_error_responses(
     *SCHEDULE_READ_ERRORS,
     AccountErrorCode.ORIGIN_MISMATCH,
     InvoiceScheduleErrorCode.SCHEDULE_CANCELLED,
@@ -54,7 +48,7 @@ SCHEDULE_CHANGE_ERROR_RESPONSES = ErrorResponseDescriber().describe_error_respon
 @invoice_schedules_router.post(
     "/schedules",
     status_code=201,
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         RequestErrorCode.AMOUNT_INVALID,
         RequestErrorCode.AMOUNT_HAS_TOO_MANY_DECIMALS,
@@ -98,9 +92,7 @@ async def create_schedule(
 
 @invoice_schedules_router.get(
     "/schedules",
-    responses=ErrorResponseDescriber().describe_error_responses(
-        RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.CURSOR_INVALID
-    ),
+    responses=describe_error_responses(RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.CURSOR_INVALID),
 )
 async def list_schedules(
     *,
@@ -119,7 +111,7 @@ async def list_schedules(
 
 @invoice_schedules_router.get(
     "/schedules/{schedule_id}",
-    responses=ErrorResponseDescriber().describe_error_responses(*SCHEDULE_READ_ERRORS),
+    responses=describe_error_responses(*SCHEDULE_READ_ERRORS),
 )
 async def read_schedule(
     schedule_id: ScheduleIDPath,
@@ -136,7 +128,7 @@ async def read_schedule(
 
 @invoice_schedules_router.get(
     "/schedules/{schedule_id}/invoices",
-    responses=ErrorResponseDescriber().describe_error_responses(*SCHEDULE_READ_ERRORS, RequestErrorCode.CURSOR_INVALID),
+    responses=describe_error_responses(*SCHEDULE_READ_ERRORS, RequestErrorCode.CURSOR_INVALID),
 )
 async def list_schedule_invoices(
     schedule_id: ScheduleIDPath,

@@ -15,13 +15,20 @@ import structlog
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroTransactionCheck, MoneroTransactionCheckOutcome
-from app.payments.chains.chain_facts_service import ChainFactsService
-from app.payments.chains.holder_balance_reader import HolderBalanceReader
+from app.payments.chains.chain_facts_service import find_asset
+from app.payments.chains.holder_balance_reader import read_holder_balances
 from app.payments.chains.models import EVMChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.chain_readings_service import ChainReadingsService
 from app.payments.invoices.enums import ChainTransactionState, InvoiceErrorCode, PaymentCheckOutcome
-from app.payments.invoices.invoice_presenter import InvoicePresenter
-from app.payments.invoices.invoice_rules import InvoiceRules
+from app.payments.invoices.invoice_presenter import format_optional_base_units
+from app.payments.invoices.invoice_rules import (
+    is_counted_at_final,
+    is_credited,
+    is_on_its_way,
+    require_deposit_address,
+    sum_stray_by_symbol,
+    sum_swept,
+)
 from app.payments.invoices.models import (
     ChainTransactionReading,
     PaymentCheckResponse,
@@ -29,8 +36,8 @@ from app.payments.invoices.models import (
 )
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import Invoice, MoneroPayment
-from app.payments.invoices.transaction_readings import ChainTransactionReader
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.transaction_readings import normalize_transaction_hash, read_chain_transaction
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
@@ -53,9 +60,6 @@ class PaymentChecksService:
         self.repository = InvoiceRepository(session=session)
         self.chain_readings_service = ChainReadingsService(session, redis=redis, wiring=wiring)
         self.invoice_service = self.chain_readings_service.invoice_service
-        self.holder_balance_reader = HolderBalanceReader()
-        self.invoice_rules = InvoiceRules()
-        self.chain_transaction_reader = ChainTransactionReader()
         self.monero_sidecar = wiring.monero_sidecar
 
     async def check_invoice_payment(
@@ -81,15 +85,11 @@ class PaymentChecksService:
             outcome=result.outcome.value,
             with_transaction_hash=transaction_hash_text is not None,
         )
-        asset = (
-            ChainFactsService().find_asset(chain, symbol=result.asset_symbol)
-            if result.asset_symbol is not None
-            else None
-        )
+        asset = find_asset(chain, symbol=result.asset_symbol) if result.asset_symbol is not None else None
         return PaymentCheckResponse(
             outcome=result.outcome,
             asset_symbol=result.asset_symbol,
-            amount=InvoicePresenter().format_optional_base_units(result.amount_base_units, asset=asset),
+            amount=format_optional_base_units(result.amount_base_units, asset=asset),
             invoice=await self.invoice_service.read_public_invoice(invoice.id),
         )
 
@@ -114,14 +114,14 @@ class PaymentChecksService:
         another coin already recorded. Each asset's gross is its balance plus what finalized sweeps moved out, and
         another coin's is net of what its stray rows explain. A coin that could not be read is skipped, and without the
         invoice's own coin the answer is 503 ``service_unavailable`` instead of nothing found."""
-        deposit_address = self.invoice_rules.require_deposit_address(invoice)
+        deposit_address = require_deposit_address(invoice)
 
         async def read_balances(endpoint: EVMRPCEndpoint) -> list[dict[str, int | None]]:
             block_heads = await endpoint.read_block_heads()
             return [
                 balance_by_symbol
                 for block_head in (block_heads.latest, block_heads.finalized)
-                for balance_by_symbol in await self.holder_balance_reader.read_holder_balances(
+                for balance_by_symbol in await read_holder_balances(
                     endpoint, holder_addresses=[deposit_address], assets=chain.assets, block_hash=block_head.hash
                 )
             ]
@@ -129,11 +129,11 @@ class PaymentChecksService:
         latest_by_symbol, finalized_by_symbol = await self.invoice_service.wiring.rpc_clients[
             chain.key
         ].call_with_failover(read_balances)
-        swept_by_deposit_and_token = self.invoice_rules.sum_swept(
+        swept_by_deposit_and_token = sum_swept(
             await self.repository.list_sweep_events(chain.key, deposit_addresses=[deposit_address])
         )
         stray_payments = await self.repository.list_stray_payments([invoice.id])
-        stray_by_symbol = self.invoice_rules.sum_stray_by_symbol(stray_payments)
+        stray_by_symbol = sum_stray_by_symbol(stray_payments)
         wrong_coin_confirming: PaymentCheckResult | None = None
         invoice_coin_was_read = False
         for asset in chain.assets:
@@ -182,18 +182,16 @@ class PaymentChecksService:
     async def check_transaction(
         self, invoice: Invoice, *, chain: EVMChainConfiguration, transaction_hash_text: str
     ) -> PaymentCheckResult:
-        if (
-            transaction_hash := self.chain_transaction_reader.normalize_transaction_hash(transaction_hash_text)
-        ) is None:
+        if (transaction_hash := normalize_transaction_hash(transaction_hash_text)) is None:
             return PaymentCheckResult(outcome=PaymentCheckOutcome.HASH_MALFORMED)
-        match await self.chain_transaction_reader.read_chain_transaction(
+        match await read_chain_transaction(
             transaction_hash, rpc_client=self.invoice_service.wiring.rpc_clients[chain.key], chain=chain
         ):
             case ChainTransactionState() as state:
                 return PaymentCheckResult(outcome=TRANSACTION_STATE_OUTCOMES[state])
             case ChainTransactionReading() as reading:
                 pass
-        deposit_address = self.invoice_rules.require_deposit_address(invoice)
+        deposit_address = require_deposit_address(invoice)
         into_deposit = [transfer for transfer in reading.transfers if transfer.recipient == deposit_address]
         in_invoice_coin = [transfer for transfer in into_deposit if transfer.asset_symbol == invoice.asset_symbol]
         if in_invoice_coin:
@@ -274,9 +272,9 @@ class PaymentChecksService:
     ) -> PaymentCheckResult:
         """ "I paid" with no txid: credited but not counted yet, or on its way, is confirming; counted money is
         counted."""
-        credited_amount = sum(row.amount_piconero for row in invoice_rows if self.invoice_rules.is_credited(row))
+        credited_amount = sum(row.amount_piconero for row in invoice_rows if is_credited(row))
         now = datetime.now(UTC)
-        pool_amount = sum(row.amount_piconero for row in invoice_rows if self.invoice_rules.is_on_its_way(row, now=now))
+        pool_amount = sum(row.amount_piconero for row in invoice_rows if is_on_its_way(row, now=now))
         if credited_amount > invoice.received_base_units or pool_amount > 0:
             return PaymentCheckResult(
                 outcome=PaymentCheckOutcome.PAYMENT_CONFIRMING,
@@ -315,7 +313,7 @@ class PaymentChecksService:
         saw it, else still confirming."""
         transaction_rows = [row for row in invoice_rows if row.txid == txid]
         if any(
-            self.invoice_rules.is_counted_at_final(
+            is_counted_at_final(
                 row,
                 invoice=invoice,
                 chain=chain,

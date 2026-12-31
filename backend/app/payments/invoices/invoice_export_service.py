@@ -10,11 +10,11 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import find_asset
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration, MoneroChainConfiguration
 from app.payments.invoices.enums import InvoiceStatus
-from app.payments.invoices.invoice_presenter import InvoicePresenter
-from app.payments.invoices.invoice_rules import InvoiceRules
+from app.payments.invoices.invoice_presenter import format_optional_base_units
+from app.payments.invoices.invoice_rules import find_live_quote, is_counted_at_final, is_credited, read_database_time
 from app.payments.invoices.repository import InvoiceRepository
 from app.payments.invoices.tables import (
     DepositSweepEvent,
@@ -23,13 +23,13 @@ from app.payments.invoices.tables import (
     InvoiceStrayPayment,
     MoneroPayment,
 )
-from app.payments.invoices.wiring import InvoiceWiring
+from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.price_quotes.models import QuoteValue
 from app.payments.price_quotes.service import PriceQuoteService
 from app.payments.settlements.enums import ACTIVE_STATUSES, OperationFailureReason, OperationKind, OperationStatus
 from app.payments.settlements.models import OperationValue
 from app.payments.settlements.service import SettlementService
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.decimal_amount_formatter import format_decimal_text
 from app.shared.enums import RequestErrorCode
 
 EXPORT_BATCH_SIZE = 200
@@ -118,10 +118,6 @@ class InvoiceExportService:
         self.redis = redis
         self.wiring = wiring
         self.chains_service = wiring.chains_service
-        self.chain_facts_service = ChainFactsService()
-        self.invoice_presenter = InvoicePresenter()
-        self.invoice_rules = InvoiceRules()
-        self.decimal_amount_formatter = DecimalAmountFormatter()
 
     def export_account_invoices(
         self,
@@ -133,9 +129,9 @@ class InvoiceExportService:
     ) -> tuple[str, AsyncIterator[str]]:
         """The file's name and its text, streamed; 400 ``time_range_invalid`` before the first byte."""
         if created_from is not None:
-            created_from = self.invoice_rules.read_time(created_from)
+            created_from = read_database_time(created_from)
         if created_before is not None:
-            created_before = self.invoice_rules.read_time(created_before)
+            created_before = read_database_time(created_before)
         if created_from is not None and created_before is not None and created_from >= created_before:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
         return f"pay-7331-invoices-{datetime.now(UTC):%Y%m%d}.csv", self.stream_account_invoices_csv(
@@ -238,7 +234,7 @@ class InvoiceExportService:
     def build_invoice_rows(self, invoice: Invoice, *, batch: InvoiceExportBatch) -> list[dict[str, str | None]]:
         chain = self.chains_service.find_chain_to_show(invoice.chain_key)
         asset = (
-            self.chain_facts_service.find_asset(chain, symbol=invoice.asset_symbol)
+            find_asset(chain, symbol=invoice.asset_symbol)
             if chain is not None and invoice.asset_symbol is not None
             else None
         )
@@ -296,14 +292,12 @@ class InvoiceExportService:
             "note": self.neutralize_formula_text(invoice.note),
             "price_amount": format(invoice.fiat_amount, "f")
             if invoice.fiat_amount is not None
-            else self.invoice_presenter.format_optional_base_units(invoice.crypto_amount_base_units, asset=asset),
+            else format_optional_base_units(invoice.crypto_amount_base_units, asset=asset),
             "price_currency": invoice.fiat_currency if invoice.fiat_currency is not None else asset_symbol,
             "chain_id": invoice.chain_key if invoice.asset_symbol is not None else None,
             "asset_symbol": asset_symbol,
-            "amount_due": self.invoice_presenter.format_optional_base_units(invoice.amount_due_base_units, asset=asset),
-            "amount_received": self.invoice_presenter.format_optional_base_units(
-                invoice.received_base_units, asset=asset
-            ),
+            "amount_due": format_optional_base_units(invoice.amount_due_base_units, asset=asset),
+            "amount_received": format_optional_base_units(invoice.received_base_units, asset=asset),
             "destination_address": invoice.destination_address,
             "deposit_address": invoice.deposit_address,
             "paid_at": self.format_time(invoice.paid_at),
@@ -321,7 +315,7 @@ class InvoiceExportService:
         quotes: list[QuoteValue],
     ) -> dict[str, str | None]:
         quote = (
-            self.invoice_rules.find_live_quote(quotes, moment=datetime.fromtimestamp(payment.block_timestamp, tz=UTC))
+            find_live_quote(quotes, moment=datetime.fromtimestamp(payment.block_timestamp, tz=UTC))
             if payment.block_timestamp is not None
             else None
         )
@@ -331,10 +325,8 @@ class InvoiceExportService:
             "occurred_at": self.format_block_time(payment.block_timestamp),
             "row_status": "final" if payment.final else "confirming",
             "row_asset_symbol": asset.symbol,
-            "row_amount": self.invoice_presenter.format_optional_base_units(payment.amount_base_units, asset=asset),
-            "asset_price_usd": self.decimal_amount_formatter.format_decimal_text(quote.asset_price_usd)
-            if quote is not None
-            else None,
+            "row_amount": format_optional_base_units(payment.amount_base_units, asset=asset),
+            "asset_price_usd": format_decimal_text(quote.asset_price_usd) if quote is not None else None,
             "transaction_hash": payment.transaction_hash,
             "block_number": str(payment.block_number),
             "from_address": payment.sender,
@@ -359,16 +351,14 @@ class InvoiceExportService:
                         "row_kind": "payment",
                         "occurred_at": self.format_time(monero_payment.first_seen_at),
                         "row_status": "final"
-                        if self.invoice_rules.is_counted_at_final(
+                        if is_counted_at_final(
                             monero_payment,
                             invoice=invoice,
                             chain=chain,
                         )
                         else "confirming",
                         "row_asset_symbol": asset.symbol,
-                        "row_amount": self.invoice_presenter.format_optional_base_units(
-                            monero_payment.amount_piconero, asset=asset
-                        ),
+                        "row_amount": format_optional_base_units(monero_payment.amount_piconero, asset=asset),
                         "transaction_hash": monero_payment.txid,
                         "block_number": str(monero_payment.block_height)
                         if monero_payment.block_height is not None
@@ -376,7 +366,7 @@ class InvoiceExportService:
                         "to_address": invoice.deposit_address,
                     }
                     for monero_payment in monero_payments
-                    if self.invoice_rules.is_credited(monero_payment)
+                    if is_credited(monero_payment)
                 ]
             case _:
                 return []
@@ -388,16 +378,14 @@ class InvoiceExportService:
         stray_payment: InvoiceStrayPayment,
         chain: ChainConfiguration,
     ) -> dict[str, str | None]:
-        stray_asset = self.chain_facts_service.find_asset(chain, symbol=stray_payment.asset_symbol)
+        stray_asset = find_asset(chain, symbol=stray_payment.asset_symbol)
         return {
             **invoice_columns,
             "row_kind": "stray_payment",
             "occurred_at": self.format_block_time(stray_payment.block_timestamp),
             "row_status": "final" if stray_payment.final else "confirming",
             "row_asset_symbol": stray_payment.asset_symbol,
-            "row_amount": self.invoice_presenter.format_optional_base_units(
-                stray_payment.amount_base_units, asset=stray_asset
-            ),
+            "row_amount": format_optional_base_units(stray_payment.amount_base_units, asset=stray_asset),
             "transaction_hash": stray_payment.transaction_hash,
             "block_number": str(stray_payment.block_number),
             "from_address": stray_payment.sender,
@@ -428,9 +416,7 @@ class InvoiceExportService:
                     "occurred_at": self.format_time(event.created_at),
                     "row_status": "final",
                     "row_asset_symbol": sweep_asset.symbol,
-                    "row_amount": self.invoice_presenter.format_optional_base_units(
-                        event.amount_base_units, asset=sweep_asset
-                    ),
+                    "row_amount": format_optional_base_units(event.amount_base_units, asset=sweep_asset),
                     "transaction_hash": event.transaction_hash,
                     "block_number": str(event.block_number),
                     "from_address": event.deposit_address,
@@ -467,9 +453,7 @@ class InvoiceExportService:
             if operation.kind != OperationKind.REFUND:
                 continue
             refund_asset = (
-                self.chain_facts_service.find_asset(chain, symbol=operation.asset_symbol)
-                if operation.asset_symbol is not None
-                else None
+                find_asset(chain, symbol=operation.asset_symbol) if operation.asset_symbol is not None else None
             )
             rows.append(
                 {
@@ -478,9 +462,7 @@ class InvoiceExportService:
                     "occurred_at": self.format_time(operation.created_at),
                     "row_status": operation.status.value,
                     "row_asset_symbol": operation.asset_symbol,
-                    "row_amount": self.invoice_presenter.format_optional_base_units(
-                        operation.amount_base_units, asset=refund_asset
-                    ),
+                    "row_amount": format_optional_base_units(operation.amount_base_units, asset=refund_asset),
                     "transaction_hash": operation.transaction_hash,
                     # Paid from the operator's float, never from the deposit.
                     "to_address": operation.recipient_address,

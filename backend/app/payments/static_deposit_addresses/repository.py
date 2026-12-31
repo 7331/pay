@@ -9,9 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.payments.static_deposit_addresses.models import StaticDepositAddressTotals
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
 
-# pg_advisory_xact_lock's key space is shared by every caller: this one hashes its own prefix and the account id.
-ADVISORY_LOCK_PREFIX = "static_deposit_address_creation:"
-
 
 class StaticDepositAddressRepository:
     def __init__(self, *, session: AsyncSession) -> None:
@@ -31,7 +28,10 @@ class StaticDepositAddressRepository:
         """Serialises one account's creations until the transaction ends, so a repeated customer reference makes one
         row and the per-account cap holds."""
         await self.session.execute(
-            select(func.pg_advisory_xact_lock(func.hashtextextended(f"{ADVISORY_LOCK_PREFIX}{account_id}", 0)))
+            # The lock's key space is shared by every caller, so this one hashes its own prefix and the account id.
+            select(
+                func.pg_advisory_xact_lock(func.hashtextextended(f"static_deposit_address_creation:{account_id}", 0))
+            )
         )
 
     async def insert_static_deposit_address(self, static_deposit_address: StaticDepositAddress) -> None:

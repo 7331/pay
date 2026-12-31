@@ -11,6 +11,7 @@ from pathlib import Path
 import time
 
 from eth_abi import encode
+from flow_checks import require
 from flow_command import Scenarios
 from fork_stack import ForkStack
 import httpx
@@ -24,7 +25,6 @@ class ArbitrumSequencerScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
 
     def scenarios(self) -> Scenarios:
         return {
@@ -61,14 +61,12 @@ class ArbitrumSequencerScenarios:
                     headers=self.stack.api.account_headers,
                 )
                 expected_status = 200 if label == "healthy" else 503
-                self.checks.require(
+                require(
                     reply.status_code == expected_status,
                     message=f"{label}: got {reply.status_code}, expected {expected_status}",
                 )
                 if label != "healthy":
-                    self.checks.require(
-                        reply.json().get("detail") == "price_unavailable", message=f"{label}: wrong error code"
-                    )
+                    require(reply.json().get("detail") == "price_unavailable", message=f"{label}: wrong error code")
                     labels_without_price.append(label)
         finally:
             await chain.call("anvil_setCode", UPTIME_FEED_ADDRESS, original_code)
@@ -82,7 +80,7 @@ class ArbitrumSequencerScenarios:
                     return
             except httpx.TransportError:
                 self.stack.log.write("waiting_for_api_restart")
-            self.checks.require(time.monotonic() < deadline, message="API did not restart")
+            require(time.monotonic() < deadline, message="API did not restart")
             await asyncio.sleep(1)
 
     async def set_uptime_round(self, *, answer: int, started_at: int) -> None:
@@ -104,7 +102,5 @@ if __name__ == "__main__":
     parser.add_argument("--scratch-folder", type=Path, required=True)
     options = parser.parse_args()
     stack = ForkStack(options.scratch_folder, keep_stack=False)
-    stack.checks.require(
-        stack.chain.network.chain_key == "local_arbitrum_fork", message="this flow requires the Arbitrum fork"
-    )
+    require(stack.chain.network.chain_key == "local_arbitrum_fork", message="this flow requires the Arbitrum fork")
     raise SystemExit(uvloop.run(stack.run_scenarios(ArbitrumSequencerScenarios(stack).scenarios())))

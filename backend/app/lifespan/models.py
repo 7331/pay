@@ -17,8 +17,7 @@ from app.payments.chain_watcher.monero_service import MoneroChainWatcherService
 from app.payments.chain_watcher.service import ChainWatcherService
 from app.payments.chains.service import ChainsService
 from app.payments.invoice_schedules.runner_service import ScheduledInvoiceRunner
-from app.payments.invoices.wiring import InvoiceWiring
-from app.payments.pages.service import PageService
+from app.payments.invoices.wiring_models import InvoiceWiring
 
 
 class StoreResources(BaseModel):
@@ -45,7 +44,6 @@ class APIResources(StoreResources):
     webhook_allow_private_hosts: bool
     maximum_invoice_schedules_per_account: int
     maximum_static_deposit_addresses_per_account: int
-    page_service: PageService
 
 
 class APILifespanState(TypedDict):

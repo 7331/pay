@@ -4,12 +4,13 @@ import asyncio
 from decimal import Decimal
 import hmac
 
+from configuration import SCENARIO_TIMEOUT_SECONDS
 from eth_abi import encode
 from eth_account import Account
 from eth_utils import keccak
+from flow_checks import require, wait_until
 from fork_chains import ALWAYS_REVERTING_CODE, DEV_ADDRESSES
 from fork_stack import ForkStack
-from gateway_api import SCENARIO_TIMEOUT_SECONDS
 from json_documents import JSONDocuments
 
 
@@ -19,7 +20,6 @@ class OperatorSafetyNetScenarios:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.chain = stack.chain
         self.network = stack.chain.network
         self.api = stack.api
@@ -41,9 +41,7 @@ class OperatorSafetyNetScenarios:
         whose sweep reverted (one `operator.alert`, not repeated on the next check), and is clean again once that is
         swept by hand. Runs first: later scenarios leave work behind."""
         exit_code, clean_output = await self.compose.run_operator_cli("reconcile", "--chain", self.network.chain_key)
-        self.checks.require(
-            exit_code == 0, message=f"reconcile on a clean stack exited {exit_code}: {clean_output[-1500:]}"
-        )
+        require(exit_code == 0, message=f"reconcile on a clean stack exited {exit_code}: {clean_output[-1500:]}")
         destination = Account.create().address
         invoice = await self.api.create_native_invoice(
             amount="2",
@@ -69,14 +67,14 @@ class OperatorSafetyNetScenarios:
             exit_code, flagged_output = await self.compose.run_operator_cli(
                 "reconcile", "--chain", self.network.chain_key
             )
-            self.checks.require(exit_code == 1, message=f"reconcile with an unswept paid deposit exited {exit_code}")
-            self.checks.require(
+            require(exit_code == 1, message=f"reconcile with an unswept paid deposit exited {exit_code}")
+            require(
                 "== deposit_balances: 1 need attention" in flagged_output
                 and f"sweep-invoice {invoice_id}" in flagged_output,
                 message=f"reconcile did not name {invoice_id}: {flagged_output[-2000:]}",
             )
             # The watcher checks every `operator_check_interval_seconds`.
-            await self.checks.wait_until(
+            await wait_until(
                 lambda: self.database.count_operator_alerts(kind="sweep_failed", invoice_id=invoice_id),
                 description=f"operator.alert sweep_failed for {invoice_id}",
                 timeout_seconds=100,
@@ -84,13 +82,11 @@ class OperatorSafetyNetScenarios:
             # Past the next check: a problem still open is not alerted again before its reminder.
             await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
             alert_count = await self.database.count_operator_alerts(kind="sweep_failed", invoice_id=invoice_id)
-            self.checks.require(
-                alert_count == 1, message=f"{alert_count} sweep_failed alerts for {invoice_id}, expected 1"
-            )
+            require(alert_count == 1, message=f"{alert_count} sweep_failed alerts for {invoice_id}, expected 1")
         finally:
             await self.chain.call("anvil_setCode", destination, "0x")
         exit_code, sweep_output = await self.compose.run_operator_cli("sweep-invoice", invoice_id)
-        self.checks.require(exit_code == 0, message=f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
+        require(exit_code == 0, message=f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
         # The failed sweep stays listed (the API lists it after the final one), so look for any final sweep.
         invoice = await self.api.wait_for_invoice(
             invoice_id,
@@ -101,7 +97,7 @@ class OperatorSafetyNetScenarios:
             ),
         )
         exit_code, cleaned_output = await self.compose.run_operator_cli("reconcile", "--chain", self.network.chain_key)
-        self.checks.require(
+        require(
             exit_code == 0, message=f"reconcile after the sweep by hand exited {exit_code}: {cleaned_output[-1500:]}"
         )
         return {
@@ -114,7 +110,7 @@ class OperatorSafetyNetScenarios:
     async def scenario_frozen_watcher_turns_unhealthy(self) -> dict[str, object]:
         """A frozen watcher's container turns unhealthy, then healthy once it ticks again."""
         container_id = (await self.compose.run("ps", "-q", "watcher")).strip()
-        self.checks.require(
+        require(
             await self.watcher.read_health(container_id) == "healthy",
             message="the watcher was not healthy before the freeze",
         )
@@ -157,9 +153,9 @@ class OperatorSafetyNetScenarios:
             )
             await asyncio.sleep(20)  # ten ticks without gas
             invoice = await self.api.read_invoice(invoice_id)
-            self.checks.require(not invoice["is_sweep_blocked"], message="a sweep without gas blocked the invoice")
+            require(not invoice["is_sweep_blocked"], message="a sweep without gas blocked the invoice")
             # Nothing is signed: a nonce taken now would block the key, its own top-up included, until this sweep mines.
-            self.checks.require(
+            require(
                 all(
                     sweep["status"] == "pending" and sweep["transaction_hash"] is None
                     for sweep in self.documents.read_objects(invoice, "sweeps")
@@ -219,9 +215,7 @@ class OperatorSafetyNetScenarios:
             )
             invoice_salt_seed = self.environment.read_setting("PAY_INVOICE_SALT_SEED")
             derived_salt_hex = hmac.digest(bytes.fromhex(invoice_salt_seed), invoice_id.encode("ascii"), "sha256").hex()
-            self.checks.require(
-                stored_salt_hex == derived_salt_hex, message="the stored salt is not HMAC-SHA256(seed, invoice id)"
-            )
+            require(stored_salt_hex == derived_salt_hex, message="the stored salt is not HMAC-SHA256(seed, invoice id)")
             await self.chain.fund_with_usdc(payer, base_units=amount_base_units)
             await self.chain.pay_usdc(deposit_address, sender=payer, base_units=amount_base_units)
             await self.chain.pay_native(deposit_address, sender=payer, value_wei=native_payment_wei)
@@ -229,18 +223,16 @@ class OperatorSafetyNetScenarios:
             remaining_rows = await self.database.run_sql(
                 f"SELECT count(*) FROM invoices WHERE id = '{invoice_id}' OR deposit_address = '{deposit_address}'",  # noqa: S608
             )
-            self.checks.require(remaining_rows == "0", message=f"{remaining_rows} invoice rows left after the wipe")
+            require(remaining_rows == "0", message=f"{remaining_rows} invoice rows left after the wipe")
             api_log = await self.compose.run("logs", "--no-color", "--no-log-prefix", "api")
-            self.checks.require(
+            require(
                 invoice_salt_seed not in api_log and derived_salt_hex not in api_log,
                 message="the API log holds a seed or salt",
             )
             captured_lines = [line for line in api_log.splitlines() if invoice_id in line and "invoice_create" in line]
-            self.checks.require(
-                len(captured_lines) == 1, message=f"{len(captured_lines)} invoice_create lines for {invoice_id}"
-            )
+            require(len(captured_lines) == 1, message=f"{len(captured_lines)} invoice_create lines for {invoice_id}")
             captured_record = self.documents.object_reader.validate_json(captured_lines[0])
-            self.checks.require(
+            require(
                 captured_record.get("deposit_address") == deposit_address
                 and captured_record.get("destination_address") == destination,
                 message=f"the invoice_create line names {captured_record}",
@@ -254,20 +246,20 @@ class OperatorSafetyNetScenarios:
                 input_text=captured_lines[0] + "\n",
                 run_options=["-e", "DATABASE_URL=postgresql+psycopg://nobody:nothing@database-is-gone:5432/pay"],
             )
-            self.checks.require(exit_code == 0, message=f"recover-deposit exited {exit_code}: {output[-800:]}")
-            self.checks.require(
+            require(exit_code == 0, message=f"recover-deposit exited {exit_code}: {output[-800:]}")
+            require(
                 f"deposit {deposit_address}" in output,
                 message=f"recover-deposit predicted another address: {output[-800:]}",
             )
             recovered_usdc = Decimal(self.read_recovered_field(output, field="balance\tUSDC"))
             recovered_pol = Decimal(self.read_recovered_field(output, field="balance\tPOL"))
-            self.checks.require(
+            require(
                 recovered_usdc == Decimal(amount_base_units).scaleb(-6) and recovered_pol == Decimal(1),
                 message=f"recover-deposit shows {recovered_usdc} USDC and {recovered_pol} {self.network.native_symbol}",
             )
             sweep_target = self.read_recovered_field(output, field="sweep to")
             sweep_data = self.read_recovered_field(output, field="sweep data")
-            self.checks.require(
+            require(
                 sweep_target == self.stack.factory_addresses[self.network.chain_key],
                 message=f"sweep goes to {sweep_target}, not the factory",
             )
@@ -276,13 +268,11 @@ class OperatorSafetyNetScenarios:
             )
             destination_usdc = await self.chain.read_usdc_balance(destination)
             destination_wei = await self.chain.read_native_balance(destination)
-            self.checks.require(
+            require(
                 destination_usdc == amount_base_units, message=f"destination holds {destination_usdc} USDC base units"
             )
-            self.checks.require(
-                destination_wei == native_payment_wei, message=f"destination holds {destination_wei} wei"
-            )
-            self.checks.require(
+            require(destination_wei == native_payment_wei, message=f"destination holds {destination_wei} wei")
+            require(
                 await self.chain.read_usdc_balance(deposit_address) == 0
                 and await self.chain.read_native_balance(deposit_address) == 0,
                 message="money left in the deposit after the sweep",
@@ -297,7 +287,7 @@ class OperatorSafetyNetScenarios:
                 "--chain",
                 self.network.chain_key,
             )
-            self.checks.require(
+            require(
                 exit_code == 0 and f"deposit {deposit_address}" in typed_output and "nothing to sweep" in typed_output,
                 message=f"recover-deposit by hand after the sweep: {exit_code} {typed_output[-800:]}",
             )
@@ -386,31 +376,29 @@ class OperatorSafetyNetScenarios:
             native_exit_code, native_output = await self.compose.run_operator_cli(
                 "sweep-invoice", invoice_id, "--skip-token", self.network.native_symbol
             )
-            self.checks.require(
+            require(
                 native_exit_code == 1 and "native coin" in native_output,
                 message=f"--skip-token {self.network.native_symbol}: {native_output[-500:]}",
             )
             unknown_exit_code, unknown_output = await self.compose.run_operator_cli(
                 "sweep-invoice", invoice_id, "--skip-token", "NOPE"
             )
-            self.checks.require(
+            require(
                 unknown_exit_code == 1 and "asset_not_supported" in unknown_output,
                 message=f"--skip-token NOPE: {unknown_output[-500:]}",
             )
             exit_code, skip_output = await self.compose.run_operator_cli(
                 "sweep-invoice", invoice_id, "--skip-token", "usdc"
             )
-            self.checks.require(
-                exit_code == 0, message=f"sweep-invoice --skip-token usdc exited {exit_code}: {skip_output[-500:]}"
-            )
+            require(exit_code == 0, message=f"sweep-invoice --skip-token usdc exited {exit_code}: {skip_output[-500:]}")
 
-            await self.checks.wait_until(
+            await wait_until(
                 lambda: self.chain.read_native_balance(destination),
                 condition=lambda balance: balance == self.network.native_unit_wei,
                 description=f"{self.network.native_symbol} of {invoice_id} at the destination",
                 timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
             )
-            self.checks.require(
+            require(
                 await self.chain.read_usdc_balance(deposit_address) == amount_base_units,
                 message=f"{invoice_id}: the skipped USDC left the deposit",
             )
@@ -427,7 +415,7 @@ class OperatorSafetyNetScenarios:
         finally:
             await self.call_usdc_blacklister("unBlacklist(address)", address=destination)
         exit_code, sweep_output = await self.compose.run_operator_cli("sweep-invoice", invoice_id)
-        self.checks.require(exit_code == 0, message=f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
+        require(exit_code == 0, message=f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
         invoice = await self.api.wait_for_invoice(
             invoice_id,
             description="the USDC swept by hand, is_sweep_blocked cleared",
@@ -436,12 +424,12 @@ class OperatorSafetyNetScenarios:
             ),
         )
         destination_usdc_base_units = await self.chain.read_usdc_balance(destination)
-        self.checks.require(
+        require(
             destination_usdc_base_units == amount_base_units,
             message=f"destination holds {destination_usdc_base_units} USDC base units, expected {amount_base_units}",
         )
         # The USDC the skipped sweeps left was the invoice's own payment, never a late one.
-        self.checks.require(
+        require(
             not invoice["has_late_payment"], message=f"{invoice_id}: the skipped USDC was flagged as a late payment"
         )
         return {"invoice_id": invoice_id, "sweeps_while_frozen": reblocked_invoice["sweeps"], "sweeps": invoice["sweeps"],
@@ -503,9 +491,7 @@ class OperatorSafetyNetScenarios:
             exit_code, skip_output = await self.compose.run_operator_cli(
                 "sweep-invoice", invoice_id, "--skip-token", "usdc"
             )
-            self.checks.require(
-                exit_code == 0, message=f"sweep-invoice --skip-token usdc exited {exit_code}: {skip_output[-500:]}"
-            )
+            require(exit_code == 0, message=f"sweep-invoice --skip-token usdc exited {exit_code}: {skip_output[-500:]}")
             failed_before_rescan = self.count_sweeps(
                 await self.api.wait_for_invoice(
                     invoice_id,
@@ -525,18 +511,18 @@ class OperatorSafetyNetScenarios:
                     and self.count_sweeps(current, status="failed") > failed_before_rescan
                 ),
             )
-            self.checks.require(
+            require(
                 await self.chain.read_usdc_balance(deposit_address) == underpaid_base_units,
                 message=f"{invoice_id}: the skipped USDC left the deposit",
             )
-            self.checks.require(
+            require(
                 not rescanned_invoice["has_late_payment"],
                 message=f"{invoice_id}: the credited USDC the skipped sweeps left was flagged as a late payment",
             )
         finally:
             await self.call_usdc_blacklister("unBlacklist(address)", address=destination)
         exit_code, sweep_output = await self.compose.run_operator_cli("sweep-invoice", invoice_id)
-        self.checks.require(exit_code == 0, message=f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
+        require(exit_code == 0, message=f"sweep-invoice exited {exit_code}: {sweep_output[-500:]}")
         invoice = await self.api.wait_for_invoice(
             invoice_id,
             description="the USDC swept by hand, still not late",
@@ -544,7 +530,5 @@ class OperatorSafetyNetScenarios:
                 not current["is_sweep_blocked"] and self.count_sweeps(current, status="final", asset_symbol="USDC") == 1
             ),
         )
-        self.checks.require(
-            not invoice["has_late_payment"], message=f"{invoice_id}: flagged late once the USDC was swept"
-        )
+        require(not invoice["has_late_payment"], message=f"{invoice_id}: flagged late once the USDC was swept")
         return {"invoice_id": invoice_id, "status": invoice["status"], "sweeps": invoice["sweeps"]}

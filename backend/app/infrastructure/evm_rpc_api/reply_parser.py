@@ -16,9 +16,6 @@ from app.infrastructure.evm_rpc_api.models import (
     TransactionReceipt,
 )
 
-# EIP-7702 delegation designator: 0xef0100 || address, 23 bytes.
-EIP7702_DESIGNATOR_PREFIX = "ef0100"
-EIP7702_DESIGNATOR_HEX_LENGTH = 46
 # Strict: a JSON number is not text, and text is not a number.
 TEXT_ADAPTER = TypeAdapter(str, config=ConfigDict(strict=True))
 OBJECT_ADAPTER = TypeAdapter(dict[str, object], config=ConfigDict(strict=True))
@@ -120,7 +117,8 @@ def is_contract_code(code_hex: str) -> bool:
     (https://eips.ethereum.org/EIPS/eip-7702): that marks an externally owned account, not a contract."""
     if (code := code_hex.lower().removeprefix("0x")) in {"", "0"}:
         return False
-    return not (len(code) == EIP7702_DESIGNATOR_HEX_LENGTH and code.startswith(EIP7702_DESIGNATOR_PREFIX))
+    # EIP-7702 delegation designator: 0xef0100 || address, 23 bytes.
+    return not (len(code) == 46 and code.startswith("ef0100"))
 
 
 def build_block_head(block: dict[str, object]) -> BlockHead:

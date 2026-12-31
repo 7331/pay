@@ -13,8 +13,8 @@ from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.enums import InvoiceCreationChannel
-from app.payments.invoices.invoice_presenter import InvoicePresenter
-from app.payments.invoices.invoice_rules import InvoiceRules
+from app.payments.invoices.invoice_presenter import present_fiat_price
+from app.payments.invoices.invoice_rules import check_invoice_terms, put_first_chain_first
 from app.payments.invoices.models import (
     InvoiceOffer,
     InvoicePageResponse,
@@ -33,11 +33,11 @@ from app.payments.payment_links.models import (
 )
 from app.payments.payment_links.repository import PaymentLinkRepository
 from app.payments.payment_links.tables import PaymentLink
-from app.shared.base_unit_converter import BaseUnitConverter
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.base_unit_converter import parse_decimal_amount
+from app.shared.decimal_amount_formatter import format_decimal_text
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import generate_public_id
-from app.shared.page_cursor_codec import PageCursorCodec
+from app.shared.page_cursor_codec import decode_cursor, encode_next_cursor
 
 logger = structlog.get_logger(__name__)
 
@@ -56,7 +56,7 @@ class PaymentLinkService:
     def get_offered_assets_by_chain(self, payment_link: PaymentLink) -> dict[str, list[str]]:
         """The link's offered chains and coins, without a chain that is switched off now; a row from before migration
         0027 offers its own chain and coins."""
-        offered_assets_by_chain = InvoiceRules().put_first_chain_first(
+        offered_assets_by_chain = put_first_chain_first(
             payment_link.offered_assets_by_chain or {payment_link.chain_key: list(payment_link.assets)},
             first_chain_key=payment_link.chain_key,
         )
@@ -94,9 +94,7 @@ class PaymentLinkService:
             quantity=payment_link.quantity,
             slots_left=0 if status == PaymentLinkStatus.CLOSED else max(payment_link.quantity - counts.slots_held, 0),
             payment_options=payment_options,
-            price=InvoicePresenter().present_fiat_price(
-                payment_link.fiat_amount, fiat_currency=payment_link.fiat_currency
-            ),
+            price=present_fiat_price(payment_link.fiat_amount, fiat_currency=payment_link.fiat_currency),
             estimated_value=estimated_value,
             note=payment_link.note,
             created_at=payment_link.created_at,
@@ -126,7 +124,7 @@ class PaymentLinkService:
             destination_address=await self.find_current_destination_address(payment_link),
             lifetime_seconds=payment_link.lifetime_seconds,
             underpayment_tolerance_percent=(
-                DecimalAmountFormatter().format_decimal_text(payment_link.accuracy_percent)
+                format_decimal_text(payment_link.accuracy_percent)
                 if payment_link.accuracy_percent is not None
                 else None
             ),
@@ -160,8 +158,8 @@ class PaymentLinkService:
         """Makes a link after the checks an invoice gets, so every payer's invoice can be made. On Monero the account
         needs an active wallet and the scanner must answer, and each payer's invoice takes the wallet active at their
         tap. Made in the browser, each offered chain's coins become the account's starting coins there."""
-        self.invoice_service.invoice_rules.check_invoice_terms(link_request)
-        amount = BaseUnitConverter().parse_decimal_amount(link_request.price.amount)
+        check_invoice_terms(link_request)
+        amount = parse_decimal_amount(link_request.price.amount)
         account_id = account_access.account_id
         currency = link_request.price.currency.upper()
         invoice_offers = self.invoice_service.invoice_offers
@@ -248,7 +246,7 @@ class PaymentLinkService:
         """The account's links, newest first."""
         payment_links = await self.repository.list_account_payment_links_page(
             account_id,
-            after=PageCursorCodec().decode_cursor(cursor) if cursor else None,
+            after=decode_cursor(cursor) if cursor else None,
             limit=page_limit + 1,
         )
         page_links = payment_links[:page_limit]
@@ -258,7 +256,7 @@ class PaymentLinkService:
                 await self.present_account(payment_link, counts=counts_by_link[payment_link.id])
                 for payment_link in page_links
             ],
-            next_cursor=PageCursorCodec().encode_next_cursor(
+            next_cursor=encode_next_cursor(
                 [(payment_link.created_at, payment_link.id) for payment_link in payment_links], page_limit=page_limit
             ),
         )

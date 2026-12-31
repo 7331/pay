@@ -13,7 +13,7 @@ import structlog
 
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import find_asset
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoice_schedules.enums import InvoiceScheduleErrorCode, ScheduleInterval, ScheduleStatus
 from app.payments.invoice_schedules.models import (
@@ -25,14 +25,15 @@ from app.payments.invoice_schedules.models import (
 from app.payments.invoice_schedules.repository import InvoiceScheduleRepository
 from app.payments.invoice_schedules.tables import InvoiceSchedule
 from app.payments.invoices.enums import FiatCurrency, InvoiceCreationChannel, InvoiceEventType
-from app.payments.invoices.invoice_presenter import InvoicePresenter
+from app.payments.invoices.invoice_presenter import present_fiat_price
+from app.payments.invoices.invoice_rules import check_invoice_terms, read_time_near_now
 from app.payments.invoices.models import InvoiceOffer, InvoicePageResponse, InvoicePrice, NewInvoice
 from app.payments.invoices.service import InvoiceService
-from app.shared.base_unit_converter import BaseUnitConverter
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.base_unit_converter import parse_decimal_amount
+from app.shared.decimal_amount_formatter import format_decimal_text
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import generate_public_id
-from app.shared.page_cursor_codec import PageCursorCodec
+from app.shared.page_cursor_codec import decode_cursor, encode_next_cursor
 
 logger = structlog.get_logger(__name__)
 
@@ -149,7 +150,7 @@ class InvoiceScheduleService:
             order_id_prefix=invoice_schedule.order_id_prefix or invoice_schedule.id,
             lifetime_seconds=invoice_schedule.lifetime_seconds,
             underpayment_tolerance_percent=(
-                DecimalAmountFormatter().format_decimal_text(invoice_schedule.accuracy_percent)
+                format_decimal_text(invoice_schedule.accuracy_percent)
                 if invoice_schedule.accuracy_percent is not None
                 else None
             ),
@@ -166,10 +167,8 @@ class InvoiceScheduleService:
         """Written as its invoices write it: two decimals in ``USD`` or ``EUR``, no trailing zeros in a coin."""
         amount = Decimal(invoice_schedule.amount)
         if invoice_schedule.currency in FiatCurrency:
-            return InvoicePresenter().present_fiat_price(amount, fiat_currency=invoice_schedule.currency)
-        return InvoicePrice(
-            amount=DecimalAmountFormatter().format_decimal_text(amount), currency=invoice_schedule.currency
-        )
+            return present_fiat_price(amount, fiat_currency=invoice_schedule.currency)
+        return InvoicePrice(amount=format_decimal_text(amount), currency=invoice_schedule.currency)
 
     def resolve_accepted_assets(self, invoice_schedule: InvoiceSchedule) -> dict[str, list[str]]:
         """Each offered network's coins: its own list, else the row's shared coins it has. A network the gateway filled
@@ -186,9 +185,7 @@ class InvoiceScheduleService:
                 # As the network spells them, each once, as an invoice offers them.
                 symbols = list(
                     dict.fromkeys(
-                        asset.symbol
-                        for symbol in symbols
-                        if (asset := ChainFactsService().find_asset(chain, symbol=symbol)) is not None
+                        asset.symbol for symbol in symbols if (asset := find_asset(chain, symbol=symbol)) is not None
                     )
                 )
             if symbols:
@@ -215,9 +212,9 @@ class InvoiceScheduleService:
         """Makes the schedule after the checks its first invoice would get, except the price, which each invoice quotes
         when it is due. Every offered chain must answer now, since the runner does not check the destination again.
         Made in the browser at a fiat amount, each offered chain's coins become the account's starting coins there."""
-        self.invoice_service.invoice_rules.check_invoice_terms(schedule_request)
+        check_invoice_terms(schedule_request)
         starts_at, ends_at = self.resolve_schedule_window(schedule_request)
-        amount = BaseUnitConverter().parse_decimal_amount(schedule_request.price.amount)
+        amount = parse_decimal_amount(schedule_request.price.amount)
         currency = schedule_request.price.currency.upper()
         invoice_offers = self.invoice_service.invoice_offers
         offer = invoice_offers.resolve_account_invoice_offer(
@@ -314,15 +311,10 @@ class InvoiceScheduleService:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CONFLICTING_FIELDS)
         starts_at = datetime.now(UTC)
         if schedule_request.starts_at is not None:
-            starts_at = self.invoice_service.invoice_rules.read_time_near_now(
-                schedule_request.starts_at, field="starts_at"
-            ).astimezone(UTC)
+            starts_at = read_time_near_now(schedule_request.starts_at, field="starts_at").astimezone(UTC)
         if schedule_request.ends_at is None:
             return starts_at, None
-        ends_at = self.invoice_service.invoice_rules.read_time_near_now(
-            schedule_request.ends_at, field="ends_at"
-        ).astimezone(UTC)
-        if ends_at <= starts_at:
+        if (ends_at := read_time_near_now(schedule_request.ends_at, field="ends_at").astimezone(UTC)) <= starts_at:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
         return starts_at, ends_at
 
@@ -345,14 +337,14 @@ class InvoiceScheduleService:
         """The account's schedules, newest first."""
         invoice_schedules = await self.repository.list_account_invoice_schedules_page(
             account_id,
-            after=PageCursorCodec().decode_cursor(cursor) if cursor else None,
+            after=decode_cursor(cursor) if cursor else None,
             limit=page_limit + 1,
         )
         return SchedulePageResponse(
             items=[
                 self.present_invoice_schedule(invoice_schedule) for invoice_schedule in invoice_schedules[:page_limit]
             ],
-            next_cursor=PageCursorCodec().encode_next_cursor(
+            next_cursor=encode_next_cursor(
                 [(invoice_schedule.created_at, invoice_schedule.id) for invoice_schedule in invoice_schedules],
                 page_limit=page_limit,
             ),
@@ -462,7 +454,7 @@ class InvoiceScheduleService:
                     assets_by_chain=invoice_schedule.assets_by_chain,
                     defaulted_chains=invoice_schedule.defaulted_chains,
                 ),
-                amount=BaseUnitConverter().parse_decimal_amount(invoice_schedule.amount),
+                amount=parse_decimal_amount(invoice_schedule.amount),
                 currency=invoice_schedule.currency,
                 destination_address=invoice_schedule.destination_address,
                 # Never None: lock_due_invoice_schedule takes only a schedule with an account.

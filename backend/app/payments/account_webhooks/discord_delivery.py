@@ -4,13 +4,14 @@ rejects this text, so neither is sent again. The URL holds the token, so the URL
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 import math
 from urllib.parse import urlencode
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from app.payments.account_webhooks.configuration import ATTEMPT_TIMEOUT_SECONDS
+from app.payments.account_webhooks.configuration import ATTEMPT_TIMEOUT_SECONDS, UNEXPLAINED_RATE_LIMIT_PAUSE_SECONDS
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason
 from app.payments.account_webhooks.models import (
     AttemptOutcome,
@@ -18,30 +19,18 @@ from app.payments.account_webhooks.models import (
     DiscordMessageAnswer,
     DiscordWebhookAddress,
 )
-from app.payments.account_webhooks.store import UNEXPLAINED_RATE_LIMIT_PAUSE_SECONDS, DiscordSendPauseStore
+from app.payments.account_webhooks.store import DiscordSendPauseStore
 from app.payments.account_webhooks.tables import AccountWebhookDelivery
 from app.payments.account_webhooks.webhook_url_checker import WebhookURLChecker
 
-DISCORD_API_BASE_URL = "https://discord.com/api"
-DISCORD_API_VERSION = 10
-# An account's sends in one pass stop here: half the claim's two-minute lease, leaving the rest for recording.
-DISCORD_SENDS_TIMEOUT_SECONDS = 60.0
-DISCORD_USER_AGENT = "DiscordBot (https://pay.7331.org, 1)"
-# Unknown Webhook, Invalid Webhook Token (opcodes-and-status-codes.mdx, "JSON Error Codes").
-# A tuple, not a set: the code is whatever JSON value Discord sent, and a list or an object cannot be looked up in a set.
+# Unknown Webhook, Invalid Webhook Token (opcodes-and-status-codes.mdx, "JSON Error Codes"). A tuple, not a set: the
+# code is whatever JSON value Discord sent, and a list or an object cannot be looked up in a set.
 DISCORD_WEBHOOK_GONE_CODES = (10015, 50027)
-# Webhooks posted to forum channels must have a thread_name or thread_id (opcodes-and-status-codes.mdx).
-DISCORD_THREAD_REQUIRED_CODE = 220001
-TOO_MANY_REQUESTS_STATUS = 429
-BAD_REQUEST_STATUS = 400
-NOT_FOUND_STATUS = 404
 # The answers Discord counts toward its invalid request limit (rate-limits.mdx), but a 429 scoped `shared`.
 INVALID_REQUEST_STATUSES = frozenset({401, 403, 429})
-SHARED_RATE_LIMIT_SCOPE = "shared"
 # Bounds on a wait Discord names: at least a second, at most an hour (a longer one is retried after an hour and is
 # told again); a 429 that names none waits the shortest.
 MINIMUM_RATE_LIMIT_WAIT_SECONDS = 1.0
-MAXIMUM_RATE_LIMIT_WAIT_SECONDS = 3600.0
 # Strict: a JSON true or a number written as text is no wait.
 NUMBER_ADAPTER = TypeAdapter(int | float, config=ConfigDict(strict=True))
 
@@ -69,7 +58,7 @@ class AccountDiscordMessageSender:
     ) -> None:
         self.http_client = http_client
         # The fork e2e's stand-in (configuration.py), a container on the stack's own network; empty: Discord.
-        self.api_base_url = e2e_discord_api_base_url.rstrip("/") or DISCORD_API_BASE_URL
+        self.api_base_url = e2e_discord_api_base_url.rstrip("/") or "https://discord.com/api"
         self.webhook_url_checker = WebhookURLChecker(allow_private_hosts=bool(e2e_discord_api_base_url))
         self.discord_send_pause_store = discord_send_pause_store
 
@@ -89,7 +78,7 @@ class AccountDiscordMessageSender:
                 headers={
                     "Host": checked_address.host_header,
                     "Content-Type": "application/json",
-                    "User-Agent": DISCORD_USER_AGENT,
+                    "User-Agent": "DiscordBot (https://pay.7331.org, 1)",
                 },
                 extensions={"sni_hostname": checked_address.hostname},
                 timeout=ATTEMPT_TIMEOUT_SECONDS,
@@ -106,13 +95,15 @@ class AccountDiscordMessageSender:
         self, deliveries: list[AccountWebhookDelivery], *, target: DiscordWebhookAddress
     ) -> list[DiscordMessageAnswer]:
         """What Discord answered to one account's claimed messages, sent in order until one is not delivered, the rate
-        limit is spent, every send is paused or ``DISCORD_SENDS_TIMEOUT_SECONDS`` runs out (the message then out counts
+        limit is spent, every send is paused or the pass's 60 s run out (the message then out counts
         as a timeout). The last answer's invalid request count and pause go to Redis after the timeout's block: every
         answer that has them ends the sends, and the timeout must not cancel them once Discord has answered."""
         answers: list[DiscordMessageAnswer] = []
         message_in_flight = False
         try:
-            async with asyncio.timeout(DISCORD_SENDS_TIMEOUT_SECONDS):
+            # An account's sends in one pass stop here: half the claim's two-minute lease, leaving the rest for
+            # recording.
+            async with asyncio.timeout(60.0):
                 for delivery in deliveries:
                     if await self.discord_send_pause_store.is_discord_sending_paused():
                         break
@@ -149,7 +140,7 @@ class AccountDiscordMessageSender:
         if target.discord_thread_id is not None:
             query_parameters["thread_id"] = target.discord_thread_id
         return (
-            f"{self.api_base_url}/v{DISCORD_API_VERSION}/webhooks/{target.discord_webhook_id}/"
+            f"{self.api_base_url}/v10/webhooks/{target.discord_webhook_id}/"
             f"{target.discord_webhook_token.get_secret_value()}?{urlencode(query_parameters)}"
         )
 
@@ -160,7 +151,7 @@ class AccountDiscordMessageSender:
             return None
         if wait_seconds is None or math.isnan(wait_seconds):
             return None
-        return min(max(wait_seconds, MINIMUM_RATE_LIMIT_WAIT_SECONDS), MAXIMUM_RATE_LIMIT_WAIT_SECONDS)
+        return min(max(wait_seconds, MINIMUM_RATE_LIMIT_WAIT_SECONDS), 3600.0)
 
     def read_error_body(self, response: httpx.Response) -> DiscordErrorBody | None:
         """Discord's JSON answer (an error's ``code`` and ``message``, a 429's ``retry_after`` and ``global``), else None."""
@@ -202,11 +193,10 @@ class AccountDiscordMessageSender:
                 ),
             )
         counts_as_invalid_request = (
-            status_code in INVALID_REQUEST_STATUSES
-            and response.headers.get("X-RateLimit-Scope") != SHARED_RATE_LIMIT_SCOPE
+            status_code in INVALID_REQUEST_STATUSES and response.headers.get("X-RateLimit-Scope") != "shared"
         )
         body = self.read_error_body(response)
-        if status_code == TOO_MANY_REQUESTS_STATUS:
+        if status_code == HTTPStatus.TOO_MANY_REQUESTS:
             retry_after_seconds = self.read_retry_after_seconds(response, body=body)
             sending_pause_seconds: float | None = None
             sending_pause_reason: str | None = None
@@ -230,11 +220,12 @@ class AccountDiscordMessageSender:
                 sending_pause_reason=sending_pause_reason,
             )
         discord_error_code = body.code if body is not None else None
-        if status_code == NOT_FOUND_STATUS or discord_error_code in DISCORD_WEBHOOK_GONE_CODES:
+        if status_code == HTTPStatus.NOT_FOUND or discord_error_code in DISCORD_WEBHOOK_GONE_CODES:
             failure_reason = AccountWebhookFailureReason.DISCORD_WEBHOOK_DELETED
-        elif status_code == BAD_REQUEST_STATUS and discord_error_code == DISCORD_THREAD_REQUIRED_CODE:
+        # Webhooks posted to forum channels must have a thread_name or thread_id (opcodes-and-status-codes.mdx).
+        elif status_code == HTTPStatus.BAD_REQUEST and discord_error_code == 220001:
             failure_reason = AccountWebhookFailureReason.DISCORD_THREAD_REQUIRED
-        elif status_code == BAD_REQUEST_STATUS:
+        elif status_code == HTTPStatus.BAD_REQUEST:
             failure_reason = AccountWebhookFailureReason.DISCORD_MESSAGE_INVALID
         else:
             failure_reason = AccountWebhookFailureReason.HTTP_STATUS

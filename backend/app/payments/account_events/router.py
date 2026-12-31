@@ -34,9 +34,10 @@ from app.payments.accounts.models import (
     PayoutAddressChangeOptionsRequest,
 )
 from app.payments.accounts.router import FRESH_PASSKEY_CHECK_ERRORS, start_session_response
+from app.shared.configuration import API_PREFIX
 from app.shared.enums import RequestErrorCode
-from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import API_PREFIX, NO_STORE_HEADERS, AccountPasskeyIDPath
+from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.path_parameters import NO_STORE_HEADERS, AccountPasskeyIDPath
 
 account_events_router = APIRouter(prefix=API_PREFIX)
 
@@ -51,7 +52,6 @@ def get_account_event_service(session: DatabaseSession, *, resources: ResourcesD
 
 AccountEventServiceDependency = Annotated[AccountEventService, Depends(get_account_event_service)]
 
-RECONNECT_DELAY_MILLISECONDS = 3000
 ACCOUNT_EVENT_STREAM_DESCRIPTION = (
     "A text/event-stream of two event names. `account_event`: `data` is an AccountEventResponse as JSON and `id` its event "
     "id (`evt_...`); send the last one back as `Last-Event-ID` to resume after it (an unknown one starts over, as a "
@@ -59,16 +59,12 @@ ACCOUNT_EVENT_STREAM_DESCRIPTION = (
     'the backlog is out, `data` is `{"latest_event_id": <id or null>}` and `retry` the reconnect delay in '
     "milliseconds. Comment lines keep the connection alive."
 )
-DEFAULT_ACCOUNT_EVENTS_PER_PAGE = 50
-MAXIMUM_ACCOUNT_EVENTS_PER_PAGE = 200
 
 
 @account_events_router.get(
     "/events",
     tags=["events"],
-    responses=ErrorResponseDescriber().describe_error_responses(
-        RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.CURSOR_INVALID
-    ),
+    responses=describe_error_responses(RequestErrorCode.VALIDATION_ERROR, RequestErrorCode.CURSOR_INVALID),
 )
 async def list_account_events(
     *,
@@ -76,7 +72,7 @@ async def list_account_events(
     account_access: AccountOrAPITokenAccessDependency,
     account_event_service: AccountEventServiceDependency,
     cursor: str | None = Query(default=None, max_length=200),
-    limit: int = Query(default=DEFAULT_ACCOUNT_EVENTS_PER_PAGE, ge=1, le=MAXIMUM_ACCOUNT_EVENTS_PER_PAGE),
+    limit: int = Query(default=50, ge=1, le=200),
 ) -> AccountEventPageResponse:
     """The account's events, newest first; ``next_cursor`` gives the older page. By API token only the events the
     account webhook sends: never ``operator.alert`` or an ``account.*`` event, which name the operator's problems or
@@ -117,13 +113,13 @@ async def stream_account_events(
             case AccountEventResponse(id=event_id):
                 yield ServerSentEvent(data=item, event="account_event", id=event_id)
             case AccountEventsCaughtUpResponse():
-                yield ServerSentEvent(data=item, event="caught_up", retry=RECONNECT_DELAY_MILLISECONDS)
+                yield ServerSentEvent(data=item, event="caught_up", retry=3000)
 
 
 @account_events_router.post(
     "/account/payout-address/change-options",
     tags=["accounts"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.PAYOUT_ADDRESS_INVALID,
@@ -153,7 +149,7 @@ async def create_payout_address_change_options(
 @account_events_router.put(
     "/account/payout-address",
     tags=["accounts"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.PAYOUT_ADDRESS_INVALID,
@@ -197,7 +193,7 @@ async def create_add_passkey_approval_options(
 @account_events_router.post(
     "/account/passkeys/registration-options",
     tags=["passkeys"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR, AccountErrorCode.ORIGIN_MISMATCH, *FRESH_PASSKEY_CHECK_ERRORS
     ),
 )
@@ -220,7 +216,7 @@ async def create_add_passkey_options(
     "/account/passkeys",
     status_code=201,
     tags=["passkeys"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.PASSKEY_RESPONSE_INVALID,
@@ -262,7 +258,7 @@ async def create_delete_passkey_options(
     "/account/passkeys/{account_passkey_id}/deletion",
     status_code=204,
     tags=["passkeys"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         *FRESH_PASSKEY_CHECK_ERRORS,
@@ -287,7 +283,7 @@ async def delete_account_passkey(
 @account_events_router.post(
     "/passkey-enrollment-links/registration-options",
     tags=["passkeys"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.PASSKEY_ENROLLMENT_LINK_EXPIRED,
@@ -311,7 +307,7 @@ async def create_passkey_enrollment_options(
     "/passkey-enrollment-links/passkeys",
     status_code=201,
     tags=["passkeys"],
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         AccountErrorCode.ORIGIN_MISMATCH,
         AccountErrorCode.PASSKEY_RESPONSE_INVALID,

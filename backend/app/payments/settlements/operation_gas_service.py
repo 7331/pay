@@ -12,53 +12,36 @@ from app.infrastructure.evm_rpc_api import multicall3_codec
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import (
+    get_maximum_fee_per_gas_wei,
+    get_minimum_priority_fee_per_gas_wei,
+    list_token_addresses,
+)
 from app.payments.chains.models import EVMChainConfiguration
+from app.payments.settlements.configuration import GAS_LIMIT_MARGIN_FLAT, NATIVE_TRANSFER_GAS
 from app.payments.settlements.enums import DEPOSIT_SWEEP_KINDS, OperationKind
 from app.payments.settlements.models import TransactionCall
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 
-# Replacement caps: geth and bor need at least 10% more on both; 12.5% clears both.
-FEE_BUMP_NUMERATOR = 9
-FEE_BUMP_DENOMINATOR = 8
-
-GAS_LIMIT_MARGIN_NUMERATOR = 5
-GAS_LIMIT_MARGIN_DENOMINATOR = 4
-GAS_LIMIT_MARGIN_FLAT = 10_000
-NATIVE_TRANSFER_GAS = 21_000
-# A sweep lists the tokens the deposit holds when its attempt is signed; native dust landing between the estimate
-# and the send (anyone can front-run), or a replacement that lists a token received since, adds a transfer the
-# estimate did not see. About 30k each measured on a fork (2026-10-09). Headroom for every configured asset, so any
-# replacement fits the first attempt's limit; unused gas is not charged.
-SWEEP_GAS_HEADROOM_PER_ASSET = 40_000
-# A native return to the Safe runs the proxy's receive (an event, about 30k gas in all). Its amount leaves behind
-# this many times the gas limit its estimate asks for, at the fee cap (2026-10-14), so a rollup's parent-chain posting
-# fee can rise between the look, the first signing and every replacement without a replacement outgrowing the balance.
-TREASURY_RETURN_GAS_RESERVE_HEADROOM = 2
-# The reserve's gas when the node will not estimate the return (the first attempt then fails at its own estimate).
-TREASURY_RETURN_FALLBACK_GAS = 60_000
-
 
 class OperationGasService:
     def __init__(self, *, session_factory: SessionFactory) -> None:
         self.session_factory = session_factory
-        self.chain_facts_service = ChainFactsService()
 
     # Fee caps
 
     def raise_fee(self, previous: int, *, current: int) -> int:
-        return max(math.ceil(previous * FEE_BUMP_NUMERATOR / FEE_BUMP_DENOMINATOR), current)
+        # Replacement caps: geth and bor need at least 10% more on both; 12.5% clears both.
+        return max(math.ceil(previous * 9 / 8), current)
 
     def compute_fee_caps(
         self, chain: EVMChainConfiguration, *, base_fee_per_gas: int, suggested_priority_fee: int
     ) -> tuple[int, int]:
         """(max fee, tip), EIP-1559: the tip is the node's suggestion or the chain's minimum, the max fee twice the base
         fee and the tip, and neither is above the chain's ``maximum_fee_per_gas_gwei``."""
-        fee_cap = self.chain_facts_service.get_maximum_fee_per_gas_wei(chain)
-        priority_fee = min(
-            max(suggested_priority_fee, self.chain_facts_service.get_minimum_priority_fee_per_gas_wei(chain)), fee_cap
-        )
+        fee_cap = get_maximum_fee_per_gas_wei(chain)
+        priority_fee = min(max(suggested_priority_fee, get_minimum_priority_fee_per_gas_wei(chain)), fee_cap)
         return min(2 * base_fee_per_gas + priority_fee, fee_cap), priority_fee
 
     def compute_replacement_fee_caps(
@@ -72,7 +55,7 @@ class OperationGasService:
         """(max fee, tip) of a replacement: both raised by the replacement margin over the newest attempt, at least the
         current ones, under the chain's fee cap; None when a full raise no longer fits (the attempt waits for the base
         fee to come down)."""
-        fee_cap = self.chain_facts_service.get_maximum_fee_per_gas_wei(chain)
+        fee_cap = get_maximum_fee_per_gas_wei(chain)
         if self.raise_fee(newest_attempt.max_fee_per_gas, current=0) > fee_cap:
             return None
         current_max_fee, current_priority_fee = self.compute_fee_caps(
@@ -93,7 +76,7 @@ class OperationGasService:
     # Gas limits
 
     def add_gas_margin(self, estimated_gas: int) -> int:
-        return estimated_gas * GAS_LIMIT_MARGIN_NUMERATOR // GAS_LIMIT_MARGIN_DENOMINATOR + GAS_LIMIT_MARGIN_FLAT
+        return estimated_gas * 5 // 4 + GAS_LIMIT_MARGIN_FLAT
 
     def compute_native_transfer_gas_limit(self, estimated_gas: int) -> int:
         """21,000 for a plain native transfer, else the node's estimate with a margin. On a rollup the estimate also
@@ -104,13 +87,19 @@ class OperationGasService:
 
     def compute_treasury_return_gas_reserve(self, chain: EVMChainConfiguration, *, estimated_gas: int | None) -> int:
         """Wei a native treasury return leaves on its key: the headroom times the gas limit its estimate asks for, at the
-        chain's fee cap (``TREASURY_RETURN_GAS_RESERVE_HEADROOM``); the fixed fallback gas when there is no estimate."""
+        chain's fee cap (twice over); the fixed fallback gas when there is no estimate."""
         gas = (
-            TREASURY_RETURN_FALLBACK_GAS
+            # The reserve's gas when the node will not estimate the return (the first attempt then fails at its own
+            # estimate).
+            60_000
             if estimated_gas is None
-            else TREASURY_RETURN_GAS_RESERVE_HEADROOM * self.compute_native_transfer_gas_limit(estimated_gas)
+            # A native return to the Safe runs the proxy's receive (an event, about 30k gas in all). Its amount leaves
+            # behind this many times the gas limit its estimate asks for, at the fee cap (2026-10-14), so a rollup's
+            # parent-chain posting fee can rise between the look, the first signing and every replacement without a
+            # replacement outgrowing the balance.
+            else 2 * self.compute_native_transfer_gas_limit(estimated_gas)
         )
-        return gas * self.chain_facts_service.get_maximum_fee_per_gas_wei(chain)
+        return gas * get_maximum_fee_per_gas_wei(chain)
 
     async def read_native_return_gas_estimates(
         self, endpoint: EVMRPCEndpoint, *, chain: EVMChainConfiguration, key_addresses: list[str]
@@ -145,7 +134,11 @@ class OperationGasService:
             return self.compute_native_transfer_gas_limit(estimated_gas)
         gas_limit = self.add_gas_margin(estimated_gas)
         if operation.kind in DEPOSIT_SWEEP_KINDS:
-            gas_limit += SWEEP_GAS_HEADROOM_PER_ASSET * (len(self.chain_facts_service.list_token_addresses(chain)) + 1)
+            # A sweep lists the tokens the deposit holds when its attempt is signed; native dust landing between the
+            # estimate and the send (anyone can front-run), or a replacement that lists a token received since, adds a
+            # transfer the estimate did not see. About 30k each measured on a fork (2026-10-09). Headroom for every
+            # configured asset, so any replacement fits the first attempt's limit; unused gas is not charged.
+            gas_limit += 40_000 * (len(list_token_addresses(chain)) + 1)
         return gas_limit
 
     async def estimate_replacement_gas_limit(

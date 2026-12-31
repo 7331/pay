@@ -24,10 +24,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, BaseUnits
 from app.payments.static_deposit_addresses.configuration import CUSTOMER_REFERENCE_MAXIMUM_LENGTH
+from app.shared.configuration import EVM_ADDRESS_LENGTH, EVM_HASH_LENGTH
 from app.shared.identifiers import generate_public_id
-
-ADDRESS_LENGTH = 42
-HASH_LENGTH = 66
 
 
 class StaticDepositAddress(Base):
@@ -70,8 +68,8 @@ class StaticDepositAddress(Base):
     # The coins it credits, in the chain's order; any other configured coin is wrong-coin money.
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
     deposit_salt: Mapped[bytes] = mapped_column(LargeBinary(32))
-    deposit_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH), unique=True)
-    destination_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
+    deposit_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH), unique=True)
+    destination_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH))
     # A sweep of it failed (not a frozen key's): the money waits for ``sweep-static-deposit-address``.
     sweep_blocked: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     # Configured tokens every sweep of it leaves out (one whose transfer reverts, e.g. frozen by its issuer): set by
@@ -121,9 +119,9 @@ class StaticDepositPayment(Base):
     credited: Mapped[bool] = mapped_column(Boolean)
     # An ``UncreditedReason`` value; None exactly when credited.
     uncredited_reason: Mapped[str | None] = mapped_column(String(32))
-    transaction_hash: Mapped[str | None] = mapped_column(String(HASH_LENGTH))
+    transaction_hash: Mapped[str | None] = mapped_column(String(EVM_HASH_LENGTH))
     # The Transfer log's index; -1 for a row no log explains.
     log_index: Mapped[int] = mapped_column(Integer)
-    sender: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    sender: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     # The Transfer's block, or the finalized block the scan read for a row no log explains.
     block_number: Mapped[int] = mapped_column(BigInteger)

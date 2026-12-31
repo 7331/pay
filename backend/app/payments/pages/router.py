@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from fastapi.responses import Response
 from starlette.convertors import Convertor, register_url_convertor
 
-from app.lifespan.dependencies import ResourcesDependency
+from app.payments.pages.service import build_page_response
 
 # HEAD as well as GET: uptime checkers and link previews send HEAD. FastAPI's APIRoute does not add HEAD to a GET
 # route the way Starlette's Route does; FileResponse then sends the same headers and no body (2026-10-09).
@@ -41,11 +41,11 @@ register_url_convertor("unknown_page_path", UnknownPagePathConvertor())
 # The passkey enrollment link (accounts/account_passkey_service.py); its token is in the fragment.
 @pages_router.api_route("/enroll-passkey", methods=PAGE_METHODS)
 @pages_router.api_route("/docs", methods=PAGE_METHODS)
-async def serve_page(resources: ResourcesDependency) -> Response:
-    return resources.page_service.build_page_response()
+async def serve_page() -> Response:
+    return build_page_response()
 
 
 # Last on the last router included: the app's not-found page, with a 404 status for crawlers and link previews.
 @pages_router.api_route("/{unknown_page_path:unknown_page_path}", methods=PAGE_METHODS)
-async def serve_unknown_page(resources: ResourcesDependency) -> Response:
-    return resources.page_service.build_page_response(status_code=404)
+async def serve_unknown_page() -> Response:
+    return build_page_response(status_code=404)

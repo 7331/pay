@@ -1,6 +1,8 @@
 """Talks to our Monero scanner; its routes are in ``xmr-scanner/src/http_api.rs``. Bodies carry a private view key, so
 they are never logged and never put in an error: a failure comes back as a ``MoneroSidecarFailureKind``."""
 
+from http import HTTPStatus
+
 import httpx
 from pydantic import BaseModel, ConfigDict, Secret, ValidationError
 from pydantic_core import to_json
@@ -16,14 +18,7 @@ from app.infrastructure.monero_sidecar_api.models import (
 
 logger = structlog.get_logger(__name__)
 
-SIDECAR_REQUEST_TIMEOUT = httpx.Timeout(5.0, connect=2.0)
-# The sidecar bounds its own check at 20 s (``xmr-scanner/src/transaction_checks.rs``); this leaves it room to answer.
-TRANSACTION_CHECK_TIMEOUT = httpx.Timeout(25.0, connect=2.0)
 HEALTH_ROUTE = "/healthz"
-WALLET_CHECKS_ROUTE = "/v1/wallet-checks"
-SUBADDRESSES_ROUTE = "/v1/subaddresses"
-TRANSACTION_CHECKS_ROUTE = "/v1/transaction-checks"
-HTTP_STATUS_BAD_REQUEST = 400
 
 
 class MoneroSubaddressResponse(BaseModel):
@@ -67,7 +62,7 @@ class MoneroSidecarAPIClient:
         method: str,
         result_model: type[ResultModel],
         json_body: dict[str, str | int] | None = None,
-        request_timeout: httpx.Timeout = SIDECAR_REQUEST_TIMEOUT,
+        timeout_seconds: float = 5.0,
     ) -> ResultModel | MoneroSidecarFailureKind:
         """The parsed answer, or why there is none. ``not_configured`` and ``input_invalid`` (a 400) are not logged."""
         if not self.base_url:
@@ -76,11 +71,15 @@ class MoneroSidecarAPIClient:
         headers = {"Content-Type": "application/json"} if content is not None else None
         try:
             response = await self.http_client.request(
-                method, f"{self.base_url}{route}", content=content, headers=headers, timeout=request_timeout
+                method,
+                f"{self.base_url}{route}",
+                content=content,
+                headers=headers,
+                timeout=httpx.Timeout(timeout_seconds, connect=2.0),
             )
         except httpx.HTTPError:
             return self.report_sidecar_failure(MoneroSidecarFailureKind.UNREACHABLE, route=route)
-        if response.status_code == HTTP_STATUS_BAD_REQUEST:
+        if response.status_code == HTTPStatus.BAD_REQUEST:
             return MoneroSidecarFailureKind.INPUT_INVALID
         if not response.is_success:
             return self.report_sidecar_failure(
@@ -95,7 +94,7 @@ class MoneroSidecarAPIClient:
         self, primary_address: str, *, private_view_key: Secret[str], network: str
     ) -> MoneroWalletCheckResult | MoneroSidecarFailureKind:
         return await self.request_sidecar(
-            WALLET_CHECKS_ROUTE,
+            "/v1/wallet-checks",
             method="POST",
             result_model=MoneroWalletCheckResult,
             json_body={
@@ -115,7 +114,7 @@ class MoneroSidecarAPIClient:
         minor_index: int,
     ) -> str | MoneroSidecarFailureKind:
         match await self.request_sidecar(
-            SUBADDRESSES_ROUTE,
+            "/v1/subaddresses",
             method="POST",
             result_model=MoneroSubaddressResponse,
             json_body={
@@ -162,9 +161,11 @@ class MoneroSidecarAPIClient:
         self, chain_key: str, *, transaction_id: str, invoice_id: str
     ) -> MoneroTransactionCheck | MoneroSidecarFailureKind:
         return await self.request_sidecar(
-            TRANSACTION_CHECKS_ROUTE,
+            "/v1/transaction-checks",
             method="POST",
             result_model=MoneroTransactionCheck,
             json_body={"chain_key": chain_key, "txid": transaction_id, "invoice_id": invoice_id},
-            request_timeout=TRANSACTION_CHECK_TIMEOUT,
+            # The sidecar bounds its own check at 20 s (``xmr-scanner/src/transaction_checks.rs``); this leaves it room
+            # to answer.
+            timeout_seconds=25.0,
         )

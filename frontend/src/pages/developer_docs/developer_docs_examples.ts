@@ -1,14 +1,14 @@
 // The code the developer docs show.
 import { buildDownloadExample, buildRequestExample } from "@/pages/developer_docs/request_example_builder"
 
-const polygonChainId = "polygon"
-const arbitrumChainId = "arbitrum"
+const polygonChainID = "polygon"
+const arbitrumChainID = "arbitrum"
 const fiveDollars = { amount: "5", currency: "USD" }
 const sdkFiveDollars = 'price={"amount": "5", "currency": "USD"}'
 
 export const sourceCodeURL = "https://github.com/7331/pay-7331"
 
-export const installSdkExample = `pip install "pay-7331 @ git+${sourceCodeURL}.git#subdirectory=sdk/python"`
+export const installSDKExample = `pip install "pay-7331 @ git+${sourceCodeURL}.git#subdirectory=sdk/python"`
 
 // The README's steps.
 export const runYourOwnExample = `git clone --recurse-submodules ${sourceCodeURL}.git
@@ -31,8 +31,8 @@ export const createInvoiceExample = buildRequestExample({
 export const readInvoiceExample = buildRequestExample({
   method: "GET", path: "/invoices/{invoice_id}", pathVariables: { invoice_id: "PAY_INVOICE_ID" }, authenticated: true,
   resultName: "invoice", aiohttpFunctionName: "read_invoice",
-  sdkImports: ["from pay_7331.invoice_checker import InvoiceChecker"],
-  sdkLines: ["invoice = pay.invoices.get(PAY_INVOICE_ID)", "if InvoiceChecker().is_paid(invoice):", "    ...  # fulfil the order"],
+  sdkImports: ["from pay_7331.invoice_checker import is_paid"],
+  sdkLines: ["invoice = pay.invoices.get(PAY_INVOICE_ID)", "if is_paid(invoice):", "    ...  # fulfil the order"],
 })
 
 export const createShopInvoiceExample = buildRequestExample({
@@ -127,30 +127,30 @@ export const listRatesExample = buildRequestExample({
 
 export const chooseCoinsExample = buildRequestExample({
   method: "POST", path: "/invoices",
-  body: { price: fiveDollars, accepted_assets: { [polygonChainId]: ["USDC", "POL"], [arbitrumChainId]: ["USDC"] } },
+  body: { price: fiveDollars, accepted_assets: { [polygonChainID]: ["USDC", "POL"], [arbitrumChainID]: ["USDC"] } },
   authenticated: true, resultName: "invoice", aiohttpFunctionName: "create_invoice",
   sdkLines: [
     "invoice = pay.invoices.create(",
     `    ${sdkFiveDollars},`,
-    `    accepted_assets={"${polygonChainId}": ["USDC", "POL"], "${arbitrumChainId}": ["USDC"]},`,
+    `    accepted_assets={"${polygonChainID}": ["USDC", "POL"], "${arbitrumChainID}": ["USDC"]},`,
     ")",
   ],
 })
 
 export const choosePaymentOptionExample = buildRequestExample({
   method: "POST", path: "/public/invoices/{invoice_id}/payment-option", pathVariables: { invoice_id: "PAY_INVOICE_ID" },
-  body: { chain_id: polygonChainId, asset_symbol: "USDC" }, authenticated: false, resultName: "invoice",
+  body: { chain_id: polygonChainID, asset_symbol: "USDC" }, authenticated: false, resultName: "invoice",
   aiohttpFunctionName: "choose_payment_option",
 })
 
 export const createPaymentLinkExample = buildRequestExample({
   method: "POST", path: "/payment-links",
-  body: { price: fiveDollars, accepted_assets: { [polygonChainId]: ["USDC", "POL"] }, quantity: 10 }, authenticated: true,
+  body: { price: fiveDollars, accepted_assets: { [polygonChainID]: ["USDC", "POL"] }, quantity: 10 }, authenticated: true,
   resultName: "payment_link", aiohttpFunctionName: "create_payment_link",
   sdkLines: [
     "payment_link = pay.payment_links.create(",
     `    ${sdkFiveDollars},`,
-    `    accepted_assets={"${polygonChainId}": ["USDC", "POL"]},`,
+    `    accepted_assets={"${polygonChainID}": ["USDC", "POL"]},`,
     "    quantity=10,",
     ")",
     "print(payment_link.url)",
@@ -183,14 +183,14 @@ export const closePaymentLinkExample = buildRequestExample({
 export const createScheduleExample = buildRequestExample({
   method: "POST", path: "/schedules",
   body: {
-    price: fiveDollars, accepted_assets: { [polygonChainId]: ["USDC"] }, interval: "monthly",
+    price: fiveDollars, accepted_assets: { [polygonChainID]: ["USDC"] }, interval: "monthly",
     order_id_prefix: "customer-77-premium", ends_after_invoice_count: 12,
   },
   authenticated: true, resultName: "schedule", aiohttpFunctionName: "create_schedule",
   sdkLines: [
     "schedule = pay.schedules.create(",
     `    ${sdkFiveDollars},`,
-    `    accepted_assets={"${polygonChainId}": ["USDC"]},`,
+    `    accepted_assets={"${polygonChainID}": ["USDC"]},`,
     '    interval="monthly",',
     '    order_id_prefix="customer-77-premium",',
     "    ends_after_invoice_count=12,",
@@ -234,12 +234,12 @@ export const cancelScheduleExample = buildRequestExample({
 })
 
 export const createDepositAddressExample = buildRequestExample({
-  method: "POST", path: "/deposit-addresses", body: { customer_reference: "customer-77", chain_id: polygonChainId, asset_symbols: ["USDC"] },
+  method: "POST", path: "/deposit-addresses", body: { customer_reference: "customer-77", chain_id: polygonChainID, asset_symbols: ["USDC"] },
   authenticated: true, resultName: "deposit_address", aiohttpFunctionName: "create_deposit_address",
   sdkLines: [
     "deposit_address = pay.deposit_addresses.create(",
     '    customer_reference="customer-77",',
-    `    chain_id="${polygonChainId}",`,
+    `    chain_id="${polygonChainID}",`,
     '    asset_symbols=["USDC"],',
     ")",
     "print(deposit_address.address)  # show it to your customer",
@@ -270,7 +270,7 @@ export const listDepositAddressesExample = buildRequestExample({
 })
 
 export const receiveWebhookExample = `from aiohttp import web
-from pay_7331.invoice_checker import InvoiceChecker
+from pay_7331.invoice_checker import is_paid
 from pay_7331.webhook_verifier import WebhookVerifier
 
 webhook_verifier = WebhookVerifier("whsec_...")
@@ -281,7 +281,7 @@ async def receive_pay_webhook(request: web.Request) -> web.Response:
     if (event := webhook_verifier.verify(body, headers=request.headers, accept_tests=True)) is None:
         return web.Response(status=400)  # not from us
     invoice = event.invoice
-    if invoice and not event.is_test and InvoiceChecker().is_paid(invoice):
+    if invoice and not event.is_test and is_paid(invoice):
         ...  # fulfil invoice.order_id, once: an event can come twice
     return web.Response(status=204)
 

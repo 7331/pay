@@ -18,16 +18,10 @@ from app.payments.static_deposit_addresses.models import (
     DepositAddressResponse,
 )
 from app.payments.static_deposit_addresses.service import StaticDepositAddressService
+from app.shared.configuration import API_PREFIX, DEFAULT_PAGE_LIMIT
 from app.shared.enums import RequestErrorCode
-from app.shared.openapi_error_responses import ErrorResponseDescriber
-from app.shared.path_params import (
-    API_PREFIX,
-    DEFAULT_PAGE_LIMIT,
-    NO_STORE_HEADERS,
-    PUBLIC_ID_RANDOM_PART,
-    PageCursor,
-    PageLimit,
-)
+from app.shared.openapi_error_responses import describe_error_responses
+from app.shared.path_parameters import NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART, PageCursor, PageLimit
 
 static_deposit_addresses_router = APIRouter(prefix=API_PREFIX, tags=["deposit addresses"])
 
@@ -50,7 +44,7 @@ StaticDepositAddressServiceDependency = Annotated[
 @static_deposit_addresses_router.post(
     "/deposit-addresses",
     status_code=201,
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         InvoiceErrorCode.DESTINATION_REQUIRED,
         InvoiceErrorCode.DESTINATION_IS_CONTRACT,
@@ -80,7 +74,7 @@ async def create_deposit_address(
 
 @static_deposit_addresses_router.get(
     "/deposit-addresses",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR,
         RequestErrorCode.CONFLICTING_FIELDS,
         RequestErrorCode.CURSOR_INVALID,
@@ -113,7 +107,7 @@ async def list_deposit_addresses(
 
 @static_deposit_addresses_router.get(
     "/deposit-addresses/{deposit_address_id}",
-    responses=ErrorResponseDescriber().describe_error_responses(
+    responses=describe_error_responses(
         RequestErrorCode.VALIDATION_ERROR, StaticDepositAddressErrorCode.DEPOSIT_ADDRESS_NOT_FOUND
     ),
 )

@@ -10,10 +10,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
 
-# A Monero receiver address column: a standard address or a subaddress is 95 characters, an
-# integrated address 106 (https://docs.getmonero.org/public-address/standard-address/), so it takes the longest.
-MONERO_ADDRESS_COLUMN_LENGTH = 106
-
 
 class PaymentLink(Base):
     __tablename__ = "payment_links"
@@ -36,7 +32,9 @@ class PaymentLink(Base):
     fiat_currency: Mapped[str] = mapped_column(String(3))
     fiat_amount: Mapped[Decimal] = mapped_column(Numeric(20, 2))
     # Fixed when the link is made: a later payout address change does not move its invoices.
-    destination_address: Mapped[str] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH))
+    # A Monero receiver address column: a standard address or a subaddress is 95 characters, an
+    # integrated address 106 (https://docs.getmonero.org/public-address/standard-address/), so it takes the longest.
+    destination_address: Mapped[str] = mapped_column(String(106))
     note: Mapped[str] = mapped_column(String(500), server_default=text("''"))
     return_url: Mapped[str | None] = mapped_column(String(2048))
     # 1 to 1000 payers.

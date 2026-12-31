@@ -11,7 +11,7 @@ from fastapi import HTTPException
 import structlog
 
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import find_asset, order_accepted_asset_symbols
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import ChainConfiguration
 from app.payments.chains.service import present_chain
@@ -26,17 +26,15 @@ from app.payments.static_deposit_addresses.models import (
 )
 from app.payments.static_deposit_addresses.repository import StaticDepositAddressRepository
 from app.payments.static_deposit_addresses.tables import StaticDepositAddress, StaticDepositPayment
-from app.shared.decimal_amount_formatter import DecimalAmountFormatter
+from app.shared.decimal_amount_formatter import format_base_units
 from app.shared.enums import RequestErrorCode
 from app.shared.identifiers import generate_public_id
-from app.shared.page_cursor_codec import PageCursorCodec
+from app.shared.page_cursor_codec import decode_cursor, encode_next_cursor
 
 logger = structlog.get_logger(__name__)
 
 # Keeps a static deposit address's salt apart from every invoice's, which the same seed makes.
 STATIC_DEPOSIT_SALT_DOMAIN = b"pay-7331 static deposit address v1\x00"
-FIELD_LENGTH_BYTES = 2
-PAYMENTS_PER_STATIC_DEPOSIT_ADDRESS = 100
 NO_TOTALS = StaticDepositAddressTotals(received_usd=Decimal("0.00"), payment_count=0, last_payment_at=None)
 
 
@@ -52,13 +50,11 @@ class StaticDepositAddressService:
     def present_payment(
         self, payment: StaticDepositPayment, *, chain: ChainConfiguration | None
     ) -> DepositAddressPayment:
-        asset = ChainFactsService().find_asset(chain, symbol=payment.asset_symbol) if chain is not None else None
+        asset = find_asset(chain, symbol=payment.asset_symbol) if chain is not None else None
         return DepositAddressPayment(
             id=payment.public_id,
             asset_symbol=payment.asset_symbol,
-            amount=DecimalAmountFormatter().format_base_units(payment.amount_base_units, decimals=asset.decimals)
-            if asset is not None
-            else None,
+            amount=format_base_units(payment.amount_base_units, decimals=asset.decimals) if asset is not None else None,
             value_usd=payment.amount_usd,
             asset_price_usd=payment.asset_price_usd,
             is_credited=payment.credited,
@@ -104,7 +100,7 @@ class StaticDepositAddressService:
 
     def encode_salt_field(self, text: str) -> bytes:
         encoded = text.encode("utf-8")
-        return len(encoded).to_bytes(FIELD_LENGTH_BYTES, "big") + encoded
+        return len(encoded).to_bytes(2, "big") + encoded
 
     def derive_static_deposit_salt(self, account_id: int, *, chain_key: str, customer_reference: str) -> bytes:
         """The 32-byte CREATE2 salt of one account's customer on one chain, an HMAC under ``PAY_INVOICE_SALT_SEED`` (64
@@ -157,9 +153,7 @@ class StaticDepositAddressService:
         if creation_request.asset_symbols is not None:
             for symbol in creation_request.asset_symbols:
                 self.chains_service.get_asset(chain.key, symbol=symbol)
-            asset_symbols = ChainFactsService().order_accepted_asset_symbols(
-                chain, asset_symbols=creation_request.asset_symbols
-            )
+            asset_symbols = order_accepted_asset_symbols(chain, asset_symbols=creation_request.asset_symbols)
         else:
             asset_symbols = saved_asset_symbols
         destination_address, _ = await self.invoice_service.evm_deposit_service.check_destination(
@@ -213,9 +207,7 @@ class StaticDepositAddressService:
         static_deposit_address = await self.get_account_static_deposit_address(
             static_deposit_address_id, account_id=account_id
         )
-        payments = await self.repository.list_payments(
-            static_deposit_address.id, limit=PAYMENTS_PER_STATIC_DEPOSIT_ADDRESS
-        )
+        payments = await self.repository.list_payments(static_deposit_address.id, limit=100)
         return await self.present_with_totals(static_deposit_address, payments=payments)
 
     async def list_static_deposit_addresses(
@@ -237,14 +229,14 @@ class StaticDepositAddressService:
             chain_key=chain_key,
             customer_reference=customer_reference,
             customer_reference_prefix=customer_reference_prefix,
-            after=PageCursorCodec().decode_cursor(cursor) if cursor else None,
+            after=decode_cursor(cursor) if cursor else None,
             limit=page_limit + 1,
         )
         page = static_deposit_addresses[:page_limit]
         totals_by_id = await self.repository.read_totals([row.id for row in page])
         return DepositAddressPageResponse(
             items=[self.present(row, totals=totals_by_id.get(row.id, NO_TOTALS)) for row in page],
-            next_cursor=PageCursorCodec().encode_next_cursor(
+            next_cursor=encode_next_cursor(
                 [(row.created_at, row.id) for row in static_deposit_addresses], page_limit=page_limit
             ),
         )

@@ -15,7 +15,7 @@ from eth_abi import encode
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from eth_utils import keccak
-from flow_checks import FlowChecks
+from flow_checks import require
 import httpx
 from live_flow import ArbitrumLiveSettings, LiveDatabase, LiveFlowLog, has_secret_value, scrub_request_headers
 import uvloop
@@ -42,7 +42,6 @@ class ArbitrumLiveChain:
 
     def __init__(self, http_client: httpx.AsyncClient) -> None:
         self.http_client = http_client
-        self.checks = FlowChecks()
 
     async def call_rpc(self, method: str, *params: object) -> object:
         for rpc_url in RPC_URLS:
@@ -81,9 +80,7 @@ class ArbitrumLiveChain:
                 case None:
                     await asyncio.sleep(2)
                 case dict() as receipt:
-                    self.checks.require(
-                        int(receipt["status"], 16) == 1, message=f"transaction reverted: {transaction_hash}"
-                    )
+                    require(int(receipt["status"], 16) == 1, message=f"transaction reverted: {transaction_hash}")
                     return
                 case answer:
                     raise TypeError(f"{transaction_hash}: the endpoint answered {answer!r}, not a receipt")
@@ -108,7 +105,7 @@ class ArbitrumLiveChain:
         }
         # Nitro's estimate includes the L1 posting component. A fixed 21,000 gas limit is not a native-transfer estimate.
         gas_limit = await self.read_quantity("eth_estimateGas", estimate_fields) * 5 // 4 + 10_000
-        self.checks.require(
+        require(
             gas_limit * maximum_fee <= MAXIMUM_TRANSACTION_FEE_WEI, message="live run fee estimate exceeds its limit"
         )
         return {
@@ -164,7 +161,6 @@ class ArbitrumLiveOperator:
         self.chain = chain
         self.database = database
         self.log = log
-        self.checks = FlowChecks()
 
     async def send(self, *, destination: str, amount_wei: int, call_data: bytes = b"") -> str:
         transaction = await self.chain.prepare_transaction(
@@ -175,7 +171,7 @@ class ArbitrumLiveOperator:
             "RETURNING next_nonce - 1",
             parameters=(CHAIN_KEY, self.account.address),
         )
-        self.checks.require(len(rows) == 1, message="watcher has not adopted Arbitrum operator nonce")
+        require(len(rows) == 1, message="watcher has not adopted Arbitrum operator nonce")
         transaction["nonce"] = int(rows[0][0])
         # No fallthrough retry at a fresh nonce: on a broadcast outage this exact nonce must be recovered next run.
         return await self.chain.broadcast_until_mined(self.account, transaction=transaction)
@@ -187,20 +183,16 @@ class ArbitrumLiveOperator:
             "SELECT next_nonce FROM operator_nonces WHERE chain_key=%s AND operator_address=%s",
             parameters=(CHAIN_KEY, self.account.address),
         )
-        self.checks.require(len(rows) == 1, message="Arbitrum operator nonce is not initialized")
+        require(len(rows) == 1, message="Arbitrum operator nonce is not initialized")
         allocated_nonce = int(rows[0][0])
-        self.checks.require(latest_nonce <= allocated_nonce, message="operator nonce advanced outside its allocator")
-        self.checks.require(
-            latest_nonce == pending_nonce, message="operator has a pending transaction; finish it before this run"
-        )
+        require(latest_nonce <= allocated_nonce, message="operator nonce advanced outside its allocator")
+        require(latest_nonce == pending_nonce, message="operator has a pending transaction; finish it before this run")
         for nonce in range(latest_nonce, allocated_nonce):
             assigned = await self.database.fetch_rows(
                 "SELECT id FROM outgoing_operations WHERE chain_key=%s AND operator_address=%s AND nonce=%s",
                 parameters=(CHAIN_KEY, self.account.address, nonce),
             )
-            self.checks.require(
-                not assigned, message="allocated nonce belongs to a gateway operation, so it is not replaced"
-            )
+            require(not assigned, message="allocated nonce belongs to a gateway operation, so it is not replaced")
             transaction = await self.chain.prepare_transaction(
                 self.account, destination=self.account.address, amount_wei=0
             )
@@ -214,16 +206,16 @@ class ArbitrumLiveOperator:
             "SELECT count(*) FROM outgoing_operations WHERE chain_key=%s AND operator_address=%s AND status = ANY(%s)",
             parameters=(CHAIN_KEY, self.account.address, ["pending", "waiting_for_float", "broadcast", "mined"]),
         )
-        self.checks.require(active[0][0] == 0, message="operator has active Arbitrum operations")
-        self.checks.require(
+        require(active[0][0] == 0, message="operator has active Arbitrum operations")
+        require(
             await self.chain.read_native_balance(self.account.address) > 2 * 10**15,
             message="ETH float too small for live run",
         )
-        self.checks.require(
+        require(
             await self.chain.read_token_balance(self.account.address, symbol="USDC") >= 5_500_000,
             message="USDC float too small for live run",
         )
-        self.checks.require(
+        require(
             await self.chain.read_token_balance(self.account.address, symbol="USDT") >= 2_000_000,
             message="USDT float too small for live run",
         )
@@ -234,7 +226,6 @@ class ArbitrumLiveGateway:
 
     def __init__(self, settings: ArbitrumLiveSettings, *, http_client: httpx.AsyncClient) -> None:
         self.http_client = http_client
-        self.checks = FlowChecks()
         self.account_headers = {
             "Cookie": f"__Host-pay_account_session={settings.account_session_token.get_secret_value()}",
             "Origin": settings.public_base_url.rstrip("/"),
@@ -276,7 +267,7 @@ class ArbitrumLiveGateway:
                     raise
             else:
                 if response.status_code < 500 or attempts_left == 0:
-                    self.checks.require(
+                    require(
                         response.status_code == expected_status,
                         message=f"gateway {method} {path} returned {response.status_code}",
                     )
@@ -303,13 +294,13 @@ class ArbitrumLiveGateway:
             },
             headers=self.operator_account_headers if by_operator_account else None,
         )
-        self.checks.require(
+        require(
             invoice["status"] == "awaiting_asset" and invoice["deposit_address"] is None,
             message="mixed invoice exposed a deposit before the network choice",
         )
-        self.checks.require(invoice["chain"] is None, message="mixed invoice names a network before the choice")
+        require(invoice["chain"] is None, message="mixed invoice names a network before the choice")
         options = invoice["payment_options"]
-        self.checks.require(
+        require(
             any(option["chain"]["id"] == CHAIN_KEY and option["asset"]["symbol"] == symbol for option in options),
             message="invoice offers no requested Arbitrum coin",
         )
@@ -326,7 +317,6 @@ class ArbitrumLiveFlow:
 
     def __init__(self, settings: ArbitrumLiveSettings) -> None:
         self.settings = settings
-        self.checks = FlowChecks()
         self.log = LiveFlowLog(shows_time=False)
         operator_account: LocalAccount = Account.from_key(settings.operator_private_key.get_secret_value())
         self.operator_address = operator_account.address
@@ -355,14 +345,14 @@ class ArbitrumLiveFlow:
             await self.http_client.aclose()
 
     async def resume(self, invoice_ids: list[str], *, refund_invoice_id: str | None) -> None:
-        self.checks.require(refund_invoice_id in invoice_ids, message="resume must include the overpaid invoice")
+        require(refund_invoice_id in invoice_ids, message="resume must include the overpaid invoice")
         invoices = [{"id": invoice_id, "expect_refund": invoice_id == refund_invoice_id} for invoice_id in invoice_ids]
         await self.wait_for_paid_and_settled_invoices(invoices)
         await self.verify_final_invoices(invoices)
         await self.return_payer_leftovers()
 
     async def pay_through(self) -> None:
-        self.checks.require(await self.chain.is_expected_chain(), message="RPC answered the wrong chain")
+        require(await self.chain.is_expected_chain(), message="RPC answered the wrong chain")
         await self.operator.recover_unused_nonces()
         await self.operator.require_idle_with_float()
         await self.fund_payer()
@@ -439,7 +429,7 @@ class ArbitrumLiveFlow:
             headers=self.gateway.account_headers,
             json={"chain_id": "polygon", "asset_symbol": "USDT"},
         )
-        self.checks.require(second_payer_reply.status_code == 400, message="quantity link allowed a second payer")
+        require(second_payer_reply.status_code == 400, message="quantity link allowed a second payer")
         self.log.write("quantity_payment_sent", invoice=invoice["id"], transaction=transaction_hash, sold_out=True)
         return invoice
 
@@ -497,9 +487,7 @@ class ArbitrumLiveFlow:
                 if last_statuses.get(invoice["id"]) != status:
                     self.log.write("invoice_status", invoice=invoice["id"], status=status)
                     last_statuses[invoice["id"]] = status
-                self.checks.require(
-                    status not in {"expired", "cancelled"}, message=f"on-time live payment closed as {status}"
-                )
+                require(status not in {"expired", "cancelled"}, message=f"on-time live payment closed as {status}")
                 if status not in {"paid", "overpaid"}:
                     complete = False
                     continue
@@ -515,10 +503,10 @@ class ArbitrumLiveFlow:
     async def verify_final_invoices(self, invoices: list[dict]) -> None:
         for invoice in invoices:
             final_view = await self.gateway.read_public_invoice(invoice["id"])
-            self.checks.require(final_view["chain"]["id"] == CHAIN_KEY, message="payment settled on the wrong network")
+            require(final_view["chain"]["id"] == CHAIN_KEY, message="payment settled on the wrong network")
             if invoice.get("expect_refund"):
                 refunds = [refund for refund in final_view["refunds"] if refund["status"] == "final"]
-                self.checks.require(
+                require(
                     any(
                         refund["to_address"] == self.payer.address and Decimal(refund["amount"]) >= Decimal("1.49")
                         for refund in refunds

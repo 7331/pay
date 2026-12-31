@@ -6,7 +6,8 @@ import sys
 import httpx
 from pydantic import JsonValue, SecretStr
 
-from pay_7331.api_protocol import DEFAULT_TIMEOUT_SECONDS, PRODUCTION_BASE_URL, APIProtocol, ResponseType
+from pay_7331.api_protocol import APIProtocol, ResponseType
+from pay_7331.configuration import DEFAULT_TIMEOUT_SECONDS, PRODUCTION_BASE_URL
 from pay_7331.enums import InvoiceStatus, ScheduleInterval
 from pay_7331.models import (
     AcceptedAssets,
@@ -216,7 +217,7 @@ class Invoices:
         )
 
     def cancel(self, invoice_id: str) -> Invoice:
-        """Close an invoice that got no money; a 400 ``invoice_has_payment`` once it did. See ``InvoiceChecker.is_cancellable``."""
+        """Close an invoice that got no money; a 400 ``invoice_has_payment`` once it did. See ``invoice_checker.is_cancellable``."""
         return self.transport.send("POST", path=("invoices", invoice_id, "cancel"), response_model=Invoice)
 
     def accept_partial_payment(self, invoice_id: str) -> Invoice:

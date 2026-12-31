@@ -16,12 +16,32 @@ from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
 from app.infrastructure.evm_rpc_api.models import Multicall3Result, TransactionReceipt
 from app.infrastructure.postgres.client import SessionFactory
-from app.infrastructure.safe_api.client import DAILY_RESET_MINUTES, SafeAPIClient
+from app.infrastructure.safe_api.client import (
+    build_add_delegate_call,
+    build_enable_module_call,
+    build_remove_delegate_call,
+    build_set_allowance_call,
+    decode_bool,
+    decode_delegate_slot,
+    decode_owners,
+    decode_token_allowance,
+    encode_delegate_slot_call,
+    encode_exec_transaction_by_sole_owner,
+    encode_get_owners_call,
+    encode_get_threshold_call,
+    encode_get_token_allowance_call,
+    encode_is_module_enabled_call,
+    encode_multi_send,
+    encode_safe_setup_initializer,
+    predict_safe_proxy_address,
+)
+from app.infrastructure.safe_api.configuration import DAILY_RESET_MINUTES
 from app.infrastructure.safe_api.models import SafeCall
-from app.payments.chains.chain_facts_service import ChainFactsService
+from app.payments.chains.chain_facts_service import list_top_up_rules
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import convert_to_base_units
+from app.payments.settlements.configuration import GAS_LIMIT_MARGIN_FLAT
 from app.payments.settlements.enums import (
     ACTIVE_STATUSES,
     OperationKind,
@@ -30,13 +50,12 @@ from app.payments.settlements.enums import (
     TreasurySafeCreationState,
 )
 from app.payments.settlements.models import OperatorKeyReport, SetupExecution, TreasurySafeCreation, TreasuryStatus
-from app.payments.settlements.operation_gas_service import GAS_LIMIT_MARGIN_FLAT, OperationGasService
+from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
 SALT_NONCE_DOMAIN = b"pay-7331 treasury"
-SETUP_RECEIPT_WAIT_SECONDS = 120
 SETUP_RECEIPT_POLL_SECONDS = 2
 
 
@@ -53,7 +72,6 @@ class TreasuryService:
         self.key_addresses = key_addresses
         self.rpc_client = rpc_client
         self.session_factory = session_factory
-        self.safe_api_client = SafeAPIClient()
         self.operation_gas_service = OperationGasService(session_factory=session_factory)
 
     def configured_safe_and_module(self) -> tuple[str, str]:
@@ -97,11 +115,11 @@ class TreasuryService:
         salt_nonce = self.compute_salt_nonce(owner_address)
 
         async def predict(endpoint: EVMRPCEndpoint) -> tuple[str, bool]:
-            safe_address = await self.safe_api_client.predict_safe_proxy_address(
+            safe_address = await predict_safe_proxy_address(
                 endpoint,
                 proxy_factory_address=chain.treasury.safe_proxy_factory_address,
                 singleton_address=chain.treasury.safe_singleton_address,
-                initializer=self.safe_api_client.encode_safe_setup_initializer(
+                initializer=encode_safe_setup_initializer(
                     owner_address=owner_address,
                     fallback_handler_address=chain.treasury.safe_fallback_handler_address,
                 ),
@@ -168,18 +186,16 @@ class TreasuryService:
                 convert_to_base_units(asset, amount=rule.daily_allowance_amount),
             )
             for address in active_addresses
-            for rule in ChainFactsService().list_top_up_rules(chain, role=self.key_addresses[address])
+            for rule in list_top_up_rules(chain, role=self.key_addresses[address])
         ]
         delegate_addresses = [*active_addresses, *removed_addresses]
 
         async def read(endpoint: EVMRPCEndpoint) -> list[Multicall3Result]:
             return await endpoint.aggregate3(
                 [
-                    self.safe_api_client.encode_is_module_enabled_call(
-                        safe_address=safe_address, module_address=module_address
-                    ),
+                    encode_is_module_enabled_call(safe_address=safe_address, module_address=module_address),
                     *(
-                        self.safe_api_client.encode_delegate_slot_call(
+                        encode_delegate_slot_call(
                             allowance_module_address=module_address,
                             safe_address=safe_address,
                             delegate_address=address,
@@ -187,7 +203,7 @@ class TreasuryService:
                         for address in delegate_addresses
                     ),
                     *(
-                        self.safe_api_client.encode_get_token_allowance_call(
+                        encode_get_token_allowance_call(
                             allowance_module_address=module_address,
                             safe_address=safe_address,
                             delegate_address=address,
@@ -200,33 +216,29 @@ class TreasuryService:
             )
 
         results = await self.rpc_client.call_with_failover(read)
-        module_enabled = self.safe_api_client.decode_bool(results[0])
+        module_enabled = decode_bool(results[0])
         delegate_slots = {
-            address: self.safe_api_client.decode_delegate_slot(result)
+            address: decode_delegate_slot(result)
             for address, result in zip(delegate_addresses, results[1 : 1 + len(delegate_addresses)], strict=True)
         }
         allowance_results = results[1 + len(delegate_addresses) :]
         calls: list[SafeCall] = []
         if module_enabled is not True:
-            calls.append(
-                self.safe_api_client.build_enable_module_call(safe_address=safe_address, module_address=module_address)
-            )
+            calls.append(build_enable_module_call(safe_address=safe_address, module_address=module_address))
         calls.extend(
-            self.safe_api_client.build_add_delegate_call(
-                allowance_module_address=module_address, delegate_address=address
-            )
+            build_add_delegate_call(allowance_module_address=module_address, delegate_address=address)
             for address in active_addresses
             if delegate_slots.get(address) != address
         )
         for (address, asset, allowance_base_units), result in zip(wanted_allowances, allowance_results, strict=True):
-            allowance = self.safe_api_client.decode_token_allowance(result)
+            allowance = decode_token_allowance(result)
             if (
                 allowance is None
                 or allowance.amount != allowance_base_units
                 or allowance.reset_time_minutes != DAILY_RESET_MINUTES
             ):
                 calls.append(
-                    self.safe_api_client.build_set_allowance_call(
+                    build_set_allowance_call(
                         allowance_module_address=module_address,
                         delegate_address=address,
                         token_address=asset.token_address,
@@ -234,9 +246,7 @@ class TreasuryService:
                     )
                 )
         calls.extend(
-            self.safe_api_client.build_remove_delegate_call(
-                allowance_module_address=module_address, delegate_address=address
-            )
+            build_remove_delegate_call(allowance_module_address=module_address, delegate_address=address)
             for address in removed_addresses
             if delegate_slots.get(address) == address
         )
@@ -250,9 +260,9 @@ class TreasuryService:
         await self.raise_if_owner_is_operator_key(owner_account.address)
         if not (calls := await self.build_setup_calls()):
             return SetupExecution(transaction_hash=None, succeeded=True, call_count=0)
-        call_data = self.safe_api_client.encode_exec_transaction_by_sole_owner(
+        call_data = encode_exec_transaction_by_sole_owner(
             to=chain.treasury.safe_multi_send_call_only_address,
-            data=self.safe_api_client.encode_multi_send(calls),
+            data=encode_multi_send(calls),
             owner_address=owner_account.address,
         )
 
@@ -300,7 +310,7 @@ class TreasuryService:
         )
 
     async def wait_for_receipt(self, transaction_hash: str) -> TransactionReceipt | None:
-        for _ in range(SETUP_RECEIPT_WAIT_SECONDS // SETUP_RECEIPT_POLL_SECONDS):
+        for _ in range(120 // SETUP_RECEIPT_POLL_SECONDS):
 
             async def read(endpoint: EVMRPCEndpoint) -> TransactionReceipt | None:
                 (receipt,) = await endpoint.read_transaction_receipts([transaction_hash])
@@ -319,13 +329,11 @@ class TreasuryService:
         async def read(endpoint: EVMRPCEndpoint) -> tuple[list[Multicall3Result], OperatorKeyReport]:
             results = await endpoint.aggregate3(
                 [
-                    self.safe_api_client.encode_get_owners_call(safe_address),
-                    self.safe_api_client.encode_get_threshold_call(safe_address),
-                    self.safe_api_client.encode_is_module_enabled_call(
-                        safe_address=safe_address, module_address=module_address
-                    ),
+                    encode_get_owners_call(safe_address),
+                    encode_get_threshold_call(safe_address),
+                    encode_is_module_enabled_call(safe_address=safe_address, module_address=module_address),
                     *(
-                        self.safe_api_client.encode_delegate_slot_call(
+                        encode_delegate_slot_call(
                             allowance_module_address=module_address,
                             safe_address=safe_address,
                             delegate_address=address,
@@ -346,13 +354,11 @@ class TreasuryService:
         results, key_report = await self.rpc_client.call_with_failover(read)
         return TreasuryStatus(
             safe_address=safe_address,
-            owners=self.safe_api_client.decode_owners(results[0]),
+            owners=decode_owners(results[0]),
             threshold=multicall3_codec.decode_uint256_result(results[1]),
-            module_enabled=self.safe_api_client.decode_bool(results[2]),
+            module_enabled=decode_bool(results[2]),
             delegates={
-                address: None
-                if (slot := self.safe_api_client.decode_delegate_slot(result)) is None
-                else slot == address
+                address: None if (slot := decode_delegate_slot(result)) is None else slot == address
                 for address, result in zip(self.key_addresses, results[3:], strict=True)
             },
             pending_setup_calls=[call.description for call in await self.build_setup_calls()],

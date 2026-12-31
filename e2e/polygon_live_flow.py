@@ -20,16 +20,10 @@ import sys
 import time
 from unittest import SkipTest
 
+from flow_checks import require
+from live_configuration import API_URL, CHAIN_KEY, TOKEN_DECIMALS, WEI_PER_POL
 from live_flow import PolygonLiveSettings, has_secret_value
-from polygon_live_run import (
-    API_URL,
-    CHAIN_KEY,
-    TOKEN_ADDRESSES,
-    TOKEN_DECIMALS,
-    WEI_PER_POL,
-    PolygonLiveRun,
-    PolygonLiveScenario,
-)
+from polygon_live_run import TOKEN_ADDRESSES, PolygonLiveRun, PolygonLiveScenario
 from polygon_live_scenarios import (
     PolygonLiveInputScenarios,
     PolygonLivePaymentScenarios,
@@ -58,7 +52,6 @@ class PolygonLiveInvoicePayment:
 
     def __init__(self, live: PolygonLiveRun) -> None:
         self.live = live
-        self.checks = live.checks
         self.log = live.log
         self.chain = live.chain
         self.operator = live.accounts.operator
@@ -93,12 +86,12 @@ class PolygonLiveInvoicePayment:
     async def pay_invoice(self, invoice_id: str, *, amount_text: str, symbol: str) -> dict[str, object]:
         """Pays ``amount_text`` of ``symbol`` to the invoice's deposit from the derived payer, funded from the float for
         this payment and its gas. Waits only until the payment is mined: the watcher credits it once final."""
-        self.checks.require(
+        require(
             symbol == NATIVE_SYMBOL or symbol in TOKEN_ADDRESSES,
             message=f"{symbol}: pay_invoice pays {NATIVE_SYMBOL} or {', '.join(TOKEN_ADDRESSES)}",
         )
         invoice = await self.live.gateway.read_public_invoice(invoice_id)
-        self.checks.require(
+        require(
             invoice["status"] in PAYABLE_INVOICE_STATUSES,
             message=f"{invoice_id} is {invoice['status']}: not open to a payment",
         )
@@ -109,7 +102,7 @@ class PolygonLiveInvoicePayment:
                 is_sent_coin = symbol == NATIVE_SYMBOL
             case token_address:
                 is_sent_coin = symbol != NATIVE_SYMBOL and token_address.lower() == TOKEN_ADDRESSES[symbol].lower()
-        self.checks.require(
+        require(
             is_sent_coin,
             message=f"{symbol}'s token address on the invoice is {asset['token_address']}, not the one this script sends",
         )
@@ -132,7 +125,7 @@ class PolygonLiveInvoicePayment:
             offered_pairs = {
                 (option["chain"]["id"], option["asset"]["symbol"]) for option in invoice["payment_options"]
             }
-            self.checks.require(
+            require(
                 (CHAIN_KEY, symbol) in offered_pairs,
                 message=f"{invoice['id']} does not offer {symbol} on {CHAIN_KEY}: {sorted(offered_pairs)}",
             )
@@ -140,20 +133,20 @@ class PolygonLiveInvoicePayment:
                 f"{API_URL}/public/invoices/{invoice['id']}/payment-option",
                 json={"asset_symbol": symbol, "chain_id": CHAIN_KEY},
             )
-            self.checks.require(reply.status_code == 200, message=f"pick {symbol}: {reply.status_code} {reply.text}")
+            require(reply.status_code == 200, message=f"pick {symbol}: {reply.status_code} {reply.text}")
             invoice = reply.json()
         asked_pair = (invoice["chain"]["id"], invoice["asset"]["symbol"])
-        self.checks.require(
+        require(
             asked_pair == (CHAIN_KEY, symbol),
             message=f"{invoice['id']} asks {asked_pair[1]} on {asked_pair[0]}, not {symbol}",
         )
-        self.checks.require(bool(invoice["deposit_address"]), message=f"{invoice['id']} has no deposit address")
+        require(bool(invoice["deposit_address"]), message=f"{invoice['id']} has no deposit address")
         return invoice
 
     def to_base_units_exactly(self, amount_text: str, *, decimals: int) -> int:
         """Raises on an amount the coin cannot hold exactly, so nothing is rounded silently."""
         base_units = Decimal(amount_text).scaleb(decimals)
-        self.checks.require(
+        require(
             base_units > 0 and base_units == base_units.to_integral_value(),
             message=f"{amount_text} is not a positive amount with at most {decimals} decimals",
         )
@@ -163,14 +156,14 @@ class PolygonLiveInvoicePayment:
         self, payer_pol_funding: Decimal, *, symbol: str, base_units: int, amount_text: str
     ) -> None:
         operator_pol = Decimal(await self.chain.read_native_balance(self.operator.address)) / WEI_PER_POL
-        self.checks.require(
+        require(
             operator_pol >= payer_pol_funding + OPERATOR_POL_RESERVE,
             message=f"the float holds {operator_pol} POL; the payment needs {payer_pol_funding} plus a "
             f"{OPERATOR_POL_RESERVE} reserve",
         )
         if symbol != NATIVE_SYMBOL:
             operator_token_units = await self.chain.read_token_balance(self.operator.address, symbol=symbol)
-            self.checks.require(
+            require(
                 operator_token_units >= base_units,
                 message=f"the float holds {Decimal(operator_token_units).scaleb(-TOKEN_DECIMALS)} {symbol}, "
                 f"short of {amount_text}",

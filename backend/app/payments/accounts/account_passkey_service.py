@@ -20,9 +20,6 @@ from app.payments.accounts.tables import AccountPasskey, AccountPasskeyEnrollmen
 
 logger = structlog.get_logger(__name__)
 
-# The token follows it in the URL's fragment, which browsers never send, so no access log has it.
-PASSKEY_ENROLLMENT_LINK_PATH = "/enroll-passkey"
-PASSKEY_ENROLLMENT_TOKEN_RANDOM_BYTES = 32
 PASSKEY_ENROLLMENT_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
@@ -166,7 +163,7 @@ class AccountPasskeyService:
         """The whole link, to give to the account's owner; it replaces the account's unused ones."""
         if (account := await self.repository.find_account_by_username(username.lower())) is None:
             raise ValueError(f"no account is called {username.lower()}")
-        token = secrets.token_urlsafe(PASSKEY_ENROLLMENT_TOKEN_RANDOM_BYTES)
+        token = secrets.token_urlsafe(32)
         enrollment_link = await self.repository.replace_unused_passkey_enrollment_links(
             AccountPasskeyEnrollmentLink(
                 account_id=account.id,
@@ -179,7 +176,8 @@ class AccountPasskeyService:
             account_id=account.id,
             passkey_enrollment_link_id=enrollment_link.id,
         )
-        return SecretStr(f"{self.account_service.expected_origin}{PASSKEY_ENROLLMENT_LINK_PATH}#{token}")
+        # The token is in the URL's fragment, which browsers never send, so no access log has it.
+        return SecretStr(f"{self.account_service.expected_origin}/enroll-passkey#{token}")
 
     async def find_usable_link(self, token: SecretStr, *, lock: bool) -> AccountPasskeyEnrollmentLink:
         token_text = token.get_secret_value()

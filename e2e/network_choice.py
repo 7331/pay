@@ -3,7 +3,8 @@ have it."""
 
 from decimal import Decimal
 
-from browser_pages import PAYER_PHONE_VIEWPORT, GatewayPages
+from browser_pages import PAYER_PHONE_VIEWPORT, expect_pay_with_coin_button_text, scrolls_sideways, wait_for_status
+from flow_checks import require
 from fork_chains import ForkChain
 from fork_stack import ForkStack
 import httpx
@@ -16,7 +17,6 @@ class NetworkChoice:
 
     def __init__(self, stack: ForkStack) -> None:
         self.stack = stack
-        self.checks = stack.checks
         self.api = stack.api
         self.database = stack.database
         self.documents = JSONDocuments()
@@ -37,9 +37,7 @@ class NetworkChoice:
                 self.documents.read_value(option, "chain", "id") == chain.chain_key
                 and self.documents.read_value(option, "asset", "symbol") == asset_symbol
             ):
-                self.checks.require(
-                    option["amount"] is not None, message=f"{asset_symbol} on {chain.chain_key} has no amount"
-                )
+                require(option["amount"] is not None, message=f"{asset_symbol} on {chain.chain_key} has no amount")
                 return Decimal(str(option["amount"]))
         raise AssertionError(f"no option {asset_symbol} on {chain.chain_key}")
 
@@ -56,29 +54,27 @@ class NetworkChoice:
                 "accepted_assets": accepted_assets,
             },
         )
-        self.checks.require(reply.status_code == 201, message=f"public invoice: {reply.status_code} {reply.text}")
+        require(reply.status_code == 201, message=f"public invoice: {reply.status_code} {reply.text}")
         return reply.json()
 
     async def check_nothing_to_pay_to_before_the_pick(self, invoice: dict[str, object]) -> None:
         """No network, address, payment URI or QR until the payer's one tap names the coin and the network."""
         invoice_id = str(invoice["id"])
-        self.checks.require(invoice["status"] == "awaiting_asset", message=f"new invoice status {invoice['status']}")
-        self.checks.require(
+        require(invoice["status"] == "awaiting_asset", message=f"new invoice status {invoice['status']}")
+        require(
             invoice["deposit_address"] is None and invoice["payment_uri"] is None,
             message="an address shows before the pick",
         )
-        self.checks.require(invoice["asset"] is None, message=f"an asset shows before the pick: {invoice['asset']}")
-        self.checks.require(invoice["chain"] is None, message=f"a network shows before the pick: {invoice['chain']}")
-        self.checks.require(bool(invoice["payment_options"]), message="no payment option is offered before the pick")
+        require(invoice["asset"] is None, message=f"an asset shows before the pick: {invoice['asset']}")
+        require(invoice["chain"] is None, message=f"a network shows before the pick: {invoice['chain']}")
+        require(bool(invoice["payment_options"]), message="no payment option is offered before the pick")
         row = await self.read_invoice_row(invoice_id)
-        self.checks.require(
+        require(
             row["deposit_address"] == "",
             message=f"the database holds a deposit {row['deposit_address']} before the pick",
         )
         qr_reply = await self.stack.http_client.get(f"{self.api.url}/public/invoices/{invoice_id}/qr.svg")
-        self.checks.require(
-            qr_reply.status_code == 400, message=f"a QR before the pick answered {qr_reply.status_code}"
-        )
+        require(qr_reply.status_code == 400, message=f"a QR before the pick answered {qr_reply.status_code}")
 
     async def read_invoice_row(self, invoice_id: str) -> dict[str, str]:
         self.database.check_invoice_id(invoice_id)
@@ -99,18 +95,12 @@ class NetworkChoicePages:
     """Reads, taps and checks a page the caller has open."""
 
     def __init__(self, stack: ForkStack) -> None:
-        self.checks = stack.checks
         self.polygon = stack.chains.polygon
         self.arbitrum = stack.chains.arbitrum
-        self.pages = GatewayPages()
 
     async def check_phone_page_fits(self, page: Page, *, description: str) -> None:
-        self.checks.require(
-            page.viewport_size == PAYER_PHONE_VIEWPORT, message=f"{description}: viewport {page.viewport_size}"
-        )
-        self.checks.require(
-            not await self.pages.scrolls_sideways(page), message=f"{description} scrolls sideways at 390 px"
-        )
+        require(page.viewport_size == PAYER_PHONE_VIEWPORT, message=f"{description}: viewport {page.viewport_size}")
+        require(not await scrolls_sideways(page), message=f"{description} scrolls sideways at 390 px")
 
     async def check_network_rows_side_by_side(self, payer_page: Page, *, symbol: str) -> None:
         """The same coin on both networks: two rows, one beside the other, each labelled with its network."""
@@ -122,9 +112,7 @@ class NetworkChoicePages:
         positions = [
             row_keys.index(f"coin_option_{symbol}_{chain.chain_key}") for chain in (self.polygon, self.arbitrum)
         ]
-        self.checks.require(
-            abs(positions[0] - positions[1]) == 1, message=f"the {symbol} rows are not adjacent: {row_keys}"
-        )
+        require(abs(positions[0] - positions[1]) == 1, message=f"the {symbol} rows are not adjacent: {row_keys}")
 
     async def list_coin_rows(self, payer_page: Page) -> list[str]:
         """The test ids of the coin choice's rows, from the top."""
@@ -136,10 +124,8 @@ class NetworkChoicePages:
         """Tap a coin row: the forward button names the coin and the network, and no address or QR is on the page
         yet."""
         await payer_page.get_by_test_id(f"coin_option_{asset_symbol}_{chain.chain_key}").click()
-        await self.pages.expect_pay_with_coin_button_text(
-            payer_page, asset_symbol=asset_symbol, chain_name=chain.display_name
-        )
-        self.checks.require(
+        await expect_pay_with_coin_button_text(payer_page, asset_symbol=asset_symbol, chain_name=chain.display_name)
+        require(
             await payer_page.get_by_test_id("invoice_deposit_address").count() == 0
             and await payer_page.get_by_test_id("invoice_qr").count() == 0,
             message="the address or QR shows before the forward tap",
@@ -149,7 +135,7 @@ class NetworkChoicePages:
         """The forward tap (the payer's confirmation of coin and network), then the send screen's deposit address."""
         await payer_page.click("#pay_with_coin_button")
         await expect(payer_page.get_by_test_id("invoice_deposit_address")).to_be_visible(timeout=30_000)
-        await self.pages.wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
+        await wait_for_status(payer_page, title="Awaiting payment", timeout_milliseconds=30_000)
         return str(await payer_page.get_by_test_id("invoice_deposit_address").text_content()).strip()
 
     async def expect_both_networks_offered(self, maker_page: Page) -> None:

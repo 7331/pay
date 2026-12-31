@@ -7,13 +7,13 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 
+from app.payments.account_webhooks.configuration import OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM, WEBHOOK_URL_MAXIMUM_LENGTH
 from app.payments.account_webhooks.enums import (
     AccountDiscordWebhookStatus,
     AccountWebhookDeliveryStatus,
     AccountWebhookFailureReason,
     WebhookTestEventType,
 )
-from app.payments.account_webhooks.tables import OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM, WEBHOOK_URL_MAXIMUM_LENGTH
 from app.shared.models import APIRequest, APIResponse
 
 

@@ -8,11 +8,11 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
+from app.payments.accounts.configuration import SUPPORT_CONTACT_MAXIMUM_LENGTH
+from app.shared.configuration import EVM_ADDRESS_LENGTH
 from app.shared.identifiers import generate_public_id
 
-ADDRESS_LENGTH = 42
 USERNAME_MAXIMUM_LENGTH = 20
-SUPPORT_CONTACT_MAXIMUM_LENGTH = 200
 ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX = "pk_"
 ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX = "tok_"  # noqa: S105  # an id prefix, not a secret
 
@@ -25,7 +25,7 @@ class Account(Base):
     # Stored lowercased, so unique is unique case-insensitively. The payout address's alias; never on payer pages.
     username: Mapped[str] = mapped_column(String(USERNAME_MAXIMUM_LENGTH), unique=True)
     # Checksummed; `/` prefills it as the receiver. Not verified.
-    payout_address: Mapped[str] = mapped_column(String(ADDRESS_LENGTH))
+    payout_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH))
     # The WebAuthn user.id of this account's passkeys: random, so one authenticator can hold passkeys of two accounts.
     passkey_user_handle: Mapped[bytes] = mapped_column(LargeBinary(32), unique=True)
     # The coins this account's invoices start with ticked, per chain key: {"polygon": ["POL", "USDC"]}. A chain with no
@@ -96,10 +96,10 @@ class PasskeyChallenge(Base):
     account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"))
     # `sign_up`: the account asked for, made only when the passkey verifies.
     sign_up_username: Mapped[str | None] = mapped_column(String(USERNAME_MAXIMUM_LENGTH))
-    sign_up_payout_address: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    sign_up_payout_address: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     sign_up_user_handle: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     # `change_payout`: the checksummed address the passkey check approves (migration 0011).
-    requested_payout_address: Mapped[str | None] = mapped_column(String(ADDRESS_LENGTH))
+    requested_payout_address: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     # `change_monero`: SHA-256 hex of `chain_key|primary_address`, the wallet the passkey check approves (migration
     # 0025). A digest, not the address: the row needs to match a request, never to show the wallet. `delete_passkey`:
     # SHA-256 hex of `account_passkey|<id>`, the passkey the check approves deleting.

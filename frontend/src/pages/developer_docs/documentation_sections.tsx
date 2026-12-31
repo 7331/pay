@@ -16,7 +16,7 @@ import {
   createShopInvoiceExample,
   exportInvoicesExample,
   findOrderExample,
-  installSdkExample,
+  installSDKExample,
   listChainsExample,
   listCustomerInvoicesExample,
   listDepositAddressesExample,
@@ -79,7 +79,7 @@ export function QuickstartSection() {
   return (
     <>
       <p>Set your payout address and make an API token in <Link to="/settings">Settings</Link>. Keep the token on your server.</p>
-      <DocumentationCodeBlock title="Install the Python SDK" code={installSdkExample} />
+      <DocumentationCodeBlock title="Install the Python SDK" code={installSDKExample} />
       <h3>1. Create an invoice</h3>
       <DocumentationRequest example={createInvoiceExample} response={createInvoiceResponse} />
       <h3>2. Send your customer the <code>url</code></h3>
