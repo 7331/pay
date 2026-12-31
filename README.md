@@ -59,4 +59,4 @@ uvx pre-commit run --hook-stage pre-push --all-files   # every check
 | `e2e/` | End-to-end tests |
 | `deploy/` | Production |
 
-To report a security problem, see [SECURITY.md](SECURITY.md).
+To report a security problem, see [SECURITY.md](SECURITY.md). The code is under the [MIT license](LICENSE).
