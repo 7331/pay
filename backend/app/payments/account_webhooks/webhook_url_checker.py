@@ -81,7 +81,7 @@ class WebhookURLChecker:
                 address_infos = await asyncio.get_running_loop().getaddrinfo(
                     hostname, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
                 )
-        except (OSError, TimeoutError):
+        except OSError, TimeoutError:
             return AccountWebhookFailureReason.UNRESOLVABLE_HOST
         addresses = list(
             dict.fromkeys(

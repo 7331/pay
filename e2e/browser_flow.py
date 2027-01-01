@@ -11,14 +11,14 @@ from functools import partial
 import sys
 import time
 
-from flow_checks import require, wait_until
-from flow_command import FlowCommand, Scenarios
-from fork_stack import ForkStack
-from payer_page_scenarios import PayerPageScenarios
 from playwright.async_api import Browser
-from quantity_link_page_scenarios import QuantityLinkPageScenarios
-from refund_page_scenarios import RefundPageScenarios
-from settings_page_scenarios import SettingsPageScenarios
+from scenarios.payer_page_scenarios import PayerPageScenarios
+from scenarios.quantity_link_page_scenarios import QuantityLinkPageScenarios
+from scenarios.refund_page_scenarios import RefundPageScenarios
+from scenarios.settings_page_scenarios import SettingsPageScenarios
+from stack.flow_checks import require, wait_until
+from stack.flow_command import FlowCommand, Scenarios
+from stack.fork_stack import ForkStack
 import uvloop
 
 # Leave room for a slow stack after the API's 120 seconds without a tick.

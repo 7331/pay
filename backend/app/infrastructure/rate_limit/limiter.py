@@ -43,7 +43,7 @@ class RateLimiter:
             wait_milliseconds = int(
                 await self.script(keys=[build_redis_key("rate", scope)], args=[window_seconds * 1000, limit])
             )
-        except (RedisError, TimeoutError):
+        except RedisError, TimeoutError:
             logger.warning("Rate limiter could not reach Redis; the budget degraded", scope_kind=scope.split(":", 1)[0])
             return 0
         return math.ceil(wait_milliseconds / 1000)

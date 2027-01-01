@@ -29,7 +29,7 @@ class DiscordSendPauseStore:
         try:
             async with asyncio.timeout(0.5):
                 return bool(await self.client.exists(DISCORD_SENDS_PAUSED_KEY))
-        except (RedisError, TimeoutError):
+        except RedisError, TimeoutError:
             logger.warning("Discord send pauses could not reach Redis; sends go on unpaused", step="read")
             return False
 
@@ -39,7 +39,7 @@ class DiscordSendPauseStore:
         try:
             if not await self.client.set(DISCORD_SENDS_PAUSED_KEY, reason, nx=True, px=pause_milliseconds):
                 await self.client.pexpire(DISCORD_SENDS_PAUSED_KEY, pause_milliseconds, gt=True)
-        except (RedisError, TimeoutError):
+        except RedisError, TimeoutError:
             logger.warning("Discord send pauses could not reach Redis; sends go on unpaused", step="pause")
             return
         logger.warning("Every account's Discord sends paused", reason=reason, pause_seconds=round(pause_seconds))
@@ -54,7 +54,7 @@ class DiscordSendPauseStore:
                 pipeline.incr(key)
                 pipeline.expire(key, INVALID_DISCORD_REQUEST_WINDOW_SECONDS)
                 invalid_request_count, _expire_set = await pipeline.execute()
-        except (RedisError, TimeoutError):
+        except RedisError, TimeoutError:
             logger.warning("Discord send pauses could not reach Redis; sends go on unpaused", step="count")
             return
         if int(invalid_request_count) >= 2000:

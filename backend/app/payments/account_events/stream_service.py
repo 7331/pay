@@ -108,7 +108,7 @@ class AccountEventStreamService:
     async def release_stream_slot(self, account_session_id: int, *, stream_slot_id: str) -> None:
         try:
             await self.redis.zrem(self.build_stream_slots_key(account_session_id), stream_slot_id)
-        except (RedisError, TimeoutError):
+        except RedisError, TimeoutError:
             logger.warning(
                 "Could not reach Redis to free an event stream slot; it frees itself when its lease ends",
                 step="release",
@@ -127,7 +127,7 @@ class AccountEventStreamService:
                     1 if step is StreamSlotStep.CLAIM else 0,
                 ],
             )
-        except (RedisError, TimeoutError):
+        except RedisError, TimeoutError:
             logger.warning(
                 "Could not reach Redis for the event stream slots; the stream goes on uncounted", step=step.value
             )

@@ -177,7 +177,6 @@ def read_treasury(chain_key: str, *, table: object, safe_override: str) -> Treas
         "safe_singleton_address",
         "safe_proxy_factory_address",
         "safe_fallback_handler_address",
-        "safe_multi_send_call_only_address",
     ]
     treasury = TreasuryConfiguration.model_validate(
         {
@@ -251,7 +250,7 @@ def read_trusted_monero_nodes(chain_key: str, *, joined_urls: str) -> list[Moner
                 "private network, and no query"
             )
     return [
-        # The scanner (xmr-scanner/src/configuration.rs) names a trusted node's operator the same.
+        # The scanner (monero/scanner/src/configuration.rs) names a trusted node's operator the same.
         MoneroNodeConfiguration(url=node_url, operator="trusted", is_trusted=True)
         for node_url in node_urls
     ]

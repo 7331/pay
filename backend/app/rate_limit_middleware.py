@@ -177,5 +177,5 @@ class RateLimitRequestsMiddleware:
                     chains_service=resources.invoice_wiring.chains_service,
                 )
                 return await AccountAPITokenService(account_service).find_api_token_account_id(api_token)
-        except (SQLAlchemyError, OSError):
+        except SQLAlchemyError, OSError:
             return None

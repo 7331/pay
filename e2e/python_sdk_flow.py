@@ -2,7 +2,7 @@
 
     uv run --project backend --with-editable sdk/python python e2e/python_sdk_flow.py [--scratch-folder DIR] [--keep-stack]
 
-On its own fork stack (e2e/fork_stack.py; ``PAY_E2E_STACK_NAME`` and the port variables keep it apart from others) a
+On its own fork stack (e2e/stack/fork_stack.py; ``PAY_E2E_STACK_NAME`` and the port variables keep it apart from others) a
 fresh account makes an API token and a webhook on /settings (``ForkStack.sign_up_merchant``), then the SDK
 alone, ``PayClient`` and ``AsyncPayClient`` both:
 
@@ -28,18 +28,18 @@ from decimal import Decimal
 import secrets
 import sys
 
-from configuration import SCENARIO_TIMEOUT_SECONDS
 from eth_account import Account
-from flow_checks import require, wait_until
-from flow_command import FlowCommand, Scenarios
-from fork_stack import ForkStack, MerchantAccount
 import httpx
-from json_documents import JSONDocuments
 from pay_7331.async_client import AsyncPayClient
 from pay_7331.client import PayClient
 from pay_7331.invoice_checker import is_paid
 from pay_7331.models import Invoice, WebhookEvent
 from pay_7331.webhook_verifier import WebhookVerifier
+from stack.configuration import SCENARIO_TIMEOUT_SECONDS
+from stack.flow_checks import require, wait_until
+from stack.flow_command import FlowCommand, Scenarios
+from stack.fork_stack import ForkStack, MerchantAccount
+from stack.json_documents import JSONDocuments
 import uvloop
 
 # A well-formed invoice id no account has (``inv_`` and 22 base58 characters).

@@ -1,20 +1,13 @@
 """Makes and sets up the treasury Safe that tops up the operator keys. Its owner can never be an
-operator key, since a key on the server must not own the money it is topped up from. ``execute_setup`` needs the owner's
-key in this process, so it is only for test Safes."""
+operator key, since a key on the server must not own the money it is topped up from. The owner sends
+the setup calls in the Safe app, so its key never comes here."""
 
-import asyncio
-
-from eth_account import Account
-from eth_account.datastructures import SignedTransaction
-from eth_typing import HexStr
 from eth_utils import keccak, to_checksum_address
-from pydantic import SecretStr
 
 from app.infrastructure.evm_rpc_api import multicall3_codec
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
-from app.infrastructure.evm_rpc_api.enums import GasEstimateProblem
-from app.infrastructure.evm_rpc_api.models import Multicall3Result, TransactionReceipt
+from app.infrastructure.evm_rpc_api.models import Multicall3Result
 from app.infrastructure.postgres.client import SessionFactory
 from app.infrastructure.safe_api.client import (
     build_add_delegate_call,
@@ -26,12 +19,10 @@ from app.infrastructure.safe_api.client import (
     decode_owners,
     decode_token_allowance,
     encode_delegate_slot_call,
-    encode_exec_transaction_by_sole_owner,
     encode_get_owners_call,
     encode_get_threshold_call,
     encode_get_token_allowance_call,
     encode_is_module_enabled_call,
-    encode_multi_send,
     encode_safe_setup_initializer,
     predict_safe_proxy_address,
 )
@@ -41,7 +32,6 @@ from app.payments.chains.chain_facts_service import list_top_up_rules
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import convert_to_base_units
-from app.payments.settlements.configuration import GAS_LIMIT_MARGIN_FLAT
 from app.payments.settlements.enums import (
     ACTIVE_STATUSES,
     OperationKind,
@@ -49,14 +39,12 @@ from app.payments.settlements.enums import (
     OperatorKeyStatus,
     TreasurySafeCreationState,
 )
-from app.payments.settlements.models import OperatorKeyReport, SetupExecution, TreasurySafeCreation, TreasuryStatus
-from app.payments.settlements.operation_gas_service import OperationGasService
+from app.payments.settlements.models import OperatorKeyReport, TreasurySafeCreation, TreasuryStatus
 from app.payments.settlements.operator_key_maintenance_service import OperatorKeyMaintenanceService
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
 SALT_NONCE_DOMAIN = b"pay-7331 treasury"
-SETUP_RECEIPT_POLL_SECONDS = 2
 
 
 class TreasuryService:
@@ -72,7 +60,6 @@ class TreasuryService:
         self.key_addresses = key_addresses
         self.rpc_client = rpc_client
         self.session_factory = session_factory
-        self.operation_gas_service = OperationGasService(session_factory=session_factory)
 
     def configured_safe_and_module(self) -> tuple[str, str]:
         treasury = self.chain.treasury
@@ -159,7 +146,7 @@ class TreasuryService:
                 safe_address=safe_address, state=TreasurySafeCreationState.RECORDED, operation_id=operation.id
             )
 
-    # setup-transactions, execute-setup
+    # setup-transactions
 
     async def build_setup_calls(self) -> list[SafeCall]:
         """What the Safe still has to do so the keys can pull their top-ups, read at ``latest``."""
@@ -251,75 +238,6 @@ class TreasuryService:
             if delegate_slots.get(address) == address
         )
         return calls
-
-    async def execute_setup(self, *, owner_private_key: SecretStr) -> SetupExecution:
-        """The setup calls in one ``execTransaction`` sent by the owner, for test Safes only."""
-        chain = self.chain
-        safe_address, _ = self.configured_safe_and_module()
-        owner_account = Account.from_key(owner_private_key.get_secret_value())
-        await self.raise_if_owner_is_operator_key(owner_account.address)
-        if not (calls := await self.build_setup_calls()):
-            return SetupExecution(transaction_hash=None, succeeded=True, call_count=0)
-        call_data = encode_exec_transaction_by_sole_owner(
-            to=chain.treasury.safe_multi_send_call_only_address,
-            data=encode_multi_send(calls),
-            owner_address=owner_account.address,
-        )
-
-        async def sign(endpoint: EVMRPCEndpoint) -> SignedTransaction:
-            block_heads = await endpoint.read_block_heads()
-            max_fee, priority_fee = self.operation_gas_service.compute_fee_caps(
-                chain,
-                base_fee_per_gas=block_heads.latest.base_fee_per_gas,
-                suggested_priority_fee=await endpoint.read_max_priority_fee_per_gas(),
-            )
-            estimated_gas = await endpoint.estimate_gas(
-                sender_address=owner_account.address, target_address=safe_address, call_data=call_data, value=0
-            )
-            match estimated_gas:
-                case GasEstimateProblem():
-                    raise RuntimeError(f"the node cannot estimate the Safe transaction: {estimated_gas}")
-            return owner_account.sign_transaction(
-                {
-                    "type": 2,
-                    "chainId": chain.chain_id,
-                    "nonce": await endpoint.read_transaction_count(owner_account.address, block_tag="pending"),
-                    "to": HexStr(safe_address),
-                    "value": 0,
-                    "data": call_data,
-                    "gas": estimated_gas * 3 // 2 + GAS_LIMIT_MARGIN_FLAT,
-                    "maxFeePerGas": max_fee,
-                    "maxPriorityFeePerGas": priority_fee,
-                }
-            )
-
-        # Signed once: every node is sent the same bytes, so a lost answer never becomes a second transaction.
-        signed = await self.rpc_client.call_with_failover(sign)
-
-        async def send(endpoint: EVMRPCEndpoint) -> bool:
-            return await endpoint.send_raw_transaction(bytes(signed.raw_transaction))
-
-        if not await self.rpc_client.call_with_failover(send):
-            raise RuntimeError("the owner key cannot pay the Safe transaction's gas")
-        transaction_hash = "0x" + bytes(signed.hash).hex()
-        receipt = await self.wait_for_receipt(transaction_hash)
-        return SetupExecution(
-            transaction_hash=transaction_hash,
-            succeeded=receipt is not None and receipt.succeeded,
-            call_count=len(calls),
-        )
-
-    async def wait_for_receipt(self, transaction_hash: str) -> TransactionReceipt | None:
-        for _ in range(120 // SETUP_RECEIPT_POLL_SECONDS):
-
-            async def read(endpoint: EVMRPCEndpoint) -> TransactionReceipt | None:
-                (receipt,) = await endpoint.read_transaction_receipts([transaction_hash])
-                return receipt
-
-            if receipt := await self.rpc_client.call_with_failover(read):
-                return receipt
-            await asyncio.sleep(SETUP_RECEIPT_POLL_SECONDS)
-        return None
 
     # status
 

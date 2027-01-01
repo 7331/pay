@@ -578,7 +578,7 @@ class AccountWebhookDeliveryService:
         else:
             try:
                 retry_after_moment = parsedate_to_datetime(retry_after_text)
-            except (TypeError, ValueError, OverflowError):
+            except TypeError, ValueError, OverflowError:
                 return None
             if retry_after_moment.tzinfo is None:
                 retry_after_moment = retry_after_moment.replace(tzinfo=UTC)

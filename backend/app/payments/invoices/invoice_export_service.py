@@ -68,8 +68,7 @@ INVOICE_EXPORT_COLUMNS = [
 # including the full-width forms some spreadsheets read as the ASCII ones.
 FULL_WIDTH_FORMULA_SIGNS = "\uff1d\uff0b\uff0d\uff20"
 FORMULA_LEADING_CHARACTERS = ("=", "+", "-", "@", "\t", "\r", "\n", *FULL_WIDTH_FORMULA_SIGNS)
-# Joined with +: semgrep cannot parse this f-string in a file that also has a generic method.
-FORMULA_AFTER_SEMICOLON_PATTERN = re.compile(r";(\s*)(?=[=+\-@" + FULL_WIDTH_FORMULA_SIGNS + "])")
+FORMULA_AFTER_SEMICOLON_PATTERN = re.compile(rf";(\s*)(?=[=+\-@{FULL_WIDTH_FORMULA_SIGNS}])")
 
 
 class InvoiceExportBatch:

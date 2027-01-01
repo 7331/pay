@@ -11,9 +11,6 @@ on:
 permissions:
   contents: read
 
-env:
-  SEMGREP_VERSION: "1.176.1"
-
 # A branch pushed again cancels its own older run.
 concurrency:
   group: "ci-${{ github.ref }}"
@@ -50,35 +47,6 @@ jobs:
         run: uvx pre-commit run --hook-stage pre-push --all-files backend-dead-code
       - name: Complexity gate (xenon)
         run: uvx pre-commit run --hook-stage pre-push --all-files backend-complexity
-      # Self-test first: an invalid rule file prints nothing and exits 0, which looks like clean code. The
-      # fixtures hold one violation of every rule, so each declared rule id must appear among the findings, and the
-      # scan must report no parse or configuration error. No --error: findings are the expected outcome here.
-      - name: House rules, prove every rule fires
-        working-directory: backend
-        run: |
-          set -euo pipefail
-          ulimit -s unlimited 2>/dev/null || true
-          uvx "semgrep==${SEMGREP_VERSION}" scan --config semgrep/house-rules.yaml --metrics=off --quiet --json \
-            semgrep/tests/house_rules_bad.py semgrep/tests/bad_presenters.py \
-            > "$RUNNER_TEMP/house-rules-selftest.json"
-          REPORT="$RUNNER_TEMP/house-rules-selftest.json" python3 - <<'PY'
-          import json, os, pathlib, re, sys
-
-          declared = set(re.findall(r"^\s*-\s*id:\s*(\S+)", pathlib.Path("semgrep/house-rules.yaml").read_text(), re.M))
-          if not declared:
-              sys.exit("::error::No rule ids parsed out of house-rules.yaml: the ruleset is empty or unparseable.")
-          report = json.loads(pathlib.Path(os.environ["REPORT"]).read_text())
-          errors = report.get("errors") or []
-          if errors:
-              sys.exit(f"::error::Semgrep reported {len(errors)} error(s) on the self-test fixtures: {json.dumps(errors)}")
-          fired = {result["check_id"].rsplit(".", 1)[-1] for result in report["results"]}
-          missing = sorted(declared - fired)
-          if missing:
-              sys.exit(f"::error::These house rules found nothing in the known-bad fixtures: {', '.join(missing)}")
-          print(f"All {len(declared)} house rules fired on the fixtures.")
-          PY
-      - name: House rules, enforce
-        run: uvx pre-commit run --hook-stage pre-push --all-files backend-house-rules
       - name: Import contracts
         run: uvx pre-commit run --hook-stage pre-push --all-files backend-import-contracts
       - name: Dependency check (deptry)

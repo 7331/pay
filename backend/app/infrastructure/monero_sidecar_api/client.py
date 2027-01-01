@@ -1,4 +1,4 @@
-"""Talks to our Monero scanner; its routes are in ``xmr-scanner/src/http_api.rs``. Bodies carry a private view key, so
+"""Talks to our Monero scanner; its routes are in ``monero/scanner/src/http_api.rs``. Bodies carry a private view key, so
 they are never logged and never put in an error: a failure comes back as a ``MoneroSidecarFailureKind``."""
 
 from http import HTTPStatus
@@ -165,7 +165,7 @@ class MoneroSidecarAPIClient:
             method="POST",
             result_model=MoneroTransactionCheck,
             json_body={"chain_key": chain_key, "txid": transaction_id, "invoice_id": invoice_id},
-            # The sidecar bounds its own check at 20 s (``xmr-scanner/src/transaction_checks.rs``); this leaves it room
+            # The sidecar bounds its own check at 20 s (``monero/scanner/src/transaction_checks.rs``); this leaves it room
             # to answer.
             timeout_seconds=25.0,
         )

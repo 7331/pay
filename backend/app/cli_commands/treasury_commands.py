@@ -1,12 +1,11 @@
 """The ``treasury`` commands: the Safe that tops up the operator keys. An operator key can never
-be its owner, and ``execute-setup`` is for fork and test Safes only."""
+be its owner, whose key stays off this host: the owner sends the setup in the Safe app."""
 
 from datetime import UTC, datetime
 
 from eth_utils import keccak
-from pydantic import JsonValue, SecretStr
+from pydantic import JsonValue
 from pydantic_core import to_json
-from pydantic_settings import BaseSettings, EnvSettingsSource
 import typer
 
 from app.cli_commands.operator_key_report import format_operator_key_report, get_key_addresses
@@ -14,7 +13,6 @@ from app.infrastructure.safe_api.models import SafeCall
 from app.lifespan.cli_resources_opener import open_cli_invoice_resources
 from app.lifespan.models import CLIInvoiceResources
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.settlements.configuration import OPERATOR_KEY_VARIABLE_PREFIXES
 from app.payments.settlements.treasury_service import TreasuryService
 
 
@@ -43,34 +41,6 @@ async def print_treasury_setup_transactions(chain_key: str) -> None:
         typer.echo(f"- {call.description}", err=True)
     batch = build_transaction_builder_batch(calls, chain=chain, safe_address=safe_address)
     typer.echo(to_json(batch, indent=2, ensure_ascii=True).decode())
-
-
-def read_owner_private_key(variable_name: str) -> SecretStr:
-    """The Safe owner's key from the environment variable the operator named, matched exactly; an operator key's
-    variable is never read."""
-    if variable_name.startswith(OPERATOR_KEY_VARIABLE_PREFIXES):
-        raise typer.BadParameter(
-            "that is an operator key's variable: the Safe's owner is never an operator key",
-            param_hint="--owner-key-environment-variable",
-        )
-    environment_variables = EnvSettingsSource(BaseSettings, case_sensitive=True).env_vars
-    if not (owner_private_key := environment_variables.get(variable_name)):
-        raise typer.BadParameter("that environment variable is empty", param_hint="--owner-key-environment-variable")
-    return SecretStr(owner_private_key)
-
-
-async def execute_treasury_setup(chain_key: str, *, owner_private_key: SecretStr) -> bool:
-    """False when the setup transaction reverted or had no receipt in time."""
-    async with open_cli_invoice_resources() as resources:
-        execution = await build_treasury_service(resources, chain_key=chain_key).execute_setup(
-            owner_private_key=owner_private_key
-        )
-    if execution.transaction_hash is None:
-        typer.echo("nothing to set up: the Safe already matches the keys and their allowances")
-        return True
-    verdict = "done" if execution.succeeded else "FAILED (reverted or no receipt in time)"
-    typer.echo(f"setup of {execution.call_count} calls {verdict}: {execution.transaction_hash}")
-    return execution.succeeded
 
 
 async def print_treasury_status(chain_key: str) -> bool:

@@ -11,10 +11,10 @@ from pathlib import Path
 import time
 
 from eth_abi import encode
-from flow_checks import require
-from flow_command import Scenarios
-from fork_stack import ForkStack
 import httpx
+from stack.flow_checks import require
+from stack.flow_command import Scenarios
+from stack.fork_stack import ForkStack
 import uvloop
 
 UPTIME_FEED_ADDRESS = "0xFdB631F5EE196F0ed6FAa767959853A9F217697D"

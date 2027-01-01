@@ -242,14 +242,6 @@ class TreasuryStatus(BaseModel):
     key_report: OperatorKeyReport
 
 
-class SetupExecution(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    transaction_hash: str | None
-    succeeded: bool
-    call_count: int
-
-
 class AbandonedNonceFill(BaseModel):
     model_config = ConfigDict(frozen=True)
 

@@ -9,19 +9,19 @@ the float refunds for.
 
 import sys
 
-from api_token_scenarios import APITokenScenarios
-from discord_message_scenarios import DiscordMessageScenarios
-from flow_command import FlowCommand, Scenarios
-from fork_stack import ForkStack
-from invoice_api_scenarios import InvoiceAPIScenarios
-from invoice_payment_scenarios import InvoicePaymentScenarios
-from invoice_schedule_scenarios import InvoiceScheduleScenarios
-from late_settlement_scenarios import LateSettlementScenarios
-from merchant_operations_scenarios import MerchantOperationsScenarios
-from operator_key_scenarios import OperatorKeyScenarios
-from operator_safety_net_scenarios import OperatorSafetyNetScenarios
-from refund_scenarios import RefundScenarios
-from static_deposit_address_scenarios import StaticDepositAddressScenarios
+from scenarios.api_token_scenarios import APITokenScenarios
+from scenarios.discord_message_scenarios import DiscordMessageScenarios
+from scenarios.invoice_api_scenarios import InvoiceAPIScenarios
+from scenarios.invoice_payment_scenarios import InvoicePaymentScenarios
+from scenarios.invoice_schedule_scenarios import InvoiceScheduleScenarios
+from scenarios.late_settlement_scenarios import LateSettlementScenarios
+from scenarios.merchant_operations_scenarios import MerchantOperationsScenarios
+from scenarios.operator_key_scenarios import OperatorKeyScenarios
+from scenarios.operator_safety_net_scenarios import OperatorSafetyNetScenarios
+from scenarios.refund_scenarios import RefundScenarios
+from scenarios.static_deposit_address_scenarios import StaticDepositAddressScenarios
+from stack.flow_command import FlowCommand, Scenarios
+from stack.fork_stack import ForkStack
 import uvloop
 
 

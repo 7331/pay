@@ -35,10 +35,8 @@ lazy from app.cli_commands.operator_key_commands import (
 lazy from app.cli_commands.reconciliation_command import reconcile_chains
 lazy from app.cli_commands.treasury_commands import (
     create_treasury_safe,
-    execute_treasury_setup,
     print_treasury_setup_transactions,
     print_treasury_status,
-    read_owner_private_key,
 )
 lazy from app.lifespan.cli_resources_opener import open_cli_database
 lazy from app.payments.accounts.account_passkey_service import AccountPasskeyService
@@ -407,23 +405,6 @@ def setup_transactions_command(
     require_chain_with_operator_keys(chain)
     with printed_errors():
         uvloop.run(print_treasury_setup_transactions(chain))
-
-
-@treasury_application.command("execute-setup")
-def execute_setup_command(
-    owner_key_environment_variable: Annotated[
-        str, typer.Option(help="The environment variable holding the owner's private key (never the key itself).")
-    ],
-    chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
-) -> None:
-    """Send the setup batch with the owner's key. Fork e2e and test Safes only: a Safe holding real money is set up
-    in the Safe app from ``setup-transactions``, its owner key never on this host."""
-    require_chain_with_operator_keys(chain)
-    owner_private_key = read_owner_private_key(owner_key_environment_variable)
-    with printed_errors():
-        succeeded = uvloop.run(execute_treasury_setup(chain, owner_private_key=owner_private_key))
-    if not succeeded:
-        raise typer.Exit(1)
 
 
 @treasury_application.command("status")

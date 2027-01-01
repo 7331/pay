@@ -9,12 +9,12 @@ pages run at 390 px, and nothing is sent to a real network.
 
 import sys
 
-from flow_command import FlowCommand, Scenarios
-from fork_stack import ForkStack
-from network_page_scenarios import NetworkPageScenarios
-from network_quote_scenarios import NetworkQuoteScenarios
-from network_switch_scenarios import NetworkSwitchScenarios
 from playwright.async_api import Browser
+from scenarios.network_page_scenarios import NetworkPageScenarios
+from scenarios.network_quote_scenarios import NetworkQuoteScenarios
+from scenarios.network_switch_scenarios import NetworkSwitchScenarios
+from stack.flow_command import FlowCommand, Scenarios
+from stack.fork_stack import ForkStack
 import uvloop
 
 
