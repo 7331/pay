@@ -221,7 +221,7 @@ class SampleWebhookEvents:
             sorted(sample_bodies) == sorted(SAMPLE_EVENT_TYPES), message=f"samples received: {sorted(sample_bodies)}"
         )
         require(
-            sample_bodies["webhook.test"]["data"] == {"message": "A test event from pay-7331."},
+            sample_bodies["webhook.test"]["data"] == {"message": "A test event from Pay."},
             message=f"webhook.test data {sample_bodies['webhook.test']['data']}",
         )
         await self.check_invoice_samples(sample_bodies)

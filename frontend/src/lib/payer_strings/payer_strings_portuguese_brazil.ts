@@ -50,16 +50,16 @@ export const portugueseBrazilPayerStrings: TranslatedPayerStrings = {
   sendOnChainOnly: (chainName) => `Envie só pela ${chainName}.`,
   sendOnChainOnlyNoSwitching: (chainName) => `Envie só pela ${chainName}. Depois não dá para trocar de moeda.`,
   back: "Voltar",
-  trustLine: "Pago direto na carteira do recebedor · pay·7331",
+  trustLine: "Pago direto na carteira do recebedor · Pay",
   trustSheetTitle: "Para onde vai seu dinheiro",
   trustSheetDescription: "Como este pagamento chega ao recebedor.",
   trustMoneroOwnAddress: "Esta cobrança tem um endereço próprio na carteira Monero do recebedor, criado só para este pagamento.",
-  trustMoneroStraightToReceiver: "Seu pagamento vai direto para o recebedor. A pay·7331 só vê que ele chegou; não consegue movê-lo.",
+  trustMoneroStraightToReceiver: "Seu pagamento vai direto para o recebedor. A Pay só vê que ele chegou; não consegue movê-lo.",
   trustEvmOwnDepositAddress: "Esta cobrança tem um endereço de depósito próprio, criado só para este pagamento.",
   trustEvmOnlyPassesOn:
-    "O endereço só consegue repassar o que chega para a carteira do recebedor: ninguém, nem a pay·7331, pode enviar para outro lugar.",
+    "O endereço só consegue repassar o que chega para a carteira do recebedor: ninguém, nem a Pay, pode enviar para outro lugar.",
   trustNeverHoldsMoney:
-    "A pay·7331 nunca guarda seu dinheiro nem pede suas chaves. Um pagamento cripto não pode ser desfeito: pague só quem você conhece.",
+    "A Pay nunca guarda seu dinheiro nem pede suas chaves. Um pagamento cripto não pode ser desfeito: pague só quem você conhece.",
 
   copyAddress: "Copiar endereço",
   addressCopied: "Endereço copiado",

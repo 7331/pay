@@ -144,7 +144,7 @@ class OperatorKeyMaintenanceDecisions:
         return ReconciliationFinding(
             problem_key=f"operator_key_used_elsewhere:{self.chain.key}:{state.id}",
             alert_kind="operator_key_used_elsewhere",
-            message=f"{label} on {self.chain.name} was used outside pay-7331 (its nonce passed what the "
+            message=f"{label} on {self.chain.name} was used outside Pay (its nonce passed what the "
             "gateway handed out): it is frozen and signs nothing here. "
             + remove_delegate_instruction
             + "Move what it holds and replace it; `operator unfreeze-key` only if that use was yours.",
@@ -479,7 +479,7 @@ class OperatorKeyMaintenanceDecisions:
                     problem_key=f"treasury_low:{self.chain.key}:{asset.symbol}",
                     alert_kind="treasury_low",
                     message=f"The {self.chain.name} treasury Safe {self.chain.treasury.treasury_safe_address}, which tops "
-                    f"up pay-7331's operator keys, holds {held_reading_text} {asset.symbol}, less than one day of the "
+                    f"up Pay's operator keys, holds {held_reading_text} {asset.symbol}, less than one day of the "
                     f"keys' allowances ({self.format_amount(needed, asset=asset)} {asset.symbol}): once it is empty the "
                     f"keys stop being topped up. Send {asset.symbol} on {self.chain.name} to the Safe.",
                     columns={

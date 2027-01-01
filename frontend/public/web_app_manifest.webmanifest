@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "pay-7331",
-  "short_name": "pay-7331",
+  "name": "Pay",
+  "short_name": "Pay",
   "description": "Crypto payment links on Polygon, with alerts when you get paid.",
   "start_url": "/activity",
   "scope": "/",

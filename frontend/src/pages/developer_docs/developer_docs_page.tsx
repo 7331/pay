@@ -88,7 +88,7 @@ export function DeveloperDocsPage() {
 
   return (
     <div className="developer-docs min-h-dvh bg-background">
-      <title>Developer docs · pay-7331</title>
+      <title>Developer docs · Pay</title>
       <meta name="description" content="Create a crypto invoice from Python or curl, read its status, and get a signed webhook when it is paid." />
       <a href="#quickstart" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-30 focus:rounded-lg focus:bg-background focus:p-3 focus:ring-2">Skip to quickstart</a>
       <header className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur">

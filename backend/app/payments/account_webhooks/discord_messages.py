@@ -176,11 +176,11 @@ def build_discord_operator_alert_content(
 
 
 def build_discord_message_body(content: str) -> str:
-    """The Execute Webhook JSON body: the content, sent as pay-7331, no mentions parsed, no link previews."""
+    """The Execute Webhook JSON body: the content, sent as Pay, no mentions parsed, no link previews."""
     return to_json(
         {
             "content": content[:2000],
-            "username": "pay-7331",
+            "username": "Pay",
             "allowed_mentions": {"parse": []},
             # SUPPRESS_EMBEDS.
             "flags": 1 << 2,
@@ -189,6 +189,4 @@ def build_discord_message_body(content: str) -> str:
 
 
 def build_discord_test_message_body() -> str:
-    return build_discord_message_body(
-        "**Test message** from pay-7331: news about this account's invoices shows up here."
-    )
+    return build_discord_message_body("**Test message** from Pay: news about this account's invoices shows up here.")

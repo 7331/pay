@@ -5,7 +5,7 @@ edition = "2021"
 # monero-wallet 0.2.0 declares rust-version 1.89.
 rust-version = "1.89"
 publish = false
-description = "pay-7331's Monero scanner sidecar: wallet checks, subaddresses, and the scan loop"
+description = "Pay's Monero scanner sidecar: wallet checks, subaddresses, and the scan loop"
 
 [dependencies]
 # monero-oxide (MIT; https://github.com/monero-oxide/monero-oxide, crates published 2026-07-31, checked on crates.io

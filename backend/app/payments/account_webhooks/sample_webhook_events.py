@@ -303,7 +303,7 @@ class SampleWebhookEventBuilder:
     def build_sample_event_data(self, event_type: WebhookTestEventType, *, now: datetime) -> JsonValue:
         """The ``data`` of a test event: a message for ``webhook.test``, else the sample its event type is about."""
         if event_type == WebhookTestEventType.WEBHOOK_TEST:
-            return {"message": "A test event from pay-7331."}
+            return {"message": "A test event from Pay."}
         if event_type in SAMPLE_STATIC_DEPOSIT_ADDRESS_EVENT_TYPES:
             return self.build_sample_static_deposit_address_event_data(event_type, now=now)
         return {"invoice": self.build_sample_invoice(event_type, now=now).model_dump(mode="json")}

@@ -556,7 +556,7 @@ class AsyncRates:
 
 
 class AsyncPayClient:
-    """The pay-7331 API as your account, for asyncio: ``PayClient`` with ``await``.
+    """The Pay API as your account, for asyncio: ``PayClient`` with ``await``.
 
     One client serves a whole event loop. Close it with ``await pay.close()``, or use it in an ``async with`` block.
 

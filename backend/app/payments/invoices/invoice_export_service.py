@@ -133,7 +133,7 @@ class InvoiceExportService:
             created_before = read_database_time(created_before)
         if created_from is not None and created_before is not None and created_from >= created_before:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.TIME_RANGE_INVALID)
-        return f"pay-7331-invoices-{datetime.now(UTC):%Y%m%d}.csv", self.stream_account_invoices_csv(
+        return f"pay-invoices-{datetime.now(UTC):%Y%m%d}.csv", self.stream_account_invoices_csv(
             account_id, status=status, created_from=created_from, created_before=created_before
         )
 

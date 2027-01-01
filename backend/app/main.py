@@ -117,7 +117,7 @@ def build_application() -> FastAPI:
     configure_logging(LoggingSettings().log_level)
     # The OpenAPI document is not served; app/openapi_contract.py writes it out.
     application = FastAPI(
-        title="pay-7331",
+        title="Pay",
         lifespan=run_lifespan,
         docs_url=None,
         redoc_url=None,

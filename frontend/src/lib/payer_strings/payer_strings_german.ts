@@ -50,16 +50,16 @@ export const germanPayerStrings: TranslatedPayerStrings = {
   sendOnChainOnly: (chainName) => `Nur über ${chainName} senden.`,
   sendOnChainOnlyNoSwitching: (chainName) => `Nur über ${chainName} senden. Danach kannst du die Coin nicht mehr wechseln.`,
   back: "Zurück",
-  trustLine: "Direkt an die Wallet des Empfängers · pay·7331",
+  trustLine: "Direkt an die Wallet des Empfängers · Pay",
   trustSheetTitle: "Wohin dein Geld geht",
   trustSheetDescription: "So erreicht diese Zahlung den Empfänger.",
   trustMoneroOwnAddress: "Diese Rechnung hat eine eigene Adresse in der Monero-Wallet des Empfängers, nur für diese Zahlung.",
-  trustMoneroStraightToReceiver: "Deine Zahlung geht direkt an den Empfänger. pay·7331 sieht nur, dass sie ankam, und kann sie nicht bewegen.",
+  trustMoneroStraightToReceiver: "Deine Zahlung geht direkt an den Empfänger. Pay sieht nur, dass sie ankam, und kann sie nicht bewegen.",
   trustEvmOwnDepositAddress: "Diese Rechnung hat eine eigene Einzahlungsadresse, nur für diese Zahlung.",
   trustEvmOnlyPassesOn:
-    "Die Adresse kann Eingänge nur an die Wallet des Empfängers weiterleiten: Niemand, auch nicht pay·7331, kann sie woandershin senden.",
+    "Die Adresse kann Eingänge nur an die Wallet des Empfängers weiterleiten: Niemand, auch nicht Pay, kann sie woandershin senden.",
   trustNeverHoldsMoney:
-    "pay·7331 verwahrt nie dein Geld und fragt nie nach deinen Schlüsseln. Kryptozahlungen sind endgültig: Zahle nur an Leute, die du kennst.",
+    "Pay verwahrt nie dein Geld und fragt nie nach deinen Schlüsseln. Kryptozahlungen sind endgültig: Zahle nur an Leute, die du kennst.",
 
   copyAddress: "Adresse kopieren",
   addressCopied: "Adresse kopiert",

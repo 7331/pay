@@ -48,16 +48,16 @@ export const turkishPayerStrings: TranslatedPayerStrings = {
   sendOnChainOnly: (chainName) => `Yalnızca ${chainName} ağında gönderin.`,
   sendOnChainOnlyNoSwitching: (chainName) => `Yalnızca ${chainName} ağında gönderin. Bundan sonra coin değiştiremezsiniz.`,
   back: "Geri",
-  trustLine: "Doğrudan alıcının cüzdanına ödenir · pay·7331",
+  trustLine: "Doğrudan alıcının cüzdanına ödenir · Pay",
   trustSheetTitle: "Paranız nereye gidiyor",
   trustSheetDescription: "Bu ödeme alıcıya nasıl ulaşır.",
   trustMoneroOwnAddress: "Bu faturanın, alıcının Monero cüzdanında yalnızca bu ödeme için oluşturulmuş kendi adresi var.",
-  trustMoneroStraightToReceiver: "Ödemeniz doğrudan alıcıya gider. pay·7331 yalnızca geldiğini görür; onu taşıyamaz.",
+  trustMoneroStraightToReceiver: "Ödemeniz doğrudan alıcıya gider. Pay yalnızca geldiğini görür; onu taşıyamaz.",
   trustEvmOwnDepositAddress: "Bu faturanın, yalnızca bu ödeme için oluşturulmuş kendi yatırma adresi var.",
   trustEvmOnlyPassesOn:
-    "Bu adres gelen parayı yalnızca alıcının cüzdanına aktarabilir: pay·7331 dahil hiç kimse onu başka bir yere gönderemez.",
+    "Bu adres gelen parayı yalnızca alıcının cüzdanına aktarabilir: Pay dahil hiç kimse onu başka bir yere gönderemez.",
   trustNeverHoldsMoney:
-    "pay·7331 paranızı asla tutmaz ve anahtarlarınızı istemez. Kripto ödeme geri alınamaz; yalnızca tanıdığınız kişilere ödeyin.",
+    "Pay paranızı asla tutmaz ve anahtarlarınızı istemez. Kripto ödeme geri alınamaz; yalnızca tanıdığınız kişilere ödeyin.",
 
   copyAddress: "Adresi kopyala",
   addressCopied: "Adres kopyalandı",

@@ -50,16 +50,16 @@ export const spanishPayerStrings: TranslatedPayerStrings = {
   sendOnChainOnly: (chainName) => `Envía solo en ${chainName}.`,
   sendOnChainOnlyNoSwitching: (chainName) => `Envía solo en ${chainName}. Después no podrás cambiar de moneda.`,
   back: "Atrás",
-  trustLine: "Pago directo a la billetera del receptor · pay·7331",
+  trustLine: "Pago directo a la billetera del receptor · Pay",
   trustSheetTitle: "A dónde va tu dinero",
   trustSheetDescription: "Cómo llega este pago al receptor.",
   trustMoneroOwnAddress: "Esta factura tiene su propia dirección en la billetera Monero del receptor, creada solo para este pago.",
-  trustMoneroStraightToReceiver: "Tu pago va directo al receptor. pay·7331 solo ve que llegó; no puede moverlo.",
+  trustMoneroStraightToReceiver: "Tu pago va directo al receptor. Pay solo ve que llegó; no puede moverlo.",
   trustEvmOwnDepositAddress: "Esta factura tiene su propia dirección de depósito, creada solo para este pago.",
   trustEvmOnlyPassesOn:
-    "La dirección solo puede pasar lo que llega a la billetera del receptor: nadie, ni siquiera pay·7331, puede enviarlo a otro lado.",
+    "La dirección solo puede pasar lo que llega a la billetera del receptor: nadie, ni siquiera Pay, puede enviarlo a otro lado.",
   trustNeverHoldsMoney:
-    "pay·7331 nunca guarda tu dinero ni te pide tus claves. Un pago cripto no se puede deshacer: paga solo a alguien que conozcas.",
+    "Pay nunca guarda tu dinero ni te pide tus claves. Un pago cripto no se puede deshacer: paga solo a alguien que conozcas.",
 
   copyAddress: "Copiar dirección",
   addressCopied: "Dirección copiada",

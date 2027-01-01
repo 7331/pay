@@ -1,6 +1,6 @@
 """The Redis client and its lifecycle.
 
-pay-7331 keeps only copies in Redis (rate limit budgets, ip-api verdicts, price reads), so there is
+Pay keeps only copies in Redis (rate limit budgets, ip-api verdicts, price reads), so there is
 no durable/cache split and no eviction check. The client is binary-safe and speaks RESP3.
 """
 

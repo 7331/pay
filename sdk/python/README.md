@@ -1,9 +1,9 @@
-# pay-7331 Python SDK
+# Pay Python SDK
 
 Python 3.10 or later. More examples: https://pay.7331.org/docs
 
 ```sh
-pip install "pay-7331 @ git+https://github.com/7331/pay-7331.git#subdirectory=sdk/python"
+pip install "pay-7331 @ git+https://github.com/7331/pay.git#subdirectory=sdk/python"
 ```
 
 ## Get paid

@@ -66,7 +66,7 @@ class InvoiceEventType(StrEnum):
     REFUND_WAITING_FOR_FLOAT = "refund.waiting_for_float"
     REFUND_NEEDS_OWNER = "refund.needs_owner"
     # An invoice schedule made this invoice for a period that came due (payments/invoice_schedules, 2026-10-21): the
-    # account's server sends its customer the invoice's `url`, since pay-7331 sends no email. Its data is the invoice,
+    # account's server sends its customer the invoice's `url`, since Pay sends no email. Its data is the invoice,
     # whose `schedule_id` and `schedule_period_start` name the schedule and the period.
     SCHEDULED_INVOICE_CREATED = "schedule.invoice_created"
 

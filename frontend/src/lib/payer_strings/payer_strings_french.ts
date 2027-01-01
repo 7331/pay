@@ -50,16 +50,16 @@ export const frenchPayerStrings: TranslatedPayerStrings = {
   sendOnChainOnly: (chainName) => `Envoyez uniquement sur ${chainName}.`,
   sendOnChainOnlyNoSwitching: (chainName) => `Envoyez uniquement sur ${chainName}. Ensuite, impossible de changer de crypto.`,
   back: "Retour",
-  trustLine: "Payé directement au destinataire · pay·7331",
+  trustLine: "Payé directement au destinataire · Pay",
   trustSheetTitle: "Où va votre argent",
   trustSheetDescription: "Comment ce paiement parvient au destinataire.",
   trustMoneroOwnAddress: "Cette facture a sa propre adresse dans le portefeuille Monero du destinataire, créée pour ce seul paiement.",
-  trustMoneroStraightToReceiver: "Votre paiement va directement au destinataire. pay·7331 voit seulement qu'il est arrivé ; il ne peut pas le déplacer.",
+  trustMoneroStraightToReceiver: "Votre paiement va directement au destinataire. Pay voit seulement qu'il est arrivé ; il ne peut pas le déplacer.",
   trustEvmOwnDepositAddress: "Cette facture a sa propre adresse de dépôt, créée pour ce seul paiement.",
   trustEvmOnlyPassesOn:
-    "L'adresse ne peut que transférer ce qui arrive au portefeuille du destinataire : personne, pas même pay·7331, ne peut l'envoyer ailleurs.",
+    "L'adresse ne peut que transférer ce qui arrive au portefeuille du destinataire : personne, pas même Pay, ne peut l'envoyer ailleurs.",
   trustNeverHoldsMoney:
-    "pay·7331 ne garde jamais votre argent et ne demande jamais vos clés. Un paiement crypto est irréversible : ne payez que des gens que vous connaissez.",
+    "Pay ne garde jamais votre argent et ne demande jamais vos clés. Un paiement crypto est irréversible : ne payez que des gens que vous connaissez.",
 
   copyAddress: "Copier l'adresse",
   addressCopied: "Adresse copiée",

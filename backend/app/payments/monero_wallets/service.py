@@ -31,6 +31,7 @@ logger = structlog.get_logger(__name__)
 
 SUBADDRESS_FIRST_CHARACTER_BY_NETWORK = {MoneroNetwork.MAINNET: "8", MoneroNetwork.STAGENET: "7"}
 
+# Keeps the project's first name for good: another text here makes another key, and saved view keys no longer open.
 PRIVATE_VIEW_KEY_ENCRYPTION_KEY_INFO = b"pay-7331 account monero private view key encryption v1"
 
 # A receiver's wallet scans only so many subaddresses past the last one that was paid (200, or what they confirmed), so

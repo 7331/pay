@@ -350,7 +350,7 @@ def retire_key_command(
 @operator_keys_application.command("unfreeze-key")
 def unfreeze_key_command(
     address: Annotated[str, typer.Option(help="The key's address (never its private key).")],
-    reason: Annotated[str, typer.Option(help="Why the use outside pay-7331 was the owner's own; kept on the key.")],
+    reason: Annotated[str, typer.Option(help="Why the use outside Pay was the owner's own; kept on the key.")],
     chain: Annotated[str, typer.Option(help="A chains.toml key among PAY_ENABLED_CHAINS.")],
 ) -> None:
     """Active again after a freeze, only when that use was the owner's own."""

@@ -77,7 +77,7 @@ def build_transaction_builder_batch(
     # Format and checksum checked 2026-10-13: ``src/lib/checksum.ts`` and ``src/typings/models.ts`` in
     # https://github.com/safe-global/safe-react-apps/tree/development/apps/tx-builder.
     meta: dict[str, JsonValue] = {
-        "name": f"pay-7331 treasury setup ({chain.name})",
+        "name": f"Pay treasury setup ({chain.name})",
         "description": "; ".join(call.description for call in calls),
         "txBuilderVersion": "1.18.0",
         "createdFromSafeAddress": safe_address,

@@ -14,7 +14,7 @@ WEBHOOK_SECRET_PATTERN = re.compile(r"whsec_(?P<key>[A-Za-z0-9+/]+={0,2})")
 
 
 class WebhookVerifier:
-    """Checks that a webhook delivery really comes from pay-7331, and reads it. Deliveries follow Standard Webhooks
+    """Checks that a webhook delivery really comes from Pay, and reads it. Deliveries follow Standard Webhooks
     (https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).
 
     ``secret``: the ``whsec_...`` one Settings showed.
@@ -40,7 +40,7 @@ class WebhookVerifier:
         headers: Mapping[str, str] | Iterable[tuple[str, str]],
         accept_tests: bool,
     ) -> WebhookEvent | None:
-        """The delivery's event, or None when it is not proven to come from pay-7331, is too old, or is a test you did
+        """The delivery's event, or None when it is not proven to come from Pay, is too old, or is a test you did
         not accept: answer 400 and do nothing else with it. A signed event this release cannot read raises pydantic's
         ``ValidationError``: let your server answer 500, and we send it again.
 

@@ -6,13 +6,13 @@ const arbitrumChainID = "arbitrum"
 const fiveDollars = { amount: "5", currency: "USD" }
 const sdkFiveDollars = 'price={"amount": "5", "currency": "USD"}'
 
-export const sourceCodeURL = "https://github.com/7331/pay-7331"
+export const sourceCodeURL = "https://github.com/7331/pay"
 
 export const installSDKExample = `pip install "pay-7331 @ git+${sourceCodeURL}.git#subdirectory=sdk/python"`
 
 // The README's steps.
 export const runYourOwnExample = `git clone --recurse-submodules ${sourceCodeURL}.git
-cd pay-7331
+cd pay
 cp .env.example .env
 chmod 600 .env
 # In .env, set POSTGRES_PASSWORD, PAY_INVOICE_SALT_SEED and PAY_IP_HASH_SALT, then:

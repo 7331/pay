@@ -34,6 +34,7 @@ from app.shared.page_cursor_codec import decode_cursor, encode_next_cursor
 logger = structlog.get_logger(__name__)
 
 # Keeps a static deposit address's salt apart from every invoice's, which the same seed makes.
+# Keeps the project's first name for good: another text here makes another address for every customer.
 STATIC_DEPOSIT_SALT_DOMAIN = b"pay-7331 static deposit address v1\x00"
 NO_TOTALS = StaticDepositAddressTotals(received_usd=Decimal("0.00"), payment_count=0, last_payment_at=None)
 
