@@ -6,6 +6,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+# constant: found from this file's own place, which no setting can name
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 

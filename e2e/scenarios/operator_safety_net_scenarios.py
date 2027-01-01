@@ -7,9 +7,7 @@ import hmac
 from eth_abi import encode
 from eth_account import Account
 from eth_utils import keccak
-from stack.configuration import SCENARIO_TIMEOUT_SECONDS
 from stack.flow_checks import require, wait_until
-from stack.fork_chains import ALWAYS_REVERTING_CODE, DEV_ADDRESSES
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
@@ -49,7 +47,7 @@ class OperatorSafetyNetScenarios:
             note="e2e reconcile: a sweep that reverts",
         )
         invoice_id = str(invoice["id"])
-        await self.chain.call("anvil_setCode", destination, ALWAYS_REVERTING_CODE)
+        await self.chain.make_always_revert(destination)
         try:
             await self.chain.pay_native(
                 str(invoice["deposit_address"]),
@@ -134,7 +132,10 @@ class OperatorSafetyNetScenarios:
         # Every key a sweep may go to: the sweepers, and the refund key they fall back to.
         operator_balances = {
             address: await self.chain.read_native_balance(address)
-            for address in [DEV_ADDRESSES[0], *(account.address for account in self.stack.accounts.sweepers)]
+            for address in [
+                self.stack.accounts.operator.address,
+                *(account.address for account in self.stack.accounts.sweepers),
+            ]
         }
         for address in operator_balances:
             await self.chain.call("anvil_setBalance", address, hex(10**12))
@@ -221,7 +222,7 @@ class OperatorSafetyNetScenarios:
             await self.chain.pay_native(deposit_address, sender=payer, value_wei=native_payment_wei)
             await self.delete_invoice_rows(invoice_id)
             remaining_rows = await self.database.run_sql(
-                f"SELECT count(*) FROM invoices WHERE id = '{invoice_id}' OR deposit_address = '{deposit_address}'",  # noqa: S608
+                f"SELECT count(*) FROM invoices WHERE id = '{invoice_id}' OR deposit_address = '{deposit_address}'",
             )
             require(remaining_rows == "0", message=f"{remaining_rows} invoice rows left after the wipe")
             api_log = await self.compose.run("logs", "--no-color", "--no-log-prefix", "api")
@@ -396,7 +397,6 @@ class OperatorSafetyNetScenarios:
                 lambda: self.chain.read_native_balance(destination),
                 condition=lambda balance: balance == self.network.native_unit_wei,
                 description=f"{self.network.native_symbol} of {invoice_id} at the destination",
-                timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
             )
             require(
                 await self.chain.read_usdc_balance(deposit_address) == amount_base_units,

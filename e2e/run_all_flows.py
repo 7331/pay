@@ -25,52 +25,11 @@ from scenarios.quantity_link_page_scenarios import QuantityLinkPageScenarios
 from scenarios.refund_page_scenarios import RefundPageScenarios
 from scenarios.settings_page_scenarios import SettingsPageScenarios
 from stack.command_runner import REPOSITORY_ROOT, CommandRunner
+from stack.flow_checks import wait_until
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 from stack.quiet_network import PortForwarder
 import uvloop
-
-IMAGE = "pay-7331-backend:e2e-lanes"
-CACHE_NAME = "pay-7331-e2e-fork-state-cache"
-# How long the longer scenarios take; any other is short. Only the dealing depends on it.
-LONG_SCENARIO_SECONDS = {
-    "scenario_watcher_silence_alerts_the_operator": 130,
-    "scenario_merchant_operations": 120,
-    "scenario_static_deposit_address": 90,
-    "scenario_refunds_wait_for_a_price_then_go_once": 90,
-    "scenario_discord_messages_for_invoice_events": 80,
-    "scenario_refund_attempt_abandoned": 80,
-    "scenario_refund_final_applied_once_after_a_failed_resolve": 80,
-    "scenario_frozen_watcher_turns_unhealthy": 80,
-    "scenario_reconcile_names_and_alerts_a_failed_sweep": 75,
-    "scenario_quantity_link_two_payers_then_sold_out": 70,
-    "scenario_payment_reorged_out_before_finality": 60,
-    "scenario_stray_payment_past_the_block_scan_then_attributed": 60,
-    "scenario_request_and_list_shapes": 55,
-    "scenario_invoice_schedules": 50,
-}
-SHORT_SCENARIO_SECONDS = 20
-# A scenario that builds on what another one left on its stack, by name, and that other one.
-EARLIER_SCENARIOS = {
-    "scenario_treasury_allowance_exhausted_alerts_once": "scenario_treasury_tops_up_a_drained_refund_key",
-}
-BROWSER_SCENARIO_CLASSES = (
-    PayerPageScenarios, RefundPageScenarios, QuantityLinkPageScenarios, SettingsPageScenarios, BrowserScenarios,
-)  # fmt: skip
-BROWSER_GROUP_COUNT = 3
-# A network of its own takes Linux's `unshare`. Elsewhere Docker runs in a virtual machine, whose networks the browsers
-# on the host do not see change.
-HAS_QUIET_NETWORKS = sys.platform == "linux"
-# Beside the forked endpoint: the others of chains.toml's `polygon` that kept the state of 3,000 blocks back without a
-# key (2026-12-28). One alone rate limited a run's first minute.
-POLYGON_STATE_RPC_URLS = (
-    "https://tenderly.rpc.polygon.community",
-    "https://poly.api.pocket.network",
-    "https://rpc-mainnet.matic.quiknode.pro",
-)
-READY_TIMEOUT_SECONDS = 30
-# Beside the lanes' own (``ParallelFlowLane``).
-NETWORK_SUBNET = "10.207.0.0/26"
 
 
 class LaneFlow(BaseModel):
@@ -173,15 +132,19 @@ class ForkStateCacheContainer:
 
     async def start(self) -> None:
         await self.stop()
-        await self.runner.run(["docker", "network", "create", "--subnet", NETWORK_SUBNET, self.network_name])
+        # Beside the lanes' own (``ParallelFlowLane``).
+        await self.runner.run(["docker", "network", "create", "--subnet", "10.207.0.0/26", self.network_name])
         await self.runner.run([
             "docker", "run", "-d", "--rm", "--name", self.container_name, "--network", self.network_name,
             "--env", f"FORK_STATE_CACHE_UPSTREAM_URLS={','.join(self.upstream_urls)}",
             "--entrypoint", "python", self.image, "-c", (Path(__file__).parent / "stack" / "fork_state_cache.py").read_text(),
         ])  # fmt: skip
-        async with asyncio.timeout(READY_TIMEOUT_SECONDS):
-            while not await self.read_counts():
-                await asyncio.sleep(0.5)
+        await wait_until(
+            self.read_counts,
+            description="answer of the fork state cache",
+            timeout_seconds=30,
+            poll_interval_seconds=0.5,
+        )
 
     async def stop(self) -> None:
         """Whether or not it runs."""
@@ -205,25 +168,35 @@ class AllFlowsRun:
         self.group_count = group_count
         self.runner = CommandRunner(scratch_folder / "commands.log")
 
-    async def run(self) -> int:
+    async def run(self, *, image: str = "pay-7331-backend:e2e-lanes") -> int:
         self.scratch_folder.mkdir(parents=True, exist_ok=True)
         # Before the stacks' forge scripts, which would each fetch missing ones at the same moment.
         await self.runner.run(["git", "submodule", "update", "--init", "--recursive"])
         # The one that builds the image; every stack's own build then finds each layer made.
-        await self.runner.run(["docker", "build", "-t", IMAGE, "-f", "backend/Dockerfile", "."])
+        await self.runner.run(["docker", "build", "-t", image, "-f", "backend/Dockerfile", "."])
         stack = ForkStack(self.scratch_folder, keep_stack=False)
         try:
             fork_scenario_names = list(PolygonForkScenarios(stack).scenarios())
             fork_block_number = await stack.environment.read_fork_block_number(stack.chains.polygon)
         finally:
             await stack.http_client.aclose()
+        browser_scenario_classes = (
+            PayerPageScenarios, RefundPageScenarios, QuantityLinkPageScenarios, SettingsPageScenarios, BrowserScenarios,
+        )  # fmt: skip
         browser_scenario_names = [
-            name for kind in BROWSER_SCENARIO_CLASSES for name in vars(kind) if name.startswith("scenario_")
+            name for kind in browser_scenario_classes for name in vars(kind) if name.startswith("scenario_")
         ]
         cache = ForkStateCacheContainer(
-            CACHE_NAME,
-            image=IMAGE,
-            upstream_urls=[stack.chains.polygon.fork_url, *POLYGON_STATE_RPC_URLS],
+            "pay-7331-e2e-fork-state-cache",
+            image=image,
+            upstream_urls=[
+                stack.chains.polygon.fork_url,
+                # The others of chains.toml's `polygon` that kept the state of 3,000 blocks back without a key
+                # (2026-12-28). One alone rate limited a run's first minute.
+                "https://tenderly.rpc.polygon.community",
+                "https://poly.api.pocket.network",
+                "https://rpc-mainnet.matic.quiknode.pro",
+            ],
             runner=self.runner,
         )
         try:
@@ -238,13 +211,13 @@ class AllFlowsRun:
                 *self.deal_scenarios(
                     fork_scenario_names, script="polygon_fork_flow.py", name="fork", group_count=self.group_count
                 ),
-                *self.deal_scenarios(
-                    browser_scenario_names, script="browser_flow.py", name="browser", group_count=BROWSER_GROUP_COUNT
-                ),
+                *self.deal_scenarios(browser_scenario_names, script="browser_flow.py", name="browser", group_count=3),
                 LaneFlow(name="python_sdk", script="python_sdk_flow.py"),
             ]
             mixed_flow = LaneFlow(name="mixed_network", script="mixed_network_flow.py", fork_chain="mixed")
-            if HAS_QUIET_NETWORKS:
+            # A network of its own takes Linux's `unshare`. Elsewhere Docker runs in a virtual machine, whose networks the
+            # browsers on the host do not see change.
+            if sys.platform == "linux":
                 results = await self.run_lanes(flows, shared_environment=shared_environment, in_quiet_network=True)
                 results |= await self.run_lanes(
                     [mixed_flow], shared_environment=shared_environment, in_quiet_network=False
@@ -263,10 +236,14 @@ class AllFlowsRun:
     def deal_scenarios(self, scenario_names: list[str], *, script: str, name: str, group_count: int) -> list[LaneFlow]:
         """The groups' scenarios keep the flow's own order: ``ForkStack`` runs them so whatever order they are named
         in."""
+        # A scenario that builds on what another one left on its stack, by name, and that other one.
+        earlier_scenarios = {
+            "scenario_treasury_allowance_exhausted_alerts_once": "scenario_treasury_tops_up_a_drained_refund_key",
+        }
         bundles = [
-            [first, *(later for later, earlier in EARLIER_SCENARIOS.items() if earlier == first)]
+            [first, *(later for later, earlier in earlier_scenarios.items() if earlier == first)]
             for first in scenario_names
-            if first not in EARLIER_SCENARIOS
+            if first not in earlier_scenarios
         ]
         groups: list[list[str]] = [[] for _ in range(group_count)]
         for bundle in sorted(bundles, key=self.estimate_seconds, reverse=True):
@@ -278,7 +255,24 @@ class AllFlowsRun:
         ]
 
     def estimate_seconds(self, scenario_names: list[str]) -> int:
-        return sum(LONG_SCENARIO_SECONDS.get(name, SHORT_SCENARIO_SECONDS) for name in scenario_names)
+        # How long the longer scenarios take; any other is short. Only the dealing depends on it.
+        long_scenario_seconds = {
+            "scenario_watcher_silence_alerts_the_operator": 130,
+            "scenario_merchant_operations": 120,
+            "scenario_static_deposit_address": 90,
+            "scenario_refunds_wait_for_a_price_then_go_once": 90,
+            "scenario_discord_messages_for_invoice_events": 80,
+            "scenario_refund_attempt_abandoned": 80,
+            "scenario_refund_final_applied_once_after_a_failed_resolve": 80,
+            "scenario_frozen_watcher_turns_unhealthy": 80,
+            "scenario_reconcile_names_and_alerts_a_failed_sweep": 75,
+            "scenario_quantity_link_two_payers_then_sold_out": 70,
+            "scenario_payment_reorged_out_before_finality": 60,
+            "scenario_stray_payment_past_the_block_scan_then_attributed": 60,
+            "scenario_request_and_list_shapes": 55,
+            "scenario_invoice_schedules": 50,
+        }
+        return sum(long_scenario_seconds.get(name, 20) for name in scenario_names)
 
     async def run_lanes(
         self,

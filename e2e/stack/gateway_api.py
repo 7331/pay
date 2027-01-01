@@ -5,7 +5,6 @@ from collections.abc import Awaitable, Callable
 import time
 
 import httpx2
-from stack.configuration import SCENARIO_TIMEOUT_SECONDS
 from stack.flow_checks import require
 from stack.flow_command import FlowLog
 from stack.fork_chains import ForkChain
@@ -107,7 +106,7 @@ class GatewayAPI:
         *,
         description: str,
         condition: Callable[[dict[str, object]], bool],
-        timeout_seconds: float = SCENARIO_TIMEOUT_SECONDS,
+        timeout_seconds: float = 180,
         signed_out: bool = False,
         headers: dict[str, str] | None = None,
     ) -> dict[str, object]:

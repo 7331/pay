@@ -20,16 +20,9 @@ import secrets
 import time
 
 from eth_account import Account
-from stack.configuration import SCENARIO_TIMEOUT_SECONDS
 from stack.flow_checks import require, wait_until
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
-
-# The domain prefix in backend/app/payments/static_deposit_addresses/service.py.
-STATIC_DEPOSIT_SALT_DOMAIN = b"pay-7331 static deposit address v1\x00"
-STATIC_DEPOSIT_ADDRESS_ID_PATTERN = re.compile(r"sda_[1-9A-HJ-NP-Za-km-z]{22}")
-# Older than the hot window (chains.toml's default ``static_deposit_hot_window_seconds``, one day).
-COLD_TIER_AGE = timedelta(days=2)
 
 
 class StaticDepositAddresses:
@@ -41,9 +34,14 @@ class StaticDepositAddresses:
         self.url = f"{stack.api.url}/deposit-addresses"
 
     async def wait_for_address(
-        self, static_deposit_address_id: str, *, description: str, condition: Callable[[dict[str, object]], bool]
+        self,
+        static_deposit_address_id: str,
+        *,
+        description: str,
+        condition: Callable[[dict[str, object]], bool],
+        timeout_seconds: float = 180,
     ) -> dict[str, object]:
-        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
+        deadline = time.monotonic() + timeout_seconds
         while True:
             reply = await self.stack.http_client.get(
                 f"{self.url}/{static_deposit_address_id}", headers=self.bearer_headers
@@ -53,7 +51,7 @@ class StaticDepositAddresses:
                 return static_deposit_address
             if time.monotonic() > deadline:
                 self.stack.log.write("timeout", waiting_for=description, static_deposit_address=static_deposit_address)
-                raise AssertionError(f"{static_deposit_address_id}: no {description} in {SCENARIO_TIMEOUT_SECONDS} s")
+                raise AssertionError(f"{static_deposit_address_id}: no {description} in {timeout_seconds} s")
             await asyncio.sleep(2)
 
     async def capture_docs_requests(self, *, payer_address: str) -> dict[str, object]:
@@ -95,8 +93,15 @@ class StaticDepositAddresses:
 class StaticDepositAddressScenarios:
     """The scenario of a customer's static deposit address."""
 
-    def __init__(self, stack: ForkStack) -> None:
+    def __init__(
+        self,
+        stack: ForkStack,
+        *,
+        # Older than the hot window (chains.toml's default ``static_deposit_hot_window_seconds``, one day).
+        cold_tier_age: timedelta = timedelta(days=2),
+    ) -> None:
         self.stack = stack
+        self.cold_tier_age = cold_tier_age
         self.database = stack.database
         self.network = stack.chain.network
         self.documents = JSONDocuments()
@@ -152,7 +157,8 @@ class StaticDepositAddressScenarios:
             await self.check_token_events(static_deposit_address_id, bearer_headers=bearer_headers)
             await self.move_to_cold_tier(static_deposit_address_id)
             require(
-                datetime.now(UTC) - await self.read_last_received_at(static_deposit_address_id) > COLD_TIER_AGE / 2,
+                datetime.now(UTC) - await self.read_last_received_at(static_deposit_address_id)
+                > self.cold_tier_age / 2,
                 message="the address did not move to the cold tier",
             )
             cold_payment_hash = await self.stack.chain.pay_usdc(
@@ -242,13 +248,11 @@ class StaticDepositAddressScenarios:
         require([row["id"] for row in listed["items"]] == [static_deposit_address_id], message=f"prefix list: {listed}")
         account_id = int(
             await self.database.run_sql(
-                "SELECT account_id FROM static_deposit_addresses "  # noqa: S608
-                f"WHERE id = '{static_deposit_address_id}'"
+                f"SELECT account_id FROM static_deposit_addresses WHERE id = '{static_deposit_address_id}'"
             )
         )
         stored_salt_hex = await self.database.run_sql(
-            "SELECT encode(deposit_salt, 'hex') FROM static_deposit_addresses "  # noqa: S608
-            f"WHERE id = '{static_deposit_address_id}'"
+            f"SELECT encode(deposit_salt, 'hex') FROM static_deposit_addresses WHERE id = '{static_deposit_address_id}'"
         )
         expected_salt_hex = self.derive_salt_hex(
             self.stack.environment.read_setting("PAY_INVOICE_SALT_SEED"),
@@ -265,15 +269,21 @@ class StaticDepositAddressScenarios:
     def derive_salt_hex(self, seed_hex: str, *, account_id: int, chain_key: str, customer_reference: str) -> str:
         """``derive_static_deposit_salt`` in backend/app/payments/static_deposit_addresses/service.py, written out again
         so the scenario checks it."""
-        message = STATIC_DEPOSIT_SALT_DOMAIN
+        # The domain prefix in backend/app/payments/static_deposit_addresses/service.py.
+        message = b"pay-7331 static deposit address v1\x00"
         for field in (str(account_id), chain_key, customer_reference):
             encoded = field.encode("utf-8")
             message += len(encoded).to_bytes(2, "big") + encoded
         return hmac.digest(bytes.fromhex(seed_hex), message, "sha256").hex()
 
-    def check_address_id(self, static_deposit_address_id: str) -> str:
+    def check_address_id(
+        self,
+        static_deposit_address_id: str,
+        *,
+        id_pattern: re.Pattern[str] = re.compile(r"sda_[1-9A-HJ-NP-Za-km-z]{22}"),
+    ) -> str:
         """The id as SQL may hold it: only a well-formed ``sda_`` id goes into a statement."""
-        if STATIC_DEPOSIT_ADDRESS_ID_PATTERN.fullmatch(static_deposit_address_id) is None:
+        if id_pattern.fullmatch(static_deposit_address_id) is None:
             raise AssertionError(f"not a static deposit address id: {static_deposit_address_id!r}")
         return static_deposit_address_id
 
@@ -282,14 +292,13 @@ class StaticDepositAddressScenarios:
             lambda: self.stack.chain.read_usdc_balance(address),
             condition=lambda balance: balance == base_units,
             description=f"{description} ({base_units} USDC base units)",
-            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
         )
 
     async def count_events(self, static_deposit_address_id: str, *, event_type: str) -> int:
         checked_id = self.check_address_id(static_deposit_address_id)
         return int(
             await self.database.run_sql(
-                "SELECT count(*) FROM account_events WHERE invoice_id IS NULL "  # noqa: S608
+                "SELECT count(*) FROM account_events WHERE invoice_id IS NULL "
                 f"AND event_type = '{event_type}' "
                 f"AND data->'deposit_address'->>'id' = '{checked_id}'"
             )
@@ -300,7 +309,6 @@ class StaticDepositAddressScenarios:
             lambda: self.count_events(static_deposit_address_id, event_type=event_type),
             condition=lambda recorded: recorded >= count,
             description=f"{count} {event_type} of {static_deposit_address_id}",
-            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
         )
 
     async def check_payment_webhook(
@@ -359,16 +367,15 @@ class StaticDepositAddressScenarios:
     async def move_to_cold_tier(self, static_deposit_address_id: str) -> None:
         """Made and last paid over a day ago: only the cold pass reads it now."""
         checked_id = self.check_address_id(static_deposit_address_id)
-        age_seconds = int(COLD_TIER_AGE.total_seconds())
+        age_seconds = int(self.cold_tier_age.total_seconds())
         await self.database.run_sql(
-            f"UPDATE static_deposit_addresses SET created_at = now() - interval '{age_seconds} seconds', "  # noqa: S608
+            f"UPDATE static_deposit_addresses SET created_at = now() - interval '{age_seconds} seconds', "
             f"last_received_at = now() - interval '{age_seconds} seconds' WHERE id = '{checked_id}'"
         )
 
     async def read_last_received_at(self, static_deposit_address_id: str) -> datetime:
         checked_id = self.check_address_id(static_deposit_address_id)
         epoch_text = await self.database.run_sql(
-            "SELECT extract(epoch FROM last_received_at) FROM static_deposit_addresses "  # noqa: S608
-            f"WHERE id = '{checked_id}'"
+            f"SELECT extract(epoch FROM last_received_at) FROM static_deposit_addresses WHERE id = '{checked_id}'"
         )
         return datetime.fromtimestamp(float(epoch_text), tz=UTC)

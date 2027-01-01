@@ -9,20 +9,50 @@ from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
 from playwright.async_api import Browser, BrowserContext, Locator, Page, ViewportSize, expect
 from pydantic import BaseModel
-from stack.configuration import BROWSER_LOCALE, PAGE_STATUS_TIMEOUT_MILLISECONDS
 from stack.flow_checks import require
 from stack.fork_chains import ForkChainClient
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
-PAYER_PHONE_VIEWPORT: ViewportSize = {"width": 390, "height": 844}
-ACCOUNT_DESKTOP_VIEWPORT: ViewportSize = {"width": 1280, "height": 900}
-# Every element of every open dialog (a Drawer and a Dialog are both role="dialog") must lie within the viewport, and
-# no scroll area in one may be wider than its view: a sheet's own scroller clips sideways overflow (as on iOS, where a
-# date field once pushed the export sheet off the screen), so the document's width alone would not show it. Text cut
-# with an ellipsis and form fields scrolling their own value are their own business. Finite animations are awaited
-# first, so a Dialog zooming in is measured at its end.
-OPEN_SHEET_OVERFLOW_SCRIPT = """async () => {
+
+def find_status_title(page: Page) -> Locator:
+    """Every payer screen has one `invoice_status` heading (one of the test ids the frontend keeps for the e2e)."""
+    return page.get_by_test_id("invoice_status").first
+
+
+async def wait_for_status(page: Page, *, title: str, timeout_milliseconds: int = 180_000) -> None:
+    await expect(find_status_title(page)).to_have_text(title, timeout=timeout_milliseconds)
+
+
+async def expect_pay_with_coin_button_text(
+    payer_page: Page, *, asset_symbol: str, chain_name: str | None = None
+) -> None:
+    """The coin choice's forward button names the amount, the coin and the network: "Pay 5.00 USDC on Polygon"."""
+    chain_pattern = re.escape(chain_name) + "$" if chain_name else ""
+    await expect(payer_page.locator("#pay_with_coin_button")).to_have_text(
+        re.compile(rf"^Pay [\d,]+\.\d+ {re.escape(asset_symbol)} on {chain_pattern}"), timeout=30_000
+    )
+
+
+async def scrolls_sideways(page: Page) -> bool:
+    """The document, or PageColumn's content scroller (frontend/src/components/page_column.tsx), is wider than its
+    view. The scroller clips sideways overflow, but its scrollWidth still reports it."""
+    return bool(
+        await page.evaluate(
+            """() => [document.documentElement, document.getElementById("page_column_content")]
+                    .some((element) => element !== null && element.scrollWidth > element.clientWidth)"""
+        )
+    )
+
+
+async def check_open_sheets_fit_the_screen(page: Page, *, what: str) -> None:
+    """With a sheet open: nothing in it reaches past the screen's edges, and nothing scrolls sideways."""
+    # Every element of every open dialog (a Drawer and a Dialog are both role="dialog") must lie within the viewport, and
+    # no scroll area in one may be wider than its view: a sheet's own scroller clips sideways overflow (as on iOS, where a
+    # date field once pushed the export sheet off the screen), so the document's width alone would not show it. Text cut
+    # with an ellipsis and form fields scrolling their own value are their own business. Finite animations are awaited
+    # first, so a Dialog zooming in is measured at its end.
+    problems = await page.evaluate("""async () => {
     await Promise.all(document.getAnimations()
         .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
         .map((animation) => animation.finished.catch(() => null)));
@@ -50,64 +80,7 @@ OPEN_SHEET_OVERFLOW_SCRIPT = """async () => {
         }
     }
     return problems.slice(0, 12);
-}"""
-WALLET_BRIDGE_FUNCTION_NAME = "pay_e2e_wallet_request"
-# The page's `window.ethereum`: every request goes to Python, which answers {"result"} or {"error": {code, message}}.
-INJECTED_WALLET_SCRIPT = f"""
-(() => {{
-  window.ethereum = {{
-    isPayE2eWallet: true,
-    async request({{ method, params = [] }}) {{
-      const reply = JSON.parse(await window.{WALLET_BRIDGE_FUNCTION_NAME}(JSON.stringify({{ method, params }})));
-      if (reply.error) {{
-        const wallet_error = new Error(reply.error.message);
-        wallet_error.code = reply.error.code;
-        throw wallet_error;
-      }}
-      return reply.result;
-    }},
-    on() {{}},
-    removeListener() {{}},
-  }};
-}})();
-"""
-
-
-def find_status_title(page: Page) -> Locator:
-    """Every payer screen has one `invoice_status` heading (one of the test ids the frontend keeps for the e2e)."""
-    return page.get_by_test_id("invoice_status").first
-
-
-async def wait_for_status(
-    page: Page, *, title: str, timeout_milliseconds: int = PAGE_STATUS_TIMEOUT_MILLISECONDS
-) -> None:
-    await expect(find_status_title(page)).to_have_text(title, timeout=timeout_milliseconds)
-
-
-async def expect_pay_with_coin_button_text(
-    payer_page: Page, *, asset_symbol: str, chain_name: str | None = None
-) -> None:
-    """The coin choice's forward button names the amount, the coin and the network: "Pay 5.00 USDC on Polygon"."""
-    chain_pattern = re.escape(chain_name) + "$" if chain_name else ""
-    await expect(payer_page.locator("#pay_with_coin_button")).to_have_text(
-        re.compile(rf"^Pay [\d,]+\.\d+ {re.escape(asset_symbol)} on {chain_pattern}"), timeout=30_000
-    )
-
-
-async def scrolls_sideways(page: Page) -> bool:
-    """The document, or PageColumn's content scroller (frontend/src/components/page_column.tsx), is wider than its
-    view. The scroller clips sideways overflow, but its scrollWidth still reports it."""
-    return bool(
-        await page.evaluate(
-            """() => [document.documentElement, document.getElementById("page_column_content")]
-                    .some((element) => element !== null && element.scrollWidth > element.clientWidth)"""
-        )
-    )
-
-
-async def check_open_sheets_fit_the_screen(page: Page, *, what: str) -> None:
-    """With a sheet open: nothing in it reaches past the screen's edges, and nothing scrolls sideways."""
-    problems = await page.evaluate(OPEN_SHEET_OVERFLOW_SCRIPT)
+}""")
     require(not problems, message=f"{what} is wider than the {page.viewport_size} screen: {problems}")
 
 
@@ -172,8 +145,26 @@ class InjectedBrowserWallet:
 
     async def install(self, browser_context: BrowserContext) -> None:
         """Make it the `window.ethereum` of every page the context opens from now on."""
-        await browser_context.expose_function(WALLET_BRIDGE_FUNCTION_NAME, self.handle_page_request)
-        await browser_context.add_init_script(INJECTED_WALLET_SCRIPT)
+        await browser_context.expose_function("pay_e2e_wallet_request", self.handle_page_request)
+        # Every request goes to Python, which answers {"result"} or {"error": {code, message}}.
+        await browser_context.add_init_script("""
+(() => {
+  window.ethereum = {
+    isPayE2eWallet: true,
+    async request({ method, params = [] }) {
+      const reply = JSON.parse(await window.pay_e2e_wallet_request(JSON.stringify({ method, params })));
+      if (reply.error) {
+        const wallet_error = new Error(reply.error.message);
+        wallet_error.code = reply.error.code;
+        throw wallet_error;
+      }
+      return reply.result;
+    },
+    on() {},
+    removeListener() {},
+  };
+})();
+""")
 
     async def handle_page_request(self, request_json: str) -> str:
         request = self.documents.object_reader.validate_json(request_json)
@@ -253,24 +244,36 @@ class BrowserScenarioRun:
     """One scenario's browser state: the pages it opens, numbered screenshots and the page errors seen; and the steps
     scenarios share on a payer's page."""
 
-    def __init__(self, stack: ForkStack, *, browser: Browser, scenario_name: str) -> None:
+    def __init__(
+        self,
+        stack: ForkStack,
+        *,
+        browser: Browser,
+        scenario_name: str,
+        # The payer pages speak the browser's language; the e2e reads their English, so every context pins it rather than
+        # inheriting the machine's locale.
+        locale: str = "en-US",
+    ) -> None:
         self.stack = stack
         self.browser = browser
         self.scenario_name = scenario_name
+        self.locale = locale
+        self.phone_viewport: ViewportSize = {"width": 390, "height": 844}
+        self.desktop_viewport: ViewportSize = {"width": 1280, "height": 900}
         self.screenshot_folder = stack.scratch_folder / "screenshots"
         self.screenshot_paths: list[str] = []
         self.page_errors: list[str] = []
 
     async def open_account_page(self) -> Page:
         """A desktop page signed in as the account: the session the stack's passkey sign-up opened."""
-        account_context = await self.browser.new_context(viewport=ACCOUNT_DESKTOP_VIEWPORT, locale=BROWSER_LOCALE)
+        account_context = await self.browser.new_context(viewport=self.desktop_viewport, locale=self.locale)
         await self.sign_in(account_context)
         return self.watch_page(await account_context.new_page())
 
     async def open_phone_page(
         self,
         *,
-        viewport: ViewportSize = PAYER_PHONE_VIEWPORT,
+        viewport: ViewportSize | None = None,
         color_scheme: str = "light",
         signed_in: bool = False,
         wallet: InjectedBrowserWallet | None = None,
@@ -279,8 +282,8 @@ class BrowserScenarioRun:
         """A phone's page, light or dark, signed out or as the account, with ``wallet`` installed when given. No
         entrance motion or QR scan line in the way of the screenshots and the QR decode unless it ``shows_motion``."""
         phone_context = await self.browser.new_context(
-            viewport=viewport,
-            locale=BROWSER_LOCALE,
+            viewport=self.phone_viewport if viewport is None else viewport,
+            locale=self.locale,
             device_scale_factor=3,
             is_mobile=True,
             has_touch=True,
@@ -392,7 +395,7 @@ class BrowserScenarioRun:
             await payer_page.wait_for_timeout(300)
             require(not await scrolls_sideways(payer_page), message=f"{moment} scrolls sideways at {width} px")
             await self.take_screenshot(payer_page, moment=f"{moment}_{width}px")
-        await payer_page.set_viewport_size(PAYER_PHONE_VIEWPORT)
+        await payer_page.set_viewport_size(self.phone_viewport)
 
     async def check_transaction_hash_in_sheet(
         self, payer_page: Page, *, transaction_hash_text: str, expected: re.Pattern[str]

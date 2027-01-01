@@ -12,10 +12,6 @@ from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 from stack.network_choice import NetworkChoice
 
-# Without a live price there is no quote, so a chain's feed is read independently over the endpoints the API uses.
-LATEST_ROUND_DATA_SELECTOR = "0xfeaf968c"
-DECIMALS_SELECTOR = "0x313ce567"
-
 
 class NetworkQuoteScenarios:
     """An invoice on two networks takes the picked one's price, window and shortfall."""
@@ -133,7 +129,7 @@ class NetworkQuoteScenarios:
             self.database.check_invoice_id(str(both["id"]))
             stored_terms_sql = f"payment_terms_by_chain -> '{arbitrum_key}'"
             snapshot = await self.database.run_sql(
-                f"SELECT {stored_terms_sql} ->> 'lifetime_seconds', {stored_terms_sql} ->> 'accuracy_percent' FROM invoices WHERE id = '{both['id']}'",  # noqa: S608
+                f"SELECT {stored_terms_sql} ->> 'lifetime_seconds', {stored_terms_sql} ->> 'accuracy_percent' FROM invoices WHERE id = '{both['id']}'",
             )
             stored_lifetime_text, stored_accuracy_text = snapshot.split("|")
             require(
@@ -195,7 +191,7 @@ class NetworkQuoteScenarios:
 
     async def read_live_native_price_usd(self, chain: ForkChain) -> Decimal:
         """The chain's native coin feed, read straight from the public endpoints the API reads, never through the
-        fork."""
+        fork. Without a live price there is no quote."""
         failures: list[str] = []
         for rpc_url in chain.live_price_rpc_urls:
             try:
@@ -212,7 +208,8 @@ class NetworkQuoteScenarios:
                                 },
                             )
                         ).json()["result"]
-                        for selector in (LATEST_ROUND_DATA_SELECTOR, DECIMALS_SELECTOR)
+                        # latestRoundData() and decimals().
+                        for selector in ("0xfeaf968c", "0x313ce567")
                     ]
             except (httpx2.HTTPError, KeyError, ValueError) as error:
                 failures.append(f"{rpc_url}: {type(error).__name__} {error}")

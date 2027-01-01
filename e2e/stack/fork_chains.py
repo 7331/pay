@@ -15,45 +15,9 @@ from eth_typing import HexStr
 from eth_utils import keccak
 import httpx2
 from pydantic import BaseModel, ConfigDict
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from stack.command_runner import REPOSITORY_ROOT
+from stack.configuration import ForkStackSettings
 from stack.json_documents import JSONDocuments
-
-# PUSH1 0 PUSH1 0 REVERT: every call to an address with this code reverts.
-ALWAYS_REVERTING_CODE = "0x60006000fd"
-# anvil's public dev keys (mnemonic "test test ... junk"); #0 is the operator, #1 deploys the factory.
-DEV_PRIVATE_KEYS = [
-    "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
-    "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
-]
-DEV_ADDRESSES = [Account.from_key(private_key).address for private_key in DEV_PRIVATE_KEYS]
-
-
-class ForkStackSettings(BaseSettings):
-    """``PAY_E2E_...``. The stack name and the ports let parallel runs each have their own stack; the
-    defaults are the one stack a person runs."""
-
-    model_config = SettingsConfigDict(env_prefix="PAY_E2E_")
-
-    stack_name: str = "e2e"
-    api_port: int = 18081
-    anvil_port: int = 18546
-    # The mixed stack's second anvil.
-    anvil_arbitrum_port: int = 18547
-    # ForkChains raises on anything but these: polygon; arbitrum, the same scenarios with ETH where they say POL (whole
-    # coins, so "2 POL" is "2 ETH"); mixed, both forks at once with live prices, for checks that need two networks.
-    fork_chain: str = "polygon"
-    # What the Polygon anvil forks: drpc serves Polygon's archive state on its free tier (publicnode is pruned).
-    # run_all_flows.py sets these four, so its stacks share one cache of one block.
-    polygon_fork_url: str = "https://polygon.drpc.org"
-    # Left out: a few blocks behind the head.
-    polygon_fork_block_number: int | None = None
-    # The Docker network of the cache, which the Polygon anvil then joins.
-    fork_state_network: str | None = None
-    # What the stack's throwaway keys follow from (StackAccounts).
-    account_seed: str | None = None
-    # The docs' example responses are written over the committed file instead of compared with it.
-    write_docs_responses: bool = False
 
 
 class ForkChain(BaseModel):
@@ -162,6 +126,14 @@ class StackAccounts:
         self.sweepers = [self.create() for _ in range(3)]
         # The treasury Safe's owner. Its key never reaches the stack.
         self.treasury_owner = self.create()
+        # anvil's public dev accounts #0 and #1 (mnemonic "test test ... junk"). Not in ``by_address``: the watcher signs
+        # with the operator's key and forge with the deployer's.
+        self.operator: LocalAccount = Account.from_key(
+            "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+        )
+        self.factory_deployer: LocalAccount = Account.from_key(
+            "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
+        )
 
     def create(self) -> LocalAccount:
         account = Account.from_key(keccak(text=f"{self.seed}:{len(self.by_address)}"))
@@ -222,8 +194,7 @@ class ForkChainClient:
         if gas is None:
             estimate = {"from": sender, "to": to, "value": hex(value_wei), "data": data}
             gas = int(str(await self.call("eth_estimateGas", estimate)), 16) * 3 // 2
-        latest_block = self.documents.read_object(await self.call("eth_getBlockByNumber", "latest", False))
-        base_fee = int(str(latest_block["baseFeePerGas"]), 16)
+        base_fee = int(str((await self.read_block("latest"))["baseFeePerGas"]), 16)
         tip = 50 * 10**9
         signed = account.sign_transaction({
             "type": 2, "chainId": self.network.chain_id, "nonce": nonce, "to": HexStr(to), "value": value_wei,
@@ -266,10 +237,20 @@ class ForkChainClient:
     async def pause_mining(self) -> None:
         """No blocks until ``resume_mining`` or an explicit ``evm_mine``; sent transactions wait in anvil's pool."""
         await self.call("evm_setIntervalMining", 0)
-        await self.call("evm_setAutomine", False)
+        await self.call("evm_setAutomine", False)  # noqa: FBT003 (JSON-RPC takes its parameters by position)
 
     async def resume_mining(self) -> None:
         await self.call("evm_setIntervalMining", 1)
+
+    async def read_block(self, block: str) -> dict[str, object]:
+        """The block of that number (0x hex) or tag, with its transactions' hashes only."""
+        reply = await self.call("eth_getBlockByNumber", block, False)  # noqa: FBT003 (JSON-RPC takes its parameters by position)
+        return self.documents.read_object(reply)
+
+    async def make_always_revert(self, address: str) -> None:
+        """Every call to the address reverts from now on."""
+        # PUSH1 0 PUSH1 0 REVERT.
+        await self.call("anvil_setCode", address, "0x60006000fd")
 
     async def read_native_balance(self, address: str) -> int:
         return int(str(await self.call("eth_getBalance", address, "latest")), 16)

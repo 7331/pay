@@ -31,6 +31,8 @@ class LiveFlowSettings(BaseSettings):
 
     database_url: SecretStr = Field(validation_alias="DATABASE_URL")
     public_base_url: str = Field(validation_alias="PAY_PUBLIC_BASE_URL")
+    # The API as the run's own container reaches it.
+    api_url: str = Field(default="http://api:8000/api/v1", validation_alias="PAY_LIVE_API_URL")
     # None or empty when the wrapper signed nobody up.
     account_username: str | None = Field(default=None, validation_alias="PAY_LIVE_ACCOUNT_USERNAME")
     # An API token of one of the operator's accounts (PAY_OPERATOR_ACCOUNT_IDS): float refunds are only for those

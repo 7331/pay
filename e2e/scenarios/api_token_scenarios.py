@@ -11,10 +11,6 @@ from stack.flow_checks import require
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
-# The webhook's event rule, as backend/app/payments/account_events/enums.py writes it (this script talks to the API from
-# outside and cannot import it): keep the prefixes the same as there.
-WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE: tuple[str, ...] = ("deposit_address.",)
-
 
 class APITokenScenarios:
     """Invoices by bearer token, signed deliveries and the public event ids; a token's invoice actions, quantity links
@@ -505,9 +501,9 @@ class APITokenScenarios:
         return payment_link_id
 
     def is_event_the_webhook_sends(self, event: dict[str, object]) -> bool:
-        return event["invoice_id"] is not None or str(event["type"]).startswith(
-            WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE
-        )
+        # The webhook's event rule, as backend/app/payments/account_events/enums.py writes it (this script talks to the
+        # API from outside and cannot import it): keep the prefix the same as there.
+        return event["invoice_id"] is not None or str(event["type"]).startswith("deposit_address.")
 
     async def check_invoice_callback_delivered(
         self, *, webhook_secret: str, invoice_id: str, callback_path: str

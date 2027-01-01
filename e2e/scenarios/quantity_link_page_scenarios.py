@@ -238,7 +238,7 @@ class QuantityLinkPageScenarios:
             message="the losing slot request did not answer sold_out",
         )
         race_invoice_count = await self.database.run_sql(
-            f"SELECT count(*) FROM invoices WHERE payment_link_id = '{race_link_id}'"  # noqa: S608
+            f"SELECT count(*) FROM invoices WHERE payment_link_id = '{race_link_id}'"
         )
         require(race_invoice_count == "1", message=f"the race link has {race_invoice_count} invoices, wanted 1")
         race_link_url = f"{self.public_base_url}/l/{race_link_id}"

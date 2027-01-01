@@ -21,26 +21,23 @@ from eth_abi import encode
 from eth_account import Account
 from eth_utils import keccak
 from stack.flow_checks import require, wait_until
-from stack.fork_chains import DEV_ADDRESSES
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
-
-REFUND_KEY_ADDRESS = DEV_ADDRESSES[0]
-ALLOWANCE_MODULE_ADDRESS = "0xAA46724893dedD72658219405185Fb0Fc91e091C"
-SET_ALLOWANCE_SELECTOR = keccak(text="setAllowance(address,address,uint96,uint16,uint32)")[:4]
-# Many looks at the keys: a top-up also has to be mined and final.
-MAINTENANCE_WAIT_SECONDS = 150
-NATIVE_TOKEN_ADDRESS = "0x0000000000000000000000000000000000000000"
-EXEC_TRANSACTION_SELECTOR = keccak(
-    text="execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)"
-)[:4]
 
 
 class OperatorKeyScenarios:
     """The scenarios of the operator key pool and the treasury Safe, in the order they run."""
 
-    def __init__(self, stack: ForkStack) -> None:
+    def __init__(
+        self,
+        stack: ForkStack,
+        *,
+        # Many looks at the keys: a top-up also has to be mined and final.
+        maintenance_wait_seconds: int = 150,
+    ) -> None:
         self.stack = stack
+        self.maintenance_wait_seconds = maintenance_wait_seconds
+        self.refund_key_address = stack.accounts.operator.address
         self.chain = stack.chain
         self.network = stack.chain.network
         self.payers = [stack.accounts.create() for _ in range(6)]
@@ -68,7 +65,7 @@ class OperatorKeyScenarios:
         )
         for invoice_id in invoice_ids:
             transaction_hash = await self.database.run_sql(
-                "SELECT transaction_hash FROM outgoing_operations WHERE kind = 'sweep' "  # noqa: S608
+                "SELECT transaction_hash FROM outgoing_operations WHERE kind = 'sweep' "
                 f"AND invoice_id = '{invoice_id}' ORDER BY id DESC LIMIT 1",
             )
             sender = await self.read_transaction_sender(transaction_hash)
@@ -81,19 +78,17 @@ class OperatorKeyScenarios:
     async def scenario_treasury_tops_up_a_drained_refund_key(self) -> dict[str, object]:
         """The refund key drained below its low mark: one top-up from the treasury Safe brings it back to its target."""
         safe_address = await self.ensure_treasury_ready()
-        refund_key_balance = await self.chain.read_native_balance(REFUND_KEY_ADDRESS)
+        refund_key_balance = await self.chain.read_native_balance(self.refund_key_address)
         last_operation_id = await self.read_last_operation_id()
         safe_balance_before = await self.chain.read_native_balance(safe_address)
-        await self.chain.call("anvil_setBalance", REFUND_KEY_ADDRESS, hex(self.drained_balance_wei))
+        await self.chain.call("anvil_setBalance", self.refund_key_address, hex(self.drained_balance_wei))
         try:
             top_up_id = await self.wait_for_final_top_up(
-                REFUND_KEY_ADDRESS, asset_symbol=self.network.native_symbol, after_id=last_operation_id
+                self.refund_key_address, asset_symbol=self.network.native_symbol, after_id=last_operation_id
             )
-            topped_up_balance = await self.chain.read_native_balance(REFUND_KEY_ADDRESS)
+            topped_up_balance = await self.chain.read_native_balance(self.refund_key_address)
             moved_wei = int(
-                await self.database.run_sql(
-                    f"SELECT amount_base_units FROM outgoing_operations WHERE id = {top_up_id}"  # noqa: S608
-                )
+                await self.database.run_sql(f"SELECT amount_base_units FROM outgoing_operations WHERE id = {top_up_id}")
             )
             safe_balance_after = await self.chain.read_native_balance(safe_address)
             require(
@@ -106,16 +101,16 @@ class OperatorKeyScenarios:
                 safe_balance_before - safe_balance_after == moved_wei, message="the Safe lost other than the top-up"
             )
             top_up_count = await self.count_top_ups(
-                REFUND_KEY_ADDRESS, asset_symbol=self.network.native_symbol, after_id=last_operation_id
+                self.refund_key_address, asset_symbol=self.network.native_symbol, after_id=last_operation_id
             )
             require(top_up_count == 1, message=f"{top_up_count} {self.network.native_symbol} top-ups for one drain")
         finally:
-            await self.chain.call("anvil_setBalance", REFUND_KEY_ADDRESS, hex(refund_key_balance))
+            await self.chain.call("anvil_setBalance", self.refund_key_address, hex(refund_key_balance))
         return {
             "safe_address": safe_address,
             "top_up_operation": top_up_id,
             "moved_wei": moved_wei,
-            "refund_key_usdc": await self.chain.read_usdc_balance(REFUND_KEY_ADDRESS),
+            "refund_key_usdc": await self.chain.read_usdc_balance(self.refund_key_address),
         }
 
     async def scenario_treasury_tops_up_a_sweeper_with_no_gas(self) -> dict[str, object]:
@@ -132,7 +127,7 @@ class OperatorKeyScenarios:
                 sweeper.address, asset_symbol=self.network.native_symbol, after_id=last_operation_id
             )
             sender_and_hash = await self.database.run_sql(
-                "SELECT o.operator_address || ' ' || a.transaction_hash FROM outgoing_operations o JOIN outgoing_attempts a "  # noqa: S608
+                "SELECT o.operator_address || ' ' || a.transaction_hash FROM outgoing_operations o JOIN outgoing_attempts a "
                 f"ON a.operation_id = o.id WHERE o.id = {top_up_id} AND a.receipt_succeeded ORDER BY a.id DESC LIMIT 1",
             )
             sender_address, transaction_hash = sender_and_hash.split()
@@ -157,28 +152,28 @@ class OperatorKeyScenarios:
         ``scenario_treasury_tops_up_a_drained_refund_key``, which makes the key spend: without it the cut allowance is
         still unspent and pays out."""
         safe_address = await self.ensure_treasury_ready()
-        key_id, _ = await self.read_key_state(REFUND_KEY_ADDRESS)
+        key_id, _ = await self.read_key_state(self.refund_key_address)
         problem_key = f"allowance_exhausted:{self.network.chain_key}:{key_id}:{self.network.native_symbol}"
         await self.send_call_as_owner(
-            SET_ALLOWANCE_SELECTOR
+            keccak(text="setAllowance(address,address,uint96,uint16,uint32)")[:4]
             + encode(
                 ["address", "address", "uint96", "uint16", "uint32"],
-                [REFUND_KEY_ADDRESS, NATIVE_TOKEN_ADDRESS, 1, 1440, 0],
+                [self.refund_key_address, "0x" + "0" * 40, 1, 1440, 0],
             ),
-            to=ALLOWANCE_MODULE_ADDRESS,
+            to="0xAA46724893dedD72658219405185Fb0Fc91e091C",
             safe_address=safe_address,
         )
-        refund_key_balance = await self.chain.read_native_balance(REFUND_KEY_ADDRESS)
+        refund_key_balance = await self.chain.read_native_balance(self.refund_key_address)
         last_operation_id = await self.read_last_operation_id()
         safe_balance_before = await self.chain.read_native_balance(safe_address)
-        await self.chain.call("anvil_setBalance", REFUND_KEY_ADDRESS, hex(self.drained_balance_wei))
+        await self.chain.call("anvil_setBalance", self.refund_key_address, hex(self.drained_balance_wei))
         try:
-            await self.database.wait_for_operator_alert(problem_key, timeout_seconds=MAINTENANCE_WAIT_SECONDS)
+            await self.database.wait_for_operator_alert(problem_key, timeout_seconds=self.maintenance_wait_seconds)
             # Another look at the keys: no second alert before the reminder, still no top-up.
             await asyncio.sleep(2 * self.network.operator_check_interval_seconds)
             alert_count = await self.database.count_operator_alerts(problem_key=problem_key)
             top_up_count = await self.count_top_ups(
-                REFUND_KEY_ADDRESS, asset_symbol=self.network.native_symbol, after_id=last_operation_id
+                self.refund_key_address, asset_symbol=self.network.native_symbol, after_id=last_operation_id
             )
             require(alert_count == 1, message=f"{alert_count} allowance_exhausted alerts, expected 1")
             require(
@@ -190,7 +185,7 @@ class OperatorKeyScenarios:
                 message="the Safe paid out past the allowance",
             )
         finally:
-            await self.chain.call("anvil_setBalance", REFUND_KEY_ADDRESS, hex(refund_key_balance))
+            await self.chain.call("anvil_setBalance", self.refund_key_address, hex(refund_key_balance))
         await self.send_setup_batch(safe_address)
         return {"problem_key": problem_key, "alerts": alert_count}
 
@@ -201,9 +196,9 @@ class OperatorKeyScenarios:
         await wait_until(
             description="the sweeper's nonce row",
             read=lambda: self.database.run_sql(
-                f"SELECT next_nonce FROM operator_nonces WHERE operator_address = '{sweeper.address}'"  # noqa: S608
+                f"SELECT next_nonce FROM operator_nonces WHERE operator_address = '{sweeper.address}'"
             ),
-            timeout_seconds=MAINTENANCE_WAIT_SECONDS,
+            timeout_seconds=self.maintenance_wait_seconds,
         )
         await self.chain.pay_native(Account.create().address, sender=sweeper.address, value_wei=1)
 
@@ -211,7 +206,7 @@ class OperatorKeyScenarios:
             lambda: self.read_key_state(sweeper.address),
             condition=lambda state: state[1] == "frozen",
             description="frozen sweeper",
-            timeout_seconds=MAINTENANCE_WAIT_SECONDS,
+            timeout_seconds=self.maintenance_wait_seconds,
         )
         problem_key = f"operator_key_used_elsewhere:{self.network.chain_key}:{key_id}"
         await self.database.wait_for_operator_alert(problem_key, timeout_seconds=60)
@@ -334,7 +329,7 @@ class OperatorKeyScenarios:
     async def read_key_state(self, address: str) -> tuple[str, str]:
         """(id, status) of the key's ``operator_key_states`` row; ("", "") without one."""
         row = await self.database.run_sql(
-            f"SELECT id, status FROM operator_key_states WHERE operator_address = '{address}'",  # noqa: S608
+            f"SELECT id, status FROM operator_key_states WHERE operator_address = '{address}'",
         )
         key_id, _, status = row.partition("|")
         return key_id, status
@@ -343,7 +338,7 @@ class OperatorKeyScenarios:
         """Invoice id to the key its last sweep was signed by."""
         quoted = ", ".join(f"'{invoice_id}'" for invoice_id in invoice_ids)
         rows = await self.database.run_sql(
-            "SELECT DISTINCT ON (invoice_id) invoice_id, operator_address FROM outgoing_operations "  # noqa: S608
+            "SELECT DISTINCT ON (invoice_id) invoice_id, operator_address FROM outgoing_operations "
             f"WHERE kind = 'sweep' AND invoice_id IN ({quoted}) ORDER BY invoice_id, id DESC",
         )
         return dict(row.split("|") for row in rows.splitlines() if row)
@@ -354,7 +349,7 @@ class OperatorKeyScenarios:
     async def count_top_ups(self, recipient_address: str, *, asset_symbol: str, after_id: int) -> int:
         return int(
             await self.database.run_sql(
-                f"SELECT count(*) FROM outgoing_operations WHERE kind = 'top_up' AND asset_symbol = '{asset_symbol}' "  # noqa: S608
+                f"SELECT count(*) FROM outgoing_operations WHERE kind = 'top_up' AND asset_symbol = '{asset_symbol}' "
                 f"AND recipient_address = '{recipient_address}' AND id > {after_id}",
             )
         )
@@ -364,11 +359,11 @@ class OperatorKeyScenarios:
         return await wait_until(
             description=f"final {asset_symbol} top-up",
             read=lambda: self.database.run_sql(
-                "SELECT id FROM outgoing_operations WHERE kind = 'top_up' AND status = 'final' "  # noqa: S608
+                "SELECT id FROM outgoing_operations WHERE kind = 'top_up' AND status = 'final' "
                 f"AND recipient_address = '{recipient_address}' AND asset_symbol = '{asset_symbol}' AND id > {after_id} "
                 "ORDER BY id DESC LIMIT 1",
             ),
-            timeout_seconds=MAINTENANCE_WAIT_SECONDS,
+            timeout_seconds=self.maintenance_wait_seconds,
         )
 
     async def wait_for_final_treasury_return(self, operator_address: str, *, asset_symbol: str) -> int:
@@ -376,7 +371,7 @@ class OperatorKeyScenarios:
         amount = await wait_until(
             description=f"{asset_symbol} return",
             read=lambda: self.database.run_sql(
-                "SELECT amount_base_units FROM outgoing_operations WHERE kind = 'treasury_return' AND status = 'final' "  # noqa: S608
+                "SELECT amount_base_units FROM outgoing_operations WHERE kind = 'treasury_return' AND status = 'final' "
                 f"AND operator_address = '{operator_address}' AND asset_symbol = '{asset_symbol}'",
             ),
             timeout_seconds=240,
@@ -387,7 +382,7 @@ class OperatorKeyScenarios:
         """The base units the treasury Safe sent out in top-ups of every key."""
         return int(
             await self.database.run_sql(
-                "SELECT coalesce(sum(amount_base_units), 0) FROM outgoing_operations "  # noqa: S608
+                "SELECT coalesce(sum(amount_base_units), 0) FROM outgoing_operations "
                 f"WHERE chain_key = '{self.network.chain_key}' AND kind = 'top_up' AND status = 'final' "
                 f"AND asset_symbol = '{asset_symbol}' AND id > {after_id}",
             )
@@ -471,9 +466,13 @@ class OperatorKeyScenarios:
         """A call of the Safe's own, sent and approved by its one owner."""
         owner_address = self.stack.accounts.treasury_owner.address
         signature = bytes(12) + bytes.fromhex(owner_address.removeprefix("0x")) + bytes(32) + b"\x01"
-        call_data = EXEC_TRANSACTION_SELECTOR + encode(
+        exec_transaction_selector = keccak(
+            text="execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)"
+        )[:4]
+        native_token_address = "0x" + "0" * 40
+        call_data = exec_transaction_selector + encode(
             ["address", "uint256", "bytes", "uint8", "uint256", "uint256", "uint256", "address", "address", "bytes"],
-            [to, 0, data, 0, 0, 0, 0, NATIVE_TOKEN_ADDRESS, NATIVE_TOKEN_ADDRESS, signature],
+            [to, 0, data, 0, 0, 0, 0, native_token_address, native_token_address, signature],
         )
         await self.chain.wait_for_receipt(
             await self.chain.send_transaction(sender=owner_address, to=safe_address, data="0x" + call_data.hex()),

@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 import time
 
 
-def require(condition: bool, *, message: str) -> None:
+def require(condition: bool, *, message: str) -> None:  # noqa: FBT001 (the condition is the subject, as in an assert)
     if not condition:
         raise AssertionError(message)
 
@@ -15,7 +15,7 @@ async def wait_until[T](
     read: Callable[[], Awaitable[T]],
     *,
     description: str,
-    timeout_seconds: float,
+    timeout_seconds: float = 180,
     poll_interval_seconds: float = 2,
     condition: Callable[[T], bool] = bool,
 ) -> T:

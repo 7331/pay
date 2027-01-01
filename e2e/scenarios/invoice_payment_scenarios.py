@@ -425,12 +425,8 @@ class InvoicePaymentScenarios:
             )
             await self.chain.call("evm_mine")
             receipt = await self.chain.wait_for_receipt(payment_hash)
-            payment_block = await self.chain.call("eth_getBlockByNumber", receipt["blockNumber"], False)
-            match payment_block:
-                case {"timestamp": str(block_timestamp)}:
-                    payment_block_timestamp = int(block_timestamp, 16)
-                case _:
-                    raise AssertionError(f"no block {receipt['blockNumber']}")
+            payment_block = await self.chain.read_block(receipt["blockNumber"])
+            payment_block_timestamp = int(str(payment_block["timestamp"]), 16)
             # The quote lapses one second after the payment's block, before that block can be final.
             await self.database.run_sql(
                 f"UPDATE price_quotes SET expires_at = to_timestamp({payment_block_timestamp + 1}) "
@@ -480,8 +476,8 @@ class InvoicePaymentScenarios:
             )
             await self.chain.call("evm_mine")
             receipt = await self.chain.wait_for_receipt(top_up_hash)
-            top_up_block = await self.chain.call("eth_getBlockByNumber", receipt["blockNumber"], False)
-            top_up_block_timestamp = int(str(self.documents.read_value(top_up_block, "timestamp")), 16)
+            top_up_block = await self.chain.read_block(receipt["blockNumber"])
+            top_up_block_timestamp = int(str(top_up_block["timestamp"]), 16)
             await self.database.run_sql(
                 f"UPDATE invoices SET expires_at = to_timestamp({top_up_block_timestamp + 1}), "
                 f"underpaid_open_until = to_timestamp({top_up_block_timestamp + 1}) WHERE id = '{invoice_id}'",

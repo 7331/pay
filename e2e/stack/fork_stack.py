@@ -18,33 +18,13 @@ from playwright.async_api import Error as PlaywrightError
 from pydantic import BaseModel
 from stack.account_passkey_session import AccountPasskeySession, AccountSettingsPage
 from stack.command_runner import CommandRunner
-from stack.configuration import (
-    DISCORD_DELETED_WEBHOOK_ID,
-    SCENARIO_TIMEOUT_SECONDS,
-    SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS,
-)
+from stack.configuration import ForkStackSettings
 from stack.flow_checks import require, wait_until
 from stack.flow_command import FlowLog, Scenarios
-from stack.fork_chains import (
-    DEV_ADDRESSES,
-    DEV_PRIVATE_KEYS,
-    ForkChain,
-    ForkChainClient,
-    ForkChains,
-    ForkStackSettings,
-    StackAccounts,
-)
+from stack.fork_chains import ForkChain, ForkChainClient, ForkChains, StackAccounts
 from stack.gateway_api import GatewayAPI
 from stack.json_documents import JSONDocuments
 from standardwebhooks import Webhook
-
-FORGE_BINARY = Path.home() / ".foundry/bin/forge"
-ANVIL_BINARY = Path.home() / ".foundry/versions/foundry-rs/foundry/v1.8.5/anvil"
-# PAY_OPERATOR_ACCOUNT_IDS: the stack's own account is the first signed up on a fresh database (an identity column).
-OPERATOR_ACCOUNT_ID = 1
-# The watcher's test-only hook (backend settlements/configuration.py): resolutions named `kind:status` raise after the
-# operation's new status is written and before its invoice effect, so the transaction rolls back whole.
-RESOLVE_FAILURE_HOOK_SETTING = "PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE"
 
 
 class StackAddresses:
@@ -91,9 +71,10 @@ class StackEnvironmentFile:
             "PAY_API_PORT": str(self.addresses.api_port),
             "PAY_ENABLED_CHAINS": ",".join(chain.chain_key for chain in self.chains.enabled),
             "PAY_DEFAULT_DESTINATION_ADDRESS": Account.create().address,
-            # The account the stack signs up first, on an empty accounts table.
-            "PAY_OPERATOR_ACCOUNT_IDS": str(OPERATOR_ACCOUNT_ID),
-            "PAY_SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS": str(SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS),
+            # The account the stack signs up first, on an empty accounts table (an identity column).
+            "PAY_OPERATOR_ACCOUNT_IDS": "1",
+            # The schedule scenario watches more than one pass for a duplicate invoice.
+            "PAY_SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS": "1",
             "PAY_MINIMUM_REFUND_USD": "1.00",
             # Every scenario creates from 127.0.0.1; the cap of 5 would stop the run.
             "PAY_MAXIMUM_OPEN_INVOICES_PER_IP": "1000",
@@ -106,7 +87,7 @@ class StackEnvironmentFile:
             # The Discord scenario's stand-in for https://discord.com/api: the same receiver container. Read by the API
             # only because the fork chains are the only enabled ones.
             "PAY_E2E_DISCORD_API_BASE_URL": f"http://{self.addresses.webhook_receiver_container}:8080/api",
-            "PAY_ANVIL_BINARY": str(ANVIL_BINARY),
+            "PAY_ANVIL_BINARY": str(Path.home() / ".foundry/versions/foundry-rs/foundry/v1.8.5/anvil"),
             "PAY_ANVIL_PORT": str(primary.anvil_port),
             "PAY_ANVIL_CHAIN_ID": str(primary.chain_id),
             "PAY_ANVIL_FORK_URL": primary.fork_url,
@@ -120,7 +101,7 @@ class StackEnvironmentFile:
                 f"http://{self.addresses.compose_project}-{chain.anvil_service}-1:8545"
             )
             settings[f"PAY_FACTORY_ADDRESS_{suffix}"] = ""
-            settings[f"PAY_OPERATOR_PRIVATE_KEY_{suffix}"] = DEV_PRIVATE_KEYS[0]
+            settings[f"PAY_OPERATOR_PRIVATE_KEY_{suffix}"] = self.accounts.format_private_key(self.accounts.operator)
             settings[f"PAY_SWEEPER_PRIVATE_KEYS_{suffix}"] = ",".join(
                 self.accounts.format_private_key(account) for account in self.accounts.sweepers
             )
@@ -246,7 +227,7 @@ class GatewayDatabase:
     async def end_payment_window(self, invoice_id: str) -> None:
         """Five minutes is the shortest lifetime: move the deadline instead of waiting it out."""
         self.check_invoice_id(invoice_id)
-        await self.run_sql(f"update invoices set expires_at = now() - interval '1 day' where id = '{invoice_id}'")  # noqa: S608
+        await self.run_sql(f"update invoices set expires_at = now() - interval '1 day' where id = '{invoice_id}'")
 
     async def expire_invoice_now(self, invoice_id: str, *, signed_out: bool = False) -> dict[str, object]:
         """The invoice once the watcher expired it. ``signed_out`` reads the payer's view, for an invoice of an account
@@ -267,7 +248,7 @@ class GatewayDatabase:
         """The invoice's events in the order they were recorded (`account_events`)."""
         self.check_invoice_id(invoice_id)
         rows = await self.run_sql(
-            f"SELECT event_type FROM account_events WHERE invoice_id = '{invoice_id}' ORDER BY id"  # noqa: S608
+            f"SELECT event_type FROM account_events WHERE invoice_id = '{invoice_id}' ORDER BY id"
         )
         return [row for row in rows.splitlines() if row]
 
@@ -280,24 +261,24 @@ class GatewayDatabase:
 
     async def count_operations(self, invoice_id: str, *, kind: str) -> int:
         self.check_invoice_id(invoice_id)
-        statement = f"SELECT count(*) FROM outgoing_operations WHERE invoice_id = '{invoice_id}' AND kind = '{kind}'"  # noqa: S608
+        statement = f"SELECT count(*) FROM outgoing_operations WHERE invoice_id = '{invoice_id}' AND kind = '{kind}'"
         return int(await self.run_sql(statement))
 
     async def read_operation_status(self, operation_id: str) -> str:
-        return await self.run_sql(f"SELECT status FROM outgoing_operations WHERE id = {int(operation_id)}")  # noqa: S608
+        return await self.run_sql(f"SELECT status FROM outgoing_operations WHERE id = {int(operation_id)}")
 
     async def age_attempts(self, operation_id: str) -> None:
         """Move the operation's attempts past the 5 minutes, which the watcher otherwise waits out
         from the newest one before it decides that another transaction took the nonce."""
         await self.run_sql(
-            f"UPDATE outgoing_attempts SET created_at = created_at - interval '6 minutes' WHERE operation_id = {int(operation_id)}"  # noqa: S608
+            f"UPDATE outgoing_attempts SET created_at = created_at - interval '6 minutes' WHERE operation_id = {int(operation_id)}"
         )
 
     async def wait_for_operation_id(self, invoice_id: str, *, kind: str) -> str:
         self.check_invoice_id(invoice_id)
         return await wait_until(
             lambda: self.run_sql(
-                f"SELECT id FROM outgoing_operations WHERE invoice_id = '{invoice_id}' AND kind = '{kind}' ORDER BY id LIMIT 1",  # noqa: S608
+                f"SELECT id FROM outgoing_operations WHERE invoice_id = '{invoice_id}' AND kind = '{kind}' ORDER BY id LIMIT 1",
             ),
             description=f"{kind} recorded for {invoice_id}",
             timeout_seconds=120,
@@ -307,7 +288,7 @@ class GatewayDatabase:
     async def read_invoice_flag(self, invoice_id: str, *, condition: str) -> bool:
         """Whether the invoice's row meets ``condition``, written in SQL."""
         self.check_invoice_id(invoice_id)
-        return await self.run_sql(f"SELECT {condition} FROM invoices WHERE id = '{invoice_id}'") == "t"  # noqa: S608
+        return await self.run_sql(f"SELECT {condition} FROM invoices WHERE id = '{invoice_id}'") == "t"
 
     async def count_account_events(self, invoice_id: str, *, event_type: str) -> int:
         return (await self.read_account_event_types(invoice_id)).count(event_type)
@@ -318,7 +299,7 @@ class GatewayDatabase:
         conditions = "".join(f" AND data->>'{name}' = '{value}'" for name, value in alert_fields.items())
         return int(
             await self.run_sql(
-                "SELECT count(*) FROM account_events WHERE event_type = 'operator.alert' AND account_id IS NOT NULL"  # noqa: S608
+                "SELECT count(*) FROM account_events WHERE event_type = 'operator.alert' AND account_id IS NOT NULL"
                 + conditions
             )
         )
@@ -337,9 +318,18 @@ class GatewayDatabase:
 class WatcherContainer:
     """The watcher service of the stack, as compose and docker see it."""
 
-    def __init__(self, compose: StackCompose, *, environment: StackEnvironmentFile) -> None:
+    def __init__(
+        self,
+        compose: StackCompose,
+        *,
+        environment: StackEnvironmentFile,
+        # The watcher's test-only hook (backend settlements/configuration.py): resolutions named `kind:status` raise after
+        # the operation's new status is written and before its invoice effect, so the transaction rolls back whole.
+        resolve_failure_hook_setting: str = "PAY_E2E_FAIL_AFTER_OPERATION_RESOLVE",
+    ) -> None:
         self.compose = compose
         self.environment = environment
+        self.resolve_failure_hook_setting = resolve_failure_hook_setting
         self.documents = JSONDocuments()
 
     async def stop(self) -> None:
@@ -374,11 +364,11 @@ class WatcherContainer:
 
     async def restart_with_resolve_failures(self, failing_resolutions: str) -> None:
         """A watcher that fails the named resolutions (``kind:status``) until ``restart_without_resolve_failures``."""
-        self.environment.write_setting(RESOLVE_FAILURE_HOOK_SETTING, value=failing_resolutions)
+        self.environment.write_setting(self.resolve_failure_hook_setting, value=failing_resolutions)
         await self.recreate()
 
     async def restart_without_resolve_failures(self) -> None:
-        self.environment.remove_setting(RESOLVE_FAILURE_HOOK_SETTING)
+        self.environment.remove_setting(self.resolve_failure_hook_setting)
         await self.recreate()
 
     async def recreate(self) -> None:
@@ -395,7 +385,7 @@ class WatcherContainer:
                     message="One step of an outgoing operation failed; the others went on, it is retried next pass"
                 )
                 if str(record.get("operation_id")) == operation_id
-                and RESOLVE_FAILURE_HOOK_SETTING in self.documents.format_line(record)
+                and self.resolve_failure_hook_setting in self.documents.format_line(record)
             ]
             if failures:
                 return len(failures)
@@ -410,9 +400,17 @@ class WebhookReceiverContainer:
     sent and ``answered_status``; ``discord`` is true on the ones sent to its Discord stand-in."""
 
     def __init__(
-        self, container_name: str, *, network_name: str, image: str, runner: CommandRunner, log: FlowLog
+        self,
+        container_name: str,
+        *,
+        network_name: str,
+        image: str,
+        runner: CommandRunner,
+        log: FlowLog,
+        deleted_discord_webhook_id: str = "876543210987654321",
     ) -> None:
         self.container_name = container_name
+        self.deleted_discord_webhook_id = deleted_discord_webhook_id
         self.network_name = network_name
         self.image = image
         self.path = "/hooks/pay?source=e2e"
@@ -470,25 +468,29 @@ class WebhookReceiverContainer:
         ]
 
     async def wait_for_records(
-        self, *, description: str, condition: Callable[[list[dict[str, object]]], bool]
+        self,
+        *,
+        description: str,
+        condition: Callable[[list[dict[str, object]]], bool],
+        timeout_seconds: float = 180,
     ) -> list[dict[str, object]]:
         """Every record so far, once ``condition`` holds for them."""
-        deadline = time.monotonic() + SCENARIO_TIMEOUT_SECONDS
+        deadline = time.monotonic() + timeout_seconds
         while not condition(records := await self.read_records()):
             if time.monotonic() > deadline:
                 received = [(self.read_record_type(record), record["answered_status"]) for record in records]
                 self.log.write("timeout", waiting_for=description, received=received)
-                raise AssertionError(f"webhook receiver: no {description} in {SCENARIO_TIMEOUT_SECONDS} s")
+                raise AssertionError(f"webhook receiver: no {description} in {timeout_seconds} s")
             await asyncio.sleep(1)
         return records
 
     async def start_failing_once(self) -> None:
         """Answering 500 to the first ``invoice.paid`` of each webhook-id; as Discord, 429 once to the first
-        "Paid" message and 404 to ``DISCORD_DELETED_WEBHOOK_ID``."""
+        "Paid" message and 404 to ``deleted_discord_webhook_id``."""
         await self.start(
             receiver_environment={
                 "WEBHOOK_RECEIVER_FAIL_ONCE_TYPES": "invoice.paid",
-                "DISCORD_RECEIVER_DELETED_WEBHOOK_IDS": DISCORD_DELETED_WEBHOOK_ID,
+                "DISCORD_RECEIVER_DELETED_WEBHOOK_IDS": self.deleted_discord_webhook_id,
                 "DISCORD_RECEIVER_RATE_LIMIT_ONCE_TEXT": "**Paid**",
             }
         )
@@ -657,9 +659,10 @@ class ForkStack:
                              "FOUNDRY_CACHE_PATH": str(self.scratch_folder / "forge-cache"),
                              "FOUNDRY_BROADCAST": str(self.scratch_folder / f"forge-broadcast-{network.name}")}  # fmt: skip
         deploy_output = await self.runner.run(
-            [str(FORGE_BINARY), "script", "--root", "contracts",
+            [str(Path.home() / ".foundry/bin/forge"), "script", "--root", "contracts",
              "contracts/script/DeployDepositForwarderFactory.s.sol:DeployDepositForwarderFactory",
-             "--rpc-url", client.anvil_url, "--broadcast", "--private-key", DEV_PRIVATE_KEYS[1]],
+             "--rpc-url", client.anvil_url, "--broadcast", "--private-key",
+             self.accounts.format_private_key(self.accounts.factory_deployer)],
             added_environment=forge_environment,
         )  # fmt: skip
         if (factory_match := re.search(r"DepositForwarderFactory: (0x[0-9a-fA-F]{40})", deploy_output)) is None:
@@ -677,16 +680,19 @@ class ForkStack:
             feed_addresses.append(table["sequencer_uptime_feed"])
         token_addresses = [asset["token_address"] for asset in table["assets"] if asset["token_address"]]
         calls = [(feed, selector) for feed in feed_addresses for selector in ("0xfeaf968c", "0x313ce567")]
-        calls += [(token, "0x70a08231" + encode(["address"], [DEV_ADDRESSES[0]]).hex()) for token in token_addresses]
+        calls += [
+            (token, "0x70a08231" + encode(["address"], [self.accounts.operator.address]).hex())
+            for token in token_addresses
+        ]
         calls.append(("0xcA11bde05977b3631167028862bE2a173976CA11", "0x42cbb15c"))
         for target, data in calls:
             await client.call("eth_call", {"to": target, "data": data}, "latest")
         # Dev account #0 (the refund key) carries an EIP-7702 delegation on mainnet to a contract that forwards what it
         # receives: a native top-up from the treasury would leave at once. The fork drops it.
-        await client.call("anvil_setCode", DEV_ADDRESSES[0], "0x")
+        await client.call("anvil_setCode", self.accounts.operator.address, "0x")
         await client.call("anvil_impersonateAccount", network.usdc_holder_address)
         await client.call("anvil_setBalance", network.usdc_holder_address, hex(10 * network.native_unit_wei))
-        for funded_address in [DEV_ADDRESSES[0], *self.accounts.by_address]:
+        for funded_address in [self.accounts.operator.address, *self.accounts.by_address]:
             await client.call("anvil_setBalance", funded_address, hex(10_000 * network.native_unit_wei))
 
     async def sign_up_operator_account(self, browser: Browser | None) -> str:
@@ -712,12 +718,13 @@ class ForkStack:
     async def check_operator_account_signed_up(self) -> None:
         """The stack's account must be the one ``PAY_OPERATOR_ACCOUNT_IDS`` names, or no refund or operator alert
         scenario can pass."""
+        operator_account_id = self.environment.read_setting("PAY_OPERATOR_ACCOUNT_IDS")
         operator_account_payout_address = await self.database.run_sql(
-            f"SELECT payout_address FROM accounts WHERE id = {OPERATOR_ACCOUNT_ID}"  # noqa: S608
+            f"SELECT payout_address FROM accounts WHERE id = {operator_account_id}"
         )
         require(
             operator_account_payout_address.lower() == self.operator_destination_address.lower(),
-            message=f"account {OPERATOR_ACCOUNT_ID} (PAY_OPERATOR_ACCOUNT_IDS) is not the stack's signed-up account",
+            message=f"account {operator_account_id} (PAY_OPERATOR_ACCOUNT_IDS) is not the stack's signed-up account",
         )
 
     def create_username(self) -> str:

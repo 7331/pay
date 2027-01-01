@@ -20,8 +20,6 @@ from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 from stack.network_choice import NetworkChoice, NetworkChoicePages
 
-COIN_TOGGLE_PREFIX = "accepted_coin_toggle_"
-
 
 class NetworkPageScenarios:
     """The coins ticked per network are what an invoice offers; one slot and one pick have one winner, whichever
@@ -93,7 +91,7 @@ class NetworkPageScenarios:
             message="holder stored chain",
         )
         invoice_count = await self.database.run_sql(
-            f"SELECT count(*) FROM invoices WHERE payment_link_id = '{link_id}'"  # noqa: S608
+            f"SELECT count(*) FROM invoices WHERE payment_link_id = '{link_id}'"
         )
         require(invoice_count == "1", message=f"the link has {invoice_count} invoices, wanted 1")
 
@@ -226,7 +224,11 @@ class NetworkPageScenarios:
         # The stale tab's 3-second polls wait unanswered (its own requests, held in the browser), so it cannot learn of
         # the pick.
         held_polls: list[Route] = []
-        await stale_page.route(f"**/api/v1/public/invoices/{tab_invoice_id}", lambda route: held_polls.append(route))
+
+        def hold_poll(route: Route) -> None:
+            held_polls.append(route)
+
+        await stale_page.route(f"**/api/v1/public/invoices/{tab_invoice_id}", hold_poll)
         await stale_page.wait_for_timeout(1_000)
         await self.choice_pages.pick_row_and_check_forward_button(first_page, chain=self.arbitrum, asset_symbol="USDC")
         await self.choice_pages.commit_pick_and_read_deposit(first_page)
@@ -618,8 +620,8 @@ class NetworkPageScenarios:
         await expect(account_page.locator("#accepted_coins_sheet")).to_have_count(0)
 
     async def list_coin_toggles(self, account_page: Page, *, chain_key: str) -> list[Locator]:
-        return await account_page.locator(f'[data-testid^="{COIN_TOGGLE_PREFIX}"][data-testid$="_{chain_key}"]').all()
+        return await account_page.locator(f'[data-testid^="accepted_coin_toggle_"][data-testid$="_{chain_key}"]').all()
 
     async def read_toggle_symbol(self, coin_toggle: Locator, *, chain_key: str) -> str:
         test_id = str(await coin_toggle.get_attribute("data-testid"))
-        return test_id.removeprefix(COIN_TOGGLE_PREFIX).removesuffix(f"_{chain_key}")
+        return test_id.removeprefix("accepted_coin_toggle_").removesuffix(f"_{chain_key}")

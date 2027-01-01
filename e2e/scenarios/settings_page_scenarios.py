@@ -2,7 +2,7 @@
 
 import re
 
-from playwright.async_api import Browser, Page, ViewportSize, expect
+from playwright.async_api import Browser, Page, expect
 from stack.browser_pages import (
     BrowserScenarioRun,
     ScenarioInvoices,
@@ -14,29 +14,21 @@ from stack.flow_checks import require
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
-# A 375 px iPhone (SE 3rd gen, 12 mini): the narrowest phone the pages are built for. In Chromium: Playwright's WebKit
-# does not send a Secure cookie to http://localhost, so it cannot be signed in on the stack.
-NARROW_PHONE_VIEWPORT: ViewportSize = {"width": 375, "height": 667}
-SETTINGS_GROUP_HEADINGS = ["Getting paid", "Payer page", "Security", "Connect", "Records"]
-SETTINGS_SHEET_ROW_IDS = [
-    "settings_payout_address_row",
-    "settings_accepted_coins_row",
-    "settings_support_contact_row",
-    "settings_passkeys_row",
-    "settings_discord_row",
-    "settings_webhook_row",
-    "settings_api_tokens_row",
-    "settings_invoice_export_row",
-]
-CHAIN_LIFETIME_MINUTES = 45
-CHAIN_ACCURACY_PERCENT = "2.5"
-
 
 class SettingsPageScenarios:
     """The account's own time to pay and shortfall for a network, saved on /settings and taken by what it makes."""
 
-    def __init__(self, stack: ForkStack, *, browser: Browser) -> None:
+    def __init__(
+        self,
+        stack: ForkStack,
+        *,
+        browser: Browser,
+        chain_lifetime_minutes: int = 45,
+        chain_accuracy_percent: str = "2.5",
+    ) -> None:
         self.stack = stack
+        self.chain_lifetime_minutes = chain_lifetime_minutes
+        self.chain_accuracy_percent = chain_accuracy_percent
         self.browser = browser
         self.network = stack.chain.network
         self.api = stack.api
@@ -52,7 +44,9 @@ class SettingsPageScenarios:
         again at the end."""
         run = BrowserScenarioRun(self.stack, browser=self.browser, scenario_name="settings_widths")
         listed_chains = (await self.stack.http_client.get(f"{self.api.url}/chains")).json()
-        page = await run.open_phone_page(viewport=NARROW_PHONE_VIEWPORT, signed_in=True)
+        # A 375 px iPhone (SE 3rd gen, 12 mini): the narrowest phone the pages are built for. In Chromium: Playwright's
+        # WebKit does not send a Secure cookie to http://localhost, so it cannot be signed in on the stack.
+        page = await run.open_phone_page(viewport={"width": 375, "height": 667}, signed_in=True)
         try:
             await self.check_settings_sheets_fit(page, run=run)
             await self.save_chain_defaults_in_coins_sheet(page, run=run)
@@ -105,10 +99,22 @@ class SettingsPageScenarios:
         await page.goto(f"{self.public_base_url}/settings")
         await expect(page.locator("#settings_accepted_coins_row")).to_be_visible(timeout=30_000)
         headings = [heading.strip() for heading in await page.locator("h2").all_inner_texts()]
-        require(headings == SETTINGS_GROUP_HEADINGS, message=f"/settings groups read {headings}")
+        require(
+            headings == ["Getting paid", "Payer page", "Security", "Connect", "Records"],
+            message=f"/settings groups read {headings}",
+        )
         require(not await scrolls_sideways(page), message="/settings scrolls sideways at 375 px")
         await run.take_screenshot(page, moment="settings")
-        for row_id in SETTINGS_SHEET_ROW_IDS:
+        for row_id in [
+            "settings_payout_address_row",
+            "settings_accepted_coins_row",
+            "settings_support_contact_row",
+            "settings_passkeys_row",
+            "settings_discord_row",
+            "settings_webhook_row",
+            "settings_api_tokens_row",
+            "settings_invoice_export_row",
+        ]:
             await page.click(f"#{row_id}")
             await expect(page.get_by_role("dialog").first).to_be_visible()
             if row_id == "settings_invoice_export_row":
@@ -133,10 +139,10 @@ class SettingsPageScenarios:
         await lifetime_input.fill("3")
         await expect(page.locator(f"#settings_lifetime_minutes_error_{self.network.chain_key}")).to_be_visible()
         await expect(page.locator("#settings_save_accepted_coins_button")).to_be_disabled()
-        await lifetime_input.fill(str(CHAIN_LIFETIME_MINUTES))
+        await lifetime_input.fill(str(self.chain_lifetime_minutes))
         # Typed with a decimal comma, as a comma locale writes it: read as 2.5, never as an empty field's default.
         await page.locator(f"#settings_underpayment_tolerance_percent_input_{self.network.chain_key}").fill(
-            CHAIN_ACCURACY_PERCENT.replace(".", ",")
+            self.chain_accuracy_percent.replace(".", ",")
         )
         await check_open_sheets_fit_the_screen(page, what="the filled Coins sheet")
         await run.take_screenshot(page, moment="coins_sheet_filled")
@@ -145,13 +151,13 @@ class SettingsPageScenarios:
         session = await self.read_account_session()
         require(
             self.read_saved_terms(session)
-            == {self.network.chain_key: (CHAIN_LIFETIME_MINUTES * 60, CHAIN_ACCURACY_PERCENT)},
+            == {self.network.chain_key: (self.chain_lifetime_minutes * 60, self.chain_accuracy_percent)},
             message=f"the session after Save: {session}",
         )
         await page.reload()
         await page.click("#settings_accepted_coins_row")
         await expect(page.locator(f"#settings_lifetime_minutes_input_{self.network.chain_key}")).to_have_value(
-            str(CHAIN_LIFETIME_MINUTES)
+            str(self.chain_lifetime_minutes)
         )
         await page.keyboard.press("Escape")
         await expect(page.get_by_role("dialog")).to_have_count(0)
@@ -264,10 +270,10 @@ class SettingsPageScenarios:
     def check_invoice_takes_chain_defaults(self, invoice: dict[str, object], *, what: str) -> None:
         window_seconds = self.invoices.measure_lifetime_seconds(invoice)
         require(
-            invoice["underpayment_tolerance_percent"] == CHAIN_ACCURACY_PERCENT
-            and abs(window_seconds - CHAIN_LIFETIME_MINUTES * 60) < 5,
+            invoice["underpayment_tolerance_percent"] == self.chain_accuracy_percent
+            and abs(window_seconds - self.chain_lifetime_minutes * 60) < 5,
             message=f"{what}: {invoice['underpayment_tolerance_percent']}% and {window_seconds} s, wanted the network's "
-            f"{CHAIN_ACCURACY_PERCENT}% and {CHAIN_LIFETIME_MINUTES} min",
+            f"{self.chain_accuracy_percent}% and {self.chain_lifetime_minutes} min",
         )
 
     async def read_account_session(self) -> dict[str, object]:

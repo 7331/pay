@@ -21,9 +21,6 @@ from stack.flow_command import FlowCommand, Scenarios
 from stack.fork_stack import ForkStack
 import uvloop
 
-# Leave room for a slow stack after the API's 120 seconds without a tick.
-WATCHER_SILENT_ALERT_TIMEOUT_SECONDS = 330
-
 
 class BrowserScenarios:
     """This flow's scenarios in the order they run, in one Chromium."""
@@ -68,7 +65,8 @@ class BrowserScenarios:
             await wait_until(
                 count_silence_alerts,
                 description="watcher_not_ticking alert",
-                timeout_seconds=WATCHER_SILENT_ALERT_TIMEOUT_SECONDS,
+                # Room for a slow stack after the API's 120 seconds without a tick.
+                timeout_seconds=330,
             )
         finally:
             await self.stack.compose.run("up", "-d", "--wait", "watcher")
