@@ -33,11 +33,6 @@ from app.payments.invoices.wiring_models import InvoiceWiring
 
 logger = structlog.get_logger(__name__)
 
-# The recent tier has priority, but while an old pass runs it leaves the old tier one aggregate3 eth_call a tick
-# (50 deposits with 10 assets), so a busy day that fills the budget with recent deposits slows the old pass instead of
-# stopping it. When the recent tier needs less, the old tier takes whatever is left (2026-10-13).
-RESCAN_OLD_TIER_RESERVED_BALANCE_CALLS_PER_TICK = MULTICALL3_CHUNK_SIZE
-
 
 class DepositRescanService:
     def __init__(
@@ -76,7 +71,11 @@ class DepositRescanService:
         # longer than the whole interval logs a warning with its tier.
         balance_calls_left = 3_000
         if recent_pass is not None:
-            reserved_balance_calls = RESCAN_OLD_TIER_RESERVED_BALANCE_CALLS_PER_TICK if old_pass is not None else 0
+            # The recent tier has priority, but while an old pass runs it leaves the old tier one aggregate3 eth_call a
+            # tick (50 deposits with 10 assets), so a busy day that fills the budget with recent deposits slows the old
+            # pass instead of stopping it. When the recent tier needs less, the old tier takes whatever is left
+            # (2026-10-13).
+            reserved_balance_calls = MULTICALL3_CHUNK_SIZE if old_pass is not None else 0
             deposits_read = await self.rescan_slice(
                 endpoint,
                 rescan_pass=recent_pass,

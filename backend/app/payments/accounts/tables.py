@@ -8,13 +8,8 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base
-from app.payments.accounts.configuration import SUPPORT_CONTACT_MAXIMUM_LENGTH
 from app.shared.configuration import EVM_ADDRESS_LENGTH
 from app.shared.identifiers import generate_public_id
-
-USERNAME_MAXIMUM_LENGTH = 20
-ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX = "pk_"
-ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX = "tok_"  # noqa: S105  # an id prefix, not a secret
 
 
 class Account(Base):
@@ -23,7 +18,7 @@ class Account(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     # Stored lowercased, so unique is unique case-insensitively. The payout address's alias; never on payer pages.
-    username: Mapped[str] = mapped_column(String(USERNAME_MAXIMUM_LENGTH), unique=True)
+    username: Mapped[str] = mapped_column(String(20), unique=True)
     # Checksummed; `/` prefills it as the receiver. Not verified.
     payout_address: Mapped[str] = mapped_column(String(EVM_ADDRESS_LENGTH))
     # The WebAuthn user.id of this account's passkeys: random, so one authenticator can hold passkeys of two accounts.
@@ -44,7 +39,7 @@ class Account(Base):
     accuracy_percent_by_chain: Mapped[dict[str, str]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     # Shown to the payers of this account's invoices: an email address, a Telegram handle (`@name`) or an https link,
     # as typed (migration 0011). Null: none.
-    support_contact: Mapped[str | None] = mapped_column(String(SUPPORT_CONTACT_MAXIMUM_LENGTH))
+    support_contact: Mapped[str | None] = mapped_column(String(200))
 
 
 class AccountPasskey(Base):
@@ -55,8 +50,8 @@ class AccountPasskey(Base):
     # The passkey's id on the wire (`pk_...`, migration 0036); the integer id stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: generate_public_id(ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_PASSKEY_PUBLIC_ID_PREFIX}')"),
+        default=lambda: generate_public_id("pk_"),
+        server_default=text("generate_public_id('pk_')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     # The authenticator's credential id (raw bytes); sign-in finds the passkey, and so the account, by it.
@@ -95,7 +90,7 @@ class PasskeyChallenge(Base):
     # The signed-in account the challenge was made for (every purpose but `sign_up` and `sign_in`).
     account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"))
     # `sign_up`: the account asked for, made only when the passkey verifies.
-    sign_up_username: Mapped[str | None] = mapped_column(String(USERNAME_MAXIMUM_LENGTH))
+    sign_up_username: Mapped[str | None] = mapped_column(String(20))
     sign_up_payout_address: Mapped[str | None] = mapped_column(String(EVM_ADDRESS_LENGTH))
     sign_up_user_handle: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     # `change_payout`: the checksummed address the passkey check approves (migration 0011).
@@ -116,8 +111,8 @@ class AccountAPIToken(Base):
     # The token's id on the wire (`tok_...`, migration 0036); the integer id stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: generate_public_id(ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_API_TOKEN_PUBLIC_ID_PREFIX}')"),
+        default=lambda: generate_public_id("tok_"),
+        server_default=text("generate_public_id('tok_')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     # What the account calls it ("My shop"); shown in /settings.

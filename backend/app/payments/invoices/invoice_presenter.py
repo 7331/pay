@@ -47,8 +47,6 @@ from app.payments.settlements.models import OperationValue
 from app.shared.base_unit_converter import ceil_to_base_units
 from app.shared.decimal_amount_formatter import format_base_units, format_decimal_text, to_scientific_text
 
-CENT = Decimal("0.01")
-
 
 def present_public_invoice(snapshot: InvoiceSnapshot) -> InvoicePublicResponse:
     invoice = snapshot.invoice
@@ -191,7 +189,7 @@ def format_optional_base_units(base_units: int | None, *, asset: AssetConfigurat
 
 def present_fiat_price(fiat_amount: Decimal, *, fiat_currency: str) -> InvoicePrice:
     """Two decimals; also a quantity link's price (payments/payment_links)."""
-    return InvoicePrice(amount=str(fiat_amount.quantize(CENT)), currency=fiat_currency)
+    return InvoicePrice(amount=str(fiat_amount.quantize(Decimal("0.01"))), currency=fiat_currency)
 
 
 def present_price(snapshot: InvoiceSnapshot) -> InvoicePrice:
@@ -218,8 +216,8 @@ def present_fiat_value(fiat_amount: Decimal, *, fiat_currency: str, eur_price_us
     if fiat_currency == "USD" and eur_price_usd is not None:
         eur = fiat_amount / eur_price_usd
     return EstimatedValue(
-        usd=str(usd.quantize(CENT, ROUND_HALF_UP)) if usd is not None else None,
-        eur=str(eur.quantize(CENT, ROUND_HALF_UP)) if eur is not None else None,
+        usd=str(usd.quantize(Decimal("0.01"), ROUND_HALF_UP)) if usd is not None else None,
+        eur=str(eur.quantize(Decimal("0.01"), ROUND_HALF_UP)) if eur is not None else None,
     )
 
 
@@ -236,8 +234,8 @@ def present_estimated_value(snapshot: InvoiceSnapshot, *, amount_due_base_units:
         convert_to_whole_units(amount_due_base_units, decimals=asset.decimals) * prices.asset_prices_usd[asset.symbol]
     )
     return EstimatedValue(
-        usd=str(usd_value.quantize(CENT, ROUND_HALF_UP)),
-        eur=str((usd_value / prices.eur_price_usd).quantize(CENT, ROUND_HALF_UP)),
+        usd=str(usd_value.quantize(Decimal("0.01"), ROUND_HALF_UP)),
+        eur=str((usd_value / prices.eur_price_usd).quantize(Decimal("0.01"), ROUND_HALF_UP)),
     )
 
 

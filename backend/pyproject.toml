@@ -5,8 +5,6 @@ description = "Pay: invoice API, chain watcher and CLI of a self-hosted crypto p
 requires-python = ">=3.15,<3.16"
 dependencies = [
     "alembic>=1.20.0",
-    # Request correlation ids: its contextvar carries the id app/request_middleware.py mints to every log line.
-    "asgi-correlation-id>=5.0.1",
     # The coins' logos (payments/chains/coin_logo_service.py). Without its `charts` extra, so no matplotlib.
     "coingecko-mobile-api",
     # Account webhooks: the signing secrets sealed at rest with AES-256-GCM (payments/account_webhooks).
@@ -17,7 +15,7 @@ dependencies = [
     "eth-account>=0.14.0",
     "eth-typing>=6.0.0",
     "eth-utils>=6.0.0",
-    "fastapi>=0.143.0",
+    "fastapi>=0.168.5",
     # eth-account's TypedTransaction takes HexBytes: a relayed top-up's replacement resends its stored call.
     "hexbytes>=2.0.0",
     # library: coingecko-mobile-api takes and raises httpx's own classes, so the coins' logos still speak it.
@@ -135,9 +133,8 @@ force-sort-within-sections = true
 "migrations/**" = ["PLR0917"]
 # It has run, so it is never edited.
 "migrations/versions/0039_event_and_webhook_field_names.py" = ["TID251"]
-# The CoinGecko library takes and raises httpx's own classes.
-"app/payments/chains/coin_logo_service.py" = ["TID251"]
-"tests/test_coin_logos.py" = ["TID251"]
+"app/payments/chains/coin_logo_service.py" = ["TID251"]  # the CoinGecko library takes and raises httpx's own classes
+"tests/test_coin_logos.py" = ["TID251"]  # the CoinGecko library takes and raises httpx's own classes
 # Scripts started by path, whose SQL goes to their own throwaway database with ids the run itself made.
 "../e2e/**" = ["INP001", "S608"]
 # It imports every domain's tables so that Alembic sees them; with preview on, F401 reports each import by itself.

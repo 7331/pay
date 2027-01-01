@@ -59,21 +59,6 @@ treasury_application = typer.Typer(no_args_is_help=True, help="The treasury Safe
 cli_application.add_typer(refunds_application, name="refunds")
 cli_application.add_typer(operator_keys_application, name="operator")
 cli_application.add_typer(treasury_application, name="treasury")
-TRANSACTION_HASH_PATTERN = r"^0x[0-9a-fA-F]{64}$"
-# systemd's $MONITOR_SERVICE_RESULT / $SERVICE_RESULT, $..._EXIT_CODE and $..._EXIT_STATUS words, e.g.
-# "result=exit-code code=exited status=1" (https://github.com/systemd/systemd/blob/main/man/systemd.exec.xml).
-HOST_OPERATOR_ALERT_DETAIL_PATTERN = r"^[A-Za-z0-9=._:-]+( [A-Za-z0-9=._:-]+)*$"
-HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH = 120
-
-# Fixed for each kind, so nothing secret from the host reaches the operator's activity page.
-HOST_OPERATOR_ALERT_MESSAGES: dict[HostOperatorAlertKind, str] = {
-    HostOperatorAlertKind.BACKUP_FAILED: "The hourly Postgres backup did not complete, so the newest dump or the WAL "
-    "archive check is not proven in R2. On the host: `journalctl -u pay-7331-backup` says why; "
-    "/var/lib/pay-7331/backup-failed stays until a backup succeeds.",
-    HostOperatorAlertKind.BACKUP_RESTORE_DRILL_FAILED: "The weekly backup restore drill did not pass: the newest "
-    "backup may not restore. On the host: `journalctl -u pay-7331-backup-verify` says why; "
-    "/var/lib/pay-7331/backup-verify-failed stays until a drill passes.",
-}
 
 
 @contextmanager
@@ -95,7 +80,7 @@ def printed_errors(*, tells_chain_errors: bool = False) -> Generator[None]:
 def read_transaction_hash(transaction_hash: str | None) -> str | None:
     if transaction_hash is None:
         return None
-    if not re.fullmatch(TRANSACTION_HASH_PATTERN, transaction_hash):
+    if not re.fullmatch(r"^0x[0-9a-fA-F]{64}$", transaction_hash):
         raise typer.BadParameter("a transaction hash is 0x and 64 hex digits")
     return transaction_hash.lower()
 
@@ -165,6 +150,7 @@ def sweep_static_deposit_address_command(
             "the address. The native coin always moves.",
         ),
     ],
+    *,
     clear_skipped_tokens: Annotated[
         bool, typer.Option(help="Forget the tokens earlier --skip-token runs left out, before adding these.")
     ] = False,
@@ -281,7 +267,20 @@ async def record_host_operator_alert(
     host_operator_alert_problem_cleared_after: timedelta = timedelta(hours=3),
 ) -> bool:
     """Record the alert, with Postgres only; False when no operator account exists to record it on."""
-    message = HOST_OPERATOR_ALERT_MESSAGES[kind]
+    # Fixed for each kind, so nothing secret from the host reaches the operator's activity page.
+    match kind:
+        case HostOperatorAlertKind.BACKUP_FAILED:
+            message = (
+                "The hourly Postgres backup did not complete, so the newest dump or the WAL archive check is not proven "
+                "in R2. On the host: `journalctl -u pay-7331-backup` says why; /var/lib/pay-7331/backup-failed stays "
+                "until a backup succeeds."
+            )
+        case HostOperatorAlertKind.BACKUP_RESTORE_DRILL_FAILED:
+            message = (
+                "The weekly backup restore drill did not pass: the newest backup may not restore. On the host: "
+                "`journalctl -u pay-7331-backup-verify` says why; /var/lib/pay-7331/backup-verify-failed stays until a "
+                "drill passes."
+            )
     finding = ReconciliationFinding(
         problem_key=kind.value,
         alert_kind=kind.value,
@@ -318,13 +317,13 @@ def record_operator_alert_command(
     ] = None,
 ) -> None:
     """Record an operator.alert from the host (its backup units): once per problem, then at the reminder cadence."""
+    # systemd's $MONITOR_SERVICE_RESULT / $SERVICE_RESULT, $..._EXIT_CODE and $..._EXIT_STATUS words, e.g.
+    # "result=exit-code code=exited status=1" (https://github.com/systemd/systemd/blob/main/man/systemd.exec.xml).
     if detail is not None and (
-        len(detail) > HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH
-        or not re.fullmatch(HOST_OPERATOR_ALERT_DETAIL_PATTERN, detail)
+        len(detail) > 120 or not re.fullmatch(r"^[A-Za-z0-9=._:-]+( [A-Za-z0-9=._:-]+)*$", detail)
     ):
         raise typer.BadParameter(
-            f"space-separated key=value words of letters, digits and =._:-, at most "
-            f"{HOST_OPERATOR_ALERT_DETAIL_MAXIMUM_LENGTH} characters",
+            "space-separated key=value words of letters, digits and =._:-, at most 120 characters",
             param_hint="--detail",
         )
     if not uvloop.run(record_host_operator_alert(kind, detail=detail)):

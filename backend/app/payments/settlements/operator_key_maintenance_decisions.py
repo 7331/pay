@@ -14,9 +14,7 @@ from app.payments.chains.chain_facts_service import (
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration, TopUpRule
 from app.payments.chains.service import convert_to_base_units
-from app.payments.settlements.configuration import TOP_UP_RETRY_AFTER_FAILURE
 from app.payments.settlements.enums import (
-    SENDER_FAILURE_REASONS,
     OperationFailureReason,
     OperationKind,
     OperationStatus,
@@ -27,10 +25,6 @@ from app.payments.settlements.operation_gas_service import OperationGasService
 from app.payments.settlements.tables import OutgoingOperation
 from app.shared.decimal_amount_formatter import format_base_units, format_base_units_for_reading
 
-# executeAllowanceTransfer of a token through a Safe module: about 90k gas; headroom for a cold Safe.
-TOP_UP_GAS_ESTIMATE = 150_000
-KEY_OPERATION_STUCK_AGE = timedelta(minutes=30)
-
 
 class OperatorKeyMaintenanceDecisions:
     def __init__(
@@ -39,7 +33,23 @@ class OperatorKeyMaintenanceDecisions:
         chain: EVMChainConfiguration,
         key_addresses: dict[str, OperatorKeyRole],
         operation_gas_service: OperationGasService,
+        # executeAllowanceTransfer of a token through a Safe module: about 90k gas; headroom for a cold Safe.
+        top_up_gas_estimate: int = 150_000,
+        top_up_retry_after_failure: timedelta = timedelta(minutes=30),
+        # A failed top-up whose sender was at fault backs off that key as a sender for ``top_up_retry_after_failure``,
+        # not the key it fills: another key can send it on the next look (2026-10-14).
+        sender_failure_reasons: frozenset[OperationFailureReason] = frozenset(
+            {
+                OperationFailureReason.OPERATOR_KEY_UNUSABLE,
+                OperationFailureReason.OPERATOR_KEY_RETIRED,
+                OperationFailureReason.OPERATOR_GAS_SHORT,
+                OperationFailureReason.OPERATOR_KEY_FROZEN,
+            }
+        ),
     ) -> None:
+        self.top_up_gas_estimate = top_up_gas_estimate
+        self.top_up_retry_after_failure = top_up_retry_after_failure
+        self.sender_failure_reasons = sender_failure_reasons
         self.chain = chain
         self.key_addresses = key_addresses
         self.operation_gas_service = operation_gas_service
@@ -159,7 +169,7 @@ class OperatorKeyMaintenanceDecisions:
         failed_sender_addresses = {
             operation.operator_address
             for operation in self.list_recently_failed_top_ups(readings)
-            if operation.failure_reason in SENDER_FAILURE_REASONS
+            if operation.failure_reason in self.sender_failure_reasons
         }
         return [
             address
@@ -183,7 +193,7 @@ class OperatorKeyMaintenanceDecisions:
         return {
             address: native_balance
             - readings.unmined_native_cost_by_address.get(address, 0)
-            - booked_top_up_counts[address] * TOP_UP_GAS_ESTIMATE * readings.gas_price
+            - booked_top_up_counts[address] * self.top_up_gas_estimate * readings.gas_price
             for address in sender_addresses
             if (native_balance := readings.balances[address][self.native_asset.symbol]) is not None
         }
@@ -223,7 +233,7 @@ class OperatorKeyMaintenanceDecisions:
                 *(
                     operation
                     for operation in self.list_recently_failed_top_ups(readings)
-                    if operation.failure_reason not in SENDER_FAILURE_REASONS
+                    if operation.failure_reason not in self.sender_failure_reasons
                 ),
                 *self.list_top_ups_missing_from_balances(readings),
             ]
@@ -282,7 +292,7 @@ class OperatorKeyMaintenanceDecisions:
         out of the two remaining balances."""
         balances = readings.balances[address]
         busy_symbols = self.find_busy_top_up_asset_symbols(address, readings=readings)
-        gas_cost = TOP_UP_GAS_ESTIMATE * readings.gas_price
+        gas_cost = self.top_up_gas_estimate * readings.gas_price
         top_ups: list[OutgoingOperation] = []
         findings: list[ReconciliationFinding] = []
         for rule in list_top_up_rules(self.chain, role=self.key_addresses[address]):
@@ -494,8 +504,10 @@ class OperatorKeyMaintenanceDecisions:
 
     # The key operations under way or just failed
 
-    def find_key_operation_problems(self, readings: OperatorKeyReadings) -> list[ReconciliationFinding]:
-        retry_minutes = int(TOP_UP_RETRY_AFTER_FAILURE.total_seconds() // 60)
+    def find_key_operation_problems(
+        self, readings: OperatorKeyReadings, *, stuck_age: timedelta = timedelta(minutes=30)
+    ) -> list[ReconciliationFinding]:
+        retry_minutes = int(self.top_up_retry_after_failure.total_seconds() // 60)
         return [
             *(
                 self.build_key_operation_finding(
@@ -504,11 +516,11 @@ class OperatorKeyMaintenanceDecisions:
                     alert_kind="operation_stuck",
                     message=f"{operation.kind.value.capitalize()} {operation.id} of "
                     f"{self.build_keys_text(operation, readings=readings)} on {self.chain.name} is still "
-                    f"{operation.status.value} after {int(KEY_OPERATION_STUCK_AGE.total_seconds() // 60)} minutes.",
+                    f"{operation.status.value} after {int(stuck_age.total_seconds() // 60)} minutes.",
                     problem=f"{operation.kind.value} {operation.status.value}",
                 )
                 for operation in readings.active_key_operations
-                if operation.created_at < readings.read_at - KEY_OPERATION_STUCK_AGE
+                if operation.created_at < readings.read_at - stuck_age
             ),
             *(
                 self.build_key_operation_finding(
@@ -520,7 +532,7 @@ class OperatorKeyMaintenanceDecisions:
                     + (
                         f"its sender sends no top-up for {retry_minutes} minutes, another key may send it now. "
                         "Check that key's gas and status with `operator list-keys`."
-                        if operation.failure_reason in SENDER_FAILURE_REASONS
+                        if operation.failure_reason in self.sender_failure_reasons
                         else f"the next try waits {retry_minutes} minutes. Check the treasury setup with `treasury status`."
                     ),
                     problem=f"top_up failed: {operation.failure_reason}",

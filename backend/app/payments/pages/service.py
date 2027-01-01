@@ -8,11 +8,13 @@ from fastapi.responses import FileResponse
 from app.payments.pages.revalidated_static_files import FRONTEND_BUILD_DIRECTORY, PAGE_SECURITY_HEADERS
 from app.shared.enums import RequestErrorCode
 
-FRONTEND_PAGE_PATH = FRONTEND_BUILD_DIRECTORY / "index.html"
-PAGE_HEADERS = {"Cache-Control": "no-cache", **PAGE_SECURITY_HEADERS}
-
 
 def build_page_response(*, status_code: int = 200) -> FileResponse:
-    if not FRONTEND_PAGE_PATH.is_file():
+    if not (page_path := FRONTEND_BUILD_DIRECTORY / "index.html").is_file():
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=RequestErrorCode.NOT_FOUND)
-    return FileResponse(FRONTEND_PAGE_PATH, status_code=status_code, media_type="text/html", headers=PAGE_HEADERS)
+    return FileResponse(
+        page_path,
+        status_code=status_code,
+        media_type="text/html",
+        headers={"Cache-Control": "no-cache", **PAGE_SECURITY_HEADERS},
+    )

@@ -24,9 +24,6 @@ from app.infrastructure.postgres.base import Base
 from app.payments.account_webhooks.configuration import WEBHOOK_URL_MAXIMUM_LENGTH
 from app.shared.identifiers import generate_public_id
 
-ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX = "whd_"
-DISCORD_WEBHOOK_ID_MAXIMUM_LENGTH = 32
-
 
 class AccountWebhookEndpoint(Base):
     """At most one per account."""
@@ -57,13 +54,13 @@ class AccountDiscordWebhook(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), unique=True)
     # The webhook's snowflake id: not a secret (it addresses nothing without the token), shown in /settings.
-    discord_webhook_id: Mapped[str] = mapped_column(String(DISCORD_WEBHOOK_ID_MAXIMUM_LENGTH))
+    discord_webhook_id: Mapped[str] = mapped_column(String(32))
     # The webhook's token, which alone lets anyone post to the channel: AES-GCM sealed like a webhook secret
     # (secret_encryption.py, its own HKDF info); never logged or answered.
     encrypted_discord_webhook_token: Mapped[bytes] = mapped_column(LargeBinary)
     # The thread messages go to (`?thread_id=` of the pasted URL): a forum or media channel's webhook takes a message
     # only into a thread (migration 0019). None: the webhook's channel itself.
-    discord_thread_id: Mapped[str | None] = mapped_column(String(DISCORD_WEBHOOK_ID_MAXIMUM_LENGTH))
+    discord_thread_id: Mapped[str | None] = mapped_column(String(32))
     # Set when Discord answered 404, Unknown Webhook or Invalid Webhook Token (JSON code 10015 or 50027): nothing is
     # queued or sent until it is set again.
     deleted_in_discord_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -114,8 +111,8 @@ class AccountWebhookDelivery(Base):
     # The delivery's id on the wire (`whd_...`, migration 0036): its resend path; the integer id stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: generate_public_id(ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{ACCOUNT_WEBHOOK_DELIVERY_PUBLIC_ID_PREFIX}')"),
+        default=lambda: generate_public_id("whd_"),
+        server_default=text("generate_public_id('whd_')"),
     )
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"))
     # The event it carries; None for a test.

@@ -9,7 +9,6 @@ from eth_utils import to_checksum_address
 import httpx2
 import structlog
 
-from app.infrastructure.evm_rpc_api.configuration import ERC20_TRANSFER_TOPIC_COUNT
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import (
     BlockHead,
@@ -289,7 +288,8 @@ class EVMRPCClient:
         transfers = {
             build_token_transfer(entry)
             for entry in receipt.logs
-            if len(entry.topics) == ERC20_TRANSFER_TOPIC_COUNT and entry.topics[0] == TRANSFER_TOPIC
+            # An ERC-20 Transfer(address indexed from, address indexed to, uint256 value) has three topics, ERC-721's four.
+            if len(entry.topics) == 3 and entry.topics[0] == TRANSFER_TOPIC
         }
         if transaction is not None and transaction.recipient is not None and transaction.value > 0:
             transfers.add(build_native_transfer(transaction))

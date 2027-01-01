@@ -17,8 +17,11 @@ from app.infrastructure.evm_rpc_api.models import (
 )
 
 # Strict: a JSON number is not text, and text is not a number.
+# constant: an adapter built once for the two functions that read a text from every reply
 TEXT_ADAPTER = TypeAdapter(str, config=ConfigDict(strict=True))
+# constant: an adapter built once for the two functions that read an object from every reply
 OBJECT_ADAPTER = TypeAdapter(dict[str, object], config=ConfigDict(strict=True))
+# constant: an adapter built once for the two functions that read a list from a reply
 LIST_ADAPTER = TypeAdapter(list[object], config=ConfigDict(strict=True))
 
 

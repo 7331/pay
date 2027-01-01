@@ -5,24 +5,24 @@ Deposit address request bodies and resources. Amounts are decimal strings.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.payments.chains.models import InvoiceChain
-from app.payments.invoices.configuration import MAXIMUM_INVOICE_ASSETS
-from app.payments.invoices.models import AssetSymbol
-from app.payments.static_deposit_addresses.configuration import CUSTOMER_REFERENCE_MAXIMUM_LENGTH
+from app.payments.invoices.models import AssetSymbols
 from app.payments.static_deposit_addresses.enums import UncreditedReason
 from app.shared.models import APIRequest, APIResponse
 
 
 class StaticDepositAddressTotals(BaseModel):
+    """What an address received; the defaults are an address nobody paid yet."""
+
     model_config = ConfigDict(frozen=True)
 
-    received_usd: Decimal
-    payment_count: int
-    last_payment_at: datetime | None
+    received_usd: Decimal = Decimal("0.00")
+    payment_count: int = 0
+    last_payment_at: datetime | None = None
 
 
 class ScannedStaticDeposit(BaseModel):
@@ -77,15 +77,16 @@ class StaticDepositTransfer(BaseModel):
 
 
 # The merchant's own customer id: letters, digits and ``_ . : @ + -``, as an order id or an email address reads.
-CUSTOMER_REFERENCE_PATTERN = rf"^[A-Za-z0-9_.:@+\-]{{1,{CUSTOMER_REFERENCE_MAXIMUM_LENGTH}}}$"
+# The column is 128 characters.
+CustomerReference = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:@+\-]{1,128}$")]
 
 
 class CreateDepositAddressRequest(APIRequest):
-    customer_reference: str = Field(pattern=CUSTOMER_REFERENCE_PATTERN, max_length=CUSTOMER_REFERENCE_MAXIMUM_LENGTH)
+    customer_reference: CustomerReference = Field(max_length=128)
     # An EVM network; left out, the first one ``GET /chains`` lists.
     chain_id: str | None = Field(default=None, min_length=1, max_length=32)
     # The coins it credits; left out, the account's saved coins on that network.
-    asset_symbols: list[AssetSymbol] | None = Field(default=None, min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)
+    asset_symbols: AssetSymbols | None = None
     # The payout address may be a contract (a Safe) only when this is set, as for an invoice.
     allow_contract_destination: bool = False
 

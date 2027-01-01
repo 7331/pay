@@ -10,9 +10,7 @@ from redis.exceptions import RedisError
 import structlog
 
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chain_watcher.configuration import IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER
 from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
-from app.payments.chains.configuration import CHAIN_DELAYED_AFTER_SECONDS
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.wiring_models import InvoiceWiring
@@ -20,9 +18,6 @@ from app.payments.settlements.models import ReconciliationFinding
 from app.payments.sign_up_screening.service import SignUpScreeningService
 
 logger = structlog.get_logger(__name__)
-
-IP_API_MESSAGE_MARKUP_PATTERN = re.compile(r"[\[\]<>`]")
-IP_API_KEY_REJECTED_ALERT_KIND = "ip_api_key_rejected"
 
 
 class APIAlertChecks:
@@ -59,7 +54,7 @@ class APIAlertChecks:
     async def check_watcher_heartbeats(self) -> None:
         """One pass: an alert for each watched chain whose watcher has not completed a tick lately."""
         # A stack that is just starting gets time for its first tick.
-        if time.monotonic() - self.started_monotonic < CHAIN_DELAYED_AFTER_SECONDS:
+        if time.monotonic() - self.started_monotonic < self.heartbeat_service.delayed_after_seconds:
             return
         for chain in self.watched_chains:
             try:
@@ -70,7 +65,7 @@ class APIAlertChecks:
                     chain_key=chain.key,
                 )
                 continue
-            if seconds_since_tick is not None and seconds_since_tick <= CHAIN_DELAYED_AFTER_SECONDS:
+            if seconds_since_tick is not None and seconds_since_tick <= self.heartbeat_service.delayed_after_seconds:
                 continue
             match chain:
                 case MoneroChainConfiguration():
@@ -111,19 +106,20 @@ class APIAlertChecks:
             return
         # ip-api's own words, not ours: without brackets and backticks no masked link, tag or code span renders in
         # Discord, where an operator alert's text is not escaped (discord_messages.py).
-        ip_api_text = IP_API_MESSAGE_MARKUP_PATTERN.sub("", ip_api_message)
+        ip_api_text = re.sub(r"[\[\]<>`]", "", ip_api_message)
         ip_api_says = f' (ip-api says "{ip_api_text}")' if ip_api_text else ""
         await self.operator_alert_recorder.record_new_findings(
             [
                 ReconciliationFinding(
-                    problem_key=IP_API_KEY_REJECTED_ALERT_KIND,
-                    alert_kind=IP_API_KEY_REJECTED_ALERT_KIND,
+                    problem_key="ip_api_key_rejected",
+                    alert_kind="ip_api_key_rejected",
                     message=f"ip-api rejected the sign-up screening key{ip_api_says}: until PAY_IP_API_KEY is renewed "
                     "or replaced in the deploy .env, screening admits every sign-up unchecked (or lets nobody sign up "
                     "if PAY_SCREENING_FAIL_CLOSED is on).",
-                    columns={"kind": IP_API_KEY_REJECTED_ALERT_KIND},
+                    columns={"kind": "ip_api_key_rejected"},
                 )
             ],
             chain_key=None,
-            problem_cleared_after=IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER,
+            # The key's rejection is seen only while a screened lookup left its 10-minute marker: quiet nights are gaps.
+            problem_cleared_after=self.operator_alert_recorder.problem_forgotten_after,
         )

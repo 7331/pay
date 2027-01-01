@@ -5,7 +5,6 @@ from http import HTTPStatus
 import time
 from uuid import uuid4
 
-from asgi_correlation_id.context import correlation_id
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -57,7 +56,10 @@ class RequestMiddleware:
             await self.app(scope, receive, send)
             return
         request_id = uuid4().hex
-        correlation_id.set(request_id)
+        # Bound for the rest of the server's task and not only for a block, so uvicorn's own line about an error that goes
+        # up below still has the id. The next request may start from this one's context: clear it first.
+        structlog.contextvars.clear_contextvars()
+        structlog.contextvars.bind_contextvars(correlation_id=request_id)
         request = Request(scope)
         send_logged = LoggedResponseSend(send, request=request, request_id=request_id)
         try:

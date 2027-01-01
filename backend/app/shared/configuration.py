@@ -6,26 +6,34 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# As text, with their 0x.
+# As text, with its 0x.
+# constant: the length of every address column in the database, fixed by the EVM's 20-byte addresses
 EVM_ADDRESS_LENGTH = 42
+# constant: the length of every hash column in the database, fixed by the EVM's 32-byte hashes
 EVM_HASH_LENGTH = 66
-STATIC_FILES_PATH_PREFIX = "/static/"
+# constant: the ids made and stored and the patterns the routes check them with have to agree on it
 PUBLIC_ID_RANDOM_PART_LENGTH = 22
-ERROR_SCHEMA_NAME = "Error"
-RETRY_AFTER_HEADER_NAME = "RetryAfter"
 # On each domain router rather than on an enclosing router, so a matched route's ``path`` is the full template the
 # request log writes (``app.shared.request.route_template``).
+# constant: part of every public address of the API, and every router takes it while its file loads
 API_PREFIX = "/api/v1"
+# constant: the logo addresses clients get and the rate limiter's exception for them have to agree
 COIN_LOGOS_PATH_PREFIX = f"{API_PREFIX}/coin-logos/"
 # What every paged list takes: how many items a page holds, and the ``next_cursor`` of the page before.
+# constant: the documented page size of the public API, a route parameter's default on six lists
 DEFAULT_PAGE_LIMIT = 50
 
 
-class ApplicationSettings(BaseSettings):
+class DatabaseSettings(BaseSettings):
+    """All a migration needs (``migrations/env.py``)."""
+
     # A setting that is missing would otherwise show the others, the DSNs' passwords among them.
     model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
 
     database_url: str = Field(validation_alias="DATABASE_URL", repr=False)
+
+
+class ApplicationSettings(DatabaseSettings):
     redis_url: str = Field(validation_alias="REDIS_URL", repr=False)
     # The origin pages and links are served from (`https://pay.7331.org`); invoice URLs and refund texts name it.
     # Passkeys belong to its host.

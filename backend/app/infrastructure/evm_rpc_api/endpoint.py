@@ -41,85 +41,24 @@ logger = structlog.get_logger(__name__)
 
 # Mints and burns name it in a Transfer's `from` or `to` (EIP-20, https://eips.ethereum.org/EIPS/eip-20); no key signs
 # for it and tokens revert a transfer to it.
+# constant: the address EIP-20 fixes for a mint and a burn, which money rules of several domains compare with
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
-# Smaller batches where a host caps them, matched on the URL's host or any subdomain of it, so a keyed URL of the same
-# provider added later gets the same cap (2026-10-13):
-# - dRPC's free plan: "Batch requests are limited to 3 items to prevent bypassing rate limits"
-#   (https://drpc.org/docs/howitworks/ratelimiting); a batch of 50 got HTTP 500 with code 31 in every entry, "Batch of
-#   more than 3 requests are not allowed on free plan" (10 passed once; the documented cap is kept).
-# - QuickNode's public endpoint: a batch of 50 got 30 entries of -32007 "20/second request limit reached", one of 20
-#   passed; its limits are not documented in the sources checked, so 10 leaves room for a second batch in a second.
-JSON_RPC_BATCH_SIZE_BY_HOST = {"drpc.org": 3, "quiknode.pro": 10}
-AGGREGATE3_SELECTOR = function_signature_to_4byte_selector("aggregate3((address,bool,bytes)[])")
-# Node answers to a send that mean "this exact transaction, or one at its nonce, is already in": not a failure, the
-# receipt reconciliation decides what mined.
-ALREADY_SUBMITTED_MARKERS = ("already known", "known transaction", "nonce too low", "already imported")
-# The whole exchange, connecting and the reply's body included; httpx2 bounds each step of it by the same.
-REQUEST_TIMEOUT_SECONDS = 30.0
-REQUEST_HEADERS = {
-    "Connection": "close",
-    "Content-Type": "application/json",
-    # The name these requests have always gone out under: a public endpoint may filter or limit by it.
-    "User-Agent": "web3.py/8.0.0/web3.providers.rpc.async_rpc.AsyncHTTPProvider",
-}
-REVERT_MARKERS = ("revert", "execution reverted", "invalid opcode")
-# How nodes reject an eth_getLogs, matched in the lowercased JSON-RPC error message (measured 2026-10-12 on the
-# endpoints chains.toml lists; the execution-apis spec leaves limits and their errors to each node). History first:
-# publicnode's archive error names no range, and a narrower range never passes it.
-LOG_HISTORY_MISSING_MARKERS = (
-    "archive requests require",  # publicnode: logs past its history, 98 blocks to over 100,000 back (HTTP 403)
-    "historical state is not available",  # Pocket's portal, from a pruned supplier
-    # geth's PrunedHistoryError, code 4444 (go-ethereum master, core/history/historymode.go, read 2026-10-12)
-    "pruned history unavailable",
-)
-LOG_RANGE_TOO_LARGE_MARKERS = (
-    # dRPC's free plan, "ranges over 10000 blocks are not supported", for any range over 101 blocks (HTTP 400)
-    "ranges over",
-    "max allowed range",  # tenderly.rpc.polygon.community over 10,000 blocks (HTTP 413)
-    "is limited to a",  # QuickNode's public endpoint, "eth_getLogs is limited to a 10,000 range" (HTTP 413)
-    "exceeds the limit",  # "block span 49999 of range [...] exceeds the limit 10000" (seen from rpc.sentio.xyz)
-    "range is over limit",  # "Requested range is over limit of 100" (seen from Tatum)
-    "exceed maximum block range",  # publicnode, -32701 "exceed maximum block range: 10000" (2026-10-14)
-    # Bor's own cap, "block range exceeds configured limit" (maticnetwork/bor develop, eth/filters/api.go, read
-    # 2026-10-12), and other nodes' "block range too large". Not Bor's "invalid block range params": that is a
-    # `toBlock` past the answering node's head, which no narrower range fixes.
-    "block range exceeds",
-    "block range too",
-    "block range is too",
-    "too many results",  # "too many results: the result count exceeds the limit"
-    # Tenderly, "Query returned more than 3000 results" (https://docs.tenderly.co/node-rpc/overview)
-    "returned more than",
-    "more than 10000 results",  # dRPC caps a reply at 10,000 logs (https://drpc.org/docs/howitworks/ratelimiting)
-    # dRPC's free nodes stop a request at 2 s (same page) and Pocket answered "relay timeout exceeded" (HTTP 504) on
-    # 3 of 40 deep 2,000-block reads: a narrower range is quicker
-    "timeout",
-    "timed out",
-)
-# A 413 with no JSON-RPC body means the range is too large too (Tenderly and QuickNode answer 413 to one).
-HTTP_STATUS_PAYLOAD_TOO_LARGE = 413
-# JSON-RPC codes: QuickNode's -32007 per-second, -32008 per-minute, -32011 method and -32029 rate limits
-# (https://www.quicknode.com/docs/ethereum/error-references, which also answers HTTP 429 and asks callers to honour
-# Retry-After). Not -32005: EIP-1474 calls it only "Limit exceeded", and QuickNode's references list it for a range,
-# result count, batch or timeout too large, which the watcher narrows (LOG_RANGE_TOO_LARGE_MARKERS). dRPC's,
-# publicnode's, Tenderly's and Pocket's rate-limit replies are not documented in the sources checked; a 429 from any of
-# them is caught by its status.
-#
-# The seconds to wait after each: a JSON-RPC rate-limit reply carries no Retry-After, so a per-minute limit waits a
-# minute and the others the default.
-DEFAULT_RATE_LIMIT_PAUSE_SECONDS = 10
-RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE: dict[JsonValue, int] = {
-    -32007: DEFAULT_RATE_LIMIT_PAUSE_SECONDS,
-    -32008: 60,
-    -32011: DEFAULT_RATE_LIMIT_PAUSE_SECONDS,
-    -32029: DEFAULT_RATE_LIMIT_PAUSE_SECONDS,
-}
 
 
 class EVMRPCEndpoint:
     """One JSON-RPC endpoint. Every method is one request or one batch request."""
 
     def __init__(
-        self, rpc_url: str, *, chain_id: int, is_trusted: bool = False, http_client: httpx2.AsyncClient | None = None
+        self,
+        rpc_url: str,
+        *,
+        chain_id: int,
+        is_trusted: bool = False,
+        http_client: httpx2.AsyncClient | None = None,
+        # The whole exchange, connecting and the reply's body included; httpx2 bounds each step of it by the same.
+        request_timeout_seconds: float = 30.0,
+        # For a rate limit that names no time itself.
+        default_rate_limit_pause_seconds: int = 10,
     ) -> None:
         self.rpc_url = rpc_url
         # A trusted node's word is enough; any other one's needs a second provider (``EVMRPCClient``).
@@ -130,13 +69,15 @@ class EVMRPCEndpoint:
         self.host = httpx2.URL(rpc_url).host
         self.json_rpc_batch_size = self.find_json_rpc_batch_size()
         self.request_ids = count()
+        self.request_timeout_seconds = request_timeout_seconds
+        self.default_rate_limit_pause_seconds = default_rate_limit_pause_seconds
         # The operating system's certificate authorities, and no proxy or .netrc taken from the environment. No
         # retries: a failed tick fails over to the next endpoint instead.
         self.http_client = (
             http_client
             if http_client is not None
             else httpx2.AsyncClient(
-                timeout=REQUEST_TIMEOUT_SECONDS,
+                timeout=request_timeout_seconds,
                 # One connection per request: a public endpoint closes idle ones at times of its own, and a request sent
                 # on a connection being closed fails.
                 limits=httpx2.Limits(max_connections=100, max_keepalive_connections=0),
@@ -151,13 +92,19 @@ class EVMRPCEndpoint:
         self.rate_limited_until = 0.0
 
     def find_json_rpc_batch_size(self) -> int:
-        """The batch size of ``rpc_url``: ``JSON_RPC_BATCH_SIZE_BY_HOST`` for its host or a subdomain of one, else
-        50."""
-        for capped_host, batch_size in JSON_RPC_BATCH_SIZE_BY_HOST.items():
+        """Smaller batches where a host caps them, matched on the URL's host or any subdomain of it, so a keyed URL of
+        the same provider added later gets the same cap (2026-10-13); 50 on any other."""
+        # dRPC's free plan: "Batch requests are limited to 3 items to prevent bypassing rate limits"
+        # (https://drpc.org/docs/howitworks/ratelimiting); a batch of 50 got HTTP 500 with code 31 in every entry, "Batch
+        # of more than 3 requests are not allowed on free plan" (10 passed once; the documented cap is kept).
+        # QuickNode's public endpoint: a batch of 50 got 30 entries of -32007 "20/second request limit reached", one of
+        # 20 passed; its limits are not documented in the sources checked, so 10 leaves room for a second batch in a
+        # second.
+        for capped_host, batch_size in (("drpc.org", 3), ("quiknode.pro", 10)):
             if self.host == capped_host or self.host.endswith("." + capped_host):
                 return batch_size
-        # Requests per JSON-RPC batch on an endpoint whose host `JSON_RPC_BATCH_SIZE_BY_HOST` does not name (publicnode,
-        # Tenderly and Pocket answered 50 with no error entry, 2026-10-13); public endpoints reject very large batches.
+        # publicnode, Tenderly and Pocket answered 50 with no error entry (2026-10-13); public endpoints reject very large
+        # batches.
         return 50
 
     def is_rate_limited(self) -> bool:
@@ -184,9 +131,23 @@ class EVMRPCEndpoint:
         # A Retry-After further out than this is capped: the endpoint is tried again then and can set itself aside anew.
         return max(1, min(seconds, 600))
 
-    def set_aside_for_rate_limit(
-        self, *, retry_after: str | None, default_pause_seconds: int = DEFAULT_RATE_LIMIT_PAUSE_SECONDS
-    ) -> None:
+    def find_rate_limit_pause_seconds(self, error: JSONRPCError) -> int | None:
+        """The seconds to wait after a JSON-RPC rate limit that names no time; None for any other error."""
+        # QuickNode's -32007 per-second, -32008 per-minute, -32011 method and -32029 rate limits
+        # (https://www.quicknode.com/docs/ethereum/error-references, which also answers HTTP 429 and asks callers to
+        # honour Retry-After). Not -32005: EIP-1474 calls it only "Limit exceeded", and QuickNode's references list it
+        # for a range, result count, batch or timeout too large, which the watcher narrows (``is_log_range_too_large``).
+        # dRPC's, publicnode's, Tenderly's and Pocket's rate-limit replies are not documented in the sources checked; a
+        # 429 from any of them is caught by its status.
+        match error.code:
+            case -32008:
+                return 60
+            case -32007 | -32011 | -32029:
+                return self.default_rate_limit_pause_seconds
+            case _:
+                return None
+
+    def set_aside_for_rate_limit(self, *, retry_after: str | None, default_pause_seconds: int) -> None:
         pause_seconds = self.compute_rate_limit_pause_seconds(retry_after, default_pause_seconds=default_pause_seconds)
         self.rate_limited_until = max(self.rate_limited_until, time.monotonic() + pause_seconds)
         # The host, never the URL: a configured URL may carry a key in its path.
@@ -205,13 +166,15 @@ class EVMRPCEndpoint:
             status_code == HTTPStatus.SERVICE_UNAVAILABLE and retry_after is not None
         )
         if rate_limited:
-            self.set_aside_for_rate_limit(retry_after=retry_after)
+            self.set_aside_for_rate_limit(
+                retry_after=retry_after, default_pause_seconds=self.default_rate_limit_pause_seconds
+            )
         return rate_limited
 
     def find_error(self, reply: dict[str, object], *, retry_after: str | None = None) -> JSONRPCError | None:
         """The reply's error, after setting the endpoint aside when it is a rate limit."""
         error = reply_parser.find_error(reply)
-        if error is not None and (pause_seconds := RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE.get(error.code)) is not None:
+        if error is not None and (pause_seconds := self.find_rate_limit_pause_seconds(error)) is not None:
             self.set_aside_for_rate_limit(retry_after=retry_after, default_pause_seconds=pause_seconds)
         return error
 
@@ -219,21 +182,56 @@ class EVMRPCEndpoint:
         return "insufficient funds" in error.message
 
     def find_gas_estimate_problem(self, error: JSONRPCError) -> GasEstimateProblem | None:
-        if error.code in RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE:
+        if self.find_rate_limit_pause_seconds(error) is not None:
             return None
-        if error.code == 3 or any(marker in error.message for marker in REVERT_MARKERS):
+        if error.code == 3 or any(
+            marker in error.message for marker in ("revert", "execution reverted", "invalid opcode")
+        ):
             return GasEstimateProblem.REVERTS
         return GasEstimateProblem.INSUFFICIENT_FUNDS if self.is_insufficient_funds(error) else None
 
     def is_log_range_too_large(self, error: JSONRPCError, *, http_status_code: int) -> bool:
         """False for a rate limit, whose words ("request limit reached") must never read as a range, and for blocks the
         endpoint does not serve, which no other range brings back."""
-        if error.code in RATE_LIMIT_PAUSE_SECONDS_BY_ERROR_CODE or any(
-            marker in error.message for marker in LOG_HISTORY_MISSING_MARKERS
-        ):
+        if self.find_rate_limit_pause_seconds(error) is not None:
             return False
-        return http_status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE or any(
-            marker in error.message for marker in LOG_RANGE_TOO_LARGE_MARKERS
+        # How nodes reject an eth_getLogs, matched in the lowercased JSON-RPC error message (measured 2026-10-12 on the
+        # endpoints chains.toml lists; the execution-apis spec leaves limits and their errors to each node). History
+        # first: publicnode's archive error names no range, and a narrower range never passes it.
+        history_missing_markers = (
+            "archive requests require",  # publicnode: logs past its history, 98 blocks to over 100,000 back (HTTP 403)
+            "historical state is not available",  # Pocket's portal, from a pruned supplier
+            # geth's PrunedHistoryError, code 4444 (go-ethereum master, core/history/historymode.go, read 2026-10-12)
+            "pruned history unavailable",
+        )
+        if any(marker in error.message for marker in history_missing_markers):
+            return False
+        range_too_large_markers = (
+            # dRPC's free plan, "ranges over 10000 blocks are not supported", for any range over 101 blocks (HTTP 400)
+            "ranges over",
+            "max allowed range",  # tenderly.rpc.polygon.community over 10,000 blocks (HTTP 413)
+            "is limited to a",  # QuickNode's public endpoint, "eth_getLogs is limited to a 10,000 range" (HTTP 413)
+            "exceeds the limit",  # "block span 49999 of range [...] exceeds the limit 10000" (seen from rpc.sentio.xyz)
+            "range is over limit",  # "Requested range is over limit of 100" (seen from Tatum)
+            "exceed maximum block range",  # publicnode, -32701 "exceed maximum block range: 10000" (2026-10-14)
+            # Bor's own cap, "block range exceeds configured limit" (maticnetwork/bor develop, eth/filters/api.go, read
+            # 2026-10-12), and other nodes' "block range too large". Not Bor's "invalid block range params": that is a
+            # `toBlock` past the answering node's head, which no narrower range fixes.
+            "block range exceeds",
+            "block range too",
+            "block range is too",
+            "too many results",  # "too many results: the result count exceeds the limit"
+            # Tenderly, "Query returned more than 3000 results" (https://docs.tenderly.co/node-rpc/overview)
+            "returned more than",
+            "more than 10000 results",  # dRPC caps a reply at 10,000 logs (https://drpc.org/docs/howitworks/ratelimiting)
+            # dRPC's free nodes stop a request at 2 s (same page) and Pocket answered "relay timeout exceeded" (HTTP 504)
+            # on 3 of 40 deep 2,000-block reads: a narrower range is quicker
+            "timeout",
+            "timed out",
+        )
+        # A 413 means the range is too large whatever its message says (Tenderly and QuickNode answer 413 to one).
+        return http_status_code == HTTPStatus.CONTENT_TOO_LARGE or any(
+            marker in error.message for marker in range_too_large_markers
         )
 
     def describe_error(self, method: str, *, error: JSONRPCError) -> str:
@@ -257,9 +255,17 @@ class EVMRPCEndpoint:
         scrubbed_error: httpx2.HTTPError | None = None
         try:
             async with (
-                asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
+                asyncio.timeout(self.request_timeout_seconds),
                 self.http_client.stream(
-                    "POST", self.rpc_url, content=to_json(payload), headers=REQUEST_HEADERS
+                    "POST",
+                    self.rpc_url,
+                    content=to_json(payload),
+                    headers={
+                        "Connection": "close",
+                        "Content-Type": "application/json",
+                        # The name these requests have always gone out under: a public endpoint may filter or limit by it.
+                        "User-Agent": "web3.py/8.0.0/web3.providers.rpc.async_rpc.AsyncHTTPProvider",
+                    },
                 ) as response,
             ):
                 status_code = response.status_code
@@ -270,7 +276,7 @@ class EVMRPCEndpoint:
                 )
         except TimeoutError:
             scrubbed_error = httpx2.ReadTimeout(
-                f"{description}: {self.host}: no complete reply within {REQUEST_TIMEOUT_SECONDS} s"
+                f"{description}: {self.host}: no complete reply within {self.request_timeout_seconds} s"
             )
         except httpx2.TimeoutException as error:
             scrubbed_error = httpx2.ReadTimeout(f"{description}: {self.host}: {type(error).__name__}")
@@ -402,8 +408,9 @@ class EVMRPCEndpoint:
         """Multicall3 ``aggregate3`` in chunks of ``MULTICALL3_CHUNK_SIZE``, each pinned to ``block_hash`` (or
         ``latest``). Every call allows failure; a failed call comes back with ``succeeded`` False."""
         results: list[Multicall3Result] = []
+        aggregate3_selector = function_signature_to_4byte_selector("aggregate3((address,bool,bytes)[])")
         for chunk in batched(calls, MULTICALL3_CHUNK_SIZE, strict=False):
-            call_data = AGGREGATE3_SELECTOR + encode(
+            call_data = aggregate3_selector + encode(
                 ["(address,bool,bytes)[]"], [[(call.target, True, call.call_data) for call in chunk]]
             )
             return_data = await self.call_contract(MULTICALL3_ADDRESS, call_data=call_data, block_hash=block_hash)
@@ -439,14 +446,15 @@ class EVMRPCEndpoint:
         except ValueError, httpx2.RemoteProtocolError:
             reply = None
         if reply is None:
-            if status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:
+            # With no JSON-RPC body a 413 means the range is too large too.
+            if status_code == HTTPStatus.CONTENT_TOO_LARGE:
                 return None
             raise httpx2.TransportError(f"eth_getLogs: HTTP {status_code}, no JSON-RPC reply")
         if (error := self.find_error(reply, retry_after=retry_after)) is not None:
             if self.is_log_range_too_large(error, http_status_code=status_code):
                 return None
             raise httpx2.RemoteProtocolError(self.describe_error("eth_getLogs", error=error))
-        if status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:
+        if status_code == HTTPStatus.CONTENT_TOO_LARGE:
             return None
         if not httpx2.codes.is_success(status_code):
             raise httpx2.TransportError(f"eth_getLogs: HTTP {status_code}")
@@ -530,8 +538,11 @@ class EVMRPCEndpoint:
         """Broadcast. True also when the node already has the transaction or its nonce; False when the sender cannot
         pay for it."""
         reply = await self.request("eth_sendRawTransaction", parameters=["0x" + raw_transaction.hex()])
+        # Answers that mean "this exact transaction, or one at its nonce, is already in": not a failure, the receipt
+        # reconciliation decides what mined.
         if (error := self.find_error(reply)) is None or any(
-            marker in error.message for marker in ALREADY_SUBMITTED_MARKERS
+            marker in error.message
+            for marker in ("already known", "known transaction", "nonce too low", "already imported")
         ):
             return True
         if self.is_insufficient_funds(error):

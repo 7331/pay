@@ -9,20 +9,18 @@ from starlette.types import Scope
 
 # backend/app/payments/pages -> the repository root; the image keeps the same layout. `pnpm build` in frontend/ (or the
 # image's node stage) writes it.
+# constant: the static mount in main.py and the pages have to serve the same build from one path
 FRONTEND_BUILD_DIRECTORY = Path(__file__).resolve().parents[4] / "frontend" / "dist"
-# Scripts only from this origin (no inline script, so no javascript: URL runs), no framing (2026-10-09).
-CONTENT_SECURITY_POLICY = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-)
+# constant: a page and a static file are both pages to a browser and have to carry the same protection
 PAGE_SECURITY_HEADERS = {
-    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    # Scripts only from this origin (no inline script, so no javascript: URL runs), no framing (2026-10-09).
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
-# Vite names every built script, style and font after a hash of its content under `assets/` (its default
-# `build.assetsDir`, https://vite.dev/config/build-options#build-assetsdir), so such a name never changes content.
-HASHED_BUILD_ASSET_DIRECTORY = FRONTEND_BUILD_DIRECTORY / "assets"
 
 
 class RevalidatedStaticFiles(StaticFiles):
@@ -35,7 +33,9 @@ class RevalidatedStaticFiles(StaticFiles):
         self, full_path: PathLike[str] | str, stat_result: os.stat_result, scope: Scope, status_code: int = 200
     ) -> Response:
         response = super().file_response(full_path, stat_result, scope, status_code)
-        is_hashed_build_asset = Path(full_path).resolve().is_relative_to(HASHED_BUILD_ASSET_DIRECTORY)
+        # Vite names every built script, style and font after a hash of its content under `assets/` (its default
+        # `build.assetsDir`, https://vite.dev/config/build-options#build-assetsdir), so such a name never changes content.
+        is_hashed_build_asset = Path(full_path).resolve().is_relative_to(FRONTEND_BUILD_DIRECTORY / "assets")
         # A year without revalidating
         # (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control#immutable).
         response.headers["Cache-Control"] = (

@@ -7,10 +7,6 @@ from starlette.convertors import Convertor, register_url_convertor
 
 from app.payments.pages.service import build_page_response
 
-# HEAD as well as GET: uptime checkers and link previews send HEAD. FastAPI's APIRoute does not add HEAD to a GET
-# route the way Starlette's Route does; FileResponse then sends the same headers and no body (2026-10-09).
-PAGE_METHODS = ["GET", "HEAD"]
-
 
 class UnknownPagePathConvertor(Convertor[str]):
     """Any path except ``/api`` and ``/static`` and what is under them, so an unknown API route keeps its JSON 404 and
@@ -30,22 +26,24 @@ pages_router = APIRouter(tags=["pages"], include_in_schema=False)
 register_url_convertor("unknown_page_path", UnknownPagePathConvertor())
 
 
-@pages_router.api_route("/", methods=PAGE_METHODS)
+# HEAD as well as GET: uptime checkers and link previews send HEAD. FastAPI's APIRoute does not add HEAD to a GET
+# route the way Starlette's Route does; FileResponse then sends the same headers and no body (2026-10-09).
+@pages_router.api_route("/", methods=["GET", "HEAD"])
 # Any id, valid or not: the app asks the API and says "Can't show this invoice" for a truncated or unknown one, and the
 # same for a quantity link (payments/payment_links).
-@pages_router.api_route("/i/{invoice_reference}", methods=PAGE_METHODS)
-@pages_router.api_route("/l/{payment_link_reference}", methods=PAGE_METHODS)
-@pages_router.api_route("/new", methods=PAGE_METHODS)
-@pages_router.api_route("/activity", methods=PAGE_METHODS)
-@pages_router.api_route("/settings", methods=PAGE_METHODS)
+@pages_router.api_route("/i/{invoice_reference}", methods=["GET", "HEAD"])
+@pages_router.api_route("/l/{payment_link_reference}", methods=["GET", "HEAD"])
+@pages_router.api_route("/new", methods=["GET", "HEAD"])
+@pages_router.api_route("/activity", methods=["GET", "HEAD"])
+@pages_router.api_route("/settings", methods=["GET", "HEAD"])
 # The passkey enrollment link (accounts/account_passkey_service.py); its token is in the fragment.
-@pages_router.api_route("/enroll-passkey", methods=PAGE_METHODS)
-@pages_router.api_route("/docs", methods=PAGE_METHODS)
+@pages_router.api_route("/enroll-passkey", methods=["GET", "HEAD"])
+@pages_router.api_route("/docs", methods=["GET", "HEAD"])
 async def serve_page() -> Response:
     return build_page_response()
 
 
 # Last on the last router included: the app's not-found page, with a 404 status for crawlers and link previews.
-@pages_router.api_route("/{unknown_page_path:unknown_page_path}", methods=PAGE_METHODS)
+@pages_router.api_route("/{unknown_page_path:unknown_page_path}", methods=["GET", "HEAD"])
 async def serve_unknown_page() -> Response:
     return build_page_response(status_code=404)

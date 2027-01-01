@@ -16,10 +16,6 @@ class InvoiceCreationChannel(StrEnum):
     SCHEDULE = "schedule"
 
 
-# An account's own server or its schedule: counted against the account's open invoices, not a network's.
-CHANNELS_CAPPED_PER_ACCOUNT = frozenset({InvoiceCreationChannel.API_TOKEN, InvoiceCreationChannel.SCHEDULE})
-
-
 class InvoiceStatus(StrEnum):
     AWAITING_ASSET = "awaiting_asset"
     AWAITING_PAYMENT = "awaiting_payment"
@@ -32,12 +28,16 @@ class InvoiceStatus(StrEnum):
 
 
 # Paid in full or over: the deposit is swept.
+# constant: crediting, accounting, webhooks and the SQL of link slots have to agree on what paid means
 SETTLED_BY_PAYMENT_STATUSES = frozenset({InvoiceStatus.PAID, InvoiceStatus.OVERPAID})
 # Nothing received yet: these expire and can be cancelled.
+# constant: the clock, cancelling and the SQL of the open-invoice caps have to agree on what unpaid means
 UNPAID_STATUSES = frozenset({InvoiceStatus.AWAITING_ASSET, InvoiceStatus.AWAITING_PAYMENT})
 # The invoice's own money that may go back to its payers: the excess, or an amount that was not enough.
+# constant: the payer's refund offer and the account's own refund have to agree on what can be refunded
 REFUNDABLE_STATUSES = frozenset({InvoiceStatus.OVERPAID, InvoiceStatus.UNDERPAID})
 # No payment is due any more: whatever the deposit holds should be swept (or is dust).
+# constant: the invoice page and the reconciliation have to agree on when the payment window is over
 PAYMENT_WINDOW_OVER_STATUSES = frozenset(
     {InvoiceStatus.PAID, InvoiceStatus.OVERPAID, InvoiceStatus.EXPIRED, InvoiceStatus.CANCELLED}
 )
@@ -178,7 +178,7 @@ class InvoiceErrorCode(StrEnum):
 
     # Below the asset's ``minimum_sweep_amount``: sweeping it would cost more gas than it brings.
     AMOUNT_BELOW_ASSET_MINIMUM = "amount_below_asset_minimum"
-    # Worth less than ``MINIMUM_FIAT_INVOICE_AMOUNT``.
+    # Worth less than ``PAY_MINIMUM_FIAT_INVOICE_AMOUNT``.
     AMOUNT_BELOW_MINIMUM = "amount_below_minimum"
     ASSET_ALREADY_PICKED = "asset_already_picked"
     # The invoice has no payment address until a coin is picked.

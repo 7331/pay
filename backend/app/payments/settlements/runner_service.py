@@ -21,7 +21,7 @@ from app.payments.chains.chain_facts_service import get_maximum_fee_per_gas_wei
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.settlements.configuration import NATIVE_TRANSFER_GAS, OperatorKeyRing, read_e2e_failing_resolutions
+from app.payments.settlements.configuration import OperatorKeyRing, read_e2e_failing_resolutions
 from app.payments.settlements.enums import (
     DEPOSIT_SWEEP_KINDS,
     SIGNING_STATUSES,
@@ -304,7 +304,7 @@ class SettlementRunner:
             endpoint=endpoint,
             operator_address=account.address,
             value=transaction_call.value,
-            gas_cost=NATIVE_TRANSFER_GAS * max_fee_per_gas,
+            gas_cost=self.operation_gas_service.native_transfer_gas * max_fee_per_gas,
         ):
             await self.mark_waiting_for_float(operation)
             return

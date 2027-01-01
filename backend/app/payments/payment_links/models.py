@@ -5,8 +5,8 @@ from datetime import datetime
 from pydantic import Field
 
 from app.payments.invoices.models import (
-    DECIMAL_TEXT_PATTERN,
     AcceptedAssets,
+    DecimalAmountText,
     EstimatedValue,
     InvoicePrice,
     InvoiceTermsRequest,
@@ -19,7 +19,7 @@ from app.shared.models import APIRequest, APIResponse
 class PaymentLinkPriceRequest(APIRequest):
     """What each payer's invoice asks, in ``USD`` or ``EUR`` (in any case): a coin-priced link is not offered."""
 
-    amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
+    amount: DecimalAmountText
     currency: str = Field(pattern=r"^([Uu][Ss][Dd]|[Ee][Uu][Rr])$")
 
 

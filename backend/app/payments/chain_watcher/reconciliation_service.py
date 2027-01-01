@@ -19,7 +19,6 @@ from app.payments.chain_watcher.enums import CursorStream
 from app.payments.chain_watcher.models import ReconciliationCheckResult
 from app.payments.chain_watcher.repository import ChainWatcherRepository
 from app.payments.chains.chain_facts_service import find_asset, get_native_asset
-from app.payments.chains.configuration import WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.holder_balance_reader import read_holder_balances
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration
@@ -32,14 +31,6 @@ from app.payments.settlements.models import OperationValue, ReconciliationFindin
 from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import format_base_units
-
-# The event each resolved operation records on its invoice (``ChainReadingsService.apply_settlement_outcome``).
-OUTCOME_EVENT_TYPES: dict[tuple[OperationKind, OperationStatus], InvoiceEventType] = {
-    (OperationKind.SWEEP, OperationStatus.FAILED): InvoiceEventType.SWEEP_FAILED,
-    (OperationKind.REFUND, OperationStatus.FINAL): InvoiceEventType.REFUNDED,
-    (OperationKind.REFUND, OperationStatus.NEEDS_OWNER): InvoiceEventType.REFUND_NEEDS_OWNER,
-    (OperationKind.REFUND, OperationStatus.WAITING_FOR_FLOAT): InvoiceEventType.REFUND_WAITING_FOR_FLOAT,
-}
 
 
 class ReconciliationService:
@@ -167,6 +158,7 @@ class ReconciliationService:
         ]
 
     async def check_heartbeat(self, chain: EVMChainConfiguration) -> tuple[str, list[ReconciliationFinding]]:
+        maximum_age_seconds = self.heartbeat_service.get_maximum_heartbeat_age_seconds(chain)
         try:
             seconds_since_tick = await self.heartbeat_service.find_seconds_since_last_tick(chain.key)
         except RedisError:
@@ -176,13 +168,12 @@ class ReconciliationService:
         else:
             last_tick_text = f"{self.describe_seconds(seconds_since_tick)} ago"
             heartbeat_text = f"last completed tick {last_tick_text}"
-            if seconds_since_tick <= WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS:
+            if seconds_since_tick <= maximum_age_seconds:
                 return heartbeat_text, []
         return heartbeat_text, [
             ReconciliationFinding(
                 problem_key=f"watcher_heartbeat:{chain.key}",
-                message=f"The {chain.name} watcher has not completed a tick for over "
-                f"{WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS} s.",
+                message=f"The {chain.name} watcher has not completed a tick for over {maximum_age_seconds:.0f} s.",
                 columns={"chain": chain.key, "last tick": last_tick_text},
             )
         ]
@@ -533,12 +524,19 @@ class ReconciliationService:
         )
 
     async def check_unapplied_outcomes(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
+        # The event each resolved operation records on its invoice (``ChainReadingsService.apply_settlement_outcome``).
+        outcome_event_types: dict[tuple[OperationKind, OperationStatus], InvoiceEventType] = {
+            (OperationKind.SWEEP, OperationStatus.FAILED): InvoiceEventType.SWEEP_FAILED,
+            (OperationKind.REFUND, OperationStatus.FINAL): InvoiceEventType.REFUNDED,
+            (OperationKind.REFUND, OperationStatus.NEEDS_OWNER): InvoiceEventType.REFUND_NEEDS_OWNER,
+            (OperationKind.REFUND, OperationStatus.WAITING_FOR_FLOAT): InvoiceEventType.REFUND_WAITING_FOR_FLOAT,
+        }
         operation_counts = [
             count
             for count in await self.settlement_service.count_operations_by_invoice(
-                chain.key, statuses=sorted({status for _, status in OUTCOME_EVENT_TYPES})
+                chain.key, statuses=sorted({status for _, status in outcome_event_types})
             )
-            if (count.kind, count.status) in OUTCOME_EVENT_TYPES
+            if (count.kind, count.status) in outcome_event_types
         ]
         compared_invoice_ids = sorted({count.invoice_id for count in operation_counts})
         # An invoice with no event at all has no event history to compare (production's first invoices, 2026-10-09,
@@ -546,11 +544,11 @@ class ReconciliationService:
         invoice_ids_with_events = await self.account_event_service.list_invoice_ids_with_events(compared_invoice_ids)
         event_counts = await self.account_event_service.count_invoice_events(
             compared_invoice_ids,
-            event_types=[event_type.value for event_type in OUTCOME_EVENT_TYPES.values()],
+            event_types=[event_type.value for event_type in outcome_event_types.values()],
         )
         findings: list[ReconciliationFinding] = []
         for count in sorted(operation_counts, key=lambda count: (count.invoice_id, count.kind, count.status)):
-            event_type = OUTCOME_EVENT_TYPES[count.kind, count.status].value
+            event_type = outcome_event_types[count.kind, count.status].value
             recorded = event_counts.get((count.invoice_id, event_type), 0)
             if recorded >= count.count or count.invoice_id not in invoice_ids_with_events:
                 continue

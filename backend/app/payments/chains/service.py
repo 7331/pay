@@ -6,7 +6,6 @@ from http import HTTPStatus
 from fastapi import HTTPException
 
 from app.payments.chains.chain_facts_service import find_asset, list_default_accepted_asset_symbols, takes_invoices
-from app.payments.chains.configuration import DEFAULT_ACCURACY_PERCENT, DEFAULT_INVOICE_LIFETIME_SECONDS
 from app.payments.chains.enums import ChainErrorCode, ChainStatus
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import (
@@ -93,8 +92,8 @@ def present_listed_chain(
         status=status,
         assets=[present_asset(asset, public_base_url=public_base_url) for asset in chain.assets],
         default_accepted_assets=list_default_accepted_asset_symbols(chain),
-        default_invoice_lifetime_seconds=DEFAULT_INVOICE_LIFETIME_SECONDS,
-        default_underpayment_tolerance_percent=format_decimal_text(DEFAULT_ACCURACY_PERCENT),
+        default_invoice_lifetime_seconds=chain.default_invoice_lifetime_seconds,
+        default_underpayment_tolerance_percent=format_decimal_text(chain.default_accuracy_percent),
     )
 
 

@@ -44,9 +44,6 @@ from app.payments.settlements.operator_key_maintenance_service import OperatorKe
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
-# Keeps the project's first name for good: another text here makes another Safe address.
-SALT_NONCE_DOMAIN = b"pay-7331 treasury"
-
 
 class TreasuryService:
     def __init__(
@@ -89,7 +86,8 @@ class TreasuryService:
         """Deterministic per chain and owner, so ``create-safe`` finds its own Safe again."""
         return int.from_bytes(
             keccak(
-                SALT_NONCE_DOMAIN
+                # Keeps the project's first name for good: another text here makes another Safe address.
+                b"pay-7331 treasury"
                 + self.chain.chain_id.to_bytes(32, "big")
                 + bytes.fromhex(to_checksum_address(owner_address).removeprefix("0x"))
             ),

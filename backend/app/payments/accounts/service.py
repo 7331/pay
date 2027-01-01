@@ -40,7 +40,6 @@ from webauthn.helpers.structs import (
 from webauthn.registration.verify_registration_response import VerifiedRegistration
 
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS
-from app.payments.accounts.configuration import ACCOUNT_SESSION_LIFETIME
 from app.payments.accounts.enums import AccountErrorCode, ChallengePurpose
 from app.payments.accounts.models import AccountAccess, GatewayDepositAddressCheck
 from app.payments.accounts.preferences_service import AccountPreferencesService
@@ -51,14 +50,24 @@ from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-CEREMONY_TIMEOUT_MILLISECONDS = 300_000
 # Methods that change nothing; any other method on the cookie needs a matching Origin (CSRF, on top of SameSite).
+# constant: the API document (openapi_contract.py) must name the same methods this check lets through
 SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 class AccountService:
-    def __init__(self, session: AsyncSession, *, public_base_url: str, chains_service: ChainsService) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        public_base_url: str,
+        chains_service: ChainsService,
+        session_lifetime: timedelta = timedelta(days=30),
+        ceremony_timeout_milliseconds: int = 300_000,
+    ) -> None:
         self.repository = AccountRepository(session=session)
+        self.session_lifetime = session_lifetime
+        self.ceremony_timeout_milliseconds = ceremony_timeout_milliseconds
         # A passkey belongs to the host of ``PAY_PUBLIC_BASE_URL``, checked at startup. The host
         # can't be an IP address, so it is ``localhost`` locally (https://www.w3.org/TR/webauthn-3/#rp-id).
         public_origin = urlsplit(public_base_url)
@@ -222,7 +231,7 @@ class AccountService:
             user_name=username,
             user_display_name=username,
             challenge=challenge,
-            timeout=CEREMONY_TIMEOUT_MILLISECONDS,
+            timeout=self.ceremony_timeout_milliseconds,
             authenticator_selection=AuthenticatorSelectionCriteria(
                 resident_key=ResidentKeyRequirement.REQUIRED,
                 user_verification=UserVerificationRequirement.REQUIRED,
@@ -238,7 +247,7 @@ class AccountService:
         options = generate_authentication_options(
             rp_id=self.relying_party_id,
             challenge=challenge,
-            timeout=CEREMONY_TIMEOUT_MILLISECONDS,
+            timeout=self.ceremony_timeout_milliseconds,
             allow_credentials=self.describe_passkeys(allowed_passkeys),
             user_verification=UserVerificationRequirement.REQUIRED,
         )
@@ -518,7 +527,7 @@ class AccountService:
         account_session = await self.repository.insert_session(
             self.hash_secret_token(session_token),
             account_passkey_id=account_passkey.id,
-            expires_at=now + ACCOUNT_SESSION_LIFETIME,
+            expires_at=now + self.session_lifetime,
         )
         logger.info(
             "Account signed in with a passkey",

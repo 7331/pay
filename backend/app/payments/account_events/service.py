@@ -29,6 +29,7 @@ from app.payments.settlements.models import ReconciliationFinding
 from app.shared.enums import RequestErrorCode
 
 # An event's public id: the SSE id, `Last-Event-ID` and the page cursor (the last event of the page).
+# constant: the page cursor here and `Last-Event-ID` in stream_service.py have to accept the same ids
 ACCOUNT_EVENT_PUBLIC_ID_PATTERN = re.compile(r"evt_[1-9A-HJ-NP-Za-km-z]{22}")
 
 

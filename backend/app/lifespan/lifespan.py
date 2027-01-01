@@ -18,10 +18,7 @@ from app.lifespan.models import APILifespanState, APIResources
 from app.lifespan.process_loop_runner import run_process_loops
 from app.lifespan.store_opener import open_stores
 from app.payments.account_events.stream_service import AccountEventStreamService
-from app.payments.account_webhooks.configuration import (
-    WEBHOOK_DELIVERY_INTERVAL_SECONDS,
-    read_local_fork_webhook_switches,
-)
+from app.payments.account_webhooks.configuration import read_local_fork_webhook_switches
 from app.payments.account_webhooks.delivery_service import AccountWebhookDeliveryService
 from app.payments.chain_watcher.api_alert_checks import APIAlertChecks
 from app.payments.chains.coin_logo_service import CoinLogoService
@@ -169,12 +166,12 @@ async def run_api_loops(
             (
                 webhook_delivery_service.deliver_account_webhooks,
                 "account_webhook_delivery",
-                WEBHOOK_DELIVERY_INTERVAL_SECONDS,
+                webhook_delivery_service.delivery_interval_seconds,
             ),
             (
                 webhook_delivery_service.deliver_account_discord_messages,
                 "account_discord_delivery",
-                WEBHOOK_DELIVERY_INTERVAL_SECONDS,
+                webhook_delivery_service.delivery_interval_seconds,
             ),
         ]
     )

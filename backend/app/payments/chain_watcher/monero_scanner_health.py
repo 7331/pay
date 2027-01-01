@@ -10,19 +10,23 @@ from redis.exceptions import RedisError
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
 from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chains.configuration import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 
-# About 20 minutes of mainnet blocks.
-MONERO_SCAN_LAG_WARNING_BLOCKS = 10
-
 
 class MoneroScannerHealthService:
-    def __init__(self, redis: Redis, *, wiring: InvoiceWiring) -> None:
+    def __init__(
+        self,
+        redis: Redis,
+        *,
+        wiring: InvoiceWiring,
+        # About 20 minutes of mainnet blocks.
+        scan_lag_warning_blocks: int = 10,
+    ) -> None:
         self.wiring = wiring
+        self.scan_lag_warning_blocks = scan_lag_warning_blocks
         self.heartbeat_service = WatcherHeartbeatService(redis)
 
     def count_seconds_since(self, moment: datetime) -> float:
@@ -44,7 +48,7 @@ class MoneroScannerHealthService:
     def is_scan_behind(self, chain_health: MoneroChainHealth) -> bool:
         return (
             chain_health.scanned_height is None
-            or chain_health.tip_height - chain_health.scanned_height > MONERO_SCAN_LAG_WARNING_BLOCKS
+            or chain_health.tip_height - chain_health.scanned_height > self.scan_lag_warning_blocks
         )
 
     def find_scanner_loop_problems(
@@ -102,7 +106,7 @@ class MoneroScannerHealthService:
                 ReconciliationFinding(
                     problem_key=f"monero_scanner_behind:{chain.key}",
                     message=f"The {chain.name} scanner has scanned to block {chain_health.scanned_height}, more than "
-                    f"{MONERO_SCAN_LAG_WARNING_BLOCKS} blocks behind its tip {chain_health.tip_height}: payments in "
+                    f"{self.scan_lag_warning_blocks} blocks behind its tip {chain_health.tip_height}: payments in "
                     "the blocks between are not seen yet.",
                     columns={"chain": chain.key, "problem": "scanner_behind"},
                 )
@@ -160,7 +164,7 @@ class MoneroScannerHealthService:
                             },
                         )
                     )
-        maximum_age_seconds = MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS * chain.poll_interval_seconds
+        maximum_age_seconds = self.heartbeat_service.get_maximum_heartbeat_age_seconds(chain)
         try:
             seconds_since_tick = await self.heartbeat_service.find_seconds_since_last_tick(chain.key)
         except RedisError:

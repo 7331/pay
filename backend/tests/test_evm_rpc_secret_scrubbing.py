@@ -8,10 +8,6 @@ from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from tests.rpc_replies import answer_chain_id
 
-PATH_MARKER = "rpc-path-credential-98765"
-QUERY_MARKER = "rpc-query-credential-54321"
-KEYED_RPC_URL = f"https://rpc.example.com/v2/{PATH_MARKER}?apiKey={QUERY_MARKER}"
-
 
 def collect_exception_strings(root: BaseException) -> list[str]:
     """Walk the full exception graph (messages, args, causes, contexts, attributes) and collect every string."""
@@ -52,17 +48,22 @@ def collect_exception_strings(root: BaseException) -> list[str]:
 
 
 class TestEVMRPCSecretScrubbing(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.path_marker = "rpc-path-credential-98765"
+        self.query_marker = "rpc-query-credential-54321"
+        self.keyed_rpc_url = f"https://rpc.example.com/v2/{self.path_marker}?apiKey={self.query_marker}"
+
     def assert_secrets_absent(self, error: BaseException) -> None:
         combined = "\n".join(collect_exception_strings(error))
-        self.assertNotIn(PATH_MARKER, combined)
-        self.assertNotIn(QUERY_MARKER, combined)
+        self.assertNotIn(self.path_marker, combined)
+        self.assertNotIn(self.query_marker, combined)
 
     async def test_connect_error_never_leaks_rpc_url(self) -> None:
         def raise_connect_error(request: httpx2.Request) -> httpx2.Response:
             raise httpx2.ConnectError(f"failed connecting to {request.url}", request=request)
 
         endpoint = EVMRPCEndpoint(
-            KEYED_RPC_URL,
+            self.keyed_rpc_url,
             chain_id=137,
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(raise_connect_error)),
         )
@@ -80,7 +81,9 @@ class TestEVMRPCSecretScrubbing(unittest.IsolatedAsyncioTestCase):
             raise httpx2.ReadTimeout(f"timed out at {request.url}", request=request)
 
         endpoint = EVMRPCEndpoint(
-            KEYED_RPC_URL, chain_id=137, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(raise_timeout))
+            self.keyed_rpc_url,
+            chain_id=137,
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(raise_timeout)),
         )
         try:
             with self.assertRaises(httpx2.ReadTimeout) as raised:
@@ -91,10 +94,10 @@ class TestEVMRPCSecretScrubbing(unittest.IsolatedAsyncioTestCase):
 
     async def test_http_status_and_bad_json_never_leak_rpc_url(self) -> None:
         def return_500_with_url(_request: httpx2.Request) -> httpx2.Response:
-            return httpx2.Response(500, text=f"upstream failed for {KEYED_RPC_URL}")
+            return httpx2.Response(500, text=f"upstream failed for {self.keyed_rpc_url}")
 
         endpoint = EVMRPCEndpoint(
-            KEYED_RPC_URL,
+            self.keyed_rpc_url,
             chain_id=137,
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(return_500_with_url)),
         )
@@ -106,10 +109,12 @@ class TestEVMRPCSecretScrubbing(unittest.IsolatedAsyncioTestCase):
             await endpoint.close()
 
         def return_html_200(_request: httpx2.Request) -> httpx2.Response:
-            return httpx2.Response(200, text=f"<html>bad gateway for {KEYED_RPC_URL}</html>")
+            return httpx2.Response(200, text=f"<html>bad gateway for {self.keyed_rpc_url}</html>")
 
         endpoint = EVMRPCEndpoint(
-            KEYED_RPC_URL, chain_id=137, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(return_html_200))
+            self.keyed_rpc_url,
+            chain_id=137,
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(return_html_200)),
         )
         try:
             with self.assertRaises(httpx2.DecodingError) as raised:
@@ -125,7 +130,7 @@ class TestEVMRPCSecretScrubbing(unittest.IsolatedAsyncioTestCase):
             raise httpx2.ConnectError(f"failed connecting to {request.url}", request=request)
 
         endpoint = EVMRPCEndpoint(
-            KEYED_RPC_URL,
+            self.keyed_rpc_url,
             chain_id=137,
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(raise_connect_error)),
         )
@@ -139,10 +144,10 @@ class TestEVMRPCSecretScrubbing(unittest.IsolatedAsyncioTestCase):
         def return_502(request: httpx2.Request) -> httpx2.Response:
             if (chain_id_reply := answer_chain_id(request, chain_id=137)) is not None:
                 return chain_id_reply
-            return httpx2.Response(502, text=f"bad gateway {KEYED_RPC_URL}")
+            return httpx2.Response(502, text=f"bad gateway {self.keyed_rpc_url}")
 
         endpoint = EVMRPCEndpoint(
-            KEYED_RPC_URL, chain_id=137, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(return_502))
+            self.keyed_rpc_url, chain_id=137, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(return_502))
         )
         try:
             with self.assertRaises(httpx2.TransportError) as raised:
@@ -155,10 +160,10 @@ class TestEVMRPCSecretScrubbing(unittest.IsolatedAsyncioTestCase):
         def raise_connect_error(request: httpx2.Request) -> httpx2.Response:
             raise httpx2.ConnectError(f"failed connecting to {request.url}", request=request)
 
-        client = EVMRPCClient(chain_id=137, rpc_urls=[KEYED_RPC_URL])
+        client = EVMRPCClient(chain_id=137, rpc_urls=[self.keyed_rpc_url])
         await client.endpoints[0].close()
         client.endpoints[0] = EVMRPCEndpoint(
-            KEYED_RPC_URL,
+            self.keyed_rpc_url,
             chain_id=137,
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(raise_connect_error)),
         )

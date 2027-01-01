@@ -2,27 +2,14 @@
 ``PAY_MAXIMUM_OPEN_INVOICES_PER_IP``, ``PAY_MAXIMUM_OPEN_INVOICES_PER_IPV6_48``,
 ``PAY_MAXIMUM_OPEN_PUBLIC_INVOICES_PER_CHAIN``, ``PAY_MAXIMUM_OPEN_INVOICES_PER_ACCOUNT``,
 ``PAY_PUBLIC_WRITES_PER_MINUTE_PER_IPV6_48``, ``PAY_API_TOKEN_INVOICE_CREATES_PER_MINUTE``,
-``PAY_INVOICE_SALT_SEED``)."""
+``PAY_MINIMUM_FIAT_INVOICE_AMOUNT``, ``PAY_INVOICE_SALT_SEED``)."""
 
-from datetime import timedelta
 from decimal import Decimal
 from typing import Annotated
 
 from eth_utils import is_address, to_checksum_address
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, EnvSettingsSource, NoDecode, SettingsConfigDict
-
-# Room for the whole asset list of chains.toml (10 on Polygon, 2026-10-11) and a few more.
-MAXIMUM_INVOICE_ASSETS = 16
-# The smallest fiat invoice is 1 USD; a EUR one is at least 1 EUR.
-MINIMUM_FIAT_INVOICE_AMOUNT = Decimal("1.00")
-
-
-INVOICE_SALT_SEED_BYTES = 32
-# A time a request sets lies within this of now, so a typo of a year never reaches the database or the period
-# arithmetic.
-MAXIMUM_REQUEST_TIME_DISTANCE = timedelta(days=5 * 366)
-MAXIMUM_ACCOUNT_ID = 2**63 - 1
 
 
 class InvoiceSettings(BaseSettings):
@@ -38,6 +25,9 @@ class InvoiceSettings(BaseSettings):
     operator_account_ids: Annotated[tuple[int, ...], NoDecode]
     # An excess below this is kept, and a refund below it is not offered.
     minimum_refund_usd: Decimal = Decimal("1.00")
+    # The smallest fiat invoice: 1 USD, and a EUR one is at least 1 EUR. A price in a coin is worth at least this in USD.
+    # The website has the same 1 written in invoice_creation_page.tsx and its developer docs: change them together.
+    minimum_fiat_invoice_amount: Decimal = Decimal("1.00")
     # Unclosed invoices one client network may have made at once, signed in or not.
     maximum_open_invoices_per_ip: int = 5
     # The same count over a whole IPv6 /48 (app/shared/client_network.py), on top of the /64's: one holder of a /48
@@ -79,7 +69,7 @@ def parse_operator_account_ids(value: str | None) -> tuple[int, ...]:
     for part in value.split(","):
         if not (text := part.strip()):
             continue
-        if not text.isascii() or not text.isdecimal() or not 1 <= (account_id := int(text)) <= MAXIMUM_ACCOUNT_ID:
+        if not text.isascii() or not text.isdecimal() or not 1 <= (account_id := int(text)) <= 2**63 - 1:
             raise ValueError("PAY_OPERATOR_ACCOUNT_IDS must be comma-separated account ids from 1 to 2**63 - 1")
         account_ids.append(account_id)
     if len(set(account_ids)) != len(account_ids):
@@ -106,5 +96,5 @@ def raise_if_invoice_salt_seed_is_invalid(invoice_salt_seed: SecretStr) -> None:
         seed_bytes = bytes.fromhex(invoice_salt_seed.get_secret_value())
     except ValueError:
         seed_bytes = b""
-    if len(seed_bytes) != INVOICE_SALT_SEED_BYTES:
+    if len(seed_bytes) != 32:
         raise ValueError("PAY_INVOICE_SALT_SEED must be 64 hex digits (openssl rand -hex 32)")

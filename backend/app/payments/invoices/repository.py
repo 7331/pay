@@ -17,7 +17,7 @@ from sqlalchemy import (
     type_coerce,
     update,
 )
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -43,26 +43,6 @@ from app.payments.invoices.tables import (
     InvoicePayment,
     InvoiceStrayPayment,
     MoneroPayment,
-)
-
-STRAY_PAYMENT_CONFLICT_COLUMNS = [
-    InvoiceStrayPayment.invoice_id,
-    InvoiceStrayPayment.asset_symbol,
-    InvoiceStrayPayment.transaction_hash,
-    InvoiceStrayPayment.log_index,
-]
-
-
-# What a payment row takes from its transaction's canonical block, whichever table it is in.
-CANONICAL_PAYMENT_COLUMNS = (
-    "transaction_index",
-    "sender",
-    "sender_has_code",
-    "amount_base_units",
-    "block_number",
-    "block_hash",
-    "block_timestamp",
-    "final",
 )
 
 
@@ -158,7 +138,7 @@ class InvoiceRepository:
             )
             .group_by(Invoice.chain_key)
         )
-        return dict(rows.tuples().all())
+        return dict(rows.all())
 
     async def find_soonest_clock_close(self, client_network_condition: ColumnElement[bool]) -> datetime | None:
         """When the first of the network's open invoices closes by the clock alone: an unpaid one at ``expires_at``,
@@ -462,6 +442,22 @@ class InvoiceRepository:
             .values(block_number=block.number, block_hash=block.hash, block_timestamp=block.timestamp, final=True)
         )
 
+    def take_canonical_columns(self, statement: Insert) -> dict[str, ColumnElement[object]]:
+        """What a payment row takes from its transaction's canonical block, whichever table it is in."""
+        return {
+            column: statement.excluded[column]
+            for column in (
+                "transaction_index",
+                "sender",
+                "sender_has_code",
+                "amount_base_units",
+                "block_number",
+                "block_hash",
+                "block_timestamp",
+                "final",
+            )
+        }
+
     async def replace_transaction_payments(
         self,
         invoice_id: str,
@@ -484,7 +480,7 @@ class InvoiceRepository:
         await self.session.execute(
             statement.on_conflict_do_update(
                 index_elements=[InvoicePayment.invoice_id, InvoicePayment.transaction_hash, InvoicePayment.log_index],
-                set_={column: statement.excluded[column] for column in CANONICAL_PAYMENT_COLUMNS},
+                set_=self.take_canonical_columns(statement),
             )
         )
 
@@ -516,7 +512,7 @@ class InvoiceRepository:
                     for stray_payment in stray_payments
                 ]
             )
-            .on_conflict_do_nothing(index_elements=STRAY_PAYMENT_CONFLICT_COLUMNS)
+            .on_conflict_do_nothing(index_elements=["invoice_id", "asset_symbol", "transaction_hash", "log_index"])
             .returning(InvoiceStrayPayment.invoice_id, InvoiceStrayPayment.final)
         )
         return sorted({invoice_id for invoice_id, final in result if final})
@@ -578,8 +574,8 @@ class InvoiceRepository:
         )
         await self.session.execute(
             statement.on_conflict_do_update(
-                index_elements=STRAY_PAYMENT_CONFLICT_COLUMNS,
-                set_={column: statement.excluded[column] for column in CANONICAL_PAYMENT_COLUMNS},
+                index_elements=["invoice_id", "asset_symbol", "transaction_hash", "log_index"],
+                set_=self.take_canonical_columns(statement),
             )
         )
         return True

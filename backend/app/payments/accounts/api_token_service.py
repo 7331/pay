@@ -24,13 +24,18 @@ from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-# The prefix and at least 32 bytes of unpadded base64url; longer is accepted, so a future longer token still parses.
-API_TOKEN_PATTERN = re.compile(r"pay_tok_[A-Za-z0-9_-]{43,128}")
-
 
 class AccountAPITokenService:
-    def __init__(self, account_service: AccountService) -> None:
+    def __init__(
+        self,
+        account_service: AccountService,
+        *,
+        # The prefix and at least 32 bytes of unpadded base64url; longer is accepted, so a future longer token still
+        # parses.
+        api_token_pattern: re.Pattern[str] = re.compile(r"pay_tok_[A-Za-z0-9_-]{43,128}"),
+    ) -> None:
         self.account_service = account_service
+        self.api_token_pattern = api_token_pattern
         self.repository = account_service.repository
 
     async def create_api_token_options(self, account_access: AccountAccess) -> dict[str, JsonValue]:
@@ -98,7 +103,7 @@ class AccountAPITokenService:
     async def authenticate_api_token(self, api_token: SecretStr) -> AccountAPITokenAccess:
         """The account a bearer token stands for; 401 ``api_token_invalid`` when malformed, unknown or revoked."""
         token_text = api_token.get_secret_value()
-        is_well_formed = API_TOKEN_PATTERN.fullmatch(token_text) is not None
+        is_well_formed = self.api_token_pattern.fullmatch(token_text) is not None
         found = (
             await self.repository.find_api_token_with_account(self.account_service.hash_secret_token(token_text))
             if is_well_formed
@@ -134,6 +139,6 @@ class AccountAPITokenService:
     async def find_api_token_account_id(self, api_token: SecretStr) -> int | None:
         """The rate limiter's read: the token's account, or None for a malformed, unknown or revoked one. No write."""
         token_text = api_token.get_secret_value()
-        if not API_TOKEN_PATTERN.fullmatch(token_text):
+        if not self.api_token_pattern.fullmatch(token_text):
             return None
         return await self.repository.find_api_token_account_id(self.account_service.hash_secret_token(token_text))

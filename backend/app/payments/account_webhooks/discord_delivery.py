@@ -9,9 +9,8 @@ import math
 from urllib.parse import urlencode
 
 import httpx2
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.payments.account_webhooks.configuration import ATTEMPT_TIMEOUT_SECONDS, UNEXPLAINED_RATE_LIMIT_PAUSE_SECONDS
 from app.payments.account_webhooks.enums import AccountWebhookFailureReason
 from app.payments.account_webhooks.models import (
     AttemptOutcome,
@@ -22,15 +21,6 @@ from app.payments.account_webhooks.models import (
 from app.payments.account_webhooks.store import DiscordSendPauseStore
 from app.payments.account_webhooks.tables import AccountWebhookDelivery
 from app.payments.account_webhooks.webhook_url_checker import WebhookURLChecker
-
-# Unknown Webhook, Invalid Webhook Token (opcodes-and-status-codes.mdx, "JSON Error Codes"). A tuple, not a set: the
-# code is whatever JSON value Discord sent, and a list or an object cannot be looked up in a set.
-DISCORD_WEBHOOK_GONE_CODES = (10015, 50027)
-# Bounds on a wait Discord names: at least a second, at most an hour (a longer one is retried after an hour and is
-# told again); a 429 that names none waits the shortest.
-MINIMUM_RATE_LIMIT_WAIT_SECONDS = 1.0
-# Strict: a JSON true or a number written as text is no wait.
-NUMBER_ADAPTER = TypeAdapter(int | float, config=ConfigDict(strict=True))
 
 
 class DiscordErrorBody(BaseModel):
@@ -53,8 +43,14 @@ class AccountDiscordMessageSender:
         http_client: httpx2.AsyncClient,
         e2e_discord_api_base_url: str,
         discord_send_pause_store: DiscordSendPauseStore,
+        attempt_timeout_seconds: float,
+        # Bounds on a wait Discord names: at least a second, at most an hour (``read_wait_seconds``); a 429 that names
+        # none waits the shortest.
+        minimum_rate_limit_wait_seconds: float = 1.0,
     ) -> None:
         self.http_client = http_client
+        self.attempt_timeout_seconds = attempt_timeout_seconds
+        self.minimum_rate_limit_wait_seconds = minimum_rate_limit_wait_seconds
         # The fork e2e's stand-in (configuration.py), a container on the stack's own network; empty: Discord.
         self.api_base_url = e2e_discord_api_base_url.rstrip("/") or "https://discord.com/api"
         self.webhook_url_checker = WebhookURLChecker(allow_private_hosts=bool(e2e_discord_api_base_url))
@@ -79,7 +75,7 @@ class AccountDiscordMessageSender:
                     "User-Agent": "DiscordBot (https://pay.7331.org, 1)",
                 },
                 extensions={"sni_hostname": checked_address.hostname},
-                timeout=ATTEMPT_TIMEOUT_SECONDS,
+                timeout=self.attempt_timeout_seconds,
             )
         except httpx2.TimeoutException:
             failure_reason = AccountWebhookFailureReason.TIMEOUT
@@ -147,9 +143,12 @@ class AccountDiscordMessageSender:
             wait_seconds = float(text) if text is not None else None
         except ValueError:
             return None
+        except OverflowError:  # a whole number too big for a float
+            wait_seconds = math.inf
         if wait_seconds is None or math.isnan(wait_seconds):
             return None
-        return min(max(wait_seconds, MINIMUM_RATE_LIMIT_WAIT_SECONDS), 3600.0)
+        # A longer wait is retried after an hour and is told again.
+        return min(max(wait_seconds, self.minimum_rate_limit_wait_seconds), 3600.0)
 
     def read_error_body(self, response: httpx2.Response) -> DiscordErrorBody | None:
         """Discord's JSON answer (an error's ``code`` and ``message``, a 429's ``retry_after`` and ``global``), else None."""
@@ -161,21 +160,22 @@ class AccountDiscordMessageSender:
     def read_retry_after_seconds(self, response: httpx2.Response, *, body: DiscordErrorBody | None) -> float:
         """A 429's wait: the JSON ``retry_after`` (fractional seconds), else ``Retry-After``, else the minimum."""
         wait_seconds: float | None = None
-        if body is not None and body.retry_after is not None:
-            try:
-                wait_seconds = self.read_wait_seconds(NUMBER_ADAPTER.validate_python(body.retry_after))
-            except ValidationError:
-                wait_seconds = None
+        match body:
+            # A JSON true is an ``int`` to Python, and no wait; nor is a number written as text.
+            case DiscordErrorBody(retry_after=bool()):
+                pass
+            case DiscordErrorBody(retry_after=int() | float() as retry_after):
+                wait_seconds = self.read_wait_seconds(retry_after)
         if wait_seconds is None:
             wait_seconds = self.read_wait_seconds(response.headers.get("Retry-After"))
-        return wait_seconds if wait_seconds is not None else MINIMUM_RATE_LIMIT_WAIT_SECONDS
+        return wait_seconds if wait_seconds is not None else self.minimum_rate_limit_wait_seconds
 
     def read_spent_bucket_reset_seconds(self, response: httpx2.Response) -> float | None:
         """Seconds until the bucket refills when this answer spent its last request, else None."""
         if response.headers.get("X-RateLimit-Remaining") != "0":
             return None
         wait_seconds = self.read_wait_seconds(response.headers.get("X-RateLimit-Reset-After"))
-        return wait_seconds if wait_seconds is not None else MINIMUM_RATE_LIMIT_WAIT_SECONDS
+        return wait_seconds if wait_seconds is not None else self.minimum_rate_limit_wait_seconds
 
     def read_discord_answer(
         self,
@@ -184,6 +184,9 @@ class AccountDiscordMessageSender:
         receiver_host: str,
         # The answers Discord counts toward its invalid request limit (rate-limits.mdx), but a 429 scoped `shared`.
         invalid_request_statuses: frozenset[int] = frozenset({401, 403, 429}),
+        # Unknown Webhook, Invalid Webhook Token (opcodes-and-status-codes.mdx, "JSON Error Codes"). A tuple, not a set:
+        # the code is whatever JSON value Discord sent, and a list or an object cannot be looked up in a set.
+        webhook_gone_codes: tuple[int, ...] = (10015, 50027),
     ) -> DiscordMessageAnswer:
         """One answer's outcome, when the account's next message may go, and whether it counts as an invalid request or
         pauses every send (a global or unexplained 429); the caller tells Redis."""
@@ -206,7 +209,7 @@ class AccountDiscordMessageSender:
             sending_pause_seconds: float | None = None
             sending_pause_reason: str | None = None
             if body is None:
-                sending_pause_seconds = max(retry_after_seconds, UNEXPLAINED_RATE_LIMIT_PAUSE_SECONDS)
+                sending_pause_seconds = max(retry_after_seconds, 600.0)
                 sending_pause_reason = "rate_limit_without_json_body"
             elif body.is_global is True:
                 sending_pause_seconds = retry_after_seconds
@@ -225,7 +228,7 @@ class AccountDiscordMessageSender:
                 sending_pause_reason=sending_pause_reason,
             )
         discord_error_code = body.code if body is not None else None
-        if status_code == HTTPStatus.NOT_FOUND or discord_error_code in DISCORD_WEBHOOK_GONE_CODES:
+        if status_code == HTTPStatus.NOT_FOUND or discord_error_code in webhook_gone_codes:
             failure_reason = AccountWebhookFailureReason.DISCORD_WEBHOOK_DELETED
         # Webhooks posted to forum channels must have a thread_name or thread_id (opcodes-and-status-codes.mdx).
         elif status_code == HTTPStatus.BAD_REQUEST and discord_error_code == 220001:

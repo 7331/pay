@@ -15,9 +15,13 @@ from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.chains.chain_facts_service import find_asset
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.invoice_schedules.enums import InvoiceScheduleErrorCode, ScheduleInterval, ScheduleStatus
+from app.payments.invoice_schedules.enums import (
+    LIVE_SCHEDULE_STATUSES,
+    InvoiceScheduleErrorCode,
+    ScheduleInterval,
+    ScheduleStatus,
+)
 from app.payments.invoice_schedules.models import (
-    DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS,
     CreateScheduleRequest,
     SchedulePageResponse,
     ScheduleResponse,
@@ -37,16 +41,6 @@ from app.shared.page_cursor_codec import decode_cursor, encode_next_cursor
 
 logger = structlog.get_logger(__name__)
 
-ENDED_SCHEDULE_ERROR_CODES = {
-    ScheduleStatus.CANCELLED: InvoiceScheduleErrorCode.SCHEDULE_CANCELLED,
-    ScheduleStatus.COMPLETED: InvoiceScheduleErrorCode.SCHEDULE_COMPLETED,
-}
-DAYS_PER_INTERVAL = {ScheduleInterval.DAILY: 1, ScheduleInterval.WEEKLY: 7}
-MONTHS_PER_YEAR = 12
-# Seconds until the next attempt after 1, 2, ... failures in a row; the last repeats. A period whose retries run past
-# the next period's start is skipped for that one.
-RETRY_IN_SECONDS_BY_FAILURES = [60, 120, 300, 900, 1800, 3600]
-
 
 class InvoiceScheduleService:
     """An account's invoice schedules and the watcher's billing of their due periods, on one session."""
@@ -63,11 +57,14 @@ class InvoiceScheduleService:
     def compute_period_start(self, invoice_schedule: InvoiceSchedule, *, period_index: int) -> datetime:
         """When period ``period_index`` (0 is the first) starts."""
         starts_at = invoice_schedule.starts_at.astimezone(UTC)
-        if (interval := ScheduleInterval(invoice_schedule.billing_interval)) is not ScheduleInterval.MONTHLY:
-            return starts_at + timedelta(days=DAYS_PER_INTERVAL[interval] * period_index)
-        year, month_zero_based = divmod(
-            starts_at.year * MONTHS_PER_YEAR + (starts_at.month - 1) + period_index, MONTHS_PER_YEAR
-        )
+        match ScheduleInterval(invoice_schedule.billing_interval):
+            case ScheduleInterval.DAILY:
+                return starts_at + timedelta(days=period_index)
+            case ScheduleInterval.WEEKLY:
+                return starts_at + timedelta(weeks=period_index)
+            case ScheduleInterval.MONTHLY:
+                pass
+        year, month_zero_based = divmod(starts_at.year * 12 + (starts_at.month - 1) + period_index, 12)
         month = month_zero_based + 1
         return starts_at.replace(year=year, month=month, day=min(starts_at.day, calendar.monthrange(year, month)[1]))
 
@@ -77,10 +74,15 @@ class InvoiceScheduleService:
         starts_at = invoice_schedule.starts_at.astimezone(UTC)
         if now < starts_at:
             return None
-        if (interval := ScheduleInterval(invoice_schedule.billing_interval)) is not ScheduleInterval.MONTHLY:
-            return (now - starts_at) // timedelta(days=DAYS_PER_INTERVAL[interval])
+        match ScheduleInterval(invoice_schedule.billing_interval):
+            case ScheduleInterval.DAILY:
+                return (now - starts_at) // timedelta(days=1)
+            case ScheduleInterval.WEEKLY:
+                return (now - starts_at) // timedelta(weeks=1)
+            case ScheduleInterval.MONTHLY:
+                pass
         now = now.astimezone(UTC)
-        period_index = (now.year - starts_at.year) * MONTHS_PER_YEAR + (now.month - starts_at.month)
+        period_index = (now.year - starts_at.year) * 12 + (now.month - starts_at.month)
         # The clamped day (or the time of day) of this month's period may still be ahead.
         while period_index > 0 and self.compute_period_start(invoice_schedule, period_index=period_index) > now:
             period_index -= 1
@@ -377,9 +379,17 @@ class InvoiceScheduleService:
         invoice_schedule = await self.get_account_invoice_schedule(
             invoice_schedule_id, account_id=account_id, lock=True
         )
-        if (status := ScheduleStatus(invoice_schedule.status)) in ENDED_SCHEDULE_ERROR_CODES:
-            raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ENDED_SCHEDULE_ERROR_CODES[status])
-        return invoice_schedule
+        match ScheduleStatus(invoice_schedule.status):
+            case ScheduleStatus.CANCELLED:
+                raise HTTPException(
+                    status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.SCHEDULE_CANCELLED
+                )
+            case ScheduleStatus.COMPLETED:
+                raise HTTPException(
+                    status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceScheduleErrorCode.SCHEDULE_COMPLETED
+                )
+            case ScheduleStatus.ACTIVE | ScheduleStatus.PAUSED:
+                return invoice_schedule
 
     async def pause_invoice_schedule(self, invoice_schedule_id: str, *, account_id: int) -> ScheduleResponse:
         """No invoice while paused; pausing a paused one changes nothing. 400 on an ended one."""
@@ -417,7 +427,7 @@ class InvoiceScheduleService:
         invoice_schedule = await self.get_account_invoice_schedule(
             invoice_schedule_id, account_id=account_id, lock=True
         )
-        if ScheduleStatus(invoice_schedule.status) not in ENDED_SCHEDULE_ERROR_CODES:
+        if ScheduleStatus(invoice_schedule.status) in LIVE_SCHEDULE_STATUSES:
             self.change_status(invoice_schedule, status=ScheduleStatus.CANCELLED)
             invoice_schedule.ended_at = datetime.now(UTC)
             await self.repository.save_invoice_schedule(invoice_schedule)
@@ -464,9 +474,10 @@ class InvoiceScheduleService:
                 note=invoice_schedule.note,
                 order_id=self.build_order_id(invoice_schedule, period_start=period_start),
                 # The schedule's own window, never the account's per-chain one: its payer gets the link later, by
-                # email or the account's server, so a checkout-length window would lapse first. The shortfall left
-                # out takes the account's per-chain default.
-                lifetime_seconds=invoice_schedule.lifetime_seconds or DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS,
+                # email or the account's server, so a checkout-length window would lapse first. Without one it waits
+                # the longest an invoice may (12 hours), and `replace_expired` on `POST /invoices` makes a new one
+                # after. The shortfall left out takes the account's per-chain default.
+                lifetime_seconds=invoice_schedule.lifetime_seconds or 12 * 60 * 60,
                 accuracy_percent=invoice_schedule.accuracy_percent,
                 return_url=invoice_schedule.return_url,
                 success_url=invoice_schedule.success_url,
@@ -516,18 +527,24 @@ class InvoiceScheduleService:
         )
 
     async def record_scheduled_invoice_failure(
-        self, invoice_schedule_id: str, *, failure_code: str, now: datetime
+        self,
+        invoice_schedule_id: str,
+        *,
+        failure_code: str,
+        now: datetime,
+        retry_seconds_by_failures: tuple[int, ...] = (60, 120, 300, 900, 1800, 3600),
     ) -> None:
-        """Notes the failure on the schedule and puts its next attempt off, longer for each failure in a row; nothing
-        when the schedule is no longer active."""
+        """Notes the failure on the schedule and puts its next attempt off, longer for each failure in a row (the last
+        wait repeats); nothing when the schedule is no longer active. A period whose retries run past the next period's
+        start is skipped for that one."""
         invoice_schedule = await self.repository.find_invoice_schedule(invoice_schedule_id, lock=True)
         if invoice_schedule is None or invoice_schedule.status != ScheduleStatus.ACTIVE.value:
             return
         invoice_schedule.consecutive_failure_count += 1
         invoice_schedule.last_failure_code = failure_code
         invoice_schedule.last_failure_at = now
-        retry_in_seconds = RETRY_IN_SECONDS_BY_FAILURES[
-            min(invoice_schedule.consecutive_failure_count, len(RETRY_IN_SECONDS_BY_FAILURES)) - 1
+        retry_in_seconds = retry_seconds_by_failures[
+            min(invoice_schedule.consecutive_failure_count, len(retry_seconds_by_failures)) - 1
         ]
         invoice_schedule.next_attempt_at = now + timedelta(seconds=retry_in_seconds)
         await self.repository.session.flush()

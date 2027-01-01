@@ -16,8 +16,6 @@ from app.payments.account_webhooks.enums import AccountWebhookFailureReason
 from app.payments.account_webhooks.models import CheckedReceiverAddress
 from app.shared.enums import RequestErrorCode
 
-DEFAULT_PORTS = {"https": 443, "http": 80}
-
 
 class WebhookURLChecker:
     """Checks a webhook URL when it is saved and the addresses its host resolves to before every send."""
@@ -75,7 +73,7 @@ class WebhookURLChecker:
             hostname = hostname.encode("idna").decode("ascii")
         except UnicodeError:  # an empty or over-long label: no such host can exist
             return AccountWebhookFailureReason.UNRESOLVABLE_HOST
-        port = parts.port if parts.port is not None else DEFAULT_PORTS[parts.scheme]
+        port = parts.port if parts.port is not None else {"https": 443, "http": 80}[parts.scheme]
         try:
             async with asyncio.timeout(5.0):
                 address_infos = await asyncio.get_running_loop().getaddrinfo(

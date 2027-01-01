@@ -20,8 +20,6 @@ from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import format_base_units
 
-LOG_RECORD_ADAPTER = TypeAdapter(dict[str, JsonValue])
-
 
 @asynccontextmanager
 async def open_transaction() -> AsyncGenerator[tuple[AsyncSession, CLIInvoiceResources]]:
@@ -110,12 +108,13 @@ def read_logged_invoice_creations(log_lines: Iterable[str]) -> list[DepositRecov
     """Every ``invoice_create`` or ``invoice_deposit_derive`` record in ``log_lines`` (``docker logs pay-7331-api``,
     with or without a compose prefix) that names its deposit and destination, first line per invoice id and chain.
     Other lines, and creation lines from before the deposit was logged, are skipped."""
+    record_adapter = TypeAdapter(dict[str, JsonValue])
     creations: dict[tuple[str, str], DepositRecoveryRequest] = {}
     for log_line in log_lines:
         if (json_start := log_line.find("{")) < 0:
             continue
         try:
-            record = LOG_RECORD_ADAPTER.validate_json(log_line[json_start:])
+            record = record_adapter.validate_json(log_line[json_start:])
             if record.get("operation") not in {"invoice_create", "invoice_deposit_derive"}:
                 continue
             creation = DepositRecoveryRequest.model_validate(record)

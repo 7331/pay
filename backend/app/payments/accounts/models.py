@@ -10,7 +10,6 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts.configuration import SUPPORT_CONTACT_MAXIMUM_LENGTH
 from app.payments.accounts.enums import SupportContactKind
 from app.payments.chains.models import AccuracyPercent, InvoiceLifetimeSeconds
 from app.shared.models import APIRequest, APIResponse, SingleLineText
@@ -68,13 +67,13 @@ class InvoiceSellerSupportContact(APIResponse):
     href: str
 
 
-ADDRESS_PATTERN = r"^0x[0-9a-fA-F]{40}$"
+EVMAddressText = Annotated[str, Field(pattern=r"^0x[0-9a-fA-F]{40}$")]
 
 
 class SignUpOptionsRequest(APIRequest):
     # 3 to 20 of a-z, 0-9 and _, any case (stored lowercased).
     username: str = Field(min_length=3, max_length=20, pattern=r"^[A-Za-z0-9_]+$")
-    payout_address: str = Field(pattern=ADDRESS_PATTERN)
+    payout_address: EVMAddressText
 
 
 class PasskeyCredentialRequest(APIRequest):
@@ -190,13 +189,13 @@ class UpdateAccountRequest(APIRequest):
     chain_settings: dict[str, AccountChainSettingsRequest] | None = Field(default=None, max_length=8)
     # An email address, a Telegram handle (`@name`, 5 to 32 of A-Z, a-z, 0-9, _) or an https link; "" or null clears
     # it. Left out, it stays.
-    support_contact: SingleLineText | None = Field(default=None, max_length=SUPPORT_CONTACT_MAXIMUM_LENGTH)
+    support_contact: SingleLineText | None = Field(default=None, max_length=200)
 
 
 class PayoutAddressChangeOptionsRequest(APIRequest):
     """POST /account/payout-address/change-options: the address the passkey check will approve."""
 
-    payout_address: str = Field(pattern=ADDRESS_PATTERN)
+    payout_address: EVMAddressText
 
 
 class CreateAPITokenRequest(APIRequest):

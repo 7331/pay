@@ -18,8 +18,6 @@ from app.infrastructure.monero_sidecar_api.models import (
 
 logger = structlog.get_logger(__name__)
 
-HEALTH_ROUTE = "/healthz"
-
 
 class MoneroSubaddressResponse(BaseModel):
     """``POST /v1/subaddresses``."""
@@ -130,10 +128,12 @@ class MoneroSidecarAPIClient:
             case MoneroSubaddressResponse(subaddress=subaddress):
                 return subaddress
 
-    async def read_chain_health(self, chain_key: str) -> MoneroChainHealth | MoneroSidecarFailureKind:
+    async def read_chain_health(
+        self, chain_key: str, *, route: str = "/healthz"
+    ) -> MoneroChainHealth | MoneroSidecarFailureKind:
         """The chain's entry of ``/healthz``; ``chain_not_followed`` when the sidecar does not scan the chain or has not
         completed a tick of it yet. Whether the scan is stale is the caller's call (``monero_scanner_health.py``)."""
-        match await self.request_sidecar(HEALTH_ROUTE, method="GET", result_model=MoneroHealthResponse):
+        match await self.request_sidecar(route, method="GET", result_model=MoneroHealthResponse):
             case MoneroSidecarFailureKind() as failure_kind:
                 return failure_kind
             case MoneroHealthResponse(chains=chain_entries):
@@ -155,7 +155,7 @@ class MoneroSidecarAPIClient:
                     unusable_wallet_count=chain_entry.unusable_wallet_count,
                     confirmed_tip_lagging_since=chain_entry.confirmed_tip_lagging_since,
                 )
-        return self.report_sidecar_failure(MoneroSidecarFailureKind.CHAIN_NOT_FOLLOWED, route=HEALTH_ROUTE)
+        return self.report_sidecar_failure(MoneroSidecarFailureKind.CHAIN_NOT_FOLLOWED, route=route)
 
     async def check_transaction(
         self, chain_key: str, *, transaction_id: str, invoice_id: str

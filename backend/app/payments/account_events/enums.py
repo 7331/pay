@@ -2,10 +2,9 @@
 
 from enum import StrEnum
 
-# Every static deposit address event's type starts with it; that domain's enums reuse it.
-DEPOSIT_ADDRESS_EVENT_PREFIX = "deposit_address."
 # Event types the webhook sends though they name no invoice; a new kind of event joins by its type prefix here.
-WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE: tuple[str, ...] = (DEPOSIT_ADDRESS_EVENT_PREFIX,)
+# constant: the SQL an API token reads events by and the webhook's own rule in Python have to agree on it
+WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE = ("deposit_address.",)
 
 
 # The invoice, refund, schedule and deposit address types are the values of InvoiceEventType and
@@ -31,10 +30,10 @@ class AccountEventType(StrEnum):
     REFUND_WAITING_FOR_FLOAT = "refund.waiting_for_float"
     REFUND_NEEDS_OWNER = "refund.needs_owner"
     SCHEDULE_INVOICE_CREATED = "schedule.invoice_created"
-    DEPOSIT_ADDRESS_PAYMENT_RECEIVED = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}payment_received"
-    DEPOSIT_ADDRESS_STRAY_PAYMENT = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}stray_payment"
-    DEPOSIT_ADDRESS_SWEPT = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}swept"
-    DEPOSIT_ADDRESS_SWEEP_FAILED = f"{DEPOSIT_ADDRESS_EVENT_PREFIX}sweep_failed"
+    DEPOSIT_ADDRESS_PAYMENT_RECEIVED = "deposit_address.payment_received"
+    DEPOSIT_ADDRESS_STRAY_PAYMENT = "deposit_address.stray_payment"
+    DEPOSIT_ADDRESS_SWEPT = "deposit_address.swept"
+    DEPOSIT_ADDRESS_SWEEP_FAILED = "deposit_address.sweep_failed"
     # The account itself changed, with no invoice: data is what changed.
     PAYOUT_ADDRESS_CHANGED = "account.payout_address_changed"
     MONERO_WALLET_SET = "account.monero_wallet_set"

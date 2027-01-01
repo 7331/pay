@@ -17,9 +17,7 @@ from app.payments.chains.models import (
     EVMChainConfiguration,
     MoneroChainConfiguration,
 )
-from app.payments.invoices.configuration import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.enums import (
-    CHANNELS_CAPPED_PER_ACCOUNT,
     FiatCurrency,
     InvoiceCreationChannel,
     InvoiceErrorCode,
@@ -76,7 +74,8 @@ class InvoiceCreation:
         if offers_monero and new_invoice.account_id is None:
             # An XMR invoice is paid to the account's Monero wallet, so a signed-out maker cannot offer it.
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=ChainErrorCode.CHAIN_KIND_NOT_SUPPORTED)
-        is_capped_per_account = creation_channel in CHANNELS_CAPPED_PER_ACCOUNT
+        # An account's own server or its schedule: counted against the account's open invoices, not a network's.
+        is_capped_per_account = creation_channel in {InvoiceCreationChannel.API_TOKEN, InvoiceCreationChannel.SCHEDULE}
         if is_capped_per_account and new_invoice.account_id is None:
             raise ValueError("an API token's or a schedule's invoice belongs to an account")
         if new_invoice.account_id is not None and (
@@ -97,7 +96,7 @@ class InvoiceCreation:
         if new_invoice.callback_url is not None:
             await self.check_callback_url(new_invoice.callback_url, account_id=new_invoice.account_id)
         client_ip_hash, client_ipv6_48_hash = await self.admit_invoice_creation(
-            new_invoice.account_id, client_ip_address=client_ip_address, creation_channel=creation_channel
+            new_invoice.account_id, client_ip_address=client_ip_address, is_capped_per_account=is_capped_per_account
         )
         await self.admit_public_invoice_on_chains(
             new_invoice, chain_keys=list(offered), creation_channel=creation_channel
@@ -204,12 +203,12 @@ class InvoiceCreation:
     # Who may make one more invoice
 
     async def admit_invoice_creation(
-        self, account_id: int | None, *, client_ip_address: str | None, creation_channel: InvoiceCreationChannel
+        self, account_id: int | None, *, client_ip_address: str | None, is_capped_per_account: bool
     ) -> tuple[str | None, str | None]:
         """Raises past the cap that applies; answers the client network hashes a web invoice keeps, its /64 (or IPv4
         address) and, from IPv6, its /48 (none for an API token's or a schedule's: no payer's network made it).
         Counted under a lock, so a burst cannot pass the cap; the /64's lock always comes before its /48's."""
-        if creation_channel in CHANNELS_CAPPED_PER_ACCOUNT and account_id is not None:
+        if is_capped_per_account and account_id is not None:
             if (
                 await self.repository.count_open_invoices(Invoice.account_id == account_id)
                 >= self.invoice_settings.maximum_open_invoices_per_account
@@ -310,12 +309,13 @@ class InvoiceCreation:
     async def raise_if_coin_amount_below_fiat_minimum(
         self, new_invoice: NewInvoice, *, chain_key: str, asset: AssetConfiguration
     ) -> None:
-        """A price in a coin is worth at least ``MINIMUM_FIAT_INVOICE_AMOUNT`` USD at the live feed price, as a USD price
+        """A price in a coin is worth at least ``PAY_MINIMUM_FIAT_INVOICE_AMOUNT`` USD at the live feed price, as a USD price
         is; 503 ``price_unavailable`` when no feed answers."""
         if new_invoice.currency in FiatCurrency:
             return
         prices = await self.price_quote_service.read_chain_prices(chain_key)
-        if new_invoice.amount * prices.asset_prices_usd[asset.symbol] < MINIMUM_FIAT_INVOICE_AMOUNT:
+        amount_usd = new_invoice.amount * prices.asset_prices_usd[asset.symbol]
+        if amount_usd < self.invoice_settings.minimum_fiat_invoice_amount:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.AMOUNT_BELOW_MINIMUM)
 
     async def find_evm_payment_target(

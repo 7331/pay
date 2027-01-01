@@ -14,11 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.infrastructure.evm_rpc_api.client import build_token_transfer
-from app.infrastructure.evm_rpc_api.configuration import MULTICALL3_CHUNK_SIZE
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import BlockHeads, LogEntry
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chain_watcher.configuration import ADDRESSES_PER_LOG_FILTER, MINIMUM_LOG_RANGE_BLOCKS
 from app.payments.chain_watcher.enums import StaticDepositScanTier
 from app.payments.chain_watcher.transfer_logs import build_transfer_topics, list_static_deposit_transfers
 from app.payments.chains.chain_facts_service import count_blocks_in_seconds
@@ -36,9 +34,6 @@ from app.payments.static_deposit_addresses.models import (
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 
 logger = structlog.get_logger(__name__)
-
-# Two aggregate3 eth_calls of 500 a tick, both tiers together: 100 addresses with Polygon's 10 coins.
-STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK = 2 * MULTICALL3_CHUNK_SIZE
 
 
 class StaticDepositScanPass(BaseModel):
@@ -90,7 +85,7 @@ class StaticDepositScanService:
     async def scan_when_due(self, endpoint: EVMRPCEndpoint, *, block_heads: BlockHeads) -> None:
         """One slice of each tier's running pass within the tick's balance call budget: the hot tier first, held to
         its share while the cold tier has a pass to run, then the cold tier with the rest."""
-        budget_addresses = max(1, STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK // len(self.chain.assets))
+        budget_addresses = max(1, self.chain.static_deposit_maximum_balance_calls_per_tick // len(self.chain.assets))
         hot_tier_addresses = (
             # While a cold pass runs or is due, the hot tier reads at most this share of the budget: thousands of hot
             # addresses must not stall the cold tier's pass for hours.
@@ -121,7 +116,7 @@ class StaticDepositScanService:
                 alert_kind="static_deposit_scan_slow",
                 message=f"The {scan_tier.value} static deposit address scan on "
                 f"{self.chain.name} took {pass_seconds:.0f} s for a {self.interval_seconds_of(scan_tier):.0f} s "
-                "interval: raise STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK or cap "
+                "interval: raise `static_deposit_maximum_balance_calls_per_tick` in chains.toml or cap "
                 "PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT lower (search the watcher log for `static deposit "
                 "scan tier`).",
                 columns={
@@ -205,7 +200,7 @@ class StaticDepositScanService:
             return
         self.slow_pass_seconds_by_tier[scan_tier] = pass_seconds
         logger.warning(
-            "A static deposit scan tier's pass took longer than its interval; raise STATIC_DEPOSIT_MAXIMUM_BALANCE_CALLS_PER_TICK or cap PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT lower",
+            "A static deposit scan tier's pass took longer than its interval; raise static_deposit_maximum_balance_calls_per_tick in chains.toml or cap PAY_MAXIMUM_STATIC_DEPOSIT_ADDRESSES_PER_ACCOUNT lower",
             scan_tier=scan_tier.value,
             pass_seconds=round(pass_seconds, 1),
             interval_seconds=interval_seconds,
@@ -360,14 +355,14 @@ class StaticDepositScanService:
         to_block: int,
     ) -> list[LogEntry] | str:
         """Each filter of addresses over the window in ranges of 2,000 blocks, or of
-        ``MINIMUM_LOG_RANGE_BLOCKS`` for the rest of the read once one is too large for the endpoint; returns a skip
+        ``minimum_log_range_blocks`` for the rest of the read once one is too large for the endpoint; returns a skip
         reason when a narrow range is still too large or the window takes more than
         50 calls."""
         log_entries: list[LogEntry] = []
-        # The widest single eth_getLogs; MINIMUM_LOG_RANGE_BLOCKS once one is too large for an endpoint.
+        # The widest single eth_getLogs; `minimum_log_range_blocks` once one is too large for an endpoint.
         range_blocks = 2_000
         calls_made = 0
-        for deposit_chunk in batched(deposit_addresses, ADDRESSES_PER_LOG_FILTER, strict=False):
+        for deposit_chunk in batched(deposit_addresses, self.chain.addresses_per_log_filter, strict=False):
             range_from_block = from_block
             while range_from_block <= to_block:
                 # The most eth_getLogs one slice's attribution makes; past it the slice's new money is recorded with no
@@ -383,9 +378,9 @@ class StaticDepositScanService:
                     to_block=range_to_block,
                 )
                 if range_entries is None:
-                    if range_blocks <= MINIMUM_LOG_RANGE_BLOCKS:
+                    if range_blocks <= self.chain.minimum_log_range_blocks:
                         return "range_too_large"
-                    range_blocks = MINIMUM_LOG_RANGE_BLOCKS
+                    range_blocks = self.chain.minimum_log_range_blocks
                     continue
                 log_entries.extend(range_entries)
                 range_from_block = range_to_block + 1

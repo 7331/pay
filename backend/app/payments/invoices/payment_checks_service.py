@@ -42,17 +42,6 @@ from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-TRANSACTION_STATE_OUTCOMES = {
-    ChainTransactionState.UNKNOWN: PaymentCheckOutcome.TRANSACTION_UNKNOWN,
-    ChainTransactionState.NOT_MINED: PaymentCheckOutcome.TRANSACTION_NOT_MINED,
-    ChainTransactionState.FAILED: PaymentCheckOutcome.TRANSACTION_FAILED,
-}
-SIDECAR_OUTCOMES = {
-    MoneroTransactionCheckOutcome.NOT_FOUND: PaymentCheckOutcome.TRANSACTION_UNKNOWN,
-    MoneroTransactionCheckOutcome.FAILED: PaymentCheckOutcome.TRANSACTION_FAILED,
-    MoneroTransactionCheckOutcome.OTHER_ADDRESS: PaymentCheckOutcome.OTHER_ADDRESS,
-}
-
 
 class PaymentChecksService:
     def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
@@ -187,7 +176,12 @@ class PaymentChecksService:
             transaction_hash, rpc_client=self.invoice_service.wiring.rpc_clients[chain.key], chain=chain
         ):
             case ChainTransactionState() as state:
-                return PaymentCheckResult(outcome=TRANSACTION_STATE_OUTCOMES[state])
+                outcome_by_state = {
+                    ChainTransactionState.UNKNOWN: PaymentCheckOutcome.TRANSACTION_UNKNOWN,
+                    ChainTransactionState.NOT_MINED: PaymentCheckOutcome.TRANSACTION_NOT_MINED,
+                    ChainTransactionState.FAILED: PaymentCheckOutcome.TRANSACTION_FAILED,
+                }
+                return PaymentCheckResult(outcome=outcome_by_state[state])
             case ChainTransactionReading() as reading:
                 pass
         deposit_address = require_deposit_address(invoice)
@@ -259,8 +253,15 @@ class PaymentChecksService:
         if monero_txid_pattern.fullmatch(txid := transaction_hash_text.strip().lower()) is None:
             return PaymentCheckResult(outcome=PaymentCheckOutcome.HASH_MALFORMED)
         transaction_check = await self.fetch_transaction_check(invoice, chain=chain, txid=txid)
-        if transaction_check.outcome in SIDECAR_OUTCOMES:
-            return PaymentCheckResult(outcome=SIDECAR_OUTCOMES[transaction_check.outcome])
+        match transaction_check.outcome:
+            case MoneroTransactionCheckOutcome.NOT_FOUND:
+                return PaymentCheckResult(outcome=PaymentCheckOutcome.TRANSACTION_UNKNOWN)
+            case MoneroTransactionCheckOutcome.FAILED:
+                return PaymentCheckResult(outcome=PaymentCheckOutcome.TRANSACTION_FAILED)
+            case MoneroTransactionCheckOutcome.OTHER_ADDRESS:
+                return PaymentCheckResult(outcome=PaymentCheckOutcome.OTHER_ADDRESS)
+            case _:
+                pass
         invoice_rows = await self.repository.list_monero_payments([invoice.id])
         outcome = self.decide_monero_transaction_outcome(invoice, chain=chain, txid=txid, invoice_rows=invoice_rows)
         return PaymentCheckResult(

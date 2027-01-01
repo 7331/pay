@@ -10,16 +10,12 @@ import structlog
 from app.infrastructure.postgres.client import SessionFactory
 from app.payments.account_events.service import AccountEventService
 from app.payments.account_webhooks.service import AccountWebhookService
-from app.payments.chain_watcher.configuration import IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER
 from app.payments.chain_watcher.enums import OperatorAlertOutcome
 from app.payments.chains.service import ChainsService
 from app.payments.invoices.configuration import InvoiceSettings, find_operator_alert_account_id
 from app.payments.settlements.models import ReconciliationFinding
 
 logger = structlog.get_logger(__name__)
-
-# Rows no source has seen this long are deleted: the longest window above.
-OPERATOR_ALERT_PROBLEM_FORGOTTEN_AFTER = IP_API_KEY_ALERT_PROBLEM_CLEARED_AFTER
 
 
 class OperatorAlertRecorder:
@@ -30,8 +26,12 @@ class OperatorAlertRecorder:
         invoice_settings: InvoiceSettings,
         public_base_url: str,
         chains_service: ChainsService,
+        # Rows no source has seen this long are deleted: the longest ``problem_cleared_after`` any source passes, which
+        # is the ip-api key check's (api_alert_checks.py).
+        problem_forgotten_after: timedelta = timedelta(days=1),
     ) -> None:
         self.session_factory = session_factory
+        self.problem_forgotten_after = problem_forgotten_after
         self.invoice_settings = invoice_settings
         self.operator_alert_account_id = find_operator_alert_account_id(invoice_settings)
         self.public_base_url = public_base_url
@@ -94,7 +94,7 @@ class OperatorAlertRecorder:
                 find_repeat_hours=account_webhook_service.find_operator_alert_repeat_hours,
                 chain_key=chain_key,
                 problem_cleared_after=problem_cleared_after,
-                forgotten_after=OPERATOR_ALERT_PROBLEM_FORGOTTEN_AFTER,
+                forgotten_after=self.problem_forgotten_after,
                 # A reminder is due this much early: sightings come up to a refresh, or a timer's random delay, apart,
                 # and a strict cut-off would push it a whole cycle.
                 reminder_slack=timedelta(minutes=10),

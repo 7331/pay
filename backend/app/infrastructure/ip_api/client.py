@@ -11,18 +11,6 @@ from pydantic_core import from_json
 from app.infrastructure.ip_api.enums import IPAPIFailureKind
 from app.infrastructure.ip_api.models import IPAddressReputation, IPAPIFailure
 
-# The failure messages that are about the key, not the address: "What error message can be returned for a failed
-# request?" (https://members.ip-api.com/faq).
-KEY_REJECTION_MESSAGE_PREFIXES = (
-    "invalid/expired key",
-    "no API key supplied",
-    "Origin restriction",
-    "IP range restriction",
-    "Calling IP restriction",
-)
-KEY_REJECTION_HTTP_STATUSES = frozenset({401, 403})
-IP_API_MESSAGE_REDACTION = "[redacted]"
-
 
 class IPAPIRecord(BaseModel):
     """The two fields that say whether a lookup worked. Any JSON object is one: both are typed ``object`` because a wrong
@@ -52,7 +40,7 @@ class IPAPIClient:
                 return ""
         for secret_text in (self.api_key.get_secret_value(), ip_address):
             if secret_text:
-                message = message.replace(secret_text, IP_API_MESSAGE_REDACTION)
+                message = message.replace(secret_text, "[redacted]")
         message = re.sub(r"[\x00-\x1f\x7f]", " ", message).strip()
         # Enough to name the problem in an alert.
         return message[:160]
@@ -79,8 +67,16 @@ class IPAPIClient:
         except ValidationError:
             record = None
         ip_api_message = self.read_redacted_message(record, ip_address=ip_address) if record is not None else ""
-        if response.status_code in KEY_REJECTION_HTTP_STATUSES or ip_api_message.startswith(
-            KEY_REJECTION_MESSAGE_PREFIXES
+        # The failure messages that are about the key, not the address: "What error message can be returned for a failed
+        # request?" (https://members.ip-api.com/faq).
+        if response.status_code in {401, 403} or ip_api_message.startswith(
+            (
+                "invalid/expired key",
+                "no API key supplied",
+                "Origin restriction",
+                "IP range restriction",
+                "Calling IP restriction",
+            )
         ):
             return IPAPIFailure(kind=IPAPIFailureKind.KEY_REJECTED, ip_api_message=ip_api_message)
         if not response.is_success:

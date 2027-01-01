@@ -19,9 +19,6 @@ from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Resu
 
 logger = structlog.get_logger(__name__)
 
-LATEST_ROUND_DATA_SELECTOR = function_signature_to_4byte_selector("latestRoundData()")
-DECIMALS_SELECTOR = function_signature_to_4byte_selector("decimals()")
-
 
 class ChainlinkAPIClient:
     """Chainlink price feeds read over the EVM JSON-RPC client; no price API."""
@@ -38,16 +35,18 @@ class ChainlinkAPIClient:
         """The latest answer of each feed, in order, all from one node, with every node tried once. Each feed comes with
         the age in seconds up to which its answer counts as fresh, since a slow feed updates daily and a fast one every
         27 seconds; None takes any age. When no node is fresh you get the least stale readings and decide yourself."""
+        latest_round_data_selector = function_signature_to_4byte_selector("latestRoundData()")
+        decimals_selector = function_signature_to_4byte_selector("decimals()")
         calls = [
             call
             for feed_address, _ in feeds
             for call in (
-                Multicall3Call(target=feed_address, call_data=LATEST_ROUND_DATA_SELECTOR),
-                Multicall3Call(target=feed_address, call_data=DECIMALS_SELECTOR),
+                Multicall3Call(target=feed_address, call_data=latest_round_data_selector),
+                Multicall3Call(target=feed_address, call_data=decimals_selector),
             )
         ]
         if sequencer_uptime_feed is not None:
-            calls.append(Multicall3Call(target=sequencer_uptime_feed, call_data=LATEST_ROUND_DATA_SELECTOR))
+            calls.append(Multicall3Call(target=sequencer_uptime_feed, call_data=latest_round_data_selector))
         least_overdue_readings: list[FeedReading] | None = None
         least_overdue_seconds = 0
         last_error: httpx2.HTTPError | None = None

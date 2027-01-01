@@ -9,7 +9,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, build_postgres_enum
 from app.payments.chains.enums import MoneroNetwork
-from app.payments.monero_wallets.configuration import PRIMARY_ADDRESS_LENGTH
 
 
 class AccountMoneroWallet(Base):
@@ -34,7 +33,9 @@ class AccountMoneroWallet(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     account_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"))
     chain_key: Mapped[str] = mapped_column(String(32))
-    primary_address: Mapped[str] = mapped_column(String(PRIMARY_ADDRESS_LENGTH))
+    # A standard address is 95 characters (an integrated one 106, a subaddress 95 too;
+    # https://docs.getmonero.org/public-address/standard-address/).
+    primary_address: Mapped[str] = mapped_column(String(95))
     # AES-GCM sealed under a key derived from PAY_INVOICE_SALT_SEED (service.py); never logged.
     sealed_private_view_key: Mapped[bytes] = mapped_column(LargeBinary)
     network: Mapped[MoneroNetwork] = mapped_column(build_postgres_enum(MoneroNetwork, name="monero_network"))

@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.settlements.enums import (
     ACTIVE_STATUSES,
-    UNRESOLVED_SENDING_STATUSES,
     OperationFailureReason,
     OperationKind,
     OperationStatus,
@@ -124,7 +123,7 @@ class SettlementRepository:
                 .where(
                     OutgoingOperation.chain_key == chain_key,
                     OutgoingOperation.invoice_id.is_not(None),
-                    OutgoingOperation.status.in_(UNRESOLVED_SENDING_STATUSES),
+                    OutgoingOperation.status.in_(ACTIVE_STATUSES - {OperationStatus.WAITING_FOR_FLOAT}),
                     OutgoingOperation.created_at < created_before,
                 )
                 .order_by(OutgoingOperation.id)
@@ -141,7 +140,7 @@ class SettlementRepository:
                 .where(
                     OutgoingOperation.chain_key == chain_key,
                     OutgoingOperation.kind == OperationKind.STATIC_DEPOSIT_SWEEP,
-                    OutgoingOperation.status.in_(UNRESOLVED_SENDING_STATUSES),
+                    OutgoingOperation.status.in_(ACTIVE_STATUSES - {OperationStatus.WAITING_FOR_FLOAT}),
                     OutgoingOperation.created_at < created_before,
                 )
                 .order_by(OutgoingOperation.id)
@@ -300,7 +299,7 @@ class SettlementRepository:
                 OperatorNonce.chain_key == chain_key, OperatorNonce.operator_address.in_(operator_addresses)
             )
         )
-        return dict(rows.tuples().all())
+        return dict(rows.all())
 
     async def list_active_operation_nonces(self, chain_key: str, *, operator_address: str) -> set[int]:
         """The nonces the key's active operations hold: the runner's, never abandoned."""
@@ -374,7 +373,7 @@ class SettlementRepository:
             .where(OutgoingOperation.chain_key == chain_key, OutgoingOperation.status.in_(ACTIVE_STATUSES))
             .group_by(OutgoingOperation.operator_address)
         )
-        return dict(rows.tuples().all())
+        return dict(rows.all())
 
     async def list_addresses_with_signed_operations(
         self,

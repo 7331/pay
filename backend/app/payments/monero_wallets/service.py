@@ -16,7 +16,6 @@ from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroWalletCheckResult
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.service import ChainsService
-from app.payments.monero_wallets.configuration import PRIMARY_ADDRESS_LENGTH
 from app.payments.monero_wallets.enums import MoneroWalletErrorCode
 from app.payments.monero_wallets.models import (
     MoneroSubaddressAllocation,
@@ -29,19 +28,6 @@ from app.shared.sealed_bytes_cipher import derive_sealing_key, open_sealed_bytes
 
 logger = structlog.get_logger(__name__)
 
-SUBADDRESS_FIRST_CHARACTER_BY_NETWORK = {MoneroNetwork.MAINNET: "8", MoneroNetwork.STAGENET: "7"}
-
-# Keeps the project's first name for good: another text here makes another key, and saved view keys no longer open.
-PRIVATE_VIEW_KEY_ENCRYPTION_KEY_INFO = b"pay-7331 account monero private view key encryption v1"
-
-# A receiver's wallet scans only so many subaddresses past the last one that was paid (200, or what they confirmed), so
-# a long run of unpaid invoices hides the next payment from it
-# (https://github.com/monero-project/monero/blob/release-v0.18/src/wallet/wallet2.cpp). We warn this many before that
-# limit and make no more invoices one before it.
-LOOKAHEAD_WARNING_MARGIN_MINOR_COUNT = 50
-# `set subaddress-lookahead 50:1000`, what a confirmation in the sheet records.
-WIDENED_LOOKAHEAD_MINOR_COUNT = 1000
-
 
 class MoneroWalletService:
     def __init__(
@@ -51,11 +37,21 @@ class MoneroWalletService:
         chains_service: ChainsService,
         monero_sidecar: MoneroSidecarAPIClient,
         invoice_salt_seed: SecretStr,
+        lookahead_warning_margin_minor_count: int = 50,
     ) -> None:
         self.repository = MoneroWalletRepository(session=session)
         self.chains_service = chains_service
         self.monero_sidecar = monero_sidecar
-        self.view_key_encryption_key = derive_sealing_key(invoice_salt_seed, info=PRIVATE_VIEW_KEY_ENCRYPTION_KEY_INFO)
+        # A receiver's wallet scans only so many subaddresses past the last one that was paid (200, or what they
+        # confirmed), so a long run of unpaid invoices hides the next payment from it
+        # (https://github.com/monero-project/monero/blob/release-v0.18/src/wallet/wallet2.cpp). We warn this many before
+        # that limit and make no more invoices one before it.
+        self.lookahead_warning_margin_minor_count = lookahead_warning_margin_minor_count
+        # Keeps the project's first name for good: another text here makes another key, and saved view keys no longer
+        # open.
+        self.view_key_encryption_key = derive_sealing_key(
+            invoice_salt_seed, info=b"pay-7331 account monero private view key encryption v1"
+        )
 
     def present_wallet_value(self, wallet: AccountMoneroWallet) -> MoneroWalletValue:
         return MoneroWalletValue(
@@ -79,7 +75,7 @@ class MoneroWalletService:
         return max(wallet.next_minor_index - 1 - last_received_minor, 0)
 
     def is_past_lookahead_warning(self, wallet: MoneroWalletValue, *, last_received_minor: int) -> bool:
-        warning_minor_gap = wallet.confirmed_lookahead_minor_count - LOOKAHEAD_WARNING_MARGIN_MINOR_COUNT
+        warning_minor_gap = wallet.confirmed_lookahead_minor_count - self.lookahead_warning_margin_minor_count
         return self.count_unreceived_minors(wallet, last_received_minor=last_received_minor) >= warning_minor_gap
 
     def raise_if_unchanged_or_taken(
@@ -184,7 +180,7 @@ class MoneroWalletService:
         self, primary_address: str, *, private_view_key: Secret[str], network: MoneroNetwork
     ) -> None:
         """The sidecar's checks; raises for an invalid address, a view key of another address, or no answer."""
-        if len(primary_address) != PRIMARY_ADDRESS_LENGTH:
+        if len(primary_address) != 95:
             # An integrated address or a subaddress is never a wallet's primary address; the column holds 95.
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=MoneroWalletErrorCode.MONERO_ADDRESS_INVALID)
         match await self.monero_sidecar.check_wallet(
@@ -209,19 +205,22 @@ class MoneroWalletService:
                 status_code=HTTPStatus.BAD_REQUEST, detail=MoneroWalletErrorCode.MONERO_VIEW_KEY_MISMATCH
             )
 
-    async def confirm_lookahead(self, account_id: int, *, chain_key: str) -> MoneroWalletValue:
-        """The receiver widened its wallet's lookahead to ``WIDENED_LOOKAHEAD_MINOR_COUNT`` minors; the active wallet
-        trusts that many from now on. Repeating it changes nothing."""
+    async def confirm_lookahead(
+        self, account_id: int, *, chain_key: str, widened_lookahead_minor_count: int = 1000
+    ) -> MoneroWalletValue:
+        """The receiver widened its wallet's lookahead to ``widened_lookahead_minor_count`` minors (`set
+        subaddress-lookahead 50:1000`, what a confirmation in the sheet records); the active wallet trusts that many
+        from now on. Repeating it changes nothing."""
         self.chains_service.get_monero_chain(chain_key)
         if (wallet := await self.repository.find_active_wallet(account_id, chain_key=chain_key, lock=True)) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=MoneroWalletErrorCode.MONERO_WALLET_MISSING)
-        if wallet.confirmed_lookahead_minor_count != WIDENED_LOOKAHEAD_MINOR_COUNT:
-            wallet.confirmed_lookahead_minor_count = WIDENED_LOOKAHEAD_MINOR_COUNT
+        if wallet.confirmed_lookahead_minor_count != widened_lookahead_minor_count:
+            wallet.confirmed_lookahead_minor_count = widened_lookahead_minor_count
             await self.repository.session.flush()
             logger.info(
                 "A receiver confirmed a wider Monero wallet lookahead",
                 wallet_id=wallet.id,
-                confirmed_lookahead_minor_count=WIDENED_LOOKAHEAD_MINOR_COUNT,
+                confirmed_lookahead_minor_count=widened_lookahead_minor_count,
             )
         return self.present_wallet_value(wallet)
 
@@ -252,7 +251,7 @@ class MoneroWalletService:
             )
         subaddress_minor = await self.repository.take_next_minor(wallet.id)
         logger.info("Monero subaddress minor allocated", wallet_id=wallet.id, subaddress_minor=subaddress_minor)
-        if unreceived_minor_gap >= wallet.confirmed_lookahead_minor_count - LOOKAHEAD_WARNING_MARGIN_MINOR_COUNT:
+        if unreceived_minor_gap >= wallet.confirmed_lookahead_minor_count - self.lookahead_warning_margin_minor_count:
             logger.warning(
                 "A Monero wallet's gap of subaddresses past its last received output reached the lookahead warning",
                 wallet_id=wallet.id,
@@ -299,7 +298,8 @@ class MoneroWalletService:
         # A subaddress is 95 characters, and its first character names its network: network byte 42 on mainnet ("8"), 36
         # on stagenet ("7") (https://docs.getmonero.org/public-address/subaddress/). A primary address ("4", "5") back
         # from the sidecar would be a derivation gone wrong, and money paid to it would never reach the invoice.
-        if len(subaddress) != 95 or not subaddress.startswith(SUBADDRESS_FIRST_CHARACTER_BY_NETWORK[wallet.network]):
+        first_character = {MoneroNetwork.MAINNET: "8", MoneroNetwork.STAGENET: "7"}[wallet.network]
+        if len(subaddress) != 95 or not subaddress.startswith(first_character):
             logger.error(
                 "The Monero sidecar answered a subaddress of the wrong length or network; the invoice was not made",
                 wallet_id=wallet.id,

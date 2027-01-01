@@ -21,6 +21,7 @@ class ScheduleStatus(StrEnum):
     COMPLETED = "completed"
 
 
+# constant: the account's cap, the order id prefix check and cancelling have to agree on which schedules have not ended
 LIVE_SCHEDULE_STATUSES = frozenset({ScheduleStatus.ACTIVE, ScheduleStatus.PAUSED})
 
 

@@ -14,12 +14,11 @@ from app.infrastructure.redis.client import build_redis_key
 
 logger = structlog.get_logger(__name__)
 
-DISCORD_SENDS_PAUSED_KEY = build_redis_key("account_webhooks", "v1", "discord_sends_paused")
-
 
 class DiscordSendPauseStore:
     def __init__(self, *, client: Redis) -> None:
         self.client = client
+        self.discord_sends_paused_key = build_redis_key("account_webhooks", "v1", "discord_sends_paused")
 
     def build_invalid_discord_requests_key(self, window_index: int) -> str:
         return build_redis_key("account_webhooks", "v1", "invalid_discord_requests", window_index)
@@ -27,7 +26,7 @@ class DiscordSendPauseStore:
     async def is_discord_sending_paused(self) -> bool:
         try:
             async with asyncio.timeout(0.5):
-                return bool(await self.client.exists(DISCORD_SENDS_PAUSED_KEY))
+                return bool(await self.client.exists(self.discord_sends_paused_key))
         except RedisError, TimeoutError:
             logger.warning("Discord send pauses could not reach Redis; sends go on unpaused", step="read")
             return False
@@ -36,8 +35,8 @@ class DiscordSendPauseStore:
         """Pauses every Discord send for ``pause_seconds``; a longer pause already set stays."""
         pause_milliseconds = max(1, round(pause_seconds * 1000))
         try:
-            if not await self.client.set(DISCORD_SENDS_PAUSED_KEY, reason, nx=True, px=pause_milliseconds):
-                await self.client.pexpire(DISCORD_SENDS_PAUSED_KEY, pause_milliseconds, gt=True)
+            if not await self.client.set(self.discord_sends_paused_key, reason, nx=True, px=pause_milliseconds):
+                await self.client.pexpire(self.discord_sends_paused_key, pause_milliseconds, gt=True)
         except RedisError, TimeoutError:
             logger.warning("Discord send pauses could not reach Redis; sends go on unpaused", step="pause")
             return

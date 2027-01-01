@@ -15,7 +15,6 @@ from app.payments.chains.chain_facts_service import get_native_asset, takes_invo
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.chains.service import ChainsService, present_asset, present_chain
-from app.payments.invoice_schedules.models import DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS
 from app.payments.invoices.enums import (
     SETTLED_BY_PAYMENT_STATUSES,
     InvoiceEventType,
@@ -43,26 +42,32 @@ from app.payments.static_deposit_addresses.models import (
 )
 from app.shared.decimal_amount_formatter import format_decimal_text
 
-SAMPLE_STATIC_DEPOSIT_ADDRESS_EVENT_TYPES = frozenset(StaticDepositAddressEventType).intersection(WebhookTestEventType)
-
-# Well-formed like every invoice id (``inv_`` and 22 base58 characters), fixed so a test is recognisable.
-SAMPLE_INVOICE_ID = "inv_TestSampLe7e57SampLe7e"
-SAMPLE_DEPOSIT_ADDRESS = "0x7E577e577e577E577e577E577E577E577e577E57"
-SAMPLE_PAYER_ADDRESS = "0xB0B0b0B0B0B0B0b0B0B0B0b0b0b0b0B0b0b0B0B0"
-SAMPLE_PAYMENT_HASH = "0x" + "7e57" * 16
-SAMPLE_SWEEP_HASH = "0x" + "5eef" * 16
-SAMPLE_STRAY_HASH = "0x" + "57a7" * 16
-SAMPLE_BLOCK_NUMBER = 78_000_000
-SAMPLE_FIAT_AMOUNT = Decimal(5)
-
 
 class SampleWebhookEventBuilder:
     """Builds the ``data`` of an account's test events."""
 
-    def __init__(self, *, chains_service: ChainsService, public_base_url: str, destination_address: str) -> None:
+    def __init__(
+        self,
+        *,
+        chains_service: ChainsService,
+        public_base_url: str,
+        destination_address: str,
+        deposit_address: str = "0x7E577e577e577E577e577E577E577E577e577E57",
+        payer_address: str = "0xB0B0b0B0B0B0B0b0B0B0B0b0b0b0b0B0b0b0B0B0",
+        payment_hash: str = "0x" + "7e57" * 16,
+        sweep_hash: str = "0x" + "5eef" * 16,
+        block_number: int = 78_000_000,
+        fiat_amount: Decimal = Decimal(5),
+    ) -> None:
         self.chains_service = chains_service
         self.public_base_url = public_base_url
         self.destination_address = destination_address
+        self.deposit_address = deposit_address
+        self.payer_address = payer_address
+        self.payment_hash = payment_hash
+        self.sweep_hash = sweep_hash
+        self.block_number = block_number
+        self.fiat_amount = fiat_amount
 
     def choose_sample_chain(self) -> EVMChainConfiguration:
         """The first EVM chain taking invoices, else the first EVM chain."""
@@ -77,12 +82,19 @@ class SampleWebhookEventBuilder:
         """A USD-pegged stablecoin when the chain has one, so the sample's amounts read as its 5 USD."""
         return next((asset for asset in chain.assets if asset.usd_peg), chain.assets[0])
 
-    def build_sample_invoice(self, event_type: WebhookTestEventType, *, now: datetime) -> InvoiceAccountResponse:
+    def build_sample_invoice(
+        self,
+        event_type: WebhookTestEventType,
+        *,
+        now: datetime,
+        # Well-formed like every invoice id (``inv_`` and 22 base58 characters), fixed so a test is recognisable.
+        invoice_id: str = "inv_TestSampLe7e57SampLe7e",
+    ) -> InvoiceAccountResponse:
         """The account view of the sample invoice as it stands right after ``event_type``."""
         chain = self.choose_sample_chain()
         asset = self.choose_sample_asset(chain)
         native_asset = get_native_asset(chain)
-        amount_due = SAMPLE_FIAT_AMOUNT
+        amount_due = self.fiat_amount
         received = {
             "invoice.payment_detected": Decimal(0),
             "invoice.underpaid": Decimal("2.5"),
@@ -117,10 +129,10 @@ class SampleWebhookEventBuilder:
         payments = (
             [
                 InvoicePublicPayment(
-                    transaction_hash=SAMPLE_PAYMENT_HASH,
-                    from_address=SAMPLE_PAYER_ADDRESS,
+                    transaction_hash=self.payment_hash,
+                    from_address=self.payer_address,
                     amount=format_decimal_text(payment_amount),
-                    block_number=SAMPLE_BLOCK_NUMBER,
+                    block_number=self.block_number,
                     is_final=payment_is_final,
                 )
             ]
@@ -130,7 +142,7 @@ class SampleWebhookEventBuilder:
         sweeps = {
             "invoice.swept": [
                 InvoiceSweep(
-                    transaction_hash=SAMPLE_SWEEP_HASH,
+                    transaction_hash=self.sweep_hash,
                     asset_symbol=asset.symbol,
                     amount=format_decimal_text(amount_due),
                     status=InvoiceSweepStatus.FINAL,
@@ -138,7 +150,7 @@ class SampleWebhookEventBuilder:
             ],
             "invoice.sweep_failed": [
                 InvoiceSweep(
-                    transaction_hash=SAMPLE_SWEEP_HASH, asset_symbol=None, amount=None, status=InvoiceSweepStatus.FAILED
+                    transaction_hash=self.sweep_hash, asset_symbol=None, amount=None, status=InvoiceSweepStatus.FAILED
                 )
             ],
             "invoice.late_payment": [
@@ -153,9 +165,9 @@ class SampleWebhookEventBuilder:
                 InvoicePublicStrayPayment(
                     asset_symbol=native_asset.symbol,
                     amount="12.5",
-                    from_address=SAMPLE_PAYER_ADDRESS,
-                    transaction_hash=SAMPLE_STRAY_HASH,
-                    block_number=SAMPLE_BLOCK_NUMBER,
+                    from_address=self.payer_address,
+                    transaction_hash="0x" + "57a7" * 16,
+                    block_number=self.block_number,
                     is_final=True,
                     is_swept=False,
                     refund_handling=StrayRefundHandling.RECEIVER_SETTLES,
@@ -167,16 +179,14 @@ class SampleWebhookEventBuilder:
         note = "Test event: nothing was paid"
         is_scheduled = event_type == InvoiceEventType.SCHEDULED_INVOICE_CREATED
         # A scheduled invoice waits a schedule's default lifetime, the longest an invoice may.
-        expires_at = created_at + (
-            timedelta(seconds=DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS) if is_scheduled else timedelta(minutes=30)
-        )
+        expires_at = created_at + (timedelta(hours=12) if is_scheduled else timedelta(minutes=30))
         sample_metadata: dict[str, JsonValue] = {"test": True, "plan": "premium"}
         # A scheduled invoice is made at its period's start.
         schedule_period_start = created_at.replace(microsecond=0) if is_scheduled else None
         order_id = f"test-plan-77-{created_at:%Y%m%d}" if is_scheduled else "test-order-1042"
         return InvoiceAccountResponse(
-            id=SAMPLE_INVOICE_ID,
-            url=f"{self.public_base_url}/i/{SAMPLE_INVOICE_ID}",
+            id=invoice_id,
+            url=f"{self.public_base_url}/i/{invoice_id}",
             status=status,
             is_partial_payment_accepted=False,
             has_late_payment=event_type == "invoice.late_payment",
@@ -185,14 +195,14 @@ class SampleWebhookEventBuilder:
             chain=present_chain(chain),
             asset=present_asset(asset, public_base_url=self.public_base_url),
             payment_options=[],
-            deposit_address=SAMPLE_DEPOSIT_ADDRESS,
+            deposit_address=self.deposit_address,
             amount_due=format_decimal_text(amount_due),
             amount_received=format_decimal_text(received),
             amount_remaining=format_decimal_text(remaining),
-            price=InvoicePrice(amount=f"{SAMPLE_FIAT_AMOUNT:.2f}", currency="USD"),
+            price=InvoicePrice(amount=f"{self.fiat_amount:.2f}", currency="USD"),
             estimated_value=EstimatedValue(
-                usd=f"{SAMPLE_FIAT_AMOUNT:.2f}",
-                eur=f"{SAMPLE_FIAT_AMOUNT * Decimal('0.86'):.2f}",
+                usd=f"{self.fiat_amount:.2f}",
+                eur=f"{self.fiat_amount * Decimal('0.86'):.2f}",
             ),
             quote=InvoiceQuote(asset_price_usd="1", expires_at=expires_at),
             note=note,
@@ -203,7 +213,7 @@ class SampleWebhookEventBuilder:
             payment_uri=build_payment_uri(
                 chain=chain,
                 asset=asset,
-                deposit_address=SAMPLE_DEPOSIT_ADDRESS,
+                deposit_address=self.deposit_address,
                 amount=int(remaining.scaleb(asset.decimals)),
                 note=note,
             ),
@@ -259,10 +269,10 @@ class SampleWebhookEventBuilder:
             customer_reference="test-customer-77",
             chain=present_chain(chain),
             asset_symbols=[asset.symbol],
-            address=SAMPLE_DEPOSIT_ADDRESS,
+            address=self.deposit_address,
             destination_address=self.destination_address,
             is_sweep_blocked=event_type == StaticDepositAddressEventType.SWEEP_FAILED,
-            total_received_usd=SAMPLE_FIAT_AMOUNT,
+            total_received_usd=self.fiat_amount,
             payment_count=2 if is_stray else 1,
             last_payment_at=paid_at,
             created_at=now - timedelta(days=3),
@@ -274,27 +284,27 @@ class SampleWebhookEventBuilder:
                 payment = DepositAddressPayment(
                     id="sdp_TestSampLe7e57StrayPay" if is_stray else "sdp_TestSampLe7e57SampLe7e",
                     asset_symbol=native_asset.symbol if is_stray else asset.symbol,
-                    amount="12.5" if is_stray else format_decimal_text(SAMPLE_FIAT_AMOUNT),
-                    value_usd=None if is_stray else SAMPLE_FIAT_AMOUNT,
+                    amount="12.5" if is_stray else format_decimal_text(self.fiat_amount),
+                    value_usd=None if is_stray else self.fiat_amount,
                     asset_price_usd=None if is_stray else Decimal(1),
                     is_credited=not is_stray,
                     uncredited_reason=UncreditedReason.WRONG_COIN if is_stray else None,
-                    transaction_hash=None if is_stray else SAMPLE_PAYMENT_HASH,
-                    from_address=None if is_stray else SAMPLE_PAYER_ADDRESS,
-                    block_number=SAMPLE_BLOCK_NUMBER,
+                    transaction_hash=None if is_stray else self.payment_hash,
+                    from_address=None if is_stray else self.payer_address,
+                    block_number=self.block_number,
                     created_at=paid_at,
                 )
                 detail = {"payment": payment.model_dump(mode="json")}
             case StaticDepositAddressEventType.SWEPT:
                 detail = {
-                    "sweep": DepositAddressSweep(transaction_hash=SAMPLE_SWEEP_HASH, status="final").model_dump(
+                    "sweep": DepositAddressSweep(transaction_hash=self.sweep_hash, status="final").model_dump(
                         mode="json"
                     )
                 }
             # A failed sweep, the only other deposit address event.
             case _:
                 detail = {
-                    "sweep": DepositAddressSweep(transaction_hash=SAMPLE_SWEEP_HASH, status="failed").model_dump(
+                    "sweep": DepositAddressSweep(transaction_hash=self.sweep_hash, status="failed").model_dump(
                         mode="json"
                     )
                 }
@@ -304,6 +314,6 @@ class SampleWebhookEventBuilder:
         """The ``data`` of a test event: a message for ``webhook.test``, else the sample its event type is about."""
         if event_type == WebhookTestEventType.WEBHOOK_TEST:
             return {"message": "A test event from Pay."}
-        if event_type in SAMPLE_STATIC_DEPOSIT_ADDRESS_EVENT_TYPES:
+        if event_type in StaticDepositAddressEventType:
             return self.build_sample_static_deposit_address_event_data(event_type, now=now)
         return {"invoice": self.build_sample_invoice(event_type, now=now).model_dump(mode="json")}

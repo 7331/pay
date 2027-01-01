@@ -2,8 +2,6 @@
 ``PAY_SWEEPER_PRIVATE_KEYS_<CHAIN>`` the sweepers, with commas between them. A leaked key loses
 what it holds and at most a day's allowance from the treasury Safe, never a deposit."""
 
-from datetime import timedelta
-
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from pydantic import Field, SecretStr, create_model
@@ -11,14 +9,9 @@ from pydantic_settings import BaseSettings, EnvSettingsSource, SettingsConfigDic
 
 from app.payments.chains.enums import OperatorKeyRole
 
-NATIVE_TRANSFER_GAS = 21_000
-TOP_UP_RETRY_AFTER_FAILURE = timedelta(minutes=30)
-
-
-OPERATOR_KEY_VARIABLE_PREFIXES = ("PAY_OPERATOR_PRIVATE_KEY_", "PAY_SWEEPER_PRIVATE_KEYS_")
-
 # The anvil forks' chain keys (Polygon's, and Arbitrum One's since 2026-10-14): the only chains a test-only hook is read
 # for.
+# constant: three domains guard their test-only hooks with it, so no environment may widen it
 LOCAL_FORK_CHAIN_KEYS = frozenset({"local_fork", "local_arbitrum_fork"})
 
 
@@ -95,7 +88,9 @@ def find_set_operator_key_variable_names() -> list[str]:
     return sorted(
         name
         for name, value in environment_variables.items()
-        if name.startswith(OPERATOR_KEY_VARIABLE_PREFIXES) and value is not None and value.strip()
+        if name.startswith(("PAY_OPERATOR_PRIVATE_KEY_", "PAY_SWEEPER_PRIVATE_KEYS_"))
+        and value is not None
+        and value.strip()
     )
 
 

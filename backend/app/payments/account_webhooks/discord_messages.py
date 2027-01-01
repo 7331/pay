@@ -10,28 +10,6 @@ from pydantic_core import to_json
 
 from app.payments.account_events.models import AccountEventResponse
 
-# The titles of frontend invoice_descriptions.ts accountEventTitles, for the events a webhook sends.
-INVOICE_EVENT_TITLES = {
-    "invoice.payment_detected": "Payment seen",
-    # XMR only.
-    "invoice.seen": "Payment seen, waiting for a block",
-    "invoice.payment_held": "Payment held up: the nodes disagree. The operator checks it.",
-    "invoice.underpaid": "Underpaid",
-    "invoice.paid": "Paid",
-    "invoice.overpaid": "Overpaid",
-    "invoice.expired": "Expired",
-    "invoice.cancelled": "Cancelled",
-    "invoice.swept": "Sent to your wallet",
-    "invoice.sweep_failed": "Sending to your wallet failed",
-    "invoice.late_payment": "Late payment",
-    "invoice.stray_payment": "Wrong coin received",
-    "invoice.refunded": "Refunded",
-    "refund.waiting_for_float": "Refund waiting for float",
-    "refund.needs_owner": "Refund needs the operator",
-    "schedule.invoice_created": "Scheduled invoice made",
-}
-PAID_INVOICE_STATUSES = {"paid", "overpaid"}
-
 
 def read_data_text(data: JsonValue, *path: str) -> str:
     """The string at that path of an event's data, else ""."""
@@ -94,7 +72,7 @@ def describe_invoice_amount(event_data: JsonValue) -> str:
 
 def describe_received_amount(event_data: JsonValue) -> str:
     """``2.00 of 5.00 USDC received`` while money is arriving or short; "" once paid or before any arrived."""
-    if read_data_text(event_data, "invoice", "status") in PAID_INVOICE_STATUSES:
+    if read_data_text(event_data, "invoice", "status") in {"paid", "overpaid"}:
         return ""
     amount_received = read_data_text(event_data, "invoice", "amount_received")
     amount_due = read_data_text(event_data, "invoice", "amount_due")
@@ -122,7 +100,26 @@ def describe_stray_payments(event_data: JsonValue) -> str:
 
 
 def build_discord_invoice_event_content(account_event: AccountEventResponse, *, note_maximum_length: int = 300) -> str:
-    title = INVOICE_EVENT_TITLES.get(account_event.type, account_event.type)
+    # The titles of frontend invoice_descriptions.ts accountEventTitles, for the events a webhook sends.
+    title = {
+        "invoice.payment_detected": "Payment seen",
+        # XMR only.
+        "invoice.seen": "Payment seen, waiting for a block",
+        "invoice.payment_held": "Payment held up: the nodes disagree. The operator checks it.",
+        "invoice.underpaid": "Underpaid",
+        "invoice.paid": "Paid",
+        "invoice.overpaid": "Overpaid",
+        "invoice.expired": "Expired",
+        "invoice.cancelled": "Cancelled",
+        "invoice.swept": "Sent to your wallet",
+        "invoice.sweep_failed": "Sending to your wallet failed",
+        "invoice.late_payment": "Late payment",
+        "invoice.stray_payment": "Wrong coin received",
+        "invoice.refunded": "Refunded",
+        "refund.waiting_for_float": "Refund waiting for float",
+        "refund.needs_owner": "Refund needs the operator",
+        "schedule.invoice_created": "Scheduled invoice made",
+    }.get(account_event.type, account_event.type)
     line_parts = [f"**{title}**: {describe_invoice_amount(account_event.data)}"]
     if account_event.type == "invoice.stray_payment":
         line_parts.append(describe_stray_payments(account_event.data))

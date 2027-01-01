@@ -27,12 +27,6 @@ from app.infrastructure.postgres.base import Base, BaseUnits, build_postgres_enu
 from app.payments.invoices.enums import InvoiceStatus, MoneroCrossCheckState
 from app.shared.configuration import EVM_ADDRESS_LENGTH, EVM_HASH_LENGTH
 
-# The address columns an XMR invoice writes (its subaddress and its receiver's primary address). A
-# standard address or a subaddress is 95 characters, an integrated address 106
-# (https://docs.getmonero.org/public-address/standard-address/): the column takes the longest Monero address.
-MONERO_ADDRESS_COLUMN_LENGTH = 106
-MONERO_HASH_LENGTH = 64
-
 
 class Invoice(Base):
     __tablename__ = "invoices"
@@ -123,8 +117,11 @@ class Invoice(Base):
     # None until the payer picks a (chain, asset) pair on an invoice offering several chains: the deposit is that
     # chain's factory's clone for the salt and destination. Never set to a placeholder, never shown
     # or scanned while None; read it through ``invoice_rules.require_deposit_address`` wherever a coin is picked.
-    deposit_address: Mapped[str | None] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH), unique=True)
-    destination_address: Mapped[str] = mapped_column(String(MONERO_ADDRESS_COLUMN_LENGTH))
+    # An XMR invoice writes its subaddress here and its receiver's primary address below. A standard address or a
+    # subaddress is 95 characters, an integrated address 106
+    # (https://docs.getmonero.org/public-address/standard-address/): both columns take the longest Monero address.
+    deposit_address: Mapped[str | None] = mapped_column(String(106), unique=True)
+    destination_address: Mapped[str] = mapped_column(String(106))
     # A Monero invoice's subaddress minor of its wallet (major index 1, minors from 1, never reused) and the wallet it
     # was made with; None on every EVM invoice. No ORM foreign key to the wallet's model (monero_wallets is its own
     # domain); the database's own is in migration 0023.
@@ -304,13 +301,14 @@ class MoneroPayment(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     chain_key: Mapped[str] = mapped_column(String(32))
     invoice_id: Mapped[str] = mapped_column(ForeignKey("invoices.id"))
-    txid: Mapped[str] = mapped_column(String(MONERO_HASH_LENGTH))
-    output_public_key: Mapped[str] = mapped_column(String(MONERO_HASH_LENGTH))
+    # A Monero hash or key is 32 bytes, 64 hex digits without a 0x.
+    txid: Mapped[str] = mapped_column(String(64))
+    output_public_key: Mapped[str] = mapped_column(String(64))
     output_index: Mapped[int] = mapped_column(Integer)
     amount_piconero: Mapped[int] = mapped_column(BaseUnits)
     # None while the transaction is only in the pool.
     block_height: Mapped[int | None] = mapped_column(BigInteger)
-    block_hash: Mapped[str | None] = mapped_column(String(MONERO_HASH_LENGTH))
+    block_hash: Mapped[str | None] = mapped_column(String(64))
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     in_pool: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     double_spend_seen: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
@@ -336,5 +334,5 @@ class MoneroScanCursor(Base):
     chain_key: Mapped[str] = mapped_column(String(32), primary_key=True)
     scanned_height: Mapped[int] = mapped_column(BigInteger)
     # None while the loop follows the tip with no wallet to scan for (no block fetched, so no hash known).
-    scanned_block_hash: Mapped[str | None] = mapped_column(String(MONERO_HASH_LENGTH))
+    scanned_block_hash: Mapped[str | None] = mapped_column(String(64))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

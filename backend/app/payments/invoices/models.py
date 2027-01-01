@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, Secret
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.payments.accounts.models import InvoiceSellerSupportContact
+from app.payments.accounts.models import EVMAddressText, InvoiceSellerSupportContact
 from app.payments.chains.enums import MoneroNetwork
 from app.payments.chains.models import (
     AccuracyPercent,
@@ -18,7 +18,6 @@ from app.payments.chains.models import (
     InvoiceChain,
     InvoiceLifetimeSeconds,
 )
-from app.payments.invoices.configuration import MAXIMUM_INVOICE_ASSETS
 from app.payments.invoices.enums import (
     FiatCurrency,
     InvoiceStatus,
@@ -364,25 +363,19 @@ class SenderlessStrayPayment(BaseModel):
     final: bool
 
 
-ADDRESS_PATTERN = r"^0x[0-9a-fA-F]{40}$"
-DECIMAL_TEXT_PATTERN = r"^[0-9]+(\.[0-9]+)?$"
+DecimalAmountText = Annotated[str, Field(pattern=r"^[0-9]+(\.[0-9]+)?$", max_length=40)]
 # The asset symbol columns are 16 characters.
 AssetSymbol = Annotated[str, Field(min_length=1, max_length=16)]
+# Room for the whole asset list of chains.toml (10 on Polygon, 2026-10-11) and a few more.
+AssetSymbols = Annotated[list[AssetSymbol], Field(min_length=1, max_length=16)]
 # The chain key columns are 32 characters.
 ChainID = Annotated[str, Field(min_length=1, max_length=32)]
 # The networks offered, in order, each with its exact coins (at least one) or null for the network's default coins.
 AcceptedAssets = Annotated[
-    dict[ChainID, Annotated[list[AssetSymbol], Field(min_length=1, max_length=MAXIMUM_INVOICE_ASSETS)] | None],
+    dict[ChainID, AssetSymbols | None],
     # Every enabled EVM chain, with room for more.
     Field(min_length=1, max_length=8),
 ]
-ACCEPTED_ASSETS_DESCRIPTION = (
-    "The networks the payer picks from, in order, each with its coins, or null for the network's default coins: the"
-    " account's saved ones, or on a coin-priced invoice that coin. Left out or null, every enabled EVM network with its"
-    " default coins. A coin-priced invoice takes exactly one network and that one coin."
-)
-
-
 # The account's own keys and values, sent back on its reads and webhooks only; never shown to the payer. At most 50 keys
 # of 40 characters, near Stripe's limits (https://docs.stripe.com/api/metadata); ``check_metadata`` checks the values.
 InvoiceMetadata = Annotated[
@@ -394,14 +387,14 @@ InvoiceMetadata = Annotated[
 class InvoicePriceRequest(APIRequest):
     """What an invoice asks: an amount in ``USD`` or ``EUR``, or in a coin by its symbol (in any case)."""
 
-    amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
+    amount: DecimalAmountText
     currency: str = Field(min_length=3, max_length=16)
 
 
 class InvoiceTermsRequest(APIRequest):
     """Terms an account can set on a single invoice, a schedule or a quantity link."""
 
-    destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
+    destination_address: EVMAddressText | None = None
     allow_contract_destination: bool = False
     note: MultilineText = Field(default="", max_length=500)
     lifetime_seconds: InvoiceLifetimeSeconds | None = None
@@ -414,7 +407,13 @@ class InvoiceTemplateRequest(InvoiceTermsRequest):
     """What an account asks for once or on every period of a schedule."""
 
     price: InvoicePriceRequest
-    accepted_assets: AcceptedAssets | None = Field(default=None, description=ACCEPTED_ASSETS_DESCRIPTION)
+    accepted_assets: AcceptedAssets | None = Field(
+        default=None,
+        description="The networks the payer picks from, in order, each with its coins, or null for the network's"
+        " default coins: the account's saved ones, or on a coin-priced invoice that coin. Left out or null, every"
+        " enabled EVM network with its default coins. A coin-priced invoice takes exactly one network and that one"
+        " coin.",
+    )
     success_url: str | None = Field(default=None, max_length=2048)
     # The account webhook's secret signs the events sent here too.
     callback_url: str | None = Field(default=None, min_length=1, max_length=2048)
@@ -432,7 +431,7 @@ class CreateInvoiceRequest(InvoiceTemplateRequest):
 class PublicInvoicePriceRequest(APIRequest):
     """What a public invoice asks, in USD only."""
 
-    amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
+    amount: DecimalAmountText
     currency: Literal[FiatCurrency.USD]
 
 
@@ -447,7 +446,7 @@ class CreatePublicInvoiceRequest(APIRequest):
         description="The networks the payer picks from, in order, each with its coins, or null for every coin of the"
         " network. Left out or null, every enabled EVM network with every coin.",
     )
-    destination_address: str | None = Field(default=None, pattern=ADDRESS_PATTERN)
+    destination_address: EVMAddressText | None = None
     note: MultilineText = Field(default="", max_length=500)
 
 
@@ -466,9 +465,9 @@ class RefundRequestRequest(APIRequest):
 
 class AccountRefundRequest(APIRequest):
     # The payer to refund: an address that sent money to the invoice.
-    to_address: str = Field(pattern=ADDRESS_PATTERN)
+    to_address: EVMAddressText
     # In the invoice's coin.
-    amount: str = Field(pattern=DECIMAL_TEXT_PATTERN, max_length=40)
+    amount: DecimalAmountText
 
 
 class InvoicePrice(APIResponse):

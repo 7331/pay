@@ -152,6 +152,8 @@ class AccountEventRepository:
         committed, so an id taken before a lower one commits is still found later: nothing here orders by a high-water
         mark."""
         claimable_event_ids = (
+            # library: the event row is itself the outbox, written in the transaction of the change it describes
+            # and claimed in the one that queues its deliveries. `pgqueuer` would keep a second row per event.
             select(AccountEvent.id)
             .where(AccountEvent.webhook_claimed_at.is_(None))
             .order_by(AccountEvent.id)

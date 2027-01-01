@@ -23,10 +23,6 @@ from app.payments.chains.models import (
     TreasuryConfiguration,
 )
 
-CHAINS_FILE = Path(__file__).resolve().parents[3] / "chains.toml"
-SUPPORTED_FINALITY_TAG = "finalized"
-MONERO_ASSET_SYMBOL = "XMR"
-
 
 def is_private_or_encrypted(node_url: str) -> bool:
     """A trusted node is believed alone, so nobody on the way may change its answers: https, or a host no public
@@ -42,9 +38,14 @@ def is_private_or_encrypted(node_url: str) -> bool:
         return "." not in parsed_url.hostname
 
 
+def read_chain_tables() -> dict[str, dict[str, object]]:
+    chains_file = Path(__file__).resolve().parents[3] / "chains.toml"
+    return tomllib.loads(chains_file.read_text())["chains"]
+
+
 def read_enabled_chains() -> list[ChainConfiguration]:
     """The enabled chains, in ``PAY_ENABLED_CHAINS`` order; an unknown key fails the start."""
-    tables = tomllib.loads(CHAINS_FILE.read_text())["chains"]
+    tables = read_chain_tables()
     enabled_keys = list_enabled_keys()
     if unknown_keys := [key for key in enabled_keys if key not in tables]:
         raise ValueError(f"PAY_ENABLED_CHAINS names unknown chains {unknown_keys} (known: {sorted(tables)})")
@@ -57,7 +58,7 @@ def read_switched_off_chains() -> list[ChainConfiguration]:
     enabled_keys = list_enabled_keys()
     return [
         read_chain(key, table=dict(table), overrides=ChainEnvironmentOverrides())
-        for key, table in tomllib.loads(CHAINS_FILE.read_text())["chains"].items()
+        for key, table in read_chain_tables().items()
         if key not in enabled_keys
     ]
 
@@ -104,8 +105,8 @@ def read_evm_chain(
             f"chains.{chain_key}: seconds_per_block must be above 0 and expected_finality_seconds not below"
         )
     raise_if_nodes_cannot_confirm_money(chain)
-    if chain.finality_tag != SUPPORTED_FINALITY_TAG:
-        raise ValueError(f"chains.{chain_key}: only finality_tag = {SUPPORTED_FINALITY_TAG!r} is supported")
+    if chain.finality_tag != "finalized":
+        raise ValueError(f"chains.{chain_key}: only finality_tag = 'finalized' is supported")
     if sum(asset.token_address is None for asset in chain.assets) != 1:
         raise ValueError(f"chains.{chain_key}: exactly one asset must be the native coin")
     if len({asset.symbol.casefold() for asset in chain.assets}) != len(chain.assets):
@@ -137,6 +138,7 @@ def read_monero_chain(
     *,
     table: dict[str, object],
     overrides: ChainEnvironmentOverrides,
+    monero_asset_symbol: str = "XMR",
     monero_asset_decimals: int = 12,
     minimum_monero_node_operators: int = 2,
 ) -> MoneroChainConfiguration:
@@ -159,10 +161,10 @@ def read_monero_chain(
     )
     if not trusted_nodes and len({node.operator for node in chain.nodes}) < minimum_monero_node_operators:
         raise ValueError(f"chains.{chain_key}: nodes must come from at least {minimum_monero_node_operators} operators")
-    if len(chain.assets) != 1 or chain.assets[0].symbol != MONERO_ASSET_SYMBOL:
-        raise ValueError(f"chains.{chain_key}: the one asset of a Monero chain is {MONERO_ASSET_SYMBOL}")
+    if len(chain.assets) != 1 or chain.assets[0].symbol != monero_asset_symbol:
+        raise ValueError(f"chains.{chain_key}: the one asset of a Monero chain is {monero_asset_symbol}")
     if chain.assets[0].decimals != monero_asset_decimals or chain.assets[0].token_address is not None:
-        raise ValueError(f"chains.{chain_key}: {MONERO_ASSET_SYMBOL} has {monero_asset_decimals} decimals, no token")
+        raise ValueError(f"chains.{chain_key}: {monero_asset_symbol} has {monero_asset_decimals} decimals, no token")
     if not chain.price_rpc_urls:
         raise ValueError(f"chains.{chain_key}: a Monero chain is priced over price_rpc_urls")
     if chain.confirmations_final < 1:

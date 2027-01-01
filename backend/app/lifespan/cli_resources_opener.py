@@ -13,8 +13,6 @@ from app.payments.chains.service import ChainsService
 from app.payments.invoices.wiring_models import InvoiceWiring
 from app.shared.configuration import read_application_settings
 
-DATABASE_POOL_SIZE = 1
-
 
 async def open_invoice_wiring(
     exit_stack: AsyncExitStack, *, invoice_wiring_opener: InvoiceWiringOpener
@@ -38,7 +36,7 @@ async def open_cli_invoice_resources() -> AsyncGenerator[CLIInvoiceResources]:
             exit_stack,
             application_settings=application_settings,
             application_name="pay-cli",
-            pool_size=DATABASE_POOL_SIZE,
+            pool_size=1,
         )
         yield CLIInvoiceResources(
             database=database,
@@ -55,7 +53,7 @@ async def open_cli_database() -> AsyncGenerator[CLIDatabaseResources]:
     database = Database(
         application_settings.database_url,
         application_name="pay-cli",
-        pool_size=DATABASE_POOL_SIZE,
+        pool_size=1,
     )
     try:
         await database.assert_at_head()

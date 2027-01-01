@@ -3,8 +3,6 @@
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-CUSTOMER_REFERENCE_MAXIMUM_LENGTH = 128
-
 
 class StaticDepositAddressSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="PAY_", extra="ignore")

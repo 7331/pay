@@ -5,7 +5,7 @@ accounts."""
 from collections.abc import AsyncIterable, AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, Header, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import JsonValue, SecretStr
 
@@ -37,7 +37,7 @@ from app.payments.accounts.router import FRESH_PASSKEY_CHECK_ERRORS, start_sessi
 from app.shared.configuration import API_PREFIX
 from app.shared.enums import RequestErrorCode
 from app.shared.openapi_error_responses import describe_error_responses
-from app.shared.path_parameters import NO_STORE_HEADERS, AccountPasskeyIDPath
+from app.shared.path_parameters import NO_STORE_HEADERS, AccountPasskeyIDPath, PageCursor, PageLimit
 
 account_events_router = APIRouter(prefix=API_PREFIX)
 
@@ -52,14 +52,6 @@ def get_account_event_service(session: DatabaseSession, *, resources: ResourcesD
 
 AccountEventServiceDependency = Annotated[AccountEventService, Depends(get_account_event_service)]
 
-ACCOUNT_EVENT_STREAM_DESCRIPTION = (
-    "A text/event-stream of two event names. `account_event`: `data` is an AccountEventResponse as JSON and `id` its event "
-    "id (`evt_...`); send the last one back as `Last-Event-ID` to resume after it (an unknown one starts over, as a "
-    "first connect; one that is not an `evt_` id gets `caught_up` at once, with no backlog). `caught_up`: sent once "
-    'the backlog is out, `data` is `{"latest_event_id": <id or null>}` and `retry` the reconnect delay in '
-    "milliseconds. Comment lines keep the connection alive."
-)
-
 
 @account_events_router.get(
     "/events",
@@ -71,8 +63,8 @@ async def list_account_events(
     response: Response,
     account_access: AccountOrAPITokenAccessDependency,
     account_event_service: AccountEventServiceDependency,
-    cursor: str | None = Query(default=None, max_length=200),
-    limit: int = Query(default=50, ge=1, le=200),
+    cursor: PageCursor = None,
+    limit: PageLimit = 50,
 ) -> AccountEventPageResponse:
     """The account's events, newest first; ``next_cursor`` gives the older page. By API token only the events the
     account webhook sends: never ``operator.alert`` or an ``account.*`` event, which name the operator's problems or
@@ -91,7 +83,13 @@ async def hold_account_event_stream_slot(
 @account_events_router.get(
     "/events/stream",
     response_class=EventSourceResponse,
-    response_description=ACCOUNT_EVENT_STREAM_DESCRIPTION,
+    response_description=(
+        "A text/event-stream of two event names. `account_event`: `data` is an AccountEventResponse as JSON and `id` its"
+        " event id (`evt_...`); send the last one back as `Last-Event-ID` to resume after it (an unknown one starts over,"
+        " as a first connect; one that is not an `evt_` id gets `caught_up` at once, with no backlog). `caught_up`: sent"
+        ' once the backlog is out, `data` is `{"latest_event_id": <id or null>}` and `retry` the reconnect delay in'
+        " milliseconds. Comment lines keep the connection alive."
+    ),
     dependencies=[Depends(hold_account_event_stream_slot)],
     tags=["events"],
 )

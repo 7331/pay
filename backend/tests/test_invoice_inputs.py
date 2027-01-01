@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-import os
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -17,10 +16,10 @@ from app.shared.configuration import read_application_settings
 
 class ConfigurationTests(TestCase):
     def test_operator_accounts_preserve_order_and_bigint_range(self) -> None:
-        with patch.dict(os.environ, {"PAY_INVOICE_SALT_SEED": "ab" * 32}, clear=True):
+        with patch.dict("os.environ", {"PAY_INVOICE_SALT_SEED": "ab" * 32}, clear=True):
             self.assertIsNone(find_operator_alert_account_id(read_invoice_settings()))
-            os.environ["PAY_OPERATOR_ACCOUNT_IDS"] = " 07, , 2, 9223372036854775807,"
-            settings = read_invoice_settings()
+            with patch.dict("os.environ", {"PAY_OPERATOR_ACCOUNT_IDS": " 07, , 2, 9223372036854775807,"}):
+                settings = read_invoice_settings()
             self.assertEqual(settings.operator_account_ids, (7, 2, 2**63 - 1))
             self.assertEqual(find_operator_alert_account_id(settings), 7)
 
@@ -29,29 +28,31 @@ class ConfigurationTests(TestCase):
             with (
                 self.subTest(value=value),
                 patch.dict(
-                    os.environ, {"PAY_INVOICE_SALT_SEED": "ab" * 32, "PAY_OPERATOR_ACCOUNT_IDS": value}, clear=True
+                    "os.environ", {"PAY_INVOICE_SALT_SEED": "ab" * 32, "PAY_OPERATOR_ACCOUNT_IDS": value}, clear=True
                 ),
                 self.assertRaisesRegex(ValueError, "PAY_OPERATOR_ACCOUNT_IDS"),
             ):
                 read_invoice_settings()
 
     def test_public_origin_is_checked_and_trimmed_at_startup(self) -> None:
-        with patch.dict(os.environ, {"DATABASE_URL": "local", "REDIS_URL": "local"}, clear=True):
-            os.environ["PAY_PUBLIC_BASE_URL"] = " HTTP://localhost:18080/// "
-            self.assertEqual(read_application_settings().public_base_url, "HTTP://localhost:18080")
+        with patch.dict("os.environ", {"DATABASE_URL": "local", "REDIS_URL": "local"}, clear=True):
+            with patch.dict("os.environ", {"PAY_PUBLIC_BASE_URL": " HTTP://localhost:18080/// "}):
+                self.assertEqual(read_application_settings().public_base_url, "HTTP://localhost:18080")
             for value in ("https://", "https://[", "https://:8080", "ftp://shop.example"):
-                os.environ["PAY_PUBLIC_BASE_URL"] = value
-                with self.subTest(value=value), self.assertRaises(ValueError):
+                with (
+                    self.subTest(value=value),
+                    patch.dict("os.environ", {"PAY_PUBLIC_BASE_URL": value}),
+                    self.assertRaises(ValueError),
+                ):
                     read_application_settings()
 
     def test_billing_interval_defaults_to_fifteen_seconds(self) -> None:
-        with patch.dict(os.environ, clear=True):
+        with patch.dict("os.environ", clear=True):
             self.assertEqual(InvoiceScheduleSettings().scheduled_invoice_pass_interval_seconds, 15)
             interval_setting = "PAY_SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS"
-            os.environ[interval_setting] = "1"
-            self.assertEqual(InvoiceScheduleSettings().scheduled_invoice_pass_interval_seconds, 1)
-            os.environ[interval_setting] = "0"
-            with self.assertRaises(ValidationError):
+            with patch.dict("os.environ", {interval_setting: "1"}):
+                self.assertEqual(InvoiceScheduleSettings().scheduled_invoice_pass_interval_seconds, 1)
+            with patch.dict("os.environ", {interval_setting: "0"}), self.assertRaises(ValidationError):
                 InvoiceScheduleSettings()
 
 
@@ -121,7 +122,7 @@ class InvoiceInputTests(TestCase):
         self.assertNotIn(key, request.model_dump_json())
         self.assertEqual(request.private_view_key.get_secret_value(), key)
         schema = SetMoneroWalletRequest.model_json_schema()["properties"]["private_view_key"]
-        self.assertIs(schema["writeOnly"], True)
+        self.assertTrue(schema["writeOnly"])
         self.assertEqual(schema["format"], "password")
         for invalid in (key[:-1], key + "\n", "z" * 64):
             with self.subTest(), self.assertRaises(ValidationError):

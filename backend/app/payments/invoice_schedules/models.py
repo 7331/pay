@@ -4,15 +4,9 @@ from datetime import datetime
 
 from pydantic import Field, JsonValue
 
-from app.payments.chains.configuration import MAXIMUM_INVOICE_LIFETIME_SECONDS
 from app.payments.invoice_schedules.enums import ScheduleInterval, ScheduleStatus
 from app.payments.invoices.models import InvoicePrice, InvoiceTemplateRequest
 from app.shared.models import APIResponse, IdentifierText
-
-# The payer gets the link from the account's server, not at checkout, so where the schedule sets no window a scheduled
-# invoice waits the longest an invoice may (12 hours), whatever the account's per-network window says;
-# `replace_expired` on `POST /invoices` makes a new one after.
-DEFAULT_SCHEDULED_INVOICE_LIFETIME_SECONDS = MAXIMUM_INVOICE_LIFETIME_SECONDS
 
 
 class CreateScheduleRequest(InvoiceTemplateRequest):

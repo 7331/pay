@@ -3,7 +3,6 @@ still reads as it was, without asking anyone to pay."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
-import os
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -26,19 +25,14 @@ from app.payments.invoices.offered_chains import InvoiceOffers
 from app.payments.invoices.service import InvoiceService
 from app.payments.invoices.tables import Invoice, InvoicePayment, MoneroPayment
 
-DEPOSIT_ADDRESS = "0x" + "11" * 20
-RECEIVER_ADDRESS = "0x" + "22" * 20
-PAYMENT_HASH = "0x" + "33" * 32
-NOW = datetime(2026, 12, 31, tzinfo=UTC)
-
 
 def read_chains(enabled_chains: str, **overrides: str) -> ChainsService:
-    with patch.dict(os.environ, {"PAY_ENABLED_CHAINS": enabled_chains, **overrides}, clear=True):
+    with patch.dict("os.environ", {"PAY_ENABLED_CHAINS": enabled_chains, **overrides}, clear=True):
         return ChainsService(chains=read_enabled_chains(), switched_off_chains=read_switched_off_chains())
 
 
 def build_wiring(chains_service: ChainsService) -> Mock:
-    with patch.dict(os.environ, {"PAY_INVOICE_SALT_SEED": "ab" * 32}, clear=True):
+    with patch.dict("os.environ", {"PAY_INVOICE_SALT_SEED": "ab" * 32}, clear=True):
         invoice_settings = read_invoice_settings()
     return Mock(
         chains_service=chains_service,
@@ -93,7 +87,7 @@ class AccountNetworksTests(IsolatedAsyncioTestCase):
         self.account_access = AccountAccess(
             account_id=1,
             username="shop",
-            payout_address=RECEIVER_ADDRESS,
+            payout_address="0x" + "22" * 20,
             account_session_id=1,
             account_passkey_id=1,
             accepted_asset_symbols_by_chain={"polygon": ["USDC"], "arbitrum": ["ETH", "USDC"]},
@@ -162,6 +156,11 @@ class AccountNetworksTests(IsolatedAsyncioTestCase):
 
 
 class SwitchedOffInvoiceTests(IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.deposit_address = "0x" + "11" * 20
+        self.receiver_address = "0x" + "22" * 20
+        self.now = datetime(2026, 12, 31, tzinfo=UTC)
+
     def build_invoice(
         self, status: InvoiceStatus, *, chain_key: str = "polygon", asset_symbol: str = "USDC"
     ) -> Invoice:
@@ -176,8 +175,8 @@ class SwitchedOffInvoiceTests(IsolatedAsyncioTestCase):
             assets=[asset_symbol],
             offered_assets_by_chain={chain_key: [asset_symbol]},
             asset_symbol=asset_symbol if is_picked else None,
-            deposit_address=DEPOSIT_ADDRESS if is_picked else None,
-            destination_address=RECEIVER_ADDRESS,
+            deposit_address=self.deposit_address if is_picked else None,
+            destination_address=self.receiver_address,
             crypto_amount_base_units=5_000_000,
             amount_due_base_units=5_000_000,
             received_base_units=5_000_000 if status == InvoiceStatus.PAID else 0,
@@ -186,9 +185,9 @@ class SwitchedOffInvoiceTests(IsolatedAsyncioTestCase):
             latest_reading_block_number=20,
             note="",
             accuracy_percent=Decimal("1.0"),
-            created_at=NOW,
-            updated_at=NOW,
-            closed_at=NOW if status == InvoiceStatus.PAID else None,
+            created_at=self.now,
+            updated_at=self.now,
+            closed_at=self.now if status == InvoiceStatus.PAID else None,
         )
 
     async def present(
@@ -223,16 +222,17 @@ class SwitchedOffInvoiceTests(IsolatedAsyncioTestCase):
         return present_public_invoice(snapshot)
 
     def build_payment(self) -> InvoicePayment:
+        payment_hash = "0x" + "33" * 32
         return InvoicePayment(
             invoice_id="inv_1",
-            transaction_hash=PAYMENT_HASH,
+            transaction_hash=payment_hash,
             log_index=0,
             transaction_index=0,
-            sender=RECEIVER_ADDRESS,
+            sender=self.receiver_address,
             sender_has_code=False,
             amount_base_units=5_000_000,
             block_number=10,
-            block_hash=PAYMENT_HASH,
+            block_hash=payment_hash,
             final=True,
         )
 
@@ -261,7 +261,7 @@ class SwitchedOffInvoiceTests(IsolatedAsyncioTestCase):
                 self.assertIsNone(shown.deposit_address)
                 self.assertIsNone(shown.payment_uri)
                 back_on = await self.present(open_invoice, enabled_chains="polygon")
-                self.assertEqual(back_on.deposit_address, DEPOSIT_ADDRESS)
+                self.assertEqual(back_on.deposit_address, self.deposit_address)
                 self.assertIsNotNone(back_on.payment_uri)
 
     async def test_a_choice_is_off_only_once_every_offered_network_is(self) -> None:
@@ -277,7 +277,7 @@ class SwitchedOffInvoiceTests(IsolatedAsyncioTestCase):
         invoice = self.build_invoice(InvoiceStatus.PAID, chain_key="monero", asset_symbol="XMR")
         invoice.received_base_units = invoice.amount_due_base_units = 10**12
         monero_payment = MoneroPayment(
-            invoice_id="inv_1", txid="44" * 32, amount_piconero=10**12, block_height=5, first_seen_at=NOW
+            invoice_id="inv_1", txid="44" * 32, amount_piconero=10**12, block_height=5, first_seen_at=self.now
         )
         with patch("app.payments.invoices.invoice_presenter.is_credited", return_value=True):
             with_network = await self.present(invoice, enabled_chains="monero", monero_payments=[monero_payment])

@@ -20,8 +20,6 @@ from app.payments.invoices.models import DepositRecoveryRequest, InvoicePaymentT
 from app.payments.invoices.wiring_models import InvoiceWiring
 from app.shared.enums import RequestErrorCode
 
-INVOICE_ID_PATTERN = r"inv_[0-9A-Za-z]+"
-
 
 class EVMDepositService:
     """Built on the process's invoice wiring alone: chains, their RPC clients and factories, and the seed."""
@@ -132,7 +130,7 @@ class EVMDepositService:
     async def recover_deposit(self, recovery_request: DepositRecoveryRequest) -> RecoveredDeposit:
         """``recover-deposit``: a deposit found again when Postgres is lost, from the invoice id and the seed, with its
         balances. It sends nothing and needs no database."""
-        if not re.fullmatch(INVOICE_ID_PATTERN, recovery_request.invoice_id):
+        if not re.fullmatch(r"inv_[0-9A-Za-z]+", recovery_request.invoice_id):
             raise ValueError("invoice id: inv_ followed by letters and digits")
         if not is_address(recovery_request.destination_address):
             raise ValueError("destination: a 0x address is required")

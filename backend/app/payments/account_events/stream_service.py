@@ -1,7 +1,7 @@
 """Feeds every open event stream of this process from one shared poller, and caps open streams per session in Redis.
 We poll because Postgres loses a NOTIFY while nobody listens, so the same catch-up read would be needed anyway
 (https://www.postgresql.org/docs/current/sql-notify.html). An event can be saved after one with a higher id, so each
-read goes back ``LATE_COMMIT_WINDOW`` and skips what was already sent."""
+read goes back ``late_commit_window`` and skips what was already sent."""
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
@@ -29,26 +29,6 @@ from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-EVENTS_PER_POLL = 200
-# Ids are taken at insert and committed later, so a lower id can appear after a higher one was sent: every read
-# re-reads this window and skips what it already sent.
-LATE_COMMIT_WINDOW = timedelta(minutes=2)
-
-# KEYS[1] = the session's sorted set. ARGV: [1] the stream's slot id, [2] lease (ms), [3] most open streams, [4] 1 to
-# claim a slot (not past the cap), 0 to renew one (re-added if it lapsed). Returns 1 when the slot is held, else 0.
-CLAIM_OR_RENEW_STREAM_SLOT_LUA = """
-local server_time = redis.call('TIME')
-local now = tonumber(server_time[1]) * 1000 + math.floor(tonumber(server_time[2]) / 1000)
-local lease = tonumber(ARGV[2])
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-if ARGV[4] == '1' and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
-  return 0
-end
-redis.call('ZADD', KEYS[1], now + lease, ARGV[1])
-redis.call('PEXPIRE', KEYS[1], lease)
-return 1
-"""
-
 
 class StreamSlotStep(StrEnum):
     CLAIM = "claim"
@@ -63,10 +43,32 @@ class AccountEventStreamService:
         redis: Redis,
         public_base_url: str,
         chains_service: ChainsService,
+        events_per_poll: int = 200,
+        # Ids are taken at insert and committed later, so a lower id can appear after a higher one was sent: every read
+        # re-reads this window and skips what it already sent.
+        late_commit_window: timedelta = timedelta(minutes=2),
     ) -> None:
         self.session_factory = session_factory
         self.redis = redis
-        self.slot_script = redis.register_script(CLAIM_OR_RENEW_STREAM_SLOT_LUA)
+        self.events_per_poll = events_per_poll
+        self.late_commit_window = late_commit_window
+        # KEYS[1] = the session's sorted set. ARGV: [1] the stream's slot id, [2] lease (ms), [3] most open streams,
+        # [4] 1 to claim a slot (not past the cap), 0 to renew one (re-added if it lapsed). Returns 1 when the slot is
+        # held, else 0.
+        # library: no one command drops lapsed leases, counts the rest up to the cap and adds one with its own lease.
+        # `increx` counts up to a cap, but with one expiry for the whole count: a crashed stream would not free its slot.
+        self.slot_script = redis.register_script("""
+            local server_time = redis.call('TIME')
+            local now = tonumber(server_time[1]) * 1000 + math.floor(tonumber(server_time[2]) / 1000)
+            local lease = tonumber(ARGV[2])
+            redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+            if ARGV[4] == '1' and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
+              return 0
+            end
+            redis.call('ZADD', KEYS[1], now + lease, ARGV[1])
+            redis.call('PEXPIRE', KEYS[1], lease)
+            return 1
+        """)
         self.public_base_url = public_base_url
         self.chains_service = chains_service
         # One queue per open stream; shutting it down ends the stream.
@@ -158,7 +160,7 @@ class AccountEventStreamService:
             self.queued_event_times = {}
             await self.subscriber_present.wait()
         open_streams = list(self.account_access_by_queue.items())
-        window_start = datetime.now(UTC) - LATE_COMMIT_WINDOW
+        window_start = datetime.now(UTC) - self.late_commit_window
         new_events: list[AccountEvent] = []
         async with self.session_factory() as session, session.begin():
             account_service = AccountService(
@@ -186,10 +188,10 @@ class AccountEventStreamService:
                     after_event_id=cursor_event_id,
                     created_since=window_start,
                     after_page_event_id=after_page_event_id,
-                    limit=EVENTS_PER_POLL,
+                    limit=self.events_per_poll,
                 )
                 new_events.extend(page)
-                if len(page) < EVENTS_PER_POLL:
+                if len(page) < self.events_per_poll:
                     break
                 after_page_event_id = page[-1].id
         for account_event in new_events:
@@ -224,7 +226,7 @@ class AccountEventStreamService:
     ) -> list[AccountEvent]:
         async with self.session_factory() as session, session.begin():
             return await AccountEventRepository(session=session).list_account_events_after(
-                account_id, after_event_id=after_event_id, created_since=created_since, limit=EVENTS_PER_POLL
+                account_id, after_event_id=after_event_id, created_since=created_since, limit=self.events_per_poll
             )
 
     async def read_stream_backlog(
@@ -248,9 +250,9 @@ class AccountEventStreamService:
                 )
             return None, latest_events, True
         page = await self.read_account_events_after(
-            account_id, after_event_id=last_event_id, created_since=datetime.now(UTC) - LATE_COMMIT_WINDOW
+            account_id, after_event_id=last_event_id, created_since=datetime.now(UTC) - self.late_commit_window
         )
-        return last_event_id, page, len(page) == EVENTS_PER_POLL
+        return last_event_id, page, len(page) == self.events_per_poll
 
     async def follow_account_events(
         self, account_access: AccountAccess, *, last_event_public_id: str | None
@@ -267,7 +269,7 @@ class AccountEventStreamService:
             # After the latest events, the first page read re-reads the late-commit window; after a reconnect's
             # backlog, which read it, none.
             cursor_event_id, cursor_event_public_id, created_since = (
-                (0, None, datetime.now(UTC) - LATE_COMMIT_WINDOW)
+                (0, None, datetime.now(UTC) - self.late_commit_window)
                 if last_event_id is None
                 else (last_event_id, last_event_public_id, None)
             )
@@ -290,13 +292,13 @@ class AccountEventStreamService:
                     sent_event_times[account_event.id] = account_event.created_at
                     cursor_event_id = max(cursor_event_id, account_event.id)
                     yield present_account_event(account_event)
-                more_backlog_waiting = len(page) == EVENTS_PER_POLL
+                more_backlog_waiting = len(page) == self.events_per_poll
             while True:
                 try:
                     account_event = await queue.get()
                 except asyncio.QueueShutDown:
                     return
-                window_start = datetime.now(UTC) - LATE_COMMIT_WINDOW
+                window_start = datetime.now(UTC) - self.late_commit_window
                 sent_event_times = {
                     event_id: created_at
                     for event_id, created_at in sent_event_times.items()

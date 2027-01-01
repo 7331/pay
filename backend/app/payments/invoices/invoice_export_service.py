@@ -32,44 +32,6 @@ from app.payments.settlements.service import SettlementService
 from app.shared.decimal_amount_formatter import format_decimal_text
 from app.shared.enums import RequestErrorCode
 
-EXPORT_BATCH_SIZE = 200
-
-INVOICE_EXPORT_COLUMNS = [
-    "row_kind",
-    "occurred_at",
-    "invoice_id",
-    "invoice_created_at",
-    "order_id",
-    "invoice_status",
-    "is_partial_payment_accepted",
-    "has_late_payment",
-    "note",
-    "price_currency",
-    "price_amount",
-    "chain_id",
-    "asset_symbol",
-    "amount_due",
-    "amount_received",
-    "destination_address",
-    "deposit_address",
-    "paid_at",
-    "payment_link_id",
-    "row_status",
-    "row_asset_symbol",
-    "row_amount",
-    "asset_price_usd",
-    "transaction_hash",
-    "block_number",
-    "from_address",
-    "to_address",
-]
-
-# A cell starting with one of these is a formula to Excel, LibreOffice and Google Sheets (OWASP CSV Injection),
-# including the full-width forms some spreadsheets read as the ASCII ones.
-FULL_WIDTH_FORMULA_SIGNS = "\uff1d\uff0b\uff0d\uff20"
-FORMULA_LEADING_CHARACTERS = ("=", "+", "-", "@", "\t", "\r", "\n", *FULL_WIDTH_FORMULA_SIGNS)
-FORMULA_AFTER_SEMICOLON_PATTERN = re.compile(rf";(\s*)(?=[=+\-@{FULL_WIDTH_FORMULA_SIGNS}])")
-
 
 class InvoiceExportBatch:
     """One batch of invoices and everything their rows are built from, read on one session."""
@@ -112,8 +74,11 @@ class InvoiceExportService:
     and refund is a row that repeats its invoice's columns, so a sheet filtered to one kind still makes sense. Invoices
     are read in batches, each from one snapshot, so a large account never holds one long transaction."""
 
-    def __init__(self, *, session_factory: SessionFactory, redis: Redis, wiring: InvoiceWiring) -> None:
+    def __init__(
+        self, *, session_factory: SessionFactory, redis: Redis, wiring: InvoiceWiring, batch_size: int = 200
+    ) -> None:
         self.session_factory = session_factory
+        self.batch_size = batch_size
         self.redis = redis
         self.wiring = wiring
         self.chains_service = wiring.chains_service
@@ -146,7 +111,7 @@ class InvoiceExportService:
         created_before: datetime | None,
     ) -> AsyncIterator[str]:
         """The header, then each batch's rows as CSV text (RFC 4180, CRLF line ends), oldest invoice first."""
-        yield self.write_csv_header()
+        yield self.write_csv_rows([], with_header=True)
         after: tuple[datetime, str] | None = None
         while True:
             async with self.session_factory() as session:
@@ -167,7 +132,7 @@ class InvoiceExportService:
             yield self.write_csv_rows(
                 [row for invoice in batch.invoices for row in self.build_invoice_rows(invoice, batch=batch)]
             )
-            if len(batch.invoices) < EXPORT_BATCH_SIZE:
+            if len(batch.invoices) < self.batch_size:
                 return
             last_invoice = batch.invoices[-1]
             after = (last_invoice.created_at, last_invoice.id)
@@ -189,7 +154,7 @@ class InvoiceExportService:
             created_from=created_from,
             created_before=created_before,
             after=after,
-            limit=EXPORT_BATCH_SIZE,
+            limit=self.batch_size,
         )
         invoice_ids = [invoice.id for invoice in invoices]
         deposit_addresses_by_chain: dict[str, list[str]] = {}
@@ -216,15 +181,40 @@ class InvoiceExportService:
             quotes_by_invoice=await price_quote_service.list_quotes_by_invoice(invoice_ids),
         )
 
-    def write_csv_header(self) -> str:
+    def write_csv_rows(self, rows: list[dict[str, str | None]], *, with_header: bool = False) -> str:
+        columns = [
+            "row_kind",
+            "occurred_at",
+            "invoice_id",
+            "invoice_created_at",
+            "order_id",
+            "invoice_status",
+            "is_partial_payment_accepted",
+            "has_late_payment",
+            "note",
+            "price_currency",
+            "price_amount",
+            "chain_id",
+            "asset_symbol",
+            "amount_due",
+            "amount_received",
+            "destination_address",
+            "deposit_address",
+            "paid_at",
+            "payment_link_id",
+            "row_status",
+            "row_asset_symbol",
+            "row_amount",
+            "asset_price_usd",
+            "transaction_hash",
+            "block_number",
+            "from_address",
+            "to_address",
+        ]
         buffer = io.StringIO()
-        writer = csv.DictWriter(buffer, fieldnames=INVOICE_EXPORT_COLUMNS, lineterminator="\r\n")
-        writer.writeheader()
-        return buffer.getvalue()
-
-    def write_csv_rows(self, rows: list[dict[str, str | None]]) -> str:
-        buffer = io.StringIO()
-        writer = csv.DictWriter(buffer, fieldnames=INVOICE_EXPORT_COLUMNS, lineterminator="\r\n")
+        writer = csv.DictWriter(buffer, fieldnames=columns, lineterminator="\r\n")
+        if with_header:
+            writer.writeheader()
         writer.writerows(rows)
         return buffer.getvalue()
 
@@ -486,9 +476,11 @@ class InvoiceExportService:
         still run one after a save and reopen."""
         if not text:
             return None
+        # A cell starting with one of these is a formula to Excel, LibreOffice and Google Sheets (OWASP CSV Injection),
+        # including the full-width forms some spreadsheets read as the ASCII ones.
+        full_width_signs = "\uff1d\uff0b\uff0d\uff20"
+        leading_characters = ("=", "+", "-", "@", "\t", "\r", "\n", *full_width_signs)
         # A sheet opened with ``;`` as its separator splits here; each piece must not start a formula either.
-        text = FORMULA_AFTER_SEMICOLON_PATTERN.sub(r";\1'", text)
-        starts_formula = text.startswith(FORMULA_LEADING_CHARACTERS) or text.lstrip().startswith(
-            FORMULA_LEADING_CHARACTERS
-        )
+        text = re.sub(rf";(\s*)(?=[=+\-@{full_width_signs}])", r";\1'", text)
+        starts_formula = text.startswith(leading_characters) or text.lstrip().startswith(leading_characters)
         return f"'{text}" if starts_formula else text

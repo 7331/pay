@@ -30,13 +30,6 @@ from app.shared.decimal_amount_formatter import format_decimal_text
 
 logger = structlog.get_logger(__name__)
 
-# HTML's "valid email address" (https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address), with at least
-# one dot in the domain.
-EMAIL_ADDRESS_PATTERN = re.compile(
-    r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
-)
-
 
 class AccountPreferencesService:
     def __init__(self, session: AsyncSession, *, chains_service: ChainsService) -> None:
@@ -284,6 +277,12 @@ class AccountPreferencesService:
         *,
         # A Telegram username: 5 to 32 of a-z, 0-9 and _.
         telegram_handle_pattern: re.Pattern[str] = re.compile(r"@([A-Za-z0-9_]{5,32})"),
+        # HTML's "valid email address" (https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address), with at
+        # least one dot in the domain.
+        email_address_pattern: re.Pattern[str] = re.compile(
+            r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+            r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
+        ),
     ) -> InvoiceSellerSupportContact | None:
         """How payer pages show and link a saved support contact; None when it is none of the three kinds."""
         if telegram_match := telegram_handle_pattern.fullmatch(support_contact):
@@ -293,7 +292,7 @@ class AccountPreferencesService:
                 display_text=f"@{telegram_username}",
                 href=f"https://t.me/{telegram_username}",
             )
-        if EMAIL_ADDRESS_PATTERN.fullmatch(support_contact):
+        if email_address_pattern.fullmatch(support_contact):
             # Every character but @ outside the URL-unreserved set is percent-encoded (RFC 6068), so `?` or `&` in a
             # local part can never add headers to the mailto: link.
             return InvoiceSellerSupportContact(

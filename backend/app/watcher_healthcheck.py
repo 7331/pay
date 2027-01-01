@@ -8,10 +8,6 @@ from redis.exceptions import RedisError
 import uvloop
 
 from app.infrastructure.redis.client import RedisClient
-from app.payments.chains.configuration import (
-    MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS,
-    WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS,
-)
 from app.payments.chains.enabled_chains import read_enabled_chains
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
@@ -31,12 +27,8 @@ def list_maximum_heartbeat_age_seconds_by_chain_key(
     for chain in enabled_chains:
         is_watched = heartbeat_service.is_watched(chain, monero_sidecar_is_configured=monero_sidecar_is_configured)
         match chain:
-            case EVMChainConfiguration() if is_watched:
-                maximum_age_seconds_by_chain_key[chain.key] = WATCHER_HEARTBEAT_MAXIMUM_AGE_SECONDS
-            case MoneroChainConfiguration() if is_watched:
-                maximum_age_seconds_by_chain_key[chain.key] = (
-                    MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS * chain.poll_interval_seconds
-                )
+            case EVMChainConfiguration() | MoneroChainConfiguration() if is_watched:
+                maximum_age_seconds_by_chain_key[chain.key] = heartbeat_service.get_maximum_heartbeat_age_seconds(chain)
             case MoneroChainConfiguration():
                 sys.stdout.write(f"{chain.key}: idle, no sidecar configured (PAY_MONERO_SIDECAR_URL empty)\n")
     return maximum_age_seconds_by_chain_key

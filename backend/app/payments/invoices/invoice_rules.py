@@ -12,9 +12,6 @@ from pydantic import JsonValue
 from pydantic_core import to_json
 
 from app.payments.chains.models import MoneroChainConfiguration
-from app.payments.invoices.configuration import (
-    MAXIMUM_REQUEST_TIME_DISTANCE,
-)
 from app.payments.invoices.enums import UNPAID_STATUSES, InvoiceErrorCode, InvoiceStatus, MoneroCrossCheckState
 from app.payments.invoices.models import InvoiceTemplateRequest, InvoiceTermsRequest
 from app.payments.invoices.tables import (
@@ -59,8 +56,11 @@ def read_database_time(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def read_time_near_now(value: datetime, *, field: str) -> datetime:
-    if abs((moment := read_database_time(value)) - datetime.now(UTC)) > MAXIMUM_REQUEST_TIME_DISTANCE:
+def read_time_near_now(
+    value: datetime, *, field: str, maximum_distance: timedelta = timedelta(days=5 * 366)
+) -> datetime:
+    """A time a request sets, so a typo of a year never reaches the database or the period arithmetic."""
+    if abs((moment := read_database_time(value)) - datetime.now(UTC)) > maximum_distance:
         raise invalid_request_field("must be within 5 years of now", field=field)
     return moment
 
