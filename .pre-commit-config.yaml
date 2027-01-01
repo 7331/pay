@@ -161,6 +161,18 @@ repos:
         language: system
         pass_filenames: false
         files: ^sdk/python/
+      - id: sdk-python-import-contracts
+        name: import-linter (sdk/python)
+        entry: uv run --directory sdk/python lint-imports
+        language: system
+        pass_filenames: false
+        files: ^sdk/python/
+      - id: sdk-python-dependencies
+        name: deptry (sdk/python)
+        entry: uv run --directory sdk/python deptry .
+        language: system
+        pass_filenames: false
+        files: ^sdk/python/
 
       # ── pre-push, contracts: foundryup installs into ~/.foundry/bin, which is not on every shell's PATH ─────────
       - id: contracts-format

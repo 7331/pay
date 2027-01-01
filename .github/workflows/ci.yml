@@ -74,6 +74,10 @@ jobs:
         run: uvx pre-commit run --hook-stage pre-push --all-files sdk-python-lint
       - name: ty
         run: uvx pre-commit run --hook-stage pre-push --all-files sdk-python-types
+      - name: Import contracts
+        run: uvx pre-commit run --hook-stage pre-push --all-files sdk-python-import-contracts
+      - name: Dependencies
+        run: uvx pre-commit run --hook-stage pre-push --all-files sdk-python-dependencies
 
   contracts:
     name: Contracts

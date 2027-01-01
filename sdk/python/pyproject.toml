@@ -13,12 +13,16 @@ dependencies = [
     "httpx>=0.27",
     # The typed responses (https://docs.pydantic.dev/): decimal strings become Decimal, never float.
     "pydantic>=2.7",
+    # Webhook bodies are read with the JSON reader pydantic itself depends on and pins.
+    "pydantic-core",
     # typing.Self before Python 3.11; pydantic already depends on it.
     "typing-extensions>=4.6; python_version < '3.11'",
 ]
 
 [dependency-groups]
 dev = [
+    "deptry>=0.25.1",
+    "import-linter>=2.15",
     "ruff>=0.16.10",
     # Pinned exactly as backend/: ty is pre-1.0 and any 0.0.x release may change what it accepts.
     "ty==0.0.85",
@@ -102,3 +106,24 @@ possibly-unresolved-reference = "error"
 possibly-missing-attribute = "error"
 possibly-missing-import = "error"
 unused-ignore-comment = "warn"
+
+[tool.importlinter]
+root_package = "pay_7331"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Both clients speak the API the same way, and neither imports the other"
+type = "layers"
+containers = ["pay_7331"]
+layers = [
+    "client | async_client",
+    "api_protocol | invoice_checker | webhook_verifier",
+    "models",
+    "configuration | enums",
+]
+
+[[tool.importlinter.contracts]]
+name = "Models and the webhook and invoice checks send nothing"
+type = "forbidden"
+source_modules = ["pay_7331.models", "pay_7331.enums", "pay_7331.invoice_checker", "pay_7331.webhook_verifier"]
+forbidden_modules = ["httpx"]

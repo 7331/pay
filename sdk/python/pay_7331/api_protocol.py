@@ -8,13 +8,19 @@ from pydantic import BaseModel, SecretStr
 
 from pay_7331.models import RequestFields
 
-try:
-    SDK_VERSION = version("pay-7331")
-except PackageNotFoundError:
-    # The source was copied into another project instead of installed.
-    SDK_VERSION = "unknown"
-
 ResponseType = TypeVar("ResponseType", bound=BaseModel)
+
+
+def read_sdk_version() -> str:
+    try:
+        return version("pay-7331")
+    except PackageNotFoundError:
+        # The source was copied into another project instead of installed.
+        return "unknown"
+
+
+# constant: customers may import it, and it is read from the installed package once
+SDK_VERSION = read_sdk_version()
 
 
 class APIProtocol:
