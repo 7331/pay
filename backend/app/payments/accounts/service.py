@@ -217,7 +217,7 @@ class AccountService:
     ) -> dict[str, JsonValue]:
         options = generate_registration_options(
             rp_id=self.relying_party_id,
-            rp_name="pay-7331",
+            rp_name="Pay",
             user_id=user_handle,
             user_name=username,
             user_display_name=username,

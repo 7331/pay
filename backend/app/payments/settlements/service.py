@@ -305,7 +305,7 @@ class SettlementService:
         token_line = asset.token_address or f"{ZERO_ADDRESS} (native {asset.symbol})"
         return "\n".join(
             [
-                "pay-7331 refund request",
+                "Pay refund request",
                 f"Origin: {public_base_url}",
                 f"Chain ID: {chain.chain_id}",
                 f"Invoice: {invoice_id}",

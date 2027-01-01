@@ -21,7 +21,7 @@ from app.shared.request import read_bearer_api_token
 # challenge (RFC 9110 section 15.5.2, https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2); no registered scheme
 # covers a cookie, so it names the ``Cookie`` scheme of the cookie authentication draft
 # (https://datatracker.ietf.org/doc/html/draft-broyer-http-cookie-auth-00) with the session cookie's name.
-SESSION_COOKIE_CHALLENGE = f'Cookie realm="pay-7331", cookie-name="{ACCOUNT_SESSION_COOKIE_NAME}"'
+SESSION_COOKIE_CHALLENGE = f'Cookie realm="Pay", cookie-name="{ACCOUNT_SESSION_COOKIE_NAME}"'
 
 # Both only read (auto_error=False): the dependencies below decide, with their own error codes. Declaring them as
 # security schemes puts them in the OpenAPI document (https://fastapi.tiangolo.com/reference/security/).

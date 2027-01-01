@@ -1,4 +1,4 @@
-# pay-7331
+# Pay
 
 Take crypto payments straight to your own wallet: https://pay.7331.org
 
@@ -11,8 +11,8 @@ Take crypto payments straight to your own wallet: https://pay.7331.org
 You need Docker with Compose.
 
 ```sh
-git clone --recurse-submodules https://github.com/7331/pay-7331.git
-cd pay-7331
+git clone --recurse-submodules https://github.com/7331/pay.git
+cd pay
 cp .env.example .env
 chmod 600 .env
 ```

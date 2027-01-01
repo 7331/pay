@@ -44,6 +44,7 @@ from app.payments.settlements.operator_key_maintenance_service import OperatorKe
 from app.payments.settlements.repository import SettlementRepository
 from app.payments.settlements.tables import OutgoingOperation
 
+# Keeps the project's first name for good: another text here makes another Safe address.
 SALT_NONCE_DOMAIN = b"pay-7331 treasury"
 
 

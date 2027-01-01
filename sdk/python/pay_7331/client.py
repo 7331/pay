@@ -544,7 +544,7 @@ class Rates:
 
 
 class PayClient:
-    """The pay-7331 API as your account; ``AsyncPayClient`` is the same with ``await``.
+    """The Pay API as your account; ``AsyncPayClient`` is the same with ``await``.
 
     One client serves a whole process and its threads. Close it with ``close()``, or use it in a ``with`` block.
 

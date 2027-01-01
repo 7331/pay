@@ -1287,7 +1287,7 @@
       "type": "webhook.test",
       "timestamp": "2026-10-23T11:59:16Z",
       "data": {
-        "message": "A test event from pay-7331."
+        "message": "A test event from Pay."
       },
       "is_test": true
     },

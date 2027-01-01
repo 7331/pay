@@ -1,4 +1,4 @@
-//! pay-7331's Monero sidecar: the wallet checks and subaddresses the Python API asks for over
+//! Pay's Monero sidecar: the wallet checks and subaddresses the Python API asks for over
 //! HTTP, and one scan loop per chain in `XMR_SCANNER_CHAINS` writing `monero_payments`. Logs are JSON lines with ids
 //! and counts only: never a view key, a sealed blob, a database URL, a seed or a request body.
 

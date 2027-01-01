@@ -1,7 +1,7 @@
 [project]
 name = "pay-7331"
 version = "0.4.0"
-description = "Python client for the pay-7331 API: invoices, payment links, deposit addresses, schedules, events and webhooks"
+description = "Python client for the Pay API: invoices, payment links, deposit addresses, schedules, events and webhooks"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

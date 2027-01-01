@@ -1,4 +1,4 @@
-# pay-7331: Postgres 18, Redis 8, the API, the watcher, and a one-shot migration.
+# Pay: Postgres 18, Redis 8, the API, the watcher, and a one-shot migration.
 # Settings come from ./.env (.env.example lists every key). The API is published on 127.0.0.1 only.
 #
 #   docker compose up -d --build --wait            # migrate, then api and watcher
@@ -13,6 +13,7 @@
 #
 # The `monero` profile adds the Monero scanner sidecar (monero/scanner/), which needs PAY_INVOICE_SALT_SEED in .env.
 # The `monero-node` profile adds a Monero mainnet node of your own (monero/node/). Optional: public nodes do without it.
+# Keeps the project's first name: Docker names the volumes after it, so another one starts with an empty database.
 name: pay-7331
 
 x-application: &application

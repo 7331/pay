@@ -329,7 +329,7 @@ class DiscordMessageScenarios:
             alert_content.startswith("**Needs the operator** (host, backup failed): The hourly Postgres backup"),
             message=f"alert content: {alert_content}",
         )
-        require(alert_body["username"] == "pay-7331", message=f"alert username {alert_body.get('username')}")
+        require(alert_body["username"] == "Pay", message=f"alert username {alert_body.get('username')}")
         require(
             alert_content.endswith(
                 f"Reminder every 1 h while it lasts (Settings, Discord) · {self.stack.addresses.public_base_url}/activity"

@@ -841,7 +841,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pay-7331-backend"
+name = "pay-backend"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

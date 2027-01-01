@@ -3,7 +3,7 @@ import { Link } from "react-router"
 export function BrandMark({ linksHome = true }: { linksHome?: boolean }) {
   const brandText = (
     <span className="text-[17px] font-semibold tracking-tight">
-      pay<span className="px-0.5 text-muted-foreground">·</span>7331
+      Pay
     </span>
   )
   if (!linksHome) return brandText

@@ -71,6 +71,7 @@ DISCORD_WEBHOOK_PATH_PATTERN = re.compile(
     r"/api(?:/v[0-9]{1,2})?/webhooks/(?P<webhook_id>[0-9]{15,20})/(?P<webhook_token>[A-Za-z0-9_-]{20,200})/?"
 )
 DISCORD_SNOWFLAKE_PATTERN = re.compile(r"[0-9]{15,20}")
+# Keeps the project's first name for good: another text here makes another key, and saved secrets no longer open.
 WEBHOOK_SECRET_ENCRYPTION_KEY_INFO = b"pay-7331 account webhook secret encryption v1"
 DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO = b"pay-7331 account discord webhook token encryption v1"
 
