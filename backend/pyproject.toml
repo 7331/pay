@@ -15,11 +15,9 @@ dependencies = [
     "eth-account>=0.14.0",
     "eth-typing>=6.0.0",
     "eth-utils>=6.0.0",
-    "fastapi>=0.168.5",
+    "fastapi>=0.170.9",
     # eth-account's TypedTransaction takes HexBytes: a relayed top-up's replacement resends its stored call.
     "hexbytes>=2.0.0",
-    # library: coingecko-mobile-api takes and raises httpx's own classes, so the coins' logos still speak it.
-    "httpx>=0.28.1",
     "httpx2>=2.18.2",
     "psycopg[binary]>=3.3.6",
     "pydantic>=2.14.0",
@@ -46,6 +44,8 @@ dependencies = [
 [dependency-groups]
 dev = [
     "deptry>=0.25.1",
+    # library: the customers' SDK speaks it, and the types of its end-to-end flow are checked here.
+    "httpx>=0.28.1",
     "import-linter>=2.15",
     # e2e/browser_flow.py: decodes the invoice page's QR from a screenshot.
     "opencv-python-headless>=5.0.0.93",
@@ -65,7 +65,7 @@ prerelease = "explicit"
 
 [tool.uv.sources]
 # Not on PyPI. uv.lock pins the commit; the image build fetches it with git.
-coingecko-mobile-api = { git = "https://github.com/7331/coingecko-mobile-api", rev = "aeeb27f71e5d2ee0c334a02639b92ca33c8ea76f" }
+coingecko-mobile-api = { git = "https://github.com/7331/coingecko-mobile-api", rev = "c6b42ff0e9e31339533b2ed568247cb64bed90c8" }
 
 [tool.ruff]
 line-length = 120
@@ -133,8 +133,6 @@ force-sort-within-sections = true
 "migrations/**" = ["PLR0917"]
 # It has run, so it is never edited.
 "migrations/versions/0039_event_and_webhook_field_names.py" = ["TID251"]
-"app/payments/chains/coin_logo_service.py" = ["TID251"]  # the CoinGecko library takes and raises httpx's own classes
-"tests/test_coin_logos.py" = ["TID251"]  # the CoinGecko library takes and raises httpx's own classes
 # Scripts started by path, whose SQL goes to their own throwaway database with ids the run itself made.
 "../e2e/**" = ["INP001", "S608"]
 # It imports every domain's tables so that Alembic sees them; with preview on, F401 reports each import by itself.
