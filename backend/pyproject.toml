@@ -74,30 +74,48 @@ line-length = 120
 target-version = "py315"
 
 [tool.ruff.lint]
-select = [
-    "E", "F", "W", "I", "N", "UP", "YTT", "ASYNC", "S", "BLE", "FBT", "B", "A",
-    "COM", "C4", "DTZ", "T10", "EM", "EXE", "FA", "ISC", "ICN", "G", "INP", "PIE",
-    "T20", "PYI", "PT", "Q", "RSE", "RET", "SLF", "SLOT", "SIM", "TID", "INT",
-    "ARG", "PTH", "TD", "FIX", "ERA", "PGH", "PL", "TRY", "FLY", "PERF", "FURB",
-    "LOG", "RUF", "ANN",
-    # A string that names a variable in braces but is no f-string; the one preview rule on.
-    "RUF027",
-]
+# RUF027: a string that names a variable in braces but is no f-string; PLR0917: see max-positional-args.
+select = ["ALL", "RUF027", "PLR0917"]
+# `ALL` minus the rules that ask for something the house style forbids or leaves to you.
 preview = true
 explicit-preview-rules = true
 ignore = [
-    # Formatter conflicts: ruff itself recommends disabling these when using `ruff format`.
-    "E501", "COM812",
-    # House style: messages live at the raise site, not in a constant.
-    "TRY003", "EM101", "EM102",
-    # Boolean-trap rules. A project-wide call: keyword-only booleans are already the convention here.
-    "FBT001", "FBT002", "FBT003",
-    # Complexity is xenon's gate (worst block C, module average B, app average A; .pre-commit-config.yaml).
-    # PLR0917 stays on.
-    "PLR0913", "PLR0912", "PLR0915", "PLR0911",
-    # Magic-value comparisons (HTTP status codes, small counts) across many unrelated files.
-    "PLR2004",
+    "D",  # asks for a docstring on everything: only classes and surprising methods get one
+    "CPY",  # asks for a copyright header in every file
+    "COM812",  # fights the formatter
+    "E501",  # the formatter wraps code at 120: what is left is text it can't split
+    "TRY003",  # asks for your own exception classes: there are none
+    "EM101",  # asks for a variable that only holds the message of a `raise`
+    "EM102",  # the same for an f-string
+    "PLR0913",  # counts keyword-only parameters too: PLR0917 holds the real limit
+    "PLR2004",  # asks for a constant: a value is written in the line that reads it
+    "C901",  # a complexity score per function: xenon holds the limits (.pre-commit-config.yaml)
+    "PLR0911",  # counts returns: checks come first and return early
+    "PLR0912",  # counts branches
+    "PLR0915",  # counts statements
+    "TC001",  # asks to hide or `lazy` every import only an annotation reads: Pydantic reads those at runtime
+    "TC002",  # the same for other packages
+    "TC003",  # the same for the standard library
 ]
+# ERA001 takes a short reason such as `# constant: tests and services` for code. The other three are Ruff's own.
+task-tags = ["constant", "TODO", "FIXME", "XXX"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.cast".msg = "Fix the type or parse at the boundary."
+"typing.Any".msg = "Use a precise type, JsonValue, or a Pydantic model."
+"os.environ".msg = "Read environment variables only through pydantic-settings."
+"os.getenv".msg = "Read environment variables only through pydantic-settings."
+"dataclasses".msg = "Use Pydantic models instead of dataclasses."
+"typing.NamedTuple".msg = "Use Pydantic models instead of NamedTuple."
+"collections.namedtuple".msg = "Use Pydantic models instead of namedtuple."
+"httpx".msg = "Use httpx2."
+"requests".msg = "Use httpx2."
+"aiohttp".msg = "Use httpx2."
+"orjson".msg = "Use Pydantic JSON or pydantic_core."
+"json".msg = "Use Pydantic JSON or pydantic_core."
+"asyncio.gather".msg = "Use asyncio.TaskGroup."
+"asyncio.wait_for".msg = "Use async with asyncio.timeout(seconds)."
+"asyncio.to_thread".msg = "Use anyio.to_thread.run_sync with a limiter of its own."
 
 [tool.ruff.lint.pylint]
 # PLR0917: a function takes at most one positional subject besides self/cls; everything after it is keyword-only.
@@ -111,10 +129,17 @@ force-sort-within-sections = true
 [tool.ruff.lint.per-file-ignores]
 # The test suite uses unittest assertions and exception checks.
 "tests/**" = ["PT009", "PT027"]
-"__init__.py" = ["F401"]
 # Alembic env and revisions are loaded by path, not an importable package.
 "migrations/*" = ["INP001"]
+# A revision's helpers take positional arguments, and a revision that has run is never edited.
 "migrations/**" = ["PLR0917"]
+# It has run, so it is never edited.
+"migrations/versions/0039_event_and_webhook_field_names.py" = ["TID251"]
+# The CoinGecko library takes and raises httpx's own classes.
+"app/payments/chains/coin_logo_service.py" = ["TID251"]
+"tests/test_coin_logos.py" = ["TID251"]
+# Scripts started by path, whose SQL goes to their own throwaway database with ids the run itself made.
+"../e2e/**" = ["INP001", "S608"]
 # It imports every domain's tables so that Alembic sees them; with preview on, F401 reports each import by itself.
 "migrations/env.py" = ["F401", "RUF100"]
 # typer commands take their arguments positionally by design.
