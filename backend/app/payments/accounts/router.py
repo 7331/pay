@@ -7,15 +7,14 @@ from fastapi import APIRouter, Path, Response
 from pydantic import JsonValue, SecretStr
 
 from app.lifespan.dependencies import ClientIPAddressDependency, ResourcesDependency
-from app.payments.accounts.configuration import ACCOUNT_SESSION_LIFETIME
 from app.payments.accounts.dependencies import (
-    ACCOUNT_SESSION_COOKIE_NAME,
     AccountAccessDependency,
     AccountAPITokenServiceDependency,
     AccountPasskeyServiceDependency,
     AccountPreferencesServiceDependency,
     AccountServiceDependency,
     OptionalAccountAccessDependency,
+    account_session_cookie_scheme,
 )
 from app.payments.accounts.enums import AccountErrorCode
 from app.payments.accounts.models import (
@@ -45,6 +44,7 @@ from app.shared.path_parameters import NO_STORE_HEADERS, PUBLIC_ID_RANDOM_PART, 
 accounts_router = APIRouter(prefix=API_PREFIX)
 
 # A change that takes a fresh passkey check can fail with these on top of its own errors.
+# constant: three routers add these error codes to their routes while the files load
 FRESH_PASSKEY_CHECK_ERRORS = (
     AccountErrorCode.PASSKEY_RESPONSE_INVALID,
     AccountErrorCode.PASSKEY_CHALLENGE_EXPIRED,
@@ -58,9 +58,9 @@ def start_session_response(
 ) -> AccountSessionResponse:
     """The signed-in account as its session view, with the new session's cookie on the response."""
     response.set_cookie(
-        ACCOUNT_SESSION_COOKIE_NAME,
+        account_session_cookie_scheme.model.name,
         session_token.get_secret_value(),
-        max_age=int(ACCOUNT_SESSION_LIFETIME.total_seconds()),
+        max_age=int(account_service.session_lifetime.total_seconds()),
         path="/",
         secure=True,
         httponly=True,
@@ -307,4 +307,6 @@ async def sign_out(
 ) -> None:
     """Ends the cookie's session and clears the cookie."""
     await account_service.sign_out(account_access)
-    response.delete_cookie(ACCOUNT_SESSION_COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
+    response.delete_cookie(
+        account_session_cookie_scheme.model.name, path="/", secure=True, httponly=True, samesite="strict"
+    )

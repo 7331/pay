@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from eth_utils import to_checksum_address
-import httpx
+import httpx2
 from pydantic import ConfigDict, JsonValue, TypeAdapter, ValidationError
 
 from app.infrastructure.evm_rpc_api.models import (
@@ -17,8 +17,11 @@ from app.infrastructure.evm_rpc_api.models import (
 )
 
 # Strict: a JSON number is not text, and text is not a number.
+# constant: an adapter built once for the two functions that read a text from every reply
 TEXT_ADAPTER = TypeAdapter(str, config=ConfigDict(strict=True))
+# constant: an adapter built once for the two functions that read an object from every reply
 OBJECT_ADAPTER = TypeAdapter(dict[str, object], config=ConfigDict(strict=True))
+# constant: an adapter built once for the two functions that read a list from a reply
 LIST_ADAPTER = TypeAdapter(list[object], config=ConfigDict(strict=True))
 
 
@@ -26,13 +29,13 @@ def hex_to_int(value: object) -> int:
     try:
         text = TEXT_ADAPTER.validate_python(value)
     except ValidationError:
-        raise httpx.RemoteProtocolError(f"expected a hex quantity, got {type(value).__name__}") from None
+        raise httpx2.RemoteProtocolError(f"expected a hex quantity, got {type(value).__name__}") from None
     if not text.startswith("0x"):
-        raise httpx.RemoteProtocolError(f"expected a hex quantity, got {type(value).__name__}")
+        raise httpx2.RemoteProtocolError(f"expected a hex quantity, got {type(value).__name__}")
     try:
         return int(text, 16)
     except ValueError:
-        raise httpx.RemoteProtocolError(f"expected a hex quantity, got {text[:100]!r}") from None
+        raise httpx2.RemoteProtocolError(f"expected a hex quantity, got {text[:100]!r}") from None
 
 
 def hex_to_bytes(value: object) -> bytes:
@@ -40,7 +43,7 @@ def hex_to_bytes(value: object) -> bytes:
     try:
         return bytes.fromhex(text.removeprefix("0x"))
     except ValueError:
-        raise httpx.RemoteProtocolError(f"expected hex bytes, got {text[:100]!r}") from None
+        raise httpx2.RemoteProtocolError(f"expected hex bytes, got {text[:100]!r}") from None
 
 
 def parse_address(value: object) -> str:
@@ -48,28 +51,28 @@ def parse_address(value: object) -> str:
     try:
         return to_checksum_address(text)
     except ValueError:
-        raise httpx.RemoteProtocolError(f"expected an address, got {text[:100]!r}") from None
+        raise httpx2.RemoteProtocolError(f"expected an address, got {text[:100]!r}") from None
 
 
 def read_text(value: object) -> str:
     try:
         return TEXT_ADAPTER.validate_python(value)
     except ValidationError:
-        raise httpx.RemoteProtocolError(f"expected a string, got {type(value).__name__}") from None
+        raise httpx2.RemoteProtocolError(f"expected a string, got {type(value).__name__}") from None
 
 
 def read_object(value: object) -> dict[str, object]:
     try:
         return OBJECT_ADAPTER.validate_python(value)
     except ValidationError:
-        raise httpx.RemoteProtocolError(f"expected an object, got {type(value).__name__}") from None
+        raise httpx2.RemoteProtocolError(f"expected an object, got {type(value).__name__}") from None
 
 
 def read_list(value: object) -> list[object]:
     try:
         return LIST_ADAPTER.validate_python(value)
     except ValidationError:
-        raise httpx.RemoteProtocolError(f"expected a list, got {type(value).__name__}") from None
+        raise httpx2.RemoteProtocolError(f"expected a list, got {type(value).__name__}") from None
 
 
 def find_error(reply: dict[str, object]) -> JSONRPCError | None:

@@ -4,7 +4,6 @@ import secrets
 
 from eth_account import Account
 from stack.flow_checks import require
-from stack.fork_chains import DEV_ADDRESSES
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
@@ -20,6 +19,7 @@ class InvoiceAPIScenarios:
         self.database = stack.database
         self.documents = JSONDocuments()
         self.payer = stack.accounts.create()
+        self.operator_address = stack.accounts.operator.address
 
     async def scenario_refreshed_order_paid_and_late_money_on_the_old_deposit(self) -> dict[str, object]:
         """``replace_expired``: a live invoice comes back unchanged; once it expired, a new invoice with a new
@@ -306,7 +306,7 @@ class InvoiceAPIScenarios:
             (
                 "POST",
                 f"/invoices/{invoice_id}/refunds",
-                {"to_address": DEV_ADDRESSES[0], "amount": "1", "sender": DEV_ADDRESSES[0]},
+                {"to_address": self.operator_address, "amount": "1", "sender": self.operator_address},
                 "sender",
             ),
             (

@@ -14,36 +14,40 @@ from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
 from eth_typing import HexStr
 from eth_utils import function_signature_to_4byte_selector, keccak
-import httpx
-from live.live_configuration import API_URL, CHAIN_KEY, GWEI, NATIVE_TRANSFER_GAS, TOKEN_DECIMALS, WEI_PER_POL
+import httpx2
 from live.live_flow import LiveDatabase, LiveFlowLog, PolygonLiveSettings, scrub_request_headers
 from pydantic import BaseModel
 from stack.flow_checks import require
-
-RPC_URLS = [
-    "https://polygon-bor-rpc.publicnode.com",
-    "https://polygon.drpc.org",
-    "https://tenderly.rpc.polygon.community",
-]
-# Polygon's pools take no tip under 25 gwei (https://docs.polygon.technology/tools/gas/polygon-gas-station.md).
-MINIMUM_TIP = 30 * GWEI
-POL_USD_FEED = "0xAB594600376Ec9fD91F8e885dADF0CE036862dE0"
-# backend/chains.toml; both have 6 decimals.
-TOKEN_ADDRESSES = {
-    "USDC": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
-    "USDT": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
-}
-TRANSFER_SELECTOR = function_signature_to_4byte_selector("transfer(address,uint256)")
-BALANCE_OF_SELECTOR = function_signature_to_4byte_selector("balanceOf(address)")
-ACTIVE_OPERATION_STATUSES = ("pending", "waiting_for_float", "broadcast", "mined")
 
 
 class PolygonLiveChain:
     """Reads and sends. The operator key's own sends go through ``PolygonLiveOperator``, never through the nonces read
     here."""
 
-    def __init__(self, http_client: httpx.AsyncClient) -> None:
+    def __init__(
+        self,
+        http_client: httpx2.AsyncClient,
+        *,
+        # chains.toml key: the operator_nonces and outgoing_operations rows and the invoices' network.
+        chain_key: str = "polygon",
+        rpc_urls: tuple[str, ...] = (
+            "https://polygon-bor-rpc.publicnode.com",
+            "https://polygon.drpc.org",
+            "https://tenderly.rpc.polygon.community",
+        ),
+        native_transfer_gas: int = 21_000,
+        token_decimals: int = 6,
+    ) -> None:
         self.http_client = http_client
+        self.chain_key = chain_key
+        self.rpc_urls = rpc_urls
+        self.native_transfer_gas = native_transfer_gas
+        # backend/chains.toml; both have ``token_decimals``.
+        self.token_decimals = token_decimals
+        self.token_addresses = {
+            "USDC": "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359",
+            "USDT": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+        }
         # The newest nonce each account had mined here: a load-balanced endpoint's lagging node hands back a used nonce.
         self.mined_nonces: dict[str, int] = {}
         # The newest block a receipt this run waited for was mined in; the leftovers' return reads balances there.
@@ -54,11 +58,11 @@ class PolygonLiveChain:
         another serves (publicnode answered a fresh transaction's receipt with "Archive requests require a personal
         token"), so an error moves to the next endpoint; only every endpoint failing raises."""
         failures = []
-        for rpc_url in RPC_URLS:
+        for rpc_url in self.rpc_urls:
             request_body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": list(params)}
             try:
                 reply = (await self.http_client.post(rpc_url, json=request_body)).json()
-            except (httpx.HTTPError, ValueError) as error:
+            except (httpx2.HTTPError, ValueError) as error:
                 failures.append(f"{rpc_url}: {type(error).__name__}")
                 continue
             if "error" in reply:
@@ -73,7 +77,7 @@ class PolygonLiveChain:
     async def broadcast_to_every_rpc(self, raw_transaction: str) -> dict[str, str]:
         """Send to every endpoint at once, for wide propagation; what each answered."""
         sends = [
-            asyncio.create_task(self.send_to_rpc(rpc_url, raw_transaction=raw_transaction)) for rpc_url in RPC_URLS
+            asyncio.create_task(self.send_to_rpc(rpc_url, raw_transaction=raw_transaction)) for rpc_url in self.rpc_urls
         ]
         try:
             await asyncio.wait(sends)
@@ -82,13 +86,13 @@ class PolygonLiveChain:
             # nonce, the leftovers' return) must not start while one may still go out.
             await asyncio.wait(sends)
             raise
-        return dict(zip(RPC_URLS, [send.result() for send in sends], strict=True))
+        return dict(zip(self.rpc_urls, [send.result() for send in sends], strict=True))
 
     async def send_to_rpc(self, rpc_url: str, *, raw_transaction: str) -> str:
         request_body = {"jsonrpc": "2.0", "id": 1, "method": "eth_sendRawTransaction", "params": [raw_transaction]}
         try:
             reply = (await self.http_client.post(rpc_url, json=request_body)).json()
-        except (httpx.HTTPError, ValueError) as error:
+        except (httpx2.HTTPError, ValueError) as error:
             return f"error {type(error).__name__}"
         if "error" not in reply:
             return "accepted"
@@ -126,12 +130,13 @@ class PolygonLiveChain:
 
     async def read_fees(self) -> tuple[int, int, int]:
         """(base fee, max fee, tip) the way the watcher picks them."""
-        match await self.call_rpc("eth_getBlockByNumber", "latest", False):
+        match await self.call_rpc("eth_getBlockByNumber", "latest", False):  # noqa: FBT003 (JSON-RPC takes its parameters by position)
             case {"baseFeePerGas": base_fee_text}:
                 base_fee = int(str(base_fee_text), 16)
             case answer:
                 raise AssertionError(f"the endpoint answered {answer!r}, not the latest block")
-        tip = max(await self.read_quantity("eth_maxPriorityFeePerGas"), MINIMUM_TIP)
+        # Polygon's pools take no tip under 25 gwei (https://docs.polygon.technology/tools/gas/polygon-gas-station.md).
+        tip = max(await self.read_quantity("eth_maxPriorityFeePerGas"), 30 * 10**9)
         return base_fee, 2 * base_fee + tip, tip
 
     def sign_transaction(
@@ -160,7 +165,7 @@ class PolygonLiveChain:
         if call_data:
             estimate_request["data"] = "0x" + call_data.hex()
         estimate = await self.read_quantity("eth_estimateGas", estimate_request)
-        return NATIVE_TRANSFER_GAS if not call_data and estimate <= NATIVE_TRANSFER_GAS else estimate * 5 // 4
+        return self.native_transfer_gas if not call_data and estimate <= self.native_transfer_gas else estimate * 5 // 4
 
     async def fill_nonce(self, account: LocalAccount, *, nonce: int) -> str:
         """A 0-value transfer of the account to itself at a nonce taken but never sent, so the nonces after it can
@@ -185,36 +190,45 @@ class PolygonLiveChain:
         return transaction_hash
 
     async def read_token_balance(self, address: str, *, symbol: str, block_tag: str = "latest") -> int:
-        call_data = "0x" + (BALANCE_OF_SELECTOR + encode(["address"], [address])).hex()
-        return await self.read_quantity("eth_call", {"to": TOKEN_ADDRESSES[symbol], "data": call_data}, block_tag)
+        call_data = (
+            "0x" + (function_signature_to_4byte_selector("balanceOf(address)") + encode(["address"], [address])).hex()
+        )
+        return await self.read_quantity("eth_call", {"to": self.token_addresses[symbol], "data": call_data}, block_tag)
 
     async def send_token(self, account: LocalAccount, *, symbol: str, to: str, base_units: int) -> str:
         return await self.send(
-            account, to=TOKEN_ADDRESSES[symbol], value_wei=0, call_data=self.build_token_transfer(to, base_units=base_units)
+            account, to=self.token_addresses[symbol], value_wei=0, call_data=self.build_token_transfer(to, base_units=base_units)
         )  # fmt: skip
 
     def build_token_transfer(self, recipient: str, *, base_units: int) -> bytes:
-        return TRANSFER_SELECTOR + encode(["address", "uint256"], [recipient, base_units])
+        transfer_selector = function_signature_to_4byte_selector("transfer(address,uint256)")
+        return transfer_selector + encode(["address", "uint256"], [recipient, base_units])
 
     async def wait_for_balance_change(
         self, read_balance: Callable[[], Awaitable[int]], *, before: int, expected_change: int
     ) -> int:
         """The change once it shows: a lagging node can still answer the balance from before the block."""
         deadline = time.monotonic() + 90
-        while (change := await read_balance() - before) != expected_change and time.monotonic() < deadline:
+        while (change := await read_balance() - before) != expected_change:
+            if time.monotonic() >= deadline:
+                break
             await asyncio.sleep(3)
         return change
 
     async def read_pol_price_usd(self) -> Decimal:
         """Chainlink's POL/USD feed on Polygon (chains.toml), ``latestRoundData`` answer with 8 decimals."""
-        reply = str(await self.call_rpc("eth_call", {"to": POL_USD_FEED, "data": "0xfeaf968c"}, "latest"))
+        reply = str(
+            await self.call_rpc(
+                "eth_call", {"to": "0xAB594600376Ec9fD91F8e885dADF0CE036862dE0", "data": "0xfeaf968c"}, "latest"
+            )
+        )
         return Decimal(int(reply[2 + 64 : 2 + 128], 16)).scaleb(-8)
 
     def to_wei(self, amount_text: str) -> int:
         return int(Decimal(amount_text).scaleb(18))
 
     def to_token_units(self, amount_text: str) -> int:
-        return int(Decimal(amount_text).scaleb(TOKEN_DECIMALS))
+        return int(Decimal(amount_text).scaleb(self.token_decimals))
 
 
 class PolygonLiveOperator:
@@ -222,8 +236,15 @@ class PolygonLiveOperator:
     none taken but unused: with no sweeper keys the refund key signs every sweep, and one gap would stall them all."""
 
     def __init__(
-        self, account: LocalAccount, *, chain: PolygonLiveChain, database: LiveDatabase, log: LiveFlowLog
+        self,
+        account: LocalAccount,
+        *,
+        chain: PolygonLiveChain,
+        database: LiveDatabase,
+        log: LiveFlowLog,
+        active_operation_statuses: tuple[str, ...] = ("pending", "waiting_for_float", "broadcast", "mined"),
     ) -> None:
+        self.active_operation_statuses = active_operation_statuses
         self.account = account
         self.chain = chain
         self.database = database
@@ -233,13 +254,13 @@ class PolygonLiveOperator:
         """The highest ``latest`` count any endpoint answers: a lagging node's lower one would look like an unused
         nonce."""
         counts = []
-        for rpc_url in RPC_URLS:
+        for rpc_url in self.chain.rpc_urls:
             request_body = {"jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionCount",
                             "params": [self.account.address, "latest"]}  # fmt: skip
             try:
                 reply = (await self.chain.http_client.post(rpc_url, json=request_body)).json()
                 counts.append(int(str(reply["result"]), 16))
-            except httpx.HTTPError, ValueError, KeyError:
+            except httpx2.HTTPError, ValueError, KeyError:
                 continue
         require(bool(counts), message="no RPC answered the operator's nonce")
         return max(counts)
@@ -247,7 +268,7 @@ class PolygonLiveOperator:
     async def read_next_nonce(self) -> int:
         rows = await self.database.fetch_rows(
             "SELECT next_nonce FROM operator_nonces WHERE chain_key = %s AND operator_address = %s",
-            parameters=(CHAIN_KEY, self.account.address),
+            parameters=(self.chain.chain_key, self.account.address),
         )
         require(len(rows) == 1, message="the operator key has no operator_nonces row: let the watcher adopt it first")
         return int(rows[0][0])
@@ -256,7 +277,7 @@ class PolygonLiveOperator:
         """The runner's order: the nonce is committed taken (autocommit) before anything is signed with it."""
         ((nonce,),) = await self.database.fetch_rows(
             "UPDATE operator_nonces SET next_nonce = next_nonce + 1 WHERE chain_key = %s AND operator_address = %s "
-            "RETURNING next_nonce - 1", parameters=(CHAIN_KEY, self.account.address),
+            "RETURNING next_nonce - 1", parameters=(self.chain.chain_key, self.account.address),
         )  # fmt: skip
         return int(nonce)
 
@@ -307,7 +328,7 @@ class PolygonLiveOperator:
         held_rows = await self.database.fetch_rows(
             "SELECT nonce FROM outgoing_operations WHERE chain_key = %s AND operator_address = %s AND nonce >= %s "
             "AND status = ANY(%s)",
-            parameters=(CHAIN_KEY, self.account.address, latest_nonce, list(ACTIVE_OPERATION_STATUSES)),
+            parameters=(self.chain.chain_key, self.account.address, latest_nonce, list(self.active_operation_statuses)),
         )
         held_nonces = {int(nonce) for (nonce,) in held_rows}
         for nonce in range(latest_nonce, next_nonce_of_row):
@@ -320,7 +341,7 @@ class PolygonLiveOperator:
     async def count_operations_in_flight(self) -> int:
         ((in_flight,),) = await self.database.fetch_rows(
             "SELECT count(*) FROM outgoing_operations WHERE status = ANY(%s)",
-            parameters=(list(ACTIVE_OPERATION_STATUSES),),
+            parameters=(list(self.active_operation_statuses),),
         )
         return in_flight
 
@@ -346,9 +367,10 @@ class PolygonLiveGateway:
     plain object the API sent."""
 
     def __init__(
-        self, settings: PolygonLiveSettings, *, accounts: PolygonLiveAccounts, http_client: httpx.AsyncClient
+        self, settings: PolygonLiveSettings, *, accounts: PolygonLiveAccounts, http_client: httpx2.AsyncClient
     ) -> None:
         self.settings = settings
+        self.api_url = settings.api_url
         self.accounts = accounts
         self.http_client = http_client
         # The account routes take only the passkey session cookie, and a change needs the public origin as Origin.
@@ -364,7 +386,7 @@ class PolygonLiveGateway:
 
     async def send(
         self, method: str, *, url: str, headers: dict[str, str] | None = None, json: object = None
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         http_request = self.http_client.build_request(method, url, headers=headers, json=json)
         try:
             return await self.http_client.send(http_request)
@@ -373,12 +395,12 @@ class PolygonLiveGateway:
 
     async def post_invoice_waiting_out_rate_limit(
         self, request_body: dict, *, headers: dict[str, str]
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         """``POST /invoices``, waiting out a 429's ``Retry-After``: account invoice creation shares the per-network
         budget of 10 writes a minute (app/rate_limit_middleware.py), which bad_input_never_errors_500 spends on its
         own."""
         for _ in range(3):
-            reply = await self.send("POST", url=f"{API_URL}/invoices", headers=headers, json=request_body)
+            reply = await self.send("POST", url=f"{self.api_url}/invoices", headers=headers, json=request_body)
             if reply.status_code != 429:
                 return reply
             await asyncio.sleep(int(reply.headers.get("Retry-After", "60")) + 1)
@@ -391,7 +413,7 @@ class PolygonLiveGateway:
         account with its API token and paying its own payout address, so the float refunds on it; without the token
         those scenarios are left out up front (``needs_operator_account``)."""
         destination = self.settings.refundable_destination if refundable else self.accounts.operator.address
-        request_body = {"price": {"amount": amount, "currency": symbol}, "accepted_assets": {CHAIN_KEY: [symbol]},
+        request_body = {"price": {"amount": amount, "currency": symbol}, "accepted_assets": {"polygon": [symbol]},
                         "note": note, "destination_address": destination, **fields}  # fmt: skip
         reply = await self.post_invoice_waiting_out_rate_limit(
             request_body, headers=self.operator_account_headers if refundable else self.account_headers
@@ -406,7 +428,7 @@ class PolygonLiveGateway:
         headers = (
             self.operator_account_headers if invoice_id in self.operator_account_invoice_ids else self.account_headers
         )
-        reply = await self.send("GET", url=f"{API_URL}/invoices/{invoice_id}", headers=headers)
+        reply = await self.send("GET", url=f"{self.api_url}/invoices/{invoice_id}", headers=headers)
         require(reply.status_code == 200, message=f"read invoice: {reply.status_code} {reply.text}")
         return reply.json()
 
@@ -438,9 +460,9 @@ class PolygonLiveGateway:
     def is_paid_and_swept(self, invoice: dict) -> bool:
         return invoice["status"] == "paid" and self.is_swept_final(invoice)
 
-    async def request_signed_refund(self, invoice_id: str, *, signer: LocalAccount) -> httpx.Response:
+    async def request_signed_refund(self, invoice_id: str, *, signer: LocalAccount) -> httpx2.Response:
         """Ask for the payer's offer and sign it with ``signer`` (the payer, or someone pretending to be)."""
-        invoice_url = f"{API_URL}/public/invoices/{invoice_id}"
+        invoice_url = f"{self.api_url}/public/invoices/{invoice_id}"
         offers = (await self.http_client.post(f"{invoice_url}/refund-offers")).json()["items"]
         offer = next(item for item in offers if item["to_address"] == self.accounts.payer.address)
         signature = Account.sign_message(encode_defunct(text=offer["message"]), private_key=signer.key).signature
@@ -448,7 +470,7 @@ class PolygonLiveGateway:
         return await self.http_client.post(f"{invoice_url}/refund-requests", json=request_body)
 
     async def read_public_invoice(self, invoice_id: str) -> dict:
-        reply = await self.http_client.get(f"{API_URL}/public/invoices/{invoice_id}")
+        reply = await self.http_client.get(f"{self.api_url}/public/invoices/{invoice_id}")
         require(reply.status_code == 200, message=f"read invoice: {reply.status_code} {reply.text}")
         return reply.json()
 
@@ -516,8 +538,8 @@ class PolygonLiveFunds:
             held_units = await self.chain.read_token_balance(self.accounts.operator.address, symbol=symbol)
             if held_units < units:
                 scenario_names = ", ".join(dict.fromkeys(scenarios_by_symbol[symbol]))
-                shortfalls.append(f"{symbol}: needs {Decimal(units).scaleb(-TOKEN_DECIMALS)}, the operator holds "
-                                  f"{Decimal(held_units).scaleb(-TOKEN_DECIMALS)} (for {scenario_names})")  # fmt: skip
+                shortfalls.append(f"{symbol}: needs {Decimal(units).scaleb(-self.chain.token_decimals)}, the operator holds "
+                                  f"{Decimal(held_units).scaleb(-self.chain.token_decimals)} (for {scenario_names})")  # fmt: skip
         return shortfalls
 
     async def require_refund_cover(self, excess_pol: Decimal) -> None:
@@ -537,7 +559,7 @@ class PolygonLiveFunds:
         # 0.1 for the POL leftover's return, 0.1 more when tokens go back too.
         payer_funding_pol = sum((scenario.payer_pol for scenario in scenarios), Decimal("0.1"))
         payer_funding_pol += Decimal("0.1") if any(scenario.payer_tokens for scenario in scenarios) else 0
-        payer_funding_pol = min(payer_funding_pol, Decimal(operator_balance - self.chain.to_wei("0.5")) / WEI_PER_POL)
+        payer_funding_pol = min(payer_funding_pol, Decimal(operator_balance - self.chain.to_wei("0.5")) / 10**18)
         funding_hash = await self.operator.send(
             to=payer.address, value_wei=self.chain.to_wei(str(payer_funding_pol.quantize(Decimal("0.0001"))))
         )
@@ -553,7 +575,7 @@ class PolygonLiveFunds:
     async def send_operator_token(self, symbol: str, *, base_units: int) -> str:
         """From the float to the payer."""
         return await self.operator.send(
-            to=TOKEN_ADDRESSES[symbol], value_wei=0,
+            to=self.chain.token_addresses[symbol], value_wei=0,
             call_data=self.chain.build_token_transfer(self.accounts.payer.address, base_units=base_units),
         )  # fmt: skip
 
@@ -566,7 +588,7 @@ class PolygonLiveFunds:
         operator_address = self.accounts.operator.address
         balance_block_tag = self.read_newest_block_tag()
         for account in [self.accounts.second_payer, self.accounts.payer]:
-            for symbol in TOKEN_ADDRESSES:
+            for symbol in self.chain.token_addresses:
                 token_units = await self.chain.read_token_balance(
                     account.address, symbol=symbol, block_tag=balance_block_tag
                 )
@@ -575,21 +597,23 @@ class PolygonLiveFunds:
                         account, symbol=symbol, to=operator_address, base_units=token_units
                     )
                     self.log.write("leftover_returned", account=account.address, token=symbol,
-                                   amount=Decimal(token_units).scaleb(-TOKEN_DECIMALS), transaction=token_hash)  # fmt: skip
+                                   amount=Decimal(token_units).scaleb(-self.chain.token_decimals), transaction=token_hash)  # fmt: skip
             _, maximum_fee, tip = await self.chain.read_fees()
             # 0.01 POL kept back: a lagging read can still show the balance before the token returns' gas. The key is
             # derived, so the next run returns it.
             balance = await self.chain.read_native_balance(account.address, block_tag=self.read_newest_block_tag())
-            if (leftover_wei := balance - NATIVE_TRANSFER_GAS * maximum_fee - self.chain.to_wei("0.01")) <= 0:
+            if (
+                leftover_wei := balance - self.chain.native_transfer_gas * maximum_fee - self.chain.to_wei("0.01")
+            ) <= 0:
                 continue
             raw_transaction, leftover_hash = self.chain.sign_transaction(
                 account, nonce=await self.chain.read_next_nonce(account.address), to=operator_address,
-                value_wei=leftover_wei, maximum_fee=maximum_fee, tip=tip, gas=NATIVE_TRANSFER_GAS,
+                value_wei=leftover_wei, maximum_fee=maximum_fee, tip=tip, gas=self.chain.native_transfer_gas,
             )  # fmt: skip
             answers = await self.chain.broadcast_to_every_rpc(raw_transaction)
             self.log.write("leftover_broadcast", account=account.address, transaction=leftover_hash, answers=answers)
             await self.chain.wait_for_receipt(leftover_hash)
-            self.log.write("leftover_returned", account=account.address, pol=leftover_wei / WEI_PER_POL,
+            self.log.write("leftover_returned", account=account.address, pol=leftover_wei / 10**18,
                            transaction=leftover_hash)  # fmt: skip
 
     def read_newest_block_tag(self) -> str:
@@ -605,7 +629,7 @@ class PolygonLiveRun:
         self.log = LiveFlowLog(shows_time=True)
         self.accounts = PolygonLiveAccounts(settings.operator_private_key.get_secret_value())
         self.database = LiveDatabase(settings.database_url.get_secret_value())
-        self.http_client = httpx.AsyncClient(timeout=30, headers={"user-agent": "pay-7331-live-e2e"})
+        self.http_client = httpx2.AsyncClient(timeout=30, headers={"user-agent": "pay-7331-live-e2e"})
         self.chain = PolygonLiveChain(self.http_client)
         self.gateway = PolygonLiveGateway(settings, accounts=self.accounts, http_client=self.http_client)
         self.operator = PolygonLiveOperator(

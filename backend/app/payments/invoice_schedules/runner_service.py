@@ -19,9 +19,6 @@ from app.shared.enums import RequestErrorCode
 
 logger = structlog.get_logger(__name__)
 
-SCHEDULES_PER_PASS = 20
-SCHEDULED_INVOICE_UNIQUE_INDEX = "ux_invoices_invoice_schedule_id_period_start"
-
 
 class ScheduledInvoiceRunner:
     """Makes every due schedule's invoice, each in a transaction of its own, and records why one could not be made."""
@@ -34,16 +31,16 @@ class ScheduledInvoiceRunner:
     def build_invoice_schedule_service(self, session: AsyncSession) -> InvoiceScheduleService:
         return InvoiceScheduleService(InvoiceService(session, redis=self.redis, wiring=self.wiring))
 
-    async def create_due_scheduled_invoices(self) -> bool:
+    async def create_due_scheduled_invoices(self, *, schedules_per_pass: int = 20) -> bool:
         """One pass; False when more schedules were due than it took (run the next pass at once)."""
         now = datetime.now(UTC)
         async with self.session_factory() as session, session.begin():
             due_invoice_schedule_ids = await InvoiceScheduleRepository(session=session).list_due_invoice_schedule_ids(
-                now=now, limit=SCHEDULES_PER_PASS + 1
+                now=now, limit=schedules_per_pass + 1
             )
-        for invoice_schedule_id in due_invoice_schedule_ids[:SCHEDULES_PER_PASS]:
+        for invoice_schedule_id in due_invoice_schedule_ids[:schedules_per_pass]:
             await self.create_due_scheduled_invoice(invoice_schedule_id)
-        return len(due_invoice_schedule_ids) <= SCHEDULES_PER_PASS
+        return len(due_invoice_schedule_ids) <= schedules_per_pass
 
     async def create_due_scheduled_invoice(self, invoice_schedule_id: str) -> None:
         now = datetime.now(UTC)
@@ -57,7 +54,7 @@ class ScheduledInvoiceRunner:
         # Broad on purpose: one schedule's crash (an RPC error, say) must not stop the pass.
         except Exception as error:
             match error:
-                case IntegrityError() if SCHEDULED_INVOICE_UNIQUE_INDEX in str(error.orig):
+                case IntegrityError() if "ux_invoices_invoice_schedule_id_period_start" in str(error.orig):
                     # Another runner billed this period between the check and the insert. Backing off keeps a schedule
                     # whose row disagrees with its invoices (moved back by hand) from hitting the index every pass; the
                     # next attempt finds the period's invoice and moves on.

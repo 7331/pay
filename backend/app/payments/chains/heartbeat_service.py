@@ -9,7 +9,6 @@ from redis.exceptions import RedisError
 import structlog
 
 from app.infrastructure.redis.client import build_redis_key
-from app.payments.chains.configuration import CHAIN_DELAYED_AFTER_SECONDS
 from app.payments.chains.enums import ChainStatus
 from app.payments.chains.models import ChainConfiguration, EVMChainConfiguration, MoneroChainConfiguration
 
@@ -17,8 +16,17 @@ logger = structlog.get_logger(__name__)
 
 
 class WatcherHeartbeatService:
-    def __init__(self, redis: Redis) -> None:
+    def __init__(
+        self,
+        redis: Redis,
+        *,
+        # When the operator is alerted and payers are told: twice the container healthcheck's limit, so a deploy that
+        # recreates the watcher (about a minute with its lock and RPC checks) does neither, and a watcher down for two
+        # minutes does both.
+        delayed_after_seconds: float = 120,
+    ) -> None:
         self.redis = redis
+        self.delayed_after_seconds = delayed_after_seconds
 
     def build_heartbeat_key(self, chain_key: str) -> str:
         return build_redis_key("watcher", "v2", "heartbeat", chain_key)
@@ -31,6 +39,19 @@ class WatcherHeartbeatService:
                 return chain.factory_address is not None
             case MoneroChainConfiguration():
                 return monero_sidecar_is_configured
+            case _:
+                raise ValueError(f"unsupported chain configuration: {chain.key}")
+
+    def get_maximum_heartbeat_age_seconds(self, chain: ChainConfiguration) -> float:
+        """The oldest the last completed tick of a healthy watcher may be."""
+        match chain:
+            case EVMChainConfiguration():
+                # A tick runs every poll interval (1-2 s) and gives up after 90 s; a minute with no completed tick means
+                # every endpoint is failing or the loop is stuck.
+                return 60
+            case MoneroChainConfiguration():
+                # Three poll intervals in which the sidecar did not answer.
+                return 3 * chain.poll_interval_seconds
             case _:
                 raise ValueError(f"unsupported chain configuration: {chain.key}")
 
@@ -63,6 +84,6 @@ class WatcherHeartbeatService:
         except RedisError:
             logger.warning("A chain's status could not be read from Redis", chain_key=chain_key)
             return None
-        if seconds_since_tick is None or seconds_since_tick > CHAIN_DELAYED_AFTER_SECONDS:
+        if seconds_since_tick is None or seconds_since_tick > self.delayed_after_seconds:
             return ChainStatus.DELAYED
         return ChainStatus.WORKING

@@ -6,10 +6,9 @@ import time
 from eth_account import Account
 from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
-import httpx
+import httpx2
 from pydantic import BaseModel
 from stack.flow_checks import require
-from stack.fork_chains import DEV_ADDRESSES, DEV_PRIVATE_KEYS
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
@@ -35,7 +34,7 @@ class InvoiceRefunds:
         self.database = stack.database
         self.documents = JSONDocuments()
 
-    async def request_signed(self, invoice_id: str, *, payer: LocalAccount) -> httpx.Response:
+    async def request_signed(self, invoice_id: str, *, payer: LocalAccount) -> httpx2.Response:
         """Ask for an offer, sign the payer's with ``personal_sign`` and send the request. Another caller asking for an
         offer meanwhile gets the same nonce back: it cannot void the one the payer is signing."""
         offer_reply = await self.http_client.post(f"{self.api.url}/public/invoices/{invoice_id}/refund-offers")
@@ -56,7 +55,7 @@ class InvoiceRefunds:
         """An overpaid invoice whose automatic refund's only attempt loses its nonce to another operator transaction.
         The watcher ends it as ``needs_owner`` 5 minutes after the attempt;
         ``GatewayDatabase.age_attempts`` skips that wait."""
-        operator = Account.from_key(DEV_PRIVATE_KEYS[0])
+        operator = self.stack.accounts.operator
         operator_balance = await self.chain.read_native_balance(operator.address)
         # A float too small for the refund holds it as waiting_for_float until the race is set up.
         await self.chain.call("anvil_setBalance", operator.address, hex(2 * self.network.native_unit_wei))
@@ -95,8 +94,7 @@ class InvoiceRefunds:
             operation_id, nonce_text, attempt_hash = attempt_row.split("|")
             # The operator key used elsewhere at the same nonce, with fees no bump reaches: the attempt is abandoned. The
             # same nonce, so the key's nonce never passes what the allocator handed out and the key is not frozen.
-            latest_block = await self.chain.call("eth_getBlockByNumber", "latest", False)
-            base_fee = int(str(self.documents.read_value(latest_block, "baseFeePerGas")), 16)
+            base_fee = int(str((await self.chain.read_block("latest"))["baseFeePerGas"]), 16)
             tip = 2_000 * 10**9
             taking = operator.sign_transaction(
                 {
@@ -240,7 +238,7 @@ class RefundScenarios:
         still goes out; topped up, the float pays the refund. (Its gas estimate's "insufficient funds" wedged every
         operation.)"""
         payer = self.float_payer
-        operator = DEV_ADDRESSES[0]
+        operator = self.stack.accounts.operator.address
         operator_balance = await self.chain.read_native_balance(operator)
         await self.chain.call("anvil_setBalance", operator, hex(2 * self.network.native_unit_wei))
         try:

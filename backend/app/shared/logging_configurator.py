@@ -2,23 +2,8 @@ import logging
 import re
 import sys
 
-from asgi_correlation_id import correlation_id
 import structlog
 from structlog.typing import EventDict, Processor, WrappedLogger
-
-# Loggers uvicorn's own dictConfig gives a plain-text handler and ``propagate: False``; their records go to the
-# root handler instead.
-UVICORN_LOGGERS: tuple[str, ...] = ("uvicorn", "uvicorn.error", "uvicorn.access")
-
-# Library loggers pinned to WARNING. ``uvicorn.access`` logs the request target verbatim;
-# ``app.request_middleware`` writes the one line per request instead.
-NOISY_LOGGERS: tuple[str, ...] = ("sqlalchemy.engine", "watchfiles", "httpx", "httpcore", "asyncio", "uvicorn.access")
-
-DATABASE_DETAIL = re.compile(r"^DETAIL: .*$", re.MULTILINE)
-# A quoted literal anywhere on a line: an exception message quoting its input.
-QUOTED_VALUE = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
-# The traceback's own frame lines, whose quoted string is a source path, not a value.
-FRAME_LINE = re.compile(r'^\s*File "')
 
 
 def build_shared_processors() -> list[Processor]:
@@ -33,17 +18,28 @@ def build_shared_processors() -> list[Processor]:
     ]
 
 
-def clean_log_entry(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:  # structlog processor
-    """The last step of every log line: adds the request's id and takes quoted values and Postgres DETAIL lines out
-    of a traceback. The level is written ``INFO``, and uvicorn's ``color_message``, the message again, goes."""
+def clean_log_entry(
+    _: WrappedLogger,
+    __: str,
+    event_dict: EventDict,
+    *,
+    database_detail: re.Pattern[str] = re.compile(r"^DETAIL: .*$", re.MULTILINE),
+    # A quoted literal anywhere on a line: an exception message quoting its input.
+    quoted_value: re.Pattern[str] = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\""),
+    # The traceback's own frame lines, whose quoted string is a source path, not a value.
+    frame_line: re.Pattern[str] = re.compile(r'^\s*File "'),
+) -> EventDict:
+    """The structlog processor every line ends with: ``-`` for the id of a line outside any request
+    (``app.request_middleware`` binds a request's own), and no quoted values or Postgres DETAIL lines in a traceback. The
+    level is written ``INFO``, and uvicorn's ``color_message``, the message again, goes."""
     event_dict["level"] = event_dict["level"].upper()
-    event_dict["correlation_id"] = correlation_id.get() or "-"
+    event_dict.setdefault("correlation_id", "-")
     event_dict.pop("color_message", None)
     match event_dict.get("exception"):
         case str() as traceback_text:
             event_dict["exception"] = "\n".join(
-                line if FRAME_LINE.match(line) else QUOTED_VALUE.sub("'[redacted]'", line)
-                for line in DATABASE_DETAIL.sub("DETAIL:  [redacted]", traceback_text).split("\n")
+                line if frame_line.match(line) else quoted_value.sub("'[redacted]'", line)
+                for line in database_detail.sub("DETAIL:  [redacted]", traceback_text).split("\n")
             )
     return event_dict
 
@@ -79,9 +75,22 @@ def configure_logging(log_level: str) -> None:
     root = logging.getLogger()
     root.setLevel(logging.getLevelNamesMapping()[log_level])
     root.handlers = [stream_handler]
-    for name in UVICORN_LOGGERS:
+    # Loggers uvicorn's own dictConfig gives a plain-text handler and ``propagate: False``; their records go to the
+    # root handler instead.
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         uvicorn_logger = logging.getLogger(name)
         uvicorn_logger.handlers = []
         uvicorn_logger.propagate = True
-    for name in NOISY_LOGGERS:
+    # Library loggers pinned to WARNING. ``uvicorn.access`` logs the request target verbatim;
+    # ``app.request_middleware`` writes the one line per request instead.
+    for name in (
+        "sqlalchemy.engine",
+        "watchfiles",
+        "httpx",
+        "httpcore",
+        "httpx2",
+        "httpcore2",
+        "asyncio",
+        "uvicorn.access",
+    ):
         logging.getLogger(name).setLevel(logging.WARNING)

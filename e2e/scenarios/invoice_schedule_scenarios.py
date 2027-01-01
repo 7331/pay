@@ -22,19 +22,11 @@ import re
 import secrets
 
 from eth_account import Account
-import httpx
-from stack.configuration import (
-    SCENARIO_TIMEOUT_SECONDS,
-    SCHEDULED_INVOICE_CREATED,
-    SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS,
-)
+import httpx2
 from stack.docs_responses import DocsResponses
 from stack.flow_checks import require, wait_until
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
-
-DOCS_ORDER_ID_PREFIX = "customer-77-premium"
-INVOICE_SCHEDULE_ID_PATTERN = re.compile(r"sch_[1-9A-HJ-NP-Za-km-z]{22}")
 
 
 class InvoiceSchedules:
@@ -48,7 +40,7 @@ class InvoiceSchedules:
         self.usdc_on_fork = {stack.chain.network.chain_key: ["USDC"]}
         self.documents = JSONDocuments()
 
-    async def post(self, *, amount: str, **fields: object) -> httpx.Response:
+    async def post(self, *, amount: str, **fields: object) -> httpx2.Response:
         """The answer to a new schedule in USD. ``fields`` are the request's other fields by their own names."""
         return await self.http_client.post(
             self.url,
@@ -80,7 +72,6 @@ class InvoiceSchedules:
             lambda: self.list_invoices(invoice_schedule_id),
             condition=lambda invoices: len(invoices) >= count,
             description=f"{count} invoices for {invoice_schedule_id}",
-            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
             poll_interval_seconds=1,
         )
         require(
@@ -93,21 +84,28 @@ class InvoiceSchedules:
             lambda: self.read(invoice_schedule_id),
             condition=lambda schedule: schedule["status"] == "completed",
             description=f"completed one-invoice schedule {invoice_schedule_id}",
-            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
             poll_interval_seconds=1,
         )
 
     async def check_no_new_invoice(self, invoice_schedule_id: str, *, count: int) -> None:
         # Two passes, plus five seconds for the watcher to run them on a busy stack.
-        await asyncio.sleep(2 * SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS + 5)
+        pass_interval_seconds = int(self.stack.environment.read_setting("PAY_SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS"))
+        await asyncio.sleep(2 * pass_interval_seconds + 5)
         await self.wait_for_invoices(invoice_schedule_id, count=count)
 
-    async def move_back(self, invoice_schedule_id: str, *, order_id_prefix: str, days: int) -> None:
+    async def move_back(
+        self,
+        invoice_schedule_id: str,
+        *,
+        order_id_prefix: str,
+        days: int,
+        invoice_schedule_id_pattern: re.Pattern[str] = re.compile(r"sch_[1-9A-HJ-NP-Za-km-z]{22}"),
+    ) -> None:
         """Time travel: everything about the schedule happened ``days`` earlier, so its next period is due now: its
         start and next attempt, and its invoices' periods and the order ids named after them
         (``<prefix>-<YYYYMMDD>``)."""
         require(
-            INVOICE_SCHEDULE_ID_PATTERN.fullmatch(invoice_schedule_id) is not None,
+            invoice_schedule_id_pattern.fullmatch(invoice_schedule_id) is not None,
             message=f"not a schedule id: {invoice_schedule_id}",
         )
         require(
@@ -122,7 +120,7 @@ class InvoiceSchedules:
         # collide.
         aside = "interval '1000 years'"
         await self.stack.database.run_sql(
-            f"update invoice_schedules set starts_at = starts_at - {shift}, "  # noqa: S608
+            f"update invoice_schedules set starts_at = starts_at - {shift}, "
             f"next_attempt_at = next_attempt_at - {shift} where id = '{invoice_schedule_id}'; "
             f"update invoices set order_id = order_id || '-moving', "
             f"invoice_schedule_period_start = invoice_schedule_period_start - {aside} "
@@ -136,7 +134,7 @@ class InvoiceSchedules:
     async def rewind_to_first_period(self, invoice_schedule_id: str) -> None:
         """Its next period back to the first one, its attempt due now."""
         await self.stack.database.run_sql(
-            "update invoice_schedules set next_period_index = 0, next_attempt_at = now() - interval "  # noqa: S608
+            "update invoice_schedules set next_period_index = 0, next_attempt_at = now() - interval "
             f"'1 second' where id = '{invoice_schedule_id}'"
         )
 
@@ -296,18 +294,16 @@ class InvoiceScheduleScenarios:
         """The invoice's one ``schedule.invoice_created``, signed, with the invoice and its URL; returns its body."""
         webhook_receiver = self.stack.webhook_receiver
         created_event = {
-            "event_type": SCHEDULED_INVOICE_CREATED,
+            "event_type": "schedule.invoice_created",
             "object_name": "invoice",
             "object_id": str(invoice["id"]),
         }
         records = await webhook_receiver.wait_for_records(
-            description=f"{SCHEDULED_INVOICE_CREATED} for {invoice['id']}",
+            description=f"schedule.invoice_created for {invoice['id']}",
             condition=lambda records: bool(webhook_receiver.select_records_about(records, **created_event)),
         )
         matching = webhook_receiver.select_records_about(records, **created_event)
-        require(
-            len(matching) == 1, message=f"{len(matching)} {SCHEDULED_INVOICE_CREATED} deliveries for {invoice['id']}"
-        )
+        require(len(matching) == 1, message=f"{len(matching)} schedule.invoice_created deliveries for {invoice['id']}")
         webhook_receiver.check_signatures(matching, webhook_secret=webhook_secret)
         body = webhook_receiver.read_body(matching[0])
         webhook_data = self.documents.read_object(body, "data")
@@ -317,7 +313,7 @@ class InvoiceScheduleScenarios:
             and set(webhook_data) == {"invoice"}
             and webhook_invoice["url"] == invoice["url"]
             and webhook_invoice["schedule_id"] == invoice["schedule_id"],
-            message=f"{SCHEDULED_INVOICE_CREATED} body {str(body)[:300]}",
+            message=f"schedule.invoice_created body {str(body)[:300]}",
         )
         return body
 
@@ -335,7 +331,7 @@ class InvoiceScheduleScenarios:
         )
         event_types = await self.stack.database.read_account_event_types(first_invoice_id)
         require(
-            event_types.count(SCHEDULED_INVOICE_CREATED) == 1, message=f"events of the first invoice: {event_types}"
+            event_types.count("schedule.invoice_created") == 1, message=f"events of the first invoice: {event_types}"
         )
 
     async def pay_scheduled_invoice(self, invoice: dict[str, object], *, bearer_headers: dict[str, str]) -> None:
@@ -398,11 +394,11 @@ class InvoiceScheduleScenarios:
         )
 
     async def run_documented_and_counted_schedules(
-        self, schedules: InvoiceSchedules
+        self, schedules: InvoiceSchedules, *, docs_order_id_prefix: str = "customer-77-premium"
     ) -> tuple[dict[str, object], dict[str, str]]:
         """The docs' monthly schedule (its first invoice at once) and a one-invoice schedule that completes; returns the
         docs captures and the order ids to anonymise."""
-        docs_prefix = f"{DOCS_ORDER_ID_PREFIX}-{secrets.token_hex(4)}"
+        docs_prefix = f"{docs_order_id_prefix}-{secrets.token_hex(4)}"
         create_reply = await schedules.post(
             amount="5",
             accepted_assets=schedules.usdc_on_fork,
@@ -425,7 +421,7 @@ class InvoiceScheduleScenarios:
                 "read_schedule": await schedules.read(docs_schedule_id),
                 "list_schedule_invoices": {"items": docs_invoices, "next_cursor": None},
             },
-            {docs_order_id: f"{DOCS_ORDER_ID_PREFIX}-20261020", docs_prefix: DOCS_ORDER_ID_PREFIX},
+            {docs_order_id: f"{docs_order_id_prefix}-20261020", docs_prefix: docs_order_id_prefix},
         )
 
     async def check_one_invoice_schedule(self, schedules: InvoiceSchedules) -> str:

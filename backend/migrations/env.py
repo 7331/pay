@@ -1,11 +1,9 @@
 """Alembic environment: a throwaway async engine from DATABASE_URL."""
 
-import asyncio
-import os
-
 from alembic import context
 from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
+import uvloop
 
 from app.infrastructure.postgres.base import Base
 import app.payments.account_events.tables
@@ -19,6 +17,7 @@ import app.payments.payment_links.tables
 import app.payments.price_quotes.tables
 import app.payments.settlements.tables
 import app.payments.static_deposit_addresses.tables  # noqa: F401  # registers every table on Base.metadata
+from app.shared.configuration import DatabaseSettings
 
 target_metadata = Base.metadata
 
@@ -44,10 +43,10 @@ def run_migrations_on_connection(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    engine = create_async_engine(os.environ["DATABASE_URL"])
+    engine = create_async_engine(DatabaseSettings().database_url)
     async with engine.connect() as connection:
         await connection.run_sync(run_migrations_on_connection)
     await engine.dispose()
 
 
-asyncio.run(run_async_migrations())
+uvloop.run(run_async_migrations())

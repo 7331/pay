@@ -1,4 +1,4 @@
-"""Answers of a node that callers act on; anything else wrong with a call raises ``httpx.HTTPError``."""
+"""Answers of a node that callers act on; anything else wrong with a call raises ``httpx2.HTTPError``."""
 
 from enum import StrEnum
 

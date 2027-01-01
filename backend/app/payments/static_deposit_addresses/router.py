@@ -12,8 +12,8 @@ from app.payments.invoices.dependencies import InvoiceServiceDependency
 from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.static_deposit_addresses.enums import StaticDepositAddressErrorCode
 from app.payments.static_deposit_addresses.models import (
-    CUSTOMER_REFERENCE_PATTERN,
     CreateDepositAddressRequest,
+    CustomerReference,
     DepositAddressPageResponse,
     DepositAddressResponse,
 )
@@ -86,9 +86,9 @@ async def list_deposit_addresses(
     response: Response,
     account_access: AccountOrAPITokenAccessDependency,
     static_deposit_address_service: StaticDepositAddressServiceDependency,
-    chain_id: str | None = Query(default=None, max_length=32),
-    customer_reference: str | None = Query(default=None, pattern=CUSTOMER_REFERENCE_PATTERN),
-    customer_reference_prefix: str | None = Query(default=None, pattern=CUSTOMER_REFERENCE_PATTERN),
+    chain_id: Annotated[str | None, Query(max_length=32)] = None,
+    customer_reference: Annotated[CustomerReference | None, Query()] = None,
+    customer_reference_prefix: Annotated[CustomerReference | None, Query()] = None,
     limit: PageLimit = DEFAULT_PAGE_LIMIT,
     cursor: PageCursor = None,
 ) -> DepositAddressPageResponse:

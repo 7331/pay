@@ -7,7 +7,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 
-from app.payments.account_webhooks.configuration import OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM, WEBHOOK_URL_MAXIMUM_LENGTH
+from app.payments.account_webhooks.configuration import WEBHOOK_URL_MAXIMUM_LENGTH
 from app.payments.account_webhooks.enums import (
     AccountDiscordWebhookStatus,
     AccountWebhookDeliveryStatus,
@@ -141,4 +141,5 @@ class SetOperatorAlertRepeatRequest(APIRequest):
     """PUT /account/discord-webhook/operator-alert-repeat: hours between reminders of a lasting operator alert, 0 for
     none (alert once per problem)."""
 
-    operator_alert_repeat_hours: int = Field(ge=0, le=OPERATOR_ALERT_REPEAT_HOURS_MAXIMUM)
+    # At most a week: a reminder rarer than that is no reminder.
+    operator_alert_repeat_hours: int = Field(ge=0, le=168)

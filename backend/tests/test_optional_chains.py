@@ -1,11 +1,10 @@
 """The app starts with no chain at all, and a chain whose nodes are down stops no other one."""
 
 from contextlib import AsyncExitStack
-import os
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, patch
 
-import httpx
+import httpx2
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
@@ -17,25 +16,22 @@ from app.shared.configuration import read_application_settings
 from app.watcher_healthcheck import check_heartbeats
 from tests.rpc_replies import answer_chain_id
 
-POLYGON_CHAIN_ID = 137
-ETHEREUM_CHAIN_ID = 1
-
 
 class FakeNode:
     """A node that can be down, serves ``chain_id`` and answers every other request with block 16."""
 
-    def __init__(self, *, chain_id: int = POLYGON_CHAIN_ID, is_down: bool = False) -> None:
+    def __init__(self, *, chain_id: int = 137, is_down: bool = False) -> None:
         self.chain_id = chain_id
         self.is_down = is_down
         self.request_bodies: list[str] = []
 
-    def answer(self, request: httpx.Request) -> httpx.Response:
+    def answer(self, request: httpx2.Request) -> httpx2.Response:
         self.request_bodies.append(request.content.decode())
         if self.is_down:
-            raise httpx.ConnectError("down", request=request)
+            raise httpx2.ConnectError("down", request=request)
         if (chain_id_reply := answer_chain_id(request, chain_id=self.chain_id)) is not None:
             return chain_id_reply
-        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x10"})
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x10"})
 
     def count_requests(self, method: str) -> int:
         return sum(method in body for body in self.request_bodies)
@@ -44,32 +40,30 @@ class FakeNode:
 class EnabledChainsTests(TestCase):
     def test_no_chain_is_on_by_default(self) -> None:
         for environment in ({}, {"PAY_ENABLED_CHAINS": ""}, {"PAY_ENABLED_CHAINS": " , "}):
-            with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True):
+            with self.subTest(environment=environment), patch.dict("os.environ", environment, clear=True):
                 self.assertEqual(read_enabled_chains(), [])
 
     def test_an_unknown_chain_stops_the_start(self) -> None:
         with (
-            patch.dict(os.environ, {"PAY_ENABLED_CHAINS": "polygon,polygone"}, clear=True),
+            patch.dict("os.environ", {"PAY_ENABLED_CHAINS": "polygon,polygone"}, clear=True),
             self.assertRaisesRegex(ValueError, "polygone"),
         ):
             read_enabled_chains()
 
     def test_monero_needs_no_other_chain(self) -> None:
-        with patch.dict(os.environ, {"PAY_ENABLED_CHAINS": "monero"}, clear=True):
+        with patch.dict("os.environ", {"PAY_ENABLED_CHAINS": "monero"}, clear=True):
             self.assertEqual([chain.key for chain in read_enabled_chains()], ["monero"])
 
 
 class ChainIDCheckTests(IsolatedAsyncioTestCase):
     async def open_client(self, *nodes: FakeNode) -> EVMRPCClient:
-        client = EVMRPCClient(
-            chain_id=POLYGON_CHAIN_ID, rpc_urls=[f"https://node-{index}.example" for index in range(len(nodes))]
-        )
+        client = EVMRPCClient(chain_id=137, rpc_urls=[f"https://node-{index}.example" for index in range(len(nodes))])
         await client.close()
         client.endpoints = [
             EVMRPCEndpoint(
                 f"https://node-{index}.example",
-                chain_id=POLYGON_CHAIN_ID,
-                http_client=httpx.AsyncClient(transport=httpx.MockTransport(node.answer)),
+                chain_id=137,
+                http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(node.answer)),
             )
             for index, node in enumerate(nodes)
         ]
@@ -80,7 +74,7 @@ class ChainIDCheckTests(IsolatedAsyncioTestCase):
         node = FakeNode(is_down=True)
         client = await self.open_client(node)
         self.assertEqual(await client.check_endpoints(), [])
-        with self.assertRaises(httpx.HTTPError):
+        with self.assertRaises(httpx2.HTTPError):
             await client.endpoint_for_tick().call_method("eth_blockNumber", parameters=[])
         node.is_down = False
         for _ in range(2):
@@ -94,21 +88,21 @@ class ChainIDCheckTests(IsolatedAsyncioTestCase):
         self.assertEqual(client.current_endpoint_index, 1)
 
     async def test_a_node_on_another_chain_is_named(self) -> None:
-        client = await self.open_client(FakeNode(), FakeNode(chain_id=ETHEREUM_CHAIN_ID))
+        client = await self.open_client(FakeNode(), FakeNode(chain_id=1))
         self.assertEqual(await client.check_endpoints(), ["node-1.example"])
 
     async def test_a_node_that_comes_back_on_another_chain_is_never_used(self) -> None:
-        wrong_node = FakeNode(chain_id=ETHEREUM_CHAIN_ID, is_down=True)
+        wrong_node = FakeNode(chain_id=1, is_down=True)
         client = await self.open_client(wrong_node, FakeNode())
         self.assertEqual(await client.check_endpoints(), [])
         wrong_node.is_down = False
         client.current_endpoint_index = 0
         wrong_endpoint = client.endpoint_for_tick()
-        with self.assertRaises(httpx.TransportError) as raised:
+        with self.assertRaises(httpx2.TransportError) as raised:
             await wrong_endpoint.read_logs(addresses=[], topics=[], from_block=1, to_block=2)
         # The watcher takes a RemoteProtocolError for the node's word on the range, and would only shorten its scan.
-        self.assertNotIsInstance(raised.exception, httpx.RemoteProtocolError)
-        with self.assertRaises(httpx.TransportError):
+        self.assertNotIsInstance(raised.exception, httpx2.RemoteProtocolError)
+        with self.assertRaises(httpx2.TransportError):
             await wrong_endpoint.call_method_batch("eth_getBalance", parameter_lists=[["0x0", "latest"]])
         answer = await client.call_with_failover(
             lambda endpoint: endpoint.call_method("eth_blockNumber", parameters=[])
@@ -129,7 +123,7 @@ class ChainClientsTests(IsolatedAsyncioTestCase):
             "PAY_INVOICE_SALT_SEED": "ab" * 32,
             "PAY_IP_HASH_SALT": "ab" * 32,
         }
-        with patch.dict(os.environ, environment, clear=True):
+        with patch.dict("os.environ", environment, clear=True):
             chains_service = ChainsService(chains=read_enabled_chains(), switched_off_chains=[])
             opener = InvoiceWiringOpener(application_settings=read_application_settings())
         with patch.object(EVMRPCClient, "check_endpoints", AsyncMock(return_value=wrong_hosts)) as check_endpoints:
@@ -154,7 +148,7 @@ class WatcherHealthCheckTests(IsolatedAsyncioTestCase):
             "PAY_ENABLED_CHAINS": enabled_chains,
         }
         with (
-            patch.dict(os.environ, environment, clear=True),
+            patch.dict("os.environ", environment, clear=True),
             patch.object(WatcherHeartbeatService, "find_seconds_since_last_tick", AsyncMock(side_effect=ages.get)),
             patch("sys.stdout"),
         ):

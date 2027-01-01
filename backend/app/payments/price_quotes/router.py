@@ -13,10 +13,6 @@ from app.shared.configuration import API_PREFIX
 
 price_quotes_router = APIRouter(prefix=API_PREFIX, tags=["rates"])
 
-# The answer is already up to 30 s old (the Redis copy, service.py); a cache in between may keep it 10 s more, so a
-# rate read through one is at most about 40 s old.
-RATES_CACHE_HEADERS = {"Cache-Control": "public, max-age=10"}
-
 
 def get_price_quote_service(
     session: DatabaseSession, *, redis: RedisDependency, resources: ResourcesDependency
@@ -38,5 +34,7 @@ async def list_exchange_rates(
     *, response: Response, price_quote_service: PriceQuoteServiceDependency
 ) -> RateListResponse:
     """Every coin of every chain a new invoice can go to, in ``GET /chains`` order."""
-    response.headers.update(RATES_CACHE_HEADERS)
+    # The answer is already up to 30 s old (the Redis copy, service.py); a cache in between may keep it 10 s more, so a
+    # rate read through one is at most about 40 s old.
+    response.headers["Cache-Control"] = "public, max-age=10"
     return await price_quote_service.list_exchange_rates()

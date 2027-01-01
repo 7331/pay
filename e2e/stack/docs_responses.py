@@ -11,15 +11,6 @@ from stack.fork_chains import ForkChains
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
-ANONYMOUS_BASE_TIME = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
-TIME_PATTERN = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z")
-ADDRESS_PATTERN = re.compile(r"0x[0-9a-fA-F]{40}(?![0-9a-fA-F])")
-HASH_PATTERN = re.compile(r"0x[0-9a-fA-F]{64}(?![0-9a-fA-F])")
-# Every random public id, and a test delivery's webhook-id, which is as random.
-PUBLIC_ID_PATTERN = re.compile(r"\b(?:inv|lnk|sda|sdp|sch|evt|whd|tok|pk|test)_[1-9A-HJ-NP-Za-km-z]{22}\b")
-BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-DOCS_RESPONSES_PATH = REPOSITORY_ROOT / "frontend/src/pages/developer_docs/developer_docs_responses.json"
-
 
 class DocsResponseAnonymizer:
     """Replaces what only this run has with stable stand-ins, the same value for the same original everywhere: the
@@ -29,18 +20,22 @@ class DocsResponseAnonymizer:
 
     def __init__(
         self,
+        captured: dict[str, object],
         *,
         chains: ForkChains,
         public_base_url: str,
         kept_addresses: set[str],
-        earliest_time: datetime,
         order_ids: dict[str, str],
+        time_pattern: re.Pattern[str] = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z"),
     ) -> None:
         self.chain_key = chains.primary.chain_key
         self.polygon_table = chains.tables["polygon"]
         self.public_base_url = public_base_url
         self.kept_addresses = {address.lower() for address in kept_addresses}
-        self.earliest_time = earliest_time
+        self.time_pattern = time_pattern
+        self.earliest_time = min(
+            datetime.fromisoformat(found) for found in time_pattern.findall(JSONDocuments().format_line(captured))
+        )
         self.order_ids = order_ids
         self.replacements_by_kind: dict[str, dict[str, str]] = {"address": {}, "hash": {}, "public_id": {}}
 
@@ -55,21 +50,32 @@ class DocsResponseAnonymizer:
                 replacement = "0x" + f"{index:02x}" * 32
             else:
                 prefix = original.split("_", 1)[0]
-                replacement = f"{prefix}_" + "".join(BASE58_ALPHABET[(index * 7 + step) % 58] for step in range(22))
+                alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+                replacement = f"{prefix}_" + "".join(alphabet[(index * 7 + step) % 58] for step in range(22))
             replacements[original.lower()] = replacement
         return replacements[original.lower()]
 
     def shift_time(self, match: re.Match[str]) -> str:
         moment = datetime.fromisoformat(match.group(0))
-        shifted = ANONYMOUS_BASE_TIME + (moment - self.earliest_time)
+        shifted = datetime(2026, 10, 20, 12, 0, tzinfo=UTC) + (moment - self.earliest_time)
         return shifted.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def anonymize_text(self, text: str) -> str:
+    def anonymize_text(
+        self,
+        text: str,
+        *,
+        address_pattern: re.Pattern[str] = re.compile(r"0x[0-9a-fA-F]{40}(?![0-9a-fA-F])"),
+        hash_pattern: re.Pattern[str] = re.compile(r"0x[0-9a-fA-F]{64}(?![0-9a-fA-F])"),
+        # Every random public id, and a test delivery's webhook-id, which is as random.
+        public_id_pattern: re.Pattern[str] = re.compile(
+            r"\b(?:inv|lnk|sda|sdp|sch|evt|whd|tok|pk|test)_[1-9A-HJ-NP-Za-km-z]{22}\b"
+        ),
+    ) -> str:
         text = text.replace(self.public_base_url, "https://pay.7331.org")
         for original, replacement in self.order_ids.items():
             text = text.replace(original, replacement)
-        text = HASH_PATTERN.sub(lambda match: self.stand_in(match.group(0), kind="hash"), text)
-        text = ADDRESS_PATTERN.sub(
+        text = hash_pattern.sub(lambda match: self.stand_in(match.group(0), kind="hash"), text)
+        text = address_pattern.sub(
             lambda match: (
                 match.group(0)
                 if match.group(0).lower() in self.kept_addresses
@@ -77,7 +83,7 @@ class DocsResponseAnonymizer:
             ),
             text,
         )
-        text = PUBLIC_ID_PATTERN.sub(
+        text = public_id_pattern.sub(
             lambda match: (
                 match.group(0)
                 if match.group(0).startswith(("inv_Test", "sda_Test", "sdp_Test", "sch_Test"))
@@ -85,7 +91,7 @@ class DocsResponseAnonymizer:
             ),
             text,
         )
-        return TIME_PATTERN.sub(self.shift_time, text)
+        return self.time_pattern.sub(self.shift_time, text)
 
     def anonymize(self, value: object) -> object:
         match value:
@@ -126,23 +132,24 @@ class DocsResponses:
         owns its own keys (merchant_operations_scenarios.py's, invoice_schedule_scenarios.py's), so either can run
         alone. ``order_ids`` maps this run's order ids to the ones the docs show."""
         anonymizer = DocsResponseAnonymizer(
+            captured,
             chains=self.stack.chains,
             public_base_url=self.stack.addresses.public_base_url,
             kept_addresses=self.list_token_addresses(),
-            earliest_time=self.find_earliest_time(captured),
             order_ids=order_ids,
         )
         anonymized = self.documents.read_object(anonymizer.anonymize(captured))
         capture_path = self.stack.scratch_folder / f"developer_docs_responses_{capture_name}.json"
         capture_path.write_text(self.format_responses(anonymized))
+        docs_responses_path = REPOSITORY_ROOT / "frontend/src/pages/developer_docs/developer_docs_responses.json"
         committed_responses = (
-            self.documents.object_reader.validate_json(DOCS_RESPONSES_PATH.read_text())
-            if DOCS_RESPONSES_PATH.exists()
+            self.documents.object_reader.validate_json(docs_responses_path.read_text())
+            if docs_responses_path.exists()
             else {}
         )
         if self.stack.settings.write_docs_responses:
-            DOCS_RESPONSES_PATH.write_text(self.format_responses({**committed_responses, **anonymized}))
-            return DOCS_RESPONSES_PATH
+            docs_responses_path.write_text(self.format_responses({**committed_responses, **anonymized}))
+            return docs_responses_path
         committed = {key: committed_responses[key] for key in anonymized if key in committed_responses}
         missing_paths = sorted(self.describe_shape(anonymized) - self.describe_shape(committed))
         stale_paths = sorted(self.describe_shape(committed) - self.describe_shape(anonymized))
@@ -163,10 +170,6 @@ class DocsResponses:
             for asset in table["assets"]
             if asset.get("token_address")
         }
-
-    def find_earliest_time(self, value: object) -> datetime:
-        times = [datetime.fromisoformat(found) for found in TIME_PATTERN.findall(self.documents.format_line(value))]
-        return min(times)
 
     def describe_shape(self, value: object, *, path: str = "$") -> set[str]:
         """Every key path with its JSON type; list items merged, so the shape does not depend on how many there are."""

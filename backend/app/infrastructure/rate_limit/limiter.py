@@ -11,9 +11,14 @@ from app.infrastructure.redis.client import build_redis_key
 
 logger = structlog.get_logger(__name__)
 
-# KEYS[1] = the scope's TAT key. ARGV: [1] window (ms), [2] limit. Returns 0 on admit, else the milliseconds
-# until the next slot (at least 1).
-GCRA_LUA = """
+
+class RateLimiter:
+    def __init__(self, client: Redis) -> None:
+        self.client = client
+        # KEYS[1] = the scope's TAT key. ARGV: [1] window (ms), [2] limit. Returns 0 on admit, else the milliseconds
+        # until the next slot (at least 1).
+        # library: `increx` counts per fixed window and tells no wait, and Redis 8.8 dropped its GCRA command again
+        self.script = client.register_script("""
 local server_time = redis.call('TIME')
 local now = tonumber(server_time[1]) * 1000 + math.floor(tonumber(server_time[2]) / 1000)
 local window = tonumber(ARGV[1])
@@ -28,13 +33,7 @@ if now < allow_at then
 end
 redis.call('SET', KEYS[1], new_tat, 'PX', math.ceil(new_tat - now))
 return 0
-"""
-
-
-class RateLimiter:
-    def __init__(self, client: Redis) -> None:
-        self.client = client
-        self.script = client.register_script(GCRA_LUA)
+""")
 
     async def seconds_until_admitted(self, scope: str, *, limit: int, window_seconds: int) -> int:
         """Spend one slot of ``scope``'s budget: 0 when admitted, else the whole seconds until its next slot.

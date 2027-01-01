@@ -24,7 +24,6 @@ from app.infrastructure.safe_api.models import TokenAllowance
 from app.payments.chains.chain_facts_service import list_top_up_assets, list_top_up_rules
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
-from app.payments.settlements.configuration import TOP_UP_RETRY_AFTER_FAILURE
 from app.payments.settlements.enums import ACTIVE_STATUSES, OperationKind, OperationStatus, OperatorKeyStatus
 from app.payments.settlements.models import (
     OperatorKeyPlan,
@@ -107,7 +106,9 @@ class OperatorKeyMaintenanceService:
             unmined_native_cost_by_address = await repository.read_unmined_native_costs(chain.key)
             active_key_operations = await repository.list_key_operations(chain.key, statuses=ACTIVE_STATUSES)
             recently_failed_key_operations = await repository.list_key_operations(
-                chain.key, statuses=[OperationStatus.FAILED], updated_since=now - TOP_UP_RETRY_AFTER_FAILURE
+                chain.key,
+                statuses=[OperationStatus.FAILED],
+                updated_since=now - self.decisions.top_up_retry_after_failure,
             )
             recently_final_top_ups = [
                 operation

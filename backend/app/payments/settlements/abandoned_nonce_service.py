@@ -4,7 +4,7 @@ a frozen key may have leaked."""
 
 from eth_account.signers.local import LocalAccount
 from eth_typing import HexStr
-import httpx
+import httpx2
 import structlog
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
@@ -57,7 +57,7 @@ class AbandonedNonceService:
             )
             match estimated_gas:
                 case GasEstimateProblem():
-                    raise httpx.RemoteProtocolError(f"no gas estimate for a transfer to itself: {estimated_gas}")
+                    raise httpx2.RemoteProtocolError(f"no gas estimate for a transfer to itself: {estimated_gas}")
             return (
                 block_heads.latest.base_fee_per_gas,
                 await endpoint.read_max_priority_fee_per_gas(),
@@ -103,7 +103,7 @@ class AbandonedNonceService:
                     # A node that lags may say the key cannot pay while the others take the transfer.
                     if await endpoint.send_raw_transaction(bytes(signed.raw_transaction)):
                         accepting_endpoints += 1
-                except httpx.HTTPError:
+                except httpx2.HTTPError:
                     continue
             fill = AbandonedNonceFill(
                 nonce=nonce,

@@ -17,9 +17,6 @@ from app.payments.settlements.abandoned_nonce_service import AbandonedNonceServi
 from app.payments.settlements.configuration import read_operator_key_ring
 from app.payments.settlements.operator_key_service import OperatorKeyService
 
-# How long ``fill-abandoned-nonces`` waits for its transfers to mine: a few Polygon blocks with room for a slow pool.
-ABANDONED_NONCE_FILL_WAIT_SECONDS = 180
-
 
 async def list_operator_keys(chain_key: str) -> bool:
     """False when a key needs the operator."""
@@ -83,7 +80,13 @@ async def unfreeze_operator_key(chain_key: str, *, operator_address: str, reason
     )
 
 
-async def fill_abandoned_nonces(chain_key: str, *, operator_address: str) -> bool:
+async def fill_abandoned_nonces(
+    chain_key: str,
+    *,
+    operator_address: str,
+    # How long ``fill-abandoned-nonces`` waits for its transfers to mine: a few Polygon blocks with room for a slow pool.
+    abandoned_nonce_fill_wait_seconds: int = 180,
+) -> bool:
     """True once every abandoned nonce is used (the key's ``latest`` count passed the last one)."""
     key_ring = read_operator_key_ring(chain_key)
     if key_ring is None or (account := key_ring.accounts_by_address.get(operator_address)) is None:
@@ -111,14 +114,14 @@ async def fill_abandoned_nonces(chain_key: str, *, operator_address: str) -> boo
             )
             return False
         last_filled_nonce = max(fill.nonce for fill in fills)
-        deadline = time.monotonic() + ABANDONED_NONCE_FILL_WAIT_SECONDS
+        deadline = time.monotonic() + abandoned_nonce_fill_wait_seconds
         while time.monotonic() < deadline:
             if await abandoned_nonce_service.read_latest_transaction_count(operator_address) > last_filled_nonce:
                 typer.echo("every abandoned nonce is used; `unfreeze-key` or `retire-key` may run now")
                 return True
             await asyncio.sleep(5)
     typer.echo(
-        f"not all mined in {ABANDONED_NONCE_FILL_WAIT_SECONDS} s (fees at the cap, or an old attempt still "
+        f"not all mined in {abandoned_nonce_fill_wait_seconds} s (fees at the cap, or an old attempt still "
         "pending): run this again later",
         err=True,
     )

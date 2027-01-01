@@ -5,7 +5,7 @@ purpose, and only packages the backend image has: run_all_flows.py passes its te
 import asyncio
 from collections import defaultdict
 
-import httpx
+import httpx2
 from pydantic import TypeAdapter
 from pydantic_core import from_json, to_json
 from pydantic_settings import BaseSettings
@@ -15,12 +15,6 @@ from starlette.responses import Response
 from starlette.routing import Route
 import uvicorn
 
-LISTEN_PORT = 8545
-UPSTREAM_ROUNDS = 4
-UPSTREAM_REQUESTS_AT_ONCE = 16
-# JSON-RPC's "method not found": anvil asks for eth_getAccountInfo first and goes on without it.
-METHOD_NOT_FOUND_CODE = -32601
-
 
 class ForkStateCacheSettings(BaseSettings):
     # Commas between them.
@@ -28,12 +22,13 @@ class ForkStateCacheSettings(BaseSettings):
 
 
 class ForkStateCache:
-    def __init__(self, upstream_urls: list[str]) -> None:
+    def __init__(self, upstream_urls: list[str], *, upstream_requests_at_once: int = 16) -> None:
         self.upstream_urls = upstream_urls
-        self.upstream_client = httpx.AsyncClient(timeout=8)
-        self.upstream_slots = asyncio.Semaphore(UPSTREAM_REQUESTS_AT_ONCE)
+        self.upstream_client = httpx2.AsyncClient(timeout=8)
+        self.upstream_slots = asyncio.Semaphore(upstream_requests_at_once)
         self.object_reader = TypeAdapter(dict[str, object])
-        self.method_not_found_error = {"code": METHOD_NOT_FOUND_CODE, "message": "method is not available"}
+        # JSON-RPC's "method not found": anvil asks for eth_getAccountInfo first and goes on without it.
+        self.method_not_found_error = {"code": -32601, "message": "method is not available"}
         self.answers: dict[bytes, dict[str, object]] = {}
         self.question_locks: defaultdict[bytes, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.asked_count = 0
@@ -81,14 +76,14 @@ class ForkStateCache:
                     self.answers[question] = outcome
         return {"jsonrpc": "2.0", "id": request.get("id"), **outcome}
 
-    async def ask_upstream(self, question: bytes) -> dict[str, object]:
+    async def ask_upstream(self, question: bytes, *, upstream_rounds: int = 4) -> dict[str, object]:
         """``{"result": ...}``, or ``{"error": ...}`` once every attempt failed. A free endpoint rate limits with a
         status or with an error in a 200, so any answer without a result is asked of the next endpoint, and after a
         whole round a little later. Questions start at the endpoints in turn, so each gets an equal share."""
         request = self.object_reader.validate_json(question)
         failure = ""
         first = self.sent_upstream_count
-        for attempt in range(UPSTREAM_ROUNDS * len(self.upstream_urls)):
+        for attempt in range(upstream_rounds * len(self.upstream_urls)):
             self.failed_attempt_count += attempt > 0
             if attempt > 0 and attempt % len(self.upstream_urls) == 0:
                 await asyncio.sleep(attempt / len(self.upstream_urls))
@@ -98,13 +93,13 @@ class ForkStateCache:
                 async with self.upstream_slots:
                     response = await self.upstream_client.post(upstream_url, json={**request, "id": 1})
                 reply = self.object_reader.validate_json(response.content)
-            except (httpx.HTTPError, ValueError) as error:
+            except (httpx2.HTTPError, ValueError) as error:
                 failure = str(error)
                 continue
             match reply:
                 case {"result": result}:
                     return {"result": result}
-                case {"error": {"code": code}} if code == METHOD_NOT_FOUND_CODE:
+                case {"error": {"code": code}} if code == self.method_not_found_error["code"]:
                     return {"error": self.method_not_found_error}
             failure = str(reply)
         print(f"{request['method']} failed: {failure}", flush=True)  # noqa: T201
@@ -117,4 +112,4 @@ class ForkStateCache:
 if __name__ == "__main__":
     cache = ForkStateCache(ForkStateCacheSettings().fork_state_cache_upstream_urls.split(","))
     # The container's own interface on the network the anvils join.
-    uvicorn.run(cache.build_application(), host="0.0.0.0", port=LISTEN_PORT, log_level="warning")  # noqa: S104
+    uvicorn.run(cache.build_application(), host="0.0.0.0", port=8545, log_level="warning")  # noqa: S104

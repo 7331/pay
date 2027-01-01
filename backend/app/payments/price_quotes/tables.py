@@ -8,8 +8,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, BaseUnits
 
-PRICE_PRECISION = Numeric(38, 18)
-
 
 class PriceQuote(Base):
     __tablename__ = "price_quotes"
@@ -20,11 +18,11 @@ class PriceQuote(Base):
     asset_symbol: Mapped[str] = mapped_column(String(16))
     fiat_currency: Mapped[str] = mapped_column(String(3))
     # USD per whole asset unit, USD per fiat unit (1 for USD) and USD per euro, as the feeds answered.
-    asset_price_usd: Mapped[Decimal] = mapped_column(PRICE_PRECISION)
-    fiat_price_usd: Mapped[Decimal] = mapped_column(PRICE_PRECISION)
-    eur_price_usd: Mapped[Decimal] = mapped_column(PRICE_PRECISION)
+    asset_price_usd: Mapped[Decimal] = mapped_column(Numeric(38, 18))
+    fiat_price_usd: Mapped[Decimal] = mapped_column(Numeric(38, 18))
+    eur_price_usd: Mapped[Decimal] = mapped_column(Numeric(38, 18))
     # The fiat amount the quote converted (the remainder for a fresh quote) and its asset amount, rounded up.
-    fiat_amount: Mapped[Decimal] = mapped_column(PRICE_PRECISION)
+    fiat_amount: Mapped[Decimal] = mapped_column(Numeric(38, 18))
     amount_base_units: Mapped[int] = mapped_column(BaseUnits)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Set when a newer quote for the same invoice replaces it (one live quote at a time).

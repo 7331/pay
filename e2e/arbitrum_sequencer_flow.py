@@ -11,20 +11,21 @@ from pathlib import Path
 import time
 
 from eth_abi import encode
-import httpx
+import httpx2
 from stack.flow_checks import require
 from stack.flow_command import Scenarios
 from stack.fork_stack import ForkStack
 import uvloop
 
-UPTIME_FEED_ADDRESS = "0xFdB631F5EE196F0ed6FAa767959853A9F217697D"
-
 
 class ArbitrumSequencerScenarios:
     """The one scenario of this flow."""
 
-    def __init__(self, stack: ForkStack) -> None:
+    def __init__(
+        self, stack: ForkStack, *, uptime_feed_address: str = "0xFdB631F5EE196F0ed6FAa767959853A9F217697D"
+    ) -> None:
         self.stack = stack
+        self.uptime_feed_address = uptime_feed_address
 
     def scenarios(self) -> Scenarios:
         return {
@@ -44,7 +45,7 @@ class ArbitrumSequencerScenarios:
         )
         await self.stack.compose.run("up", "-d", "--no-deps", "--force-recreate", "api")
         await self.wait_for_restarted_api()
-        original_code = await chain.call("eth_getCode", UPTIME_FEED_ADDRESS, "latest")
+        original_code = await chain.call("eth_getCode", self.uptime_feed_address, "latest")
         labels_without_price = []
         try:
             for label, answer, started_at in (
@@ -69,7 +70,7 @@ class ArbitrumSequencerScenarios:
                     require(reply.json().get("detail") == "price_unavailable", message=f"{label}: wrong error code")
                     labels_without_price.append(label)
         finally:
-            await chain.call("anvil_setCode", UPTIME_FEED_ADDRESS, original_code)
+            await chain.call("anvil_setCode", self.uptime_feed_address, original_code)
         return {"invoice_id": invoice["id"], "price_unavailable": labels_without_price, "healthy_quote_accepted": True}
 
     async def wait_for_restarted_api(self) -> None:
@@ -78,7 +79,7 @@ class ArbitrumSequencerScenarios:
             try:
                 if (await self.stack.http_client.get(f"{self.stack.api.url}/health")).status_code == 200:
                     return
-            except httpx.TransportError:
+            except httpx2.TransportError:
                 self.stack.log.write("waiting_for_api_restart")
             require(time.monotonic() < deadline, message="API did not restart")
             await asyncio.sleep(1)
@@ -90,7 +91,7 @@ class ArbitrumSequencerScenarios:
         )
         # Runtime copies and returns the five ABI words, exactly as latestRoundData does.
         await self.stack.chain.call(
-            "anvil_setCode", UPTIME_FEED_ADDRESS, "0x60a0600c60003960a06000f3" + round_data.hex()
+            "anvil_setCode", self.uptime_feed_address, "0x60a0600c60003960a06000f3" + round_data.hex()
         )
 
     def read_unix_time(self) -> int:

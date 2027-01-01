@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from pydantic import SecretStr
 
+# constant: sealing and opening have to split a stored value at the same byte
 NONCE_BYTES = 12
 
 

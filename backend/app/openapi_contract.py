@@ -12,19 +12,8 @@ from pydantic_core import to_json
 
 from app.payments.accounts.dependencies import find_optional_account_access
 from app.payments.accounts.service import SAFE_HTTP_METHODS
-from app.rate_limit_middleware import UNLIMITED_PATHS
-from app.shared.configuration import ERROR_SCHEMA_NAME, RETRY_AFTER_HEADER_NAME, STATIC_FILES_PATH_PREFIX
-from app.shared.openapi_error_responses import (
-    ERROR_RESPONSE_CONTENT,
-    ERROR_SCHEMA,
-    RATE_LIMITED_HEADERS,
-    RETRY_AFTER_HEADER,
-)
+from app.shared.openapi_error_responses import ERROR_RESPONSE_CONTENT, RATE_LIMITED_HEADERS
 from app.shared.request import dependant_calls
-
-BAD_REQUEST_RESPONSE_NAME = "BadRequest"
-UNAUTHORIZED_RESPONSE_NAME = "Unauthorized"
-RATE_LIMITED_RESPONSE_NAME = "RateLimited"
 
 # Functional syntax: ``$ref`` is not an identifier. A response is either a reference or the other keys.
 OpenAPIResponse = TypedDict(
@@ -44,38 +33,6 @@ class OpenAPIOperation(TypedDict, total=False):
 
     responses: dict[str, OpenAPIResponse]
     security: list[dict[str, list[str]]]
-
-
-SHARED_ERROR_RESPONSES: dict[str, OpenAPIResponse] = {
-    BAD_REQUEST_RESPONSE_NAME: {
-        "description": (
-            "The request is not valid: `validation_error` with the `field` that is wrong, `origin_mismatch` for a"
-            " session's change sent from another origin, or the reason the request cannot be done."
-        ),
-        "content": ERROR_RESPONSE_CONTENT,
-    },
-    UNAUTHORIZED_RESPONSE_NAME: {
-        "description": (
-            "No credentials (`unauthorized`), a session that ended (`account_session_expired`) or whose account is gone"
-            " (`account_gone`), or an API token that is unknown or revoked (`api_token_invalid`)."
-        ),
-        "headers": {
-            "WWW-Authenticate": {
-                "description": (
-                    "The challenge: `Bearer` on the routes that take an API token, else `Cookie` naming the session"
-                    " cookie."
-                ),
-                "schema": {"type": "string"},
-            }
-        },
-        "content": ERROR_RESPONSE_CONTENT,
-    },
-    RATE_LIMITED_RESPONSE_NAME: {
-        "description": "Over a request budget; code `rate_limited`.",
-        "headers": RATE_LIMITED_HEADERS,
-        "content": ERROR_RESPONSE_CONTENT,
-    },
-}
 
 
 def name_operation_after_handler(route: APIRoute) -> str:
@@ -117,7 +74,7 @@ def strip_schema_titles(openapi_schema: dict[str, object]) -> None:
 
 def is_rate_limited_path(path: str) -> bool:
     """The paths ``RateLimitRequestsMiddleware`` budgets: all but the ones it lets through unbudgeted."""
-    return path not in UNLIMITED_PATHS and not path.startswith(STATIC_FILES_PATH_PREFIX)
+    return path != "/api/v1/health" and not path.startswith("/static/")
 
 
 def reference_shared_response(response_name: str) -> OpenAPIResponse:
@@ -151,7 +108,7 @@ def document_operation_errors(
     """Replaces the generated 422 with the real 400 and adds the errors the auth and the rate limiter send."""
     responses = operation.setdefault("responses", {})
     if responses.pop("422", None) is not None:
-        responses.setdefault("400", reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
+        responses.setdefault("400", reference_shared_response("BadRequest"))
     if security_requirements := operation.get("security"):
         # One route may read the cookie through two dependencies; FastAPI then lists its requirement twice.
         security_requirements = [
@@ -164,15 +121,15 @@ def document_operation_errors(
             # out is fine here, and a dead session counts as signed out: never a 401.
             security_requirements.append({})
         else:
-            responses.setdefault("401", reference_shared_response(UNAUTHORIZED_RESPONSE_NAME))
+            responses.setdefault("401", reference_shared_response("Unauthorized"))
         # The session's Origin check runs only on methods that change something.
         if method.upper() not in SAFE_HTTP_METHODS:
-            responses.setdefault("400", reference_shared_response(BAD_REQUEST_RESPONSE_NAME))
+            responses.setdefault("400", reference_shared_response("BadRequest"))
         operation["security"] = security_requirements
     if is_rate_limited_path(path):
         # The limiter answers any such route with ``rate_limited``; a route that lists its own 429 codes gets it added.
         if (own_rate_limited_response := responses.get("429")) is None:
-            responses["429"] = reference_shared_response(RATE_LIMITED_RESPONSE_NAME)
+            responses["429"] = reference_shared_response("RateLimited")
         elif (
             description := own_rate_limited_response.get("description")
         ) is not None and "`rate_limited`" not in description:
@@ -203,9 +160,55 @@ def install_openapi_contract(application: FastAPI) -> None:
         component_schemas = components.setdefault("schemas", {})
         component_schemas.pop("HTTPValidationError", None)
         component_schemas.pop("ValidationError", None)
-        component_schemas[ERROR_SCHEMA_NAME] = ERROR_SCHEMA
-        components.setdefault("responses", {}).update(SHARED_ERROR_RESPONSES)
-        components.setdefault("headers", {})[RETRY_AFTER_HEADER_NAME] = RETRY_AFTER_HEADER
+        # ``ERROR_RESPONSE_CONTENT`` and ``RATE_LIMITED_HEADERS`` refer to these two by name.
+        component_schemas["Error"] = {
+            "type": "object",
+            "properties": {
+                "detail": {"type": "string", "description": "The stable code of the reason, to branch on."},
+                "field": {
+                    "type": "string",
+                    "description": (
+                        "Only with `validation_error`: the request's field that is wrong, such as `price.amount`."
+                    ),
+                },
+            },
+            "required": ["detail"],
+        }
+        components.setdefault("headers", {})["RetryAfter"] = {
+            "description": "Seconds to wait before trying again.",
+            "schema": {"type": "integer", "minimum": 1},
+        }
+        shared_error_responses: dict[str, OpenAPIResponse] = {
+            "BadRequest": {
+                "description": (
+                    "The request is not valid: `validation_error` with the `field` that is wrong, `origin_mismatch` for"
+                    " a session's change sent from another origin, or the reason the request cannot be done."
+                ),
+                "content": ERROR_RESPONSE_CONTENT,
+            },
+            "Unauthorized": {
+                "description": (
+                    "No credentials (`unauthorized`), a session that ended (`account_session_expired`) or whose account"
+                    " is gone (`account_gone`), or an API token that is unknown or revoked (`api_token_invalid`)."
+                ),
+                "headers": {
+                    "WWW-Authenticate": {
+                        "description": (
+                            "The challenge: `Bearer` on the routes that take an API token, else `Cookie` naming the"
+                            " session cookie."
+                        ),
+                        "schema": {"type": "string"},
+                    }
+                },
+                "content": ERROR_RESPONSE_CONTENT,
+            },
+            "RateLimited": {
+                "description": "Over a request budget; code `rate_limited`.",
+                "headers": RATE_LIMITED_HEADERS,
+                "content": ERROR_RESPONSE_CONTENT,
+            },
+        }
+        components.setdefault("responses", {}).update(shared_error_responses)
         optional_session_operations = find_optional_session_operations(application)
         for path, path_item in openapi_schema["paths"].items():
             for method, operation in path_item.items():

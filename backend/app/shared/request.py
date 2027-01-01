@@ -8,19 +8,19 @@ from pydantic import SecretStr
 from starlette.requests import HTTPConnection
 from starlette.routing import Match
 
-UNKNOWN_CLIENT_IP_ADDRESS = "unknown"
 
-
-def read_client_ip_address(connection: HTTPConnection, *, trusted_proxy_addresses: frozenset[str]) -> str:
+def read_client_ip_address(
+    connection: HTTPConnection, *, trusted_proxy_addresses: frozenset[str], unknown_address: str = "unknown"
+) -> str:
     """The client's real IP address. ``X-Real-IP`` counts only from an address in ``PAY_TRUSTED_PROXY_ADDRESSES``,
     since other containers share the proxy's network and could send it too. Behind Cloudflare the proxy works out the
     address, and we never read ``CF-Connecting-IP`` ourselves."""
     if connection.client is None:
-        return UNKNOWN_CLIENT_IP_ADDRESS
+        return unknown_address
     try:
         peer_address = ipaddress.ip_address(connection.client.host)
     except ValueError:
-        return UNKNOWN_CLIENT_IP_ADDRESS
+        return unknown_address
     if str(peer_address) not in trusted_proxy_addresses:
         return str(peer_address)
     if (forwarded := connection.headers.get("x-real-ip")) is None:

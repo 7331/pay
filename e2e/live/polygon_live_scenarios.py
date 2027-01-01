@@ -9,21 +9,15 @@ from eth_abi import encode
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from eth_utils import function_signature_to_4byte_selector
-from live.live_configuration import API_URL, CHAIN_KEY, GWEI, NATIVE_TRANSFER_GAS
 from live.polygon_live_run import PolygonLiveRun
 from stack.flow_checks import require
-
-MULTICALL3_ADDRESS = "0xcA11bde05977b3631167028862bE2a173976CA11"
-AGGREGATE3_VALUE_SELECTOR = function_signature_to_4byte_selector("aggregate3Value((address,bool,uint256,bytes)[])")
-FACTORY_ADDRESS = "0x91749BD4e0Db4050D4F0B07f0E8f929Da552a661"
-SWEEP_TO_DESTINATION_SELECTOR = function_signature_to_4byte_selector("sweepToDestination(bytes32,address,address[])")
-RESCAN_WAIT_SECONDS = 720
 
 
 class PolygonLivePaymentScenarios:
     """Invoices in POL whose money ends at the operator: what is credited, attributed and swept."""
 
-    def __init__(self, live: PolygonLiveRun) -> None:
+    def __init__(self, live: PolygonLiveRun, *, rescan_wait_seconds: int = 720) -> None:
+        self.rescan_wait_seconds = rescan_wait_seconds
         self.chain = live.chain
         self.gateway = live.gateway
         self.database = live.database
@@ -94,12 +88,12 @@ class PolygonLivePaymentScenarios:
         """A valid payment whose fee cap sits under the base fee, so it waits in the pools unmined: what a payer's
         wallet leaves behind before a speed-up or a cancel. (nonce, hash, what each RPC answered)."""
         base_fee, _, _ = await self.chain.read_fees()
-        if (maximum_fee := min(50 * GWEI, max(26 * GWEI, base_fee // 3))) >= base_fee:
-            raise SkipTest(f"base fee {base_fee / GWEI:.0f} gwei is too low to hold a transaction back")
+        if (maximum_fee := min(50 * 10**9, max(26 * 10**9, base_fee // 3))) >= base_fee:
+            raise SkipTest(f"base fee {base_fee / 10**9:.0f} gwei is too low to hold a transaction back")
         nonce = await self.chain.read_pending_nonce(account.address)
         raw_transaction, transaction_hash = self.chain.sign_transaction(
-            account, nonce=nonce, to=to, value_wei=value_wei, maximum_fee=maximum_fee, tip=25 * GWEI,
-            gas=NATIVE_TRANSFER_GAS,
+            account, nonce=nonce, to=to, value_wei=value_wei, maximum_fee=maximum_fee, tip=25 * 10**9,
+            gas=self.chain.native_transfer_gas,
         )  # fmt: skip
         return nonce, transaction_hash, await self.chain.broadcast_to_every_rpc(raw_transaction)
 
@@ -111,7 +105,7 @@ class PolygonLivePaymentScenarios:
         await self.gateway.wait_until_paid_and_swept(invoice["id"])
         late_hash = await self.chain.send(self.payer, to=invoice["deposit_address"], value_wei=amount_wei)
         invoice = await self.gateway.wait_for_invoice(
-            invoice["id"], description="late payment swept", timeout_seconds=RESCAN_WAIT_SECONDS,
+            invoice["id"], description="late payment swept", timeout_seconds=self.rescan_wait_seconds,
             condition=lambda current: current["has_late_payment"] and len(current["sweeps"]) >= 2
             and self.gateway.is_swept_final(current),
         )  # fmt: skip
@@ -124,11 +118,11 @@ class PolygonLivePaymentScenarios:
         invoice = await self.gateway.wait_until_paid_and_swept(invoice["id"])
         dust_hash = await self.chain.send(self.payer, to=invoice["deposit_address"], value_wei=1)
         started = time.monotonic()
-        while time.monotonic() - started < RESCAN_WAIT_SECONDS:
+        while time.monotonic() - started < self.rescan_wait_seconds:
             current = await self.gateway.read_invoice(invoice["id"])
             require(len(current["sweeps"]) == 1, message=f"the dust was swept: {current['sweeps']}")
             await asyncio.sleep(10)
-        return {"invoice": invoice["id"], "dust": dust_hash, "watched_seconds": RESCAN_WAIT_SECONDS}
+        return {"invoice": invoice["id"], "dust": dust_hash, "watched_seconds": self.rescan_wait_seconds}
 
     async def scenario_two_senders_split_one_invoice(self) -> dict[str, object]:
         """Two accounts pay half each: one invoice, two attributed payments, paid once, swept once."""
@@ -158,9 +152,12 @@ class PolygonLivePaymentScenarios:
             (first["deposit_address"], False, amount_wei, b""),
             (second["deposit_address"], False, amount_wei, b""),
         ]
+        aggregate3_value_selector = function_signature_to_4byte_selector(
+            "aggregate3Value((address,bool,uint256,bytes)[])"
+        )
         batch_hash = await self.chain.send(
-            self.payer, to=MULTICALL3_ADDRESS, value_wei=self.chain.to_wei("1.2"),
-            call_data=AGGREGATE3_VALUE_SELECTOR + encode(["(address,bool,uint256,bytes)[]"], [calls]),
+            self.payer, to="0xcA11bde05977b3631167028862bE2a173976CA11", value_wei=self.chain.to_wei("1.2"),
+            call_data=aggregate3_value_selector + encode(["(address,bool,uint256,bytes)[]"], [calls]),
         )  # fmt: skip
         first = await self.gateway.wait_until_paid_and_swept(first["id"])
         second = await self.gateway.wait_until_paid_and_swept(second["id"])
@@ -188,7 +185,7 @@ class PolygonLivePaymentScenarios:
         outside = await self.wait_until_underpaid(outside["id"])
         require(not inside["is_partial_payment_accepted"], message="a payment inside the buffer is flagged partial")
         require(not outside["sweeps"], message=f"an underpaid deposit was swept: {outside['sweeps']}")
-        accept_url = f"{API_URL}/invoices/{outside['id']}/accept-partial-payment"
+        accept_url = f"{self.gateway.api_url}/invoices/{outside['id']}/accept-partial-payment"
         reply = await self.http_client.post(accept_url, headers=self.gateway.account_headers)
         require(reply.status_code == 200, message=f"accept-partial-payment: {reply.status_code} {reply.text}")
         outside = await self.gateway.wait_for_invoice(
@@ -211,11 +208,11 @@ class PolygonLivePaymentScenarios:
         _, maximum_fee, tip = await self.chain.read_fees()
         raw_transaction, payment_hash = self.chain.sign_transaction(
             self.payer, nonce=await self.chain.read_pending_nonce(self.payer.address), to=invoice["deposit_address"],
-            value_wei=self.chain.to_wei("0.6"), maximum_fee=maximum_fee, tip=tip, gas=NATIVE_TRANSFER_GAS,
+            value_wei=self.chain.to_wei("0.6"), maximum_fee=maximum_fee, tip=tip, gas=self.chain.native_transfer_gas,
         )  # fmt: skip
         await self.chain.broadcast_to_every_rpc(raw_transaction)
         cancel_reply = await self.http_client.post(
-            f"{API_URL}/invoices/{invoice['id']}/cancel", headers=self.gateway.account_headers
+            f"{self.gateway.api_url}/invoices/{invoice['id']}/cancel", headers=self.gateway.account_headers
         )
         await self.chain.wait_for_receipt(payment_hash)
         if cancel_reply.status_code == 400:
@@ -223,7 +220,7 @@ class PolygonLivePaymentScenarios:
             return {"invoice": invoice["id"], "cancel": "answered 400", "status": invoice["status"]}
         require(cancel_reply.status_code == 200, message=f"cancel: {cancel_reply.status_code} {cancel_reply.text}")
         invoice = await self.gateway.wait_for_invoice(
-            invoice["id"], description="late money swept", timeout_seconds=RESCAN_WAIT_SECONDS,
+            invoice["id"], description="late money swept", timeout_seconds=self.rescan_wait_seconds,
             condition=lambda current: current["has_late_payment"] and self.gateway.is_swept_final(current),
         )  # fmt: skip
         require(invoice["status"] == "cancelled", message=f"status {invoice['status']}")
@@ -245,7 +242,7 @@ class PolygonLivePaymentScenarios:
         nonce = await self.read_transaction_nonce(third_party_sweep_hash) + 1
         reverting_raw, reverting_hash = self.chain.sign_transaction(
             self.payer, nonce=nonce, to=deposit, value_wei=self.chain.to_wei("0.5"), maximum_fee=maximum_fee, tip=tip,
-            gas=NATIVE_TRANSFER_GAS,
+            gas=self.chain.native_transfer_gas,
         )  # fmt: skip
         top_up_raw, top_up_hash = self.chain.sign_transaction(
             self.payer, nonce=nonce + 1, to=deposit, value_wei=half_wei, maximum_fee=maximum_fee, tip=tip,
@@ -288,7 +285,11 @@ class PolygonLivePaymentScenarios:
         )
         sweep_arguments = encode(["bytes32", "address", "address[]"], [bytes(invoice_salt), self.operator.address, []])
         sweep_hash = await self.chain.send(
-            self.payer, to=FACTORY_ADDRESS, value_wei=0, call_data=SWEEP_TO_DESTINATION_SELECTOR + sweep_arguments
+            self.payer,
+            to="0x91749BD4e0Db4050D4F0B07f0E8f929Da552a661",
+            value_wei=0,
+            call_data=function_signature_to_4byte_selector("sweepToDestination(bytes32,address,address[])")
+            + sweep_arguments,
         )
         deadline = time.monotonic() + 30  # an endpoint's lagging node may not have the sweep's block yet
         while str(await self.chain.call_rpc("eth_getCode", deposit, "latest")) in {"0x", ""}:
@@ -399,7 +400,7 @@ class PolygonLiveRefundScenarios:
         operator = self.live.accounts.operator
         raw_transaction, taking_hash = self.chain.sign_transaction(
             operator, nonce=int(nonce), to=operator.address, value_wei=0,
-            maximum_fee=max(int(attempt_maximum_fee) * 2, 2_000 * GWEI), tip=1_500 * GWEI, gas=NATIVE_TRANSFER_GAS,
+            maximum_fee=max(int(attempt_maximum_fee) * 2, 2_000 * 10**9), tip=1_500 * 10**9, gas=self.chain.native_transfer_gas,
         )  # fmt: skip
         race.update(operation_id=operation_id, nonce=int(nonce), attempt=attempt_hash, taking=taking_hash,
                     taking_broadcast=await self.chain.broadcast_to_every_rpc(raw_transaction))  # fmt: skip
@@ -614,7 +615,7 @@ class PolygonLiveInputScenarios:
         """Malformed and hostile bodies get a 4xx, never a 5xx."""
         base = {
             "price": {"amount": "1", "currency": "POL"},
-            "accepted_assets": {CHAIN_KEY: ["POL"]},
+            "accepted_assets": {"polygon": ["POL"]},
             "destination_address": self.operator.address,
         }
         cases = {
@@ -628,7 +629,7 @@ class PolygonLiveInputScenarios:
             "unknown_asset": {
                 **base,
                 "price": {"amount": "1", "currency": "DOGE"},
-                "accepted_assets": {CHAIN_KEY: ["DOGE"]},
+                "accepted_assets": {"polygon": ["DOGE"]},
             },
             "unknown_chain": {**base, "accepted_assets": {"ethereum": ["POL"]}},
             "no_accepted_assets": {**base, "accepted_assets": {}},
@@ -645,19 +646,19 @@ class PolygonLiveInputScenarios:
             "price_outside_its_object": {
                 "amount": "1",
                 "currency": "POL",
-                "accepted_assets": {CHAIN_KEY: ["POL"]},
+                "accepted_assets": {"polygon": ["POL"]},
                 "destination_address": self.operator.address,
             },
         }
         statuses = {}
         for name, request_body in cases.items():
             reply = await self.http_client.post(
-                f"{API_URL}/invoices", headers=self.gateway.account_headers, json=request_body
+                f"{self.gateway.api_url}/invoices", headers=self.gateway.account_headers, json=request_body
             )
             statuses[name] = reply.status_code
             if reply.status_code == 201:
                 await self.http_client.post(
-                    f"{API_URL}/invoices/{reply.json()['id']}/cancel", headers=self.gateway.account_headers
+                    f"{self.gateway.api_url}/invoices/{reply.json()['id']}/cancel", headers=self.gateway.account_headers
                 )
         public_cases = {
             "refund_bad_nonce": (
@@ -676,12 +677,14 @@ class PolygonLiveInputScenarios:
             ),
         }
         for name, (route, request_body) in public_cases.items():
-            statuses[name] = (await self.http_client.post(f"{API_URL}{route}", json=request_body)).status_code
+            statuses[name] = (
+                await self.http_client.post(f"{self.gateway.api_url}{route}", json=request_body)
+            ).status_code
             await asyncio.sleep(6.5)
-        signed_out_reply = await self.http_client.post(f"{API_URL}/invoices", json=base)
+        signed_out_reply = await self.http_client.post(f"{self.gateway.api_url}/invoices", json=base)
         statuses["no_session"] = signed_out_reply.status_code
         wrong_key_reply = await self.http_client.post(
-            f"{API_URL}/invoices", json=base, headers={"Authorization": "Bearer pay_wrong"}
+            f"{self.gateway.api_url}/invoices", json=base, headers={"Authorization": "Bearer pay_wrong"}
         )
         statuses["bearer_key_only"] = wrong_key_reply.status_code
         server_errors = {name: status for name, status in statuses.items() if status >= 500}

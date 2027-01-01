@@ -3,7 +3,6 @@ address already made, also when two requests come at once. There is no off switc
 arriving on the chain."""
 
 from collections.abc import Sequence
-from decimal import Decimal
 import hmac
 from http import HTTPStatus
 
@@ -32,11 +31,6 @@ from app.shared.identifiers import generate_public_id
 from app.shared.page_cursor_codec import decode_cursor, encode_next_cursor
 
 logger = structlog.get_logger(__name__)
-
-# Keeps a static deposit address's salt apart from every invoice's, which the same seed makes.
-# Keeps the project's first name for good: another text here makes another address for every customer.
-STATIC_DEPOSIT_SALT_DOMAIN = b"pay-7331 static deposit address v1\x00"
-NO_TOTALS = StaticDepositAddressTotals(received_usd=Decimal("0.00"), payment_count=0, last_payment_at=None)
 
 
 class StaticDepositAddressService:
@@ -96,7 +90,9 @@ class StaticDepositAddressService:
     ) -> DepositAddressResponse:
         totals_by_id = await self.repository.read_totals([static_deposit_address.id])
         return self.present(
-            static_deposit_address, totals=totals_by_id.get(static_deposit_address.id, NO_TOTALS), payments=payments
+            static_deposit_address,
+            totals=totals_by_id.get(static_deposit_address.id, StaticDepositAddressTotals()),
+            payments=payments,
         )
 
     def encode_salt_field(self, text: str) -> bytes:
@@ -107,8 +103,10 @@ class StaticDepositAddressService:
         """The 32-byte CREATE2 salt of one account's customer on one chain, an HMAC under ``PAY_INVOICE_SALT_SEED`` (64
         hex digits, ``InvoiceSettings`` checked). The lengths keep two customers' messages from ever being the same.
         Keep it secret, like an invoice's salt."""
+        # The text keeps a static deposit address's salt apart from every invoice's, which the same seed makes. It has the
+        # project's first name for good: another text here makes another address for every customer.
         message = (
-            STATIC_DEPOSIT_SALT_DOMAIN
+            b"pay-7331 static deposit address v1\x00"
             + self.encode_salt_field(str(account_id))
             + self.encode_salt_field(chain_key)
             + self.encode_salt_field(customer_reference)
@@ -190,7 +188,7 @@ class StaticDepositAddressService:
             deposit_address=static_deposit_address.deposit_address,
             destination_address=destination_address,
         )
-        return self.present(static_deposit_address, totals=NO_TOTALS)
+        return self.present(static_deposit_address, totals=StaticDepositAddressTotals())
 
     async def get_account_static_deposit_address(
         self, static_deposit_address_id: str, *, account_id: int
@@ -236,7 +234,7 @@ class StaticDepositAddressService:
         page = static_deposit_addresses[:page_limit]
         totals_by_id = await self.repository.read_totals([row.id for row in page])
         return DepositAddressPageResponse(
-            items=[self.present(row, totals=totals_by_id.get(row.id, NO_TOTALS)) for row in page],
+            items=[self.present(row, totals=totals_by_id.get(row.id, StaticDepositAddressTotals())) for row in page],
             next_cursor=encode_next_cursor(
                 [(row.created_at, row.id) for row in static_deposit_addresses], page_limit=page_limit
             ),

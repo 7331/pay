@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from contextlib import AsyncExitStack
 import functools
 
-import httpx
+import httpx2
 import structlog
 
 from app.infrastructure.chainlink_api.client import ChainlinkAPIClient
@@ -60,7 +60,7 @@ class InvoiceWiringOpener:
         invoice. It follows no redirect and takes no proxy from the environment, since the URL is the compose network's
         own."""
         monero_sidecar_http_client = await exit_stack.enter_async_context(
-            httpx.AsyncClient(follow_redirects=False, trust_env=False)
+            httpx2.AsyncClient(follow_redirects=False, trust_env=False)
         )
         return MoneroSidecarAPIClient(
             http_client=monero_sidecar_http_client,

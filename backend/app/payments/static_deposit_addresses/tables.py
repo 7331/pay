@@ -23,7 +23,6 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.postgres.base import Base, BaseUnits
-from app.payments.static_deposit_addresses.configuration import CUSTOMER_REFERENCE_MAXIMUM_LENGTH
 from app.shared.configuration import EVM_ADDRESS_LENGTH, EVM_HASH_LENGTH
 from app.shared.identifiers import generate_public_id
 
@@ -64,7 +63,7 @@ class StaticDepositAddress(Base):
     # None only once its account is deleted: still scanned and swept, but no events.
     account_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("accounts.id", ondelete="SET NULL"))
     chain_key: Mapped[str] = mapped_column(String(32))
-    customer_reference: Mapped[str] = mapped_column(String(CUSTOMER_REFERENCE_MAXIMUM_LENGTH))
+    customer_reference: Mapped[str] = mapped_column(String(128))
     # The coins it credits, in the chain's order; any other configured coin is wrong-coin money.
     assets: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
     deposit_salt: Mapped[bytes] = mapped_column(LargeBinary(32))
@@ -79,9 +78,6 @@ class StaticDepositAddress(Base):
     last_scanned_block_number: Mapped[int | None] = mapped_column(BigInteger)
     # When a scan last recorded money on it; with ``created_at`` it puts the address in the scan's hot tier.
     last_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-
-STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX = "sdp_"
 
 
 class StaticDepositPayment(Base):
@@ -106,8 +102,8 @@ class StaticDepositPayment(Base):
     # The payment's id on the wire (`sdp_...`, migration 0038); the integer key stays internal.
     public_id: Mapped[str] = mapped_column(
         String(26),
-        default=lambda: generate_public_id(STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX),
-        server_default=text(f"generate_public_id('{STATIC_DEPOSIT_PAYMENT_PUBLIC_ID_PREFIX}')"),
+        default=lambda: generate_public_id("sdp_"),
+        server_default=text("generate_public_id('sdp_')"),
     )
     static_deposit_address_id: Mapped[str] = mapped_column(ForeignKey("static_deposit_addresses.id"))
     asset_symbol: Mapped[str] = mapped_column(String(16))

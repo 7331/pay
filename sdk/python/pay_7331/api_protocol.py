@@ -8,30 +8,41 @@ from pydantic import BaseModel, SecretStr
 
 from pay_7331.models import RequestFields
 
-# What a token made in Settings looks like. Checked before the token goes into a header, so that one with a stray
-# newline or space fails at once and shows up in no message.
-API_TOKEN_PATTERN = re.compile(r"pay_tok_[A-Za-z0-9_-]{43,128}")
-
-try:
-    SDK_VERSION = version("pay-7331")
-except PackageNotFoundError:
-    # The source was copied into another project instead of installed.
-    SDK_VERSION = "unknown"
-
 ResponseType = TypeVar("ResponseType", bound=BaseModel)
+
+
+def read_sdk_version() -> str:
+    try:
+        return version("pay-7331")
+    except PackageNotFoundError:
+        # The source was copied into another project instead of installed.
+        return "unknown"
+
+
+# constant: customers may import it, and it is read from the installed package once
+SDK_VERSION = read_sdk_version()
 
 
 class APIProtocol:
     """How the API is spoken to: the URL and headers of a request, and what an answer means. Both transports share it
     and add only the sending."""
 
-    def __init__(self, api_token: str | SecretStr, *, base_url: str, timeout: float | None) -> None:
+    def __init__(
+        self,
+        api_token: str | SecretStr,
+        *,
+        base_url: str,
+        timeout: float | None,
+        # What a token made in Settings looks like. Checked before the token goes into a header, so that one with a stray
+        # newline or space fails at once and shows up in no message.
+        api_token_pattern: re.Pattern[str] = re.compile(r"pay_tok_[A-Za-z0-9_-]{43,128}"),
+    ) -> None:
         match api_token:
             case SecretStr():
                 self.api_token = api_token
             case _:
                 self.api_token = SecretStr(api_token)
-        if not API_TOKEN_PATTERN.fullmatch(self.api_token.get_secret_value()):
+        if not api_token_pattern.fullmatch(self.api_token.get_secret_value()):
             raise ValueError("api_token must be the whole pay_tok_... token from Settings, with nothing around it")
         self.api_url = f"{base_url.rstrip('/')}/api/v1"
         self.timeout = timeout

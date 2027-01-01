@@ -15,30 +15,33 @@ from app.payments.settlements.tables import OperatorKeyState, OperatorNonce
 
 logger = structlog.get_logger(__name__)
 
-NEW_KEY_REASON = "configured key first seen"
-
 
 class OperatorKeyService:
     def __init__(self, session: AsyncSession) -> None:
         self.repository = SettlementRepository(session=session)
+
+    async def insert_new_key_state_if_missing(
+        self, chain_key: str, *, operator_address: str, role: OperatorKeyRole
+    ) -> bool:
+        """True when this call inserted the key's row, ``active``."""
+        return await self.repository.insert_operator_key_state_if_missing(
+            OperatorKeyState(
+                chain_key=chain_key,
+                operator_address=operator_address,
+                role=role,
+                status=OperatorKeyStatus.ACTIVE,
+                reason="configured key first seen",
+                changed_at=datetime.now(UTC),
+            )
+        )
 
     async def ensure_key_states(
         self, chain_key: str, *, addresses: dict[str, OperatorKeyRole], latest_nonce_by_address: dict[str, int]
     ) -> None:
         """Adds a row for every configured key, starting a new one at its ``latest`` nonce. A configured key's role follows
         the configuration."""
-        now = datetime.now(UTC)
         for address, role in addresses.items():
-            state_inserted = await self.repository.insert_operator_key_state_if_missing(
-                OperatorKeyState(
-                    chain_key=chain_key,
-                    operator_address=address,
-                    role=role,
-                    status=OperatorKeyStatus.ACTIVE,
-                    reason=NEW_KEY_REASON,
-                    changed_at=now,
-                )
-            )
+            state_inserted = await self.insert_new_key_state_if_missing(chain_key, operator_address=address, role=role)
             latest_nonce = latest_nonce_by_address[address]
             await self.repository.insert_operator_nonce_if_missing(
                 chain_key, operator_address=address, next_nonce=latest_nonce
@@ -83,16 +86,7 @@ class OperatorKeyService:
             chain_key, operator_address=operator_address, lock=True
         )
         if key_state is None:
-            await self.repository.insert_operator_key_state_if_missing(
-                OperatorKeyState(
-                    chain_key=chain_key,
-                    operator_address=operator_address,
-                    role=role,
-                    status=OperatorKeyStatus.ACTIVE,
-                    reason=NEW_KEY_REASON,
-                    changed_at=datetime.now(UTC),
-                )
-            )
+            await self.insert_new_key_state_if_missing(chain_key, operator_address=operator_address, role=role)
             key_state = await self.repository.find_operator_key_state(
                 chain_key, operator_address=operator_address, lock=True
             )

@@ -386,6 +386,8 @@ class AccountWebhookRepository:
             else literal(0)
         )
         due_delivery_ids = (
+            # library: the row is the delivery /settings lists and resends, with its own retry times and cap per account
+            # and queued in the transaction that claims its event. `pgqueuer` would keep a second row per delivery.
             select(AccountWebhookDelivery.id)
             .join(ranked_deliveries, ranked_deliveries.c.id == AccountWebhookDelivery.id)
             # Checked again on the row itself: another process may have taken it since it was ranked.
@@ -420,6 +422,8 @@ class AccountWebhookRepository:
         )
         sendable_account_ids = list(
             await self.session.scalars(
+                # library: this leases accounts, not jobs, since one pass at a time sends an account's messages in order
+                # and a rate limit holds all of them back.
                 select(AccountDiscordWebhook.account_id)
                 .where(
                     or_(
@@ -440,6 +444,7 @@ class AccountWebhookRepository:
         if not sendable_account_ids:
             return [], {}
         due_messages_of_account = (
+            # library: the second half of the claim above, the oldest few messages of each account it leased
             select(AccountWebhookDelivery.id, AccountWebhookDelivery.account_event_id)
             .where(
                 AccountWebhookDelivery.account_id == AccountDiscordWebhook.account_id,
@@ -474,7 +479,7 @@ class AccountWebhookRepository:
             .returning(AccountDiscordWebhook.account_id, AccountDiscordWebhook.discord_send_lease_ends_at)
         )
         lease_ends_at_by_account_id = {
-            account_id: lease_ends_at for account_id, lease_ends_at in leased_accounts.tuples() if lease_ends_at
+            account_id: lease_ends_at for account_id, lease_ends_at in leased_accounts if lease_ends_at
         }
         return claimed, lease_ends_at_by_account_id
 

@@ -79,7 +79,7 @@ chain_id = 137
 # - dRPC: full history, but its free plan refuses ranges over 101 blocks, at the tip and 5M blocks back alike ("ranges
 #   over 10000 blocks are not supported on free plan", HTTP 400, whatever the range); at most 10,000 logs and a 2 s
 #   timeout a request, 120,000 compute units a minute per IP, batches of at most 3 requests
-#   (https://drpc.org/docs/howitworks/ratelimiting; the client sends 3, `JSON_RPC_BATCH_SIZE_BY_HOST`). Near the tip
+#   (https://drpc.org/docs/howitworks/ratelimiting; the client sends 3, `find_json_rpc_batch_size`). Near the tip
 #   it clamped a `toBlock` past its head and answered logs instead of refusing (2026-10-13).
 # - Tenderly (Polygon's community endpoint): full history, ranges up to 10,000 blocks (HTTP 413 above); "no rate limits
 #   for basic usage" (https://tenderly.co/blog/changelog/tenderly-is-a-polygon-public-rpc-provider); Tenderly's docs
@@ -254,8 +254,8 @@ top_ups = [
 # - publicnode: eth_getLogs over at most about 100 blocks ("Archive requests require a personal token." past 128),
 #   batches of 50 pass; the rest is pruned.
 # - dRPC: eth_getLogs over at most 101 blocks (the same "ranges over 10000 blocks are not supported on free plan" as
-#   on Polygon), batches of at most 3 (`JSON_RPC_BATCH_SIZE_BY_HOST`).
-# The 100-block floor of the watcher's log range (`MINIMUM_LOG_RANGE_BLOCKS`) is what these two take; the first serves
+#   on Polygon), batches of at most 3 (`find_json_rpc_batch_size`).
+# The 100-block floor of the watcher's log range (`minimum_log_range_blocks`) is what these two take; the first serves
 # the tip-following order and a catch-up.
 #
 # Feeds: Chainlink's directory for Arbitrum One (https://reference-data-directory.vercel.app/

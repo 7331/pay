@@ -11,22 +11,17 @@ from pydantic import SecretStr
 from app.lifespan.dependencies import DatabaseSession, ResourcesDependency
 from app.payments.accounts.account_passkey_service import AccountPasskeyService
 from app.payments.accounts.api_token_service import AccountAPITokenService
-from app.payments.accounts.configuration import ACCOUNT_SESSION_COOKIE_NAME
 from app.payments.accounts.models import AccountAccess, AccountAPITokenAccess
 from app.payments.accounts.preferences_service import AccountPreferencesService
 from app.payments.accounts.service import AccountService
 from app.shared.request import read_bearer_api_token
 
-# The 401 for a missing cookie or a dead session on a route that takes only the session cookie. A 401 must carry a
-# challenge (RFC 9110 section 15.5.2, https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2); no registered scheme
-# covers a cookie, so it names the ``Cookie`` scheme of the cookie authentication draft
-# (https://datatracker.ietf.org/doc/html/draft-broyer-http-cookie-auth-00) with the session cookie's name.
-SESSION_COOKIE_CHALLENGE = f'Cookie realm="Pay", cookie-name="{ACCOUNT_SESSION_COOKIE_NAME}"'
-
 # Both only read (auto_error=False): the dependencies below decide, with their own error codes. Declaring them as
 # security schemes puts them in the OpenAPI document (https://fastapi.tiangolo.com/reference/security/).
 account_session_cookie_scheme = APIKeyCookie(
-    name=ACCOUNT_SESSION_COOKIE_NAME,
+    # `__Host-`: the browser takes it only with Secure, Path=/ and no Domain, so no subdomain can set or shadow it
+    # (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes).
+    name="__Host-pay_account_session",
     scheme_name="accountSession",
     description="The session cookie a passkey sign-in sets. A change also needs Origin to be this site's own.",
     auto_error=False,
@@ -84,7 +79,11 @@ async def require_account_access(
         session_token,
         request_method=request.method,
         origin_header=request.headers.get("origin"),
-        challenge=SESSION_COOKIE_CHALLENGE,
+        # The 401 for a missing cookie or a dead session on a route that takes only the session cookie. A 401 must carry
+        # a challenge (RFC 9110 section 15.5.2, https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2); no registered
+        # scheme covers a cookie, so it names the ``Cookie`` scheme of the cookie authentication draft
+        # (https://datatracker.ietf.org/doc/html/draft-broyer-http-cookie-auth-00) with the session cookie's name.
+        challenge=f'Cookie realm="Pay", cookie-name="{account_session_cookie_scheme.model.name}"',
     )
 
 

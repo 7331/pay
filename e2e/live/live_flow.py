@@ -5,7 +5,7 @@ import sys
 import time
 from typing import LiteralString
 
-import httpx
+import httpx2
 import psycopg
 from pydantic import Field, SecretStr
 from pydantic_core import PydanticSerializationError
@@ -17,8 +17,8 @@ def has_secret_value(secret: SecretStr | None) -> bool:
     return secret is not None and bool(secret.get_secret_value())
 
 
-def scrub_request_headers(http_request: httpx.Request) -> None:
-    """Removes bearer tokens and session cookies from a sent request so an httpx error cannot carry them."""
+def scrub_request_headers(http_request: httpx2.Request) -> None:
+    """Removes bearer tokens and session cookies from a sent request so an httpx2 error cannot carry them."""
     http_request.headers.pop("Authorization", None)
     http_request.headers.pop("Cookie", None)
 
@@ -31,6 +31,8 @@ class LiveFlowSettings(BaseSettings):
 
     database_url: SecretStr = Field(validation_alias="DATABASE_URL")
     public_base_url: str = Field(validation_alias="PAY_PUBLIC_BASE_URL")
+    # The API as the run's own container reaches it.
+    api_url: str = Field(default="http://api:8000/api/v1", validation_alias="PAY_LIVE_API_URL")
     # None or empty when the wrapper signed nobody up.
     account_username: str | None = Field(default=None, validation_alias="PAY_LIVE_ACCOUNT_USERNAME")
     # An API token of one of the operator's accounts (PAY_OPERATOR_ACCOUNT_IDS): float refunds are only for those

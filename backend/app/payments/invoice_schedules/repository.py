@@ -8,8 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.payments.invoice_schedules.enums import LIVE_SCHEDULE_STATUSES, ScheduleStatus
 from app.payments.invoice_schedules.tables import InvoiceSchedule
 
-LIVE_STATUSES = [status.value for status in LIVE_SCHEDULE_STATUSES]
-
 
 class InvoiceScheduleRepository:
     def __init__(self, *, session: AsyncSession) -> None:
@@ -38,6 +36,9 @@ class InvoiceScheduleRepository:
         """The schedule, locked, if it is still active and due; None when another runner holds it (``SKIP LOCKED``) or
         it was billed, paused or ended since it was listed."""
         return await self.session.scalar(
+            # library: the schedule's own row is the job, and its invoice and its next period are written in the
+            # transaction that holds this lock; `pgqueuer` would need a second row that every pause, resume and cancel
+            # has to keep in step
             select(InvoiceSchedule)
             .where(
                 InvoiceSchedule.id == invoice_schedule_id,
@@ -85,7 +86,8 @@ class InvoiceScheduleRepository:
         return (
             await self.session.scalars(
                 select(func.count()).where(
-                    InvoiceSchedule.account_id == account_id, InvoiceSchedule.status.in_(LIVE_STATUSES)
+                    InvoiceSchedule.account_id == account_id,
+                    InvoiceSchedule.status.in_([status.value for status in LIVE_SCHEDULE_STATUSES]),
                 )
             )
         ).one()
@@ -96,7 +98,7 @@ class InvoiceScheduleRepository:
                 select(InvoiceSchedule.id)
                 .where(
                     InvoiceSchedule.account_id == account_id,
-                    InvoiceSchedule.status.in_(LIVE_STATUSES),
+                    InvoiceSchedule.status.in_([status.value for status in LIVE_SCHEDULE_STATUSES]),
                     InvoiceSchedule.order_id_prefix == order_id_prefix,
                 )
                 .limit(1)

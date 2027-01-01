@@ -27,8 +27,6 @@ from app.payments.settlements.enums import OperationKind
 from app.payments.settlements.models import TransactionCall
 from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 
-TRANSFER_SELECTOR = function_signature_to_4byte_selector("transfer(address,uint256)")
-
 
 class OperationTransactionBuilder:
     def __init__(
@@ -184,7 +182,7 @@ class OperationTransactionBuilder:
             return TransactionCall(
                 target_address=operation.recipient_address, call_data=b"", value=operation.amount_base_units
             )
-        call_data = TRANSFER_SELECTOR + encode(
+        call_data = function_signature_to_4byte_selector("transfer(address,uint256)") + encode(
             ["address", "uint256"], [operation.recipient_address, operation.amount_base_units]
         )
         return TransactionCall(target_address=operation.token_address, call_data=call_data, value=0)

@@ -3,14 +3,9 @@ have it."""
 
 from decimal import Decimal
 
-import httpx
+import httpx2
 from playwright.async_api import Page, expect
-from stack.browser_pages import (
-    PAYER_PHONE_VIEWPORT,
-    expect_pay_with_coin_button_text,
-    scrolls_sideways,
-    wait_for_status,
-)
+from stack.browser_pages import expect_pay_with_coin_button_text, scrolls_sideways, wait_for_status
 from stack.flow_checks import require
 from stack.fork_chains import ForkChain
 from stack.fork_stack import ForkStack
@@ -84,12 +79,12 @@ class NetworkChoice:
     async def read_invoice_row(self, invoice_id: str) -> dict[str, str]:
         self.database.check_invoice_id(invoice_id)
         row = await self.database.run_sql(
-            f"SELECT chain_key, coalesce(asset_symbol, ''), coalesce(deposit_address, '') FROM invoices WHERE id = '{invoice_id}'",  # noqa: S608
+            f"SELECT chain_key, coalesce(asset_symbol, ''), coalesce(deposit_address, '') FROM invoices WHERE id = '{invoice_id}'",
         )
         chain_key, asset_symbol, deposit_address = row.split("|")
         return {"chain_key": chain_key, "asset_symbol": asset_symbol, "deposit_address": deposit_address}
 
-    async def pick_pair(self, invoice_id: str, *, chain: ForkChain, asset_symbol: str = "USDC") -> httpx.Response:
+    async def pick_pair(self, invoice_id: str, *, chain: ForkChain, asset_symbol: str = "USDC") -> httpx2.Response:
         return await self.stack.http_client.post(
             f"{self.api.url}/public/invoices/{invoice_id}/payment-option",
             json={"asset_symbol": asset_symbol, "chain_id": chain.chain_key},
@@ -104,7 +99,10 @@ class NetworkChoicePages:
         self.arbitrum = stack.chains.arbitrum
 
     async def check_phone_page_fits(self, page: Page, *, description: str) -> None:
-        require(page.viewport_size == PAYER_PHONE_VIEWPORT, message=f"{description}: viewport {page.viewport_size}")
+        require(
+            page.viewport_size == {"width": 390, "height": 844},
+            message=f"{description}: viewport {page.viewport_size}",
+        )
         require(not await scrolls_sideways(page), message=f"{description} scrolls sideways at 390 px")
 
     async def check_network_rows_side_by_side(self, payer_page: Page, *, symbol: str) -> None:

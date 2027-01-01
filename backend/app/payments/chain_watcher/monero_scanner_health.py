@@ -10,21 +10,23 @@ from redis.exceptions import RedisError
 from app.infrastructure.monero_sidecar_api.enums import MoneroSidecarFailureKind
 from app.infrastructure.monero_sidecar_api.models import MoneroChainHealth
 from app.payments.chain_watcher.models import ReconciliationCheckResult
-from app.payments.chains.configuration import MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS
 from app.payments.chains.heartbeat_service import WatcherHeartbeatService
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.wiring_models import InvoiceWiring
 from app.payments.settlements.models import ReconciliationFinding
 
-# About 20 minutes of mainnet blocks.
-MONERO_SCAN_LAG_WARNING_BLOCKS = 10
-# A credit needs a second operator to agree.
-MINIMUM_HEALTHY_MONERO_OPERATORS = 2
-
 
 class MoneroScannerHealthService:
-    def __init__(self, redis: Redis, *, wiring: InvoiceWiring) -> None:
+    def __init__(
+        self,
+        redis: Redis,
+        *,
+        wiring: InvoiceWiring,
+        # About 20 minutes of mainnet blocks.
+        scan_lag_warning_blocks: int = 10,
+    ) -> None:
         self.wiring = wiring
+        self.scan_lag_warning_blocks = scan_lag_warning_blocks
         self.heartbeat_service = WatcherHeartbeatService(redis)
 
     def count_seconds_since(self, moment: datetime) -> float:
@@ -46,7 +48,7 @@ class MoneroScannerHealthService:
     def is_scan_behind(self, chain_health: MoneroChainHealth) -> bool:
         return (
             chain_health.scanned_height is None
-            or chain_health.tip_height - chain_health.scanned_height > MONERO_SCAN_LAG_WARNING_BLOCKS
+            or chain_health.tip_height - chain_health.scanned_height > self.scan_lag_warning_blocks
         )
 
     def find_scanner_loop_problems(
@@ -104,14 +106,20 @@ class MoneroScannerHealthService:
                 ReconciliationFinding(
                     problem_key=f"monero_scanner_behind:{chain.key}",
                     message=f"The {chain.name} scanner has scanned to block {chain_health.scanned_height}, more than "
-                    f"{MONERO_SCAN_LAG_WARNING_BLOCKS} blocks behind its tip {chain_health.tip_height}: payments in "
+                    f"{self.scan_lag_warning_blocks} blocks behind its tip {chain_health.tip_height}: payments in "
                     "the blocks between are not seen yet.",
                     columns={"chain": chain.key, "problem": "scanner_behind"},
                 )
             )
         return findings
 
-    async def check_monero_scanner(self, chain: MoneroChainConfiguration) -> ReconciliationCheckResult:
+    async def check_monero_scanner(
+        self,
+        chain: MoneroChainConfiguration,
+        *,
+        # A credit needs a second operator to agree.
+        minimum_healthy_monero_operators: int = 2,
+    ) -> ReconciliationCheckResult:
         if not self.wiring.monero_sidecar.base_url:
             return ReconciliationCheckResult(
                 check_name="monero_scanner",
@@ -140,13 +148,13 @@ class MoneroScannerHealthService:
                 findings.extend(self.find_scanner_loop_problems(chain, chain_health=chain_health))
                 if (
                     not chain_health.trusted_node_is_healthy
-                    and chain_health.healthy_operator_count < MINIMUM_HEALTHY_MONERO_OPERATORS
+                    and chain_health.healthy_operator_count < minimum_healthy_monero_operators
                 ):
                     findings.append(
                         ReconciliationFinding(
                             problem_key=f"monero_operators_too_few:{chain.key}",
                             message=f"The {chain.name} scanner has {chain_health.healthy_operator_count} healthy node "
-                            f"operators, under {MINIMUM_HEALTHY_MONERO_OPERATORS}: payments cannot be cross-checked, "
+                            f"operators, under {minimum_healthy_monero_operators}: payments cannot be cross-checked, "
                             "so credits wait. Fix or replace nodes in chains.toml or `PAY_MONERO_NODES_<CHAIN>`, or add "
                             "your own in `PAY_TRUSTED_MONERO_NODE_URLS_<CHAIN>`.",
                             columns={
@@ -156,7 +164,7 @@ class MoneroScannerHealthService:
                             },
                         )
                     )
-        maximum_age_seconds = MONERO_HEARTBEAT_MAXIMUM_POLL_INTERVALS * chain.poll_interval_seconds
+        maximum_age_seconds = self.heartbeat_service.get_maximum_heartbeat_age_seconds(chain)
         try:
             seconds_since_tick = await self.heartbeat_service.find_seconds_since_last_tick(chain.key)
         except RedisError:

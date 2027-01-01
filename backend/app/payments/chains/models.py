@@ -12,6 +12,10 @@ from app.payments.chains.configuration import MAXIMUM_INVOICE_LIFETIME_SECONDS
 from app.payments.chains.enums import ChainKind, ChainStatus, MoneroNetwork, OperatorKeyRole
 from app.shared.models import APIResponse
 
+InvoiceLifetimeSeconds = Annotated[int, Field(ge=5 * 60, le=MAXIMUM_INVOICE_LIFETIME_SECONDS)]
+# A JSON number or a decimal string, at most two decimals.
+AccuracyPercent = Annotated[Decimal, Field(ge=0, le=5, max_digits=4, decimal_places=2)]
+
 
 class AssetConfiguration(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -27,7 +31,7 @@ class AssetConfiguration(BaseModel):
     token_address: str | None
     usd_feed: str
     # The ``usd_feed``'s own Chainlink heartbeat and the oldest answer of it a price may use. chains.toml may leave
-    # them out: the loader (configuration.py) fills in the chain's ``price_feed_heartbeat_seconds`` and
+    # them out: the loader (enabled_chains.py) fills in the chain's ``price_feed_heartbeat_seconds`` and
     # ``maximum_price_age_seconds``. Set only for a slow feed (XMR/USD: 24 h or 1% deviation, 2026-10-14).
     price_feed_heartbeat_seconds: int
     maximum_price_age_seconds: int
@@ -98,6 +102,10 @@ class ChainConfiguration(BaseModel):
     # How often the watcher and the API look for problems to alert the operator to, and the watcher after the operator
     # keys. Only the forks set it, so an end-to-end run does not wait out whole minutes.
     operator_check_interval_seconds: float = 60
+    # The payment window and accepted shortfall of an invoice whose maker and account set none. It is paid once the
+    # shortfall is at most this share of the amount (Cryptomus `accuracy_payment_percent`).
+    default_invoice_lifetime_seconds: InvoiceLifetimeSeconds = 30 * 60
+    default_accuracy_percent: AccuracyPercent = Decimal("1.0")
 
 
 class EVMChainConfiguration(ChainConfiguration):
@@ -121,6 +129,13 @@ class EVMChainConfiguration(ChainConfiguration):
     static_deposit_hot_scan_interval_seconds: float = 60
     static_deposit_hot_window_seconds: float = 86400
     static_deposit_cold_scan_interval_seconds: float = 1200
+    # Two aggregate3 eth_calls of 500 a tick, both tiers together: 100 addresses with Polygon's 10 coins.
+    static_deposit_maximum_balance_calls_per_tick: int = Field(default=1_000, ge=1)
+    # How many deposit addresses one eth_getLogs filter names.
+    addresses_per_log_filter: int = Field(default=100, ge=1)
+    # An endpoint that cannot serve this many blocks a read would make a catch-up crawl, so the next one is tried. Five
+    # such ranges a tick still outrun Polygon's 2 s blocks many times over.
+    minimum_log_range_blocks: int = Field(default=100, ge=1)
     # Gwei as a decimal, since a rollup's fees are fractions of one (Arbitrum One's base fee is 0.02 gwei, 2026-10-14).
     minimum_priority_fee_gwei: Decimal
     fee_bump_after_seconds: int
@@ -207,11 +222,6 @@ class ListedChainResponse(InvoiceChain):
     # when neither its maker nor its account set one.
     default_invoice_lifetime_seconds: int
     default_underpayment_tolerance_percent: str
-
-
-InvoiceLifetimeSeconds = Annotated[int, Field(ge=5 * 60, le=MAXIMUM_INVOICE_LIFETIME_SECONDS)]
-# A JSON number or a decimal string, at most two decimals.
-AccuracyPercent = Annotated[Decimal, Field(ge=0, le=5, max_digits=4, decimal_places=2)]
 
 
 class ChainListResponse(APIResponse):

@@ -4,7 +4,7 @@ for it."""
 
 from collections.abc import Sequence
 
-import httpx
+import httpx2
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,13 +21,19 @@ from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import format_base_units
 
-# Deposits per page of the database read.
-DEPOSITS_PER_PAGE = 1_000
-
 
 class DepositBalanceReconciliationService:
-    def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        redis: Redis,
+        wiring: InvoiceWiring,
+        # Of the database read.
+        deposits_per_page: int = 1_000,
+    ) -> None:
         self.wiring = wiring
+        self.deposits_per_page = deposits_per_page
         self.invoice_reconciliation_service = InvoiceReconciliationService(session)
         self.settlement_service = SettlementService(session, operator_key_addresses=wiring.operator_key_addresses)
         self.static_deposit_readings_service = StaticDepositReadingsService(session, redis=redis, wiring=wiring)
@@ -65,17 +71,17 @@ class DepositBalanceReconciliationService:
         after_invoice_id: str | None = None
         while True:
             page = await self.invoice_reconciliation_service.list_deposits_after(
-                chain.key, after_invoice_id=after_invoice_id, limit=DEPOSITS_PER_PAGE
+                chain.key, after_invoice_id=after_invoice_id, limit=self.deposits_per_page
             )
             deposits.extend(page)
-            if len(page) < DEPOSITS_PER_PAGE:
+            if len(page) < self.deposits_per_page:
                 break
             after_invoice_id = page[-1].invoice_id
         try:
             finalized_block_number, balances_per_deposit = await self.read_finalized_balances(
                 chain, holder_addresses=[deposit.deposit_address for deposit in deposits]
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return ReconciliationCheckResult(
                 check_name="deposit_balances",
                 summary=f"{len(deposits)} deposits, balances not readable",
@@ -135,17 +141,17 @@ class DepositBalanceReconciliationService:
         after_static_deposit_address_id: str | None = None
         while True:
             page = await self.static_deposit_readings_service.list_chain_static_deposits_after(
-                chain.key, after_static_deposit_address_id=after_static_deposit_address_id, limit=DEPOSITS_PER_PAGE
+                chain.key, after_static_deposit_address_id=after_static_deposit_address_id, limit=self.deposits_per_page
             )
             static_deposits.extend(page)
-            if len(page) < DEPOSITS_PER_PAGE:
+            if len(page) < self.deposits_per_page:
                 break
             after_static_deposit_address_id = page[-1].static_deposit_address_id
         try:
             finalized_block_number, balances_per_address = await self.read_finalized_balances(
                 chain, holder_addresses=[static_deposit.deposit_address for static_deposit in static_deposits]
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return ReconciliationCheckResult(
                 check_name="static_deposit_balances",
                 summary=f"{len(static_deposits)} static deposit addresses, balances not readable",

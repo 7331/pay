@@ -6,7 +6,6 @@ import re
 
 from playwright.async_api import Browser, expect
 from stack.browser_pages import (
-    ACCOUNT_DESKTOP_VIEWPORT,
     AccountFormEntry,
     BrowserScenarioRun,
     FrontPageForm,
@@ -18,14 +17,9 @@ from stack.browser_pages import (
     scrolls_sideways,
     wait_for_status,
 )
-from stack.configuration import BROWSER_LOCALE
 from stack.flow_checks import require
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
-
-# The page asks about a stored send again after Retry-After when the public-write budget (10 a minute per IP) is spent,
-# as it is right after the "I paid" scenario.
-STORED_SEND_CHECK_TIMEOUT_MILLISECONDS = 90_000
 
 
 def format_amount(decimal_text: str) -> str:
@@ -62,8 +56,17 @@ class PayerPageScenarios:
     """A payer pays the whole of an invoice, or the rest of it, with the browser wallet's button, or says that it is
     paid."""
 
-    def __init__(self, stack: ForkStack, *, browser: Browser) -> None:
+    def __init__(
+        self,
+        stack: ForkStack,
+        *,
+        browser: Browser,
+        # The page asks about a stored send again after Retry-After when the public-write budget (10 a minute per IP) is
+        # spent, as it is right after the "I paid" scenario.
+        stored_send_check_timeout_milliseconds: int = 90_000,
+    ) -> None:
         self.stack = stack
+        self.stored_send_check_timeout_milliseconds = stored_send_check_timeout_milliseconds
         self.browser = browser
         self.chain = stack.chain
         self.network = stack.chain.network
@@ -456,8 +459,8 @@ class PayerPageScenarios:
     async def take_shots_on_desktop_and_in_dark(self, run: BrowserScenarioRun, *, invoice_id: str) -> None:
         """Desktop (the sheet is a Dialog there), then the confirm screen in dark."""
         desktop_context = await self.browser.new_context(
-            viewport=ACCOUNT_DESKTOP_VIEWPORT,
-            locale=BROWSER_LOCALE,
+            viewport=run.desktop_viewport,
+            locale=run.locale,
             reduced_motion="reduce",
         )
         desktop_page = run.watch_page(await desktop_context.new_page())
@@ -538,7 +541,7 @@ class PayerPageScenarios:
                     rf"^Your payment is on its way\. This page updates by itself once {re.escape(self.network.display_name)} "
                     r"confirms it\."
                 ),
-                timeout=STORED_SEND_CHECK_TIMEOUT_MILLISECONDS,
+                timeout=self.stored_send_check_timeout_milliseconds,
             )
             on_its_way_message = await wallet_message.inner_text()
             await expect(payer_page.get_by_test_id("invoice_qr_lock_overlay")).to_be_visible()
@@ -553,7 +556,7 @@ class PayerPageScenarios:
             # A second reload still holds: the page never offers a live "Pay with wallet" while the money is on its way.
             await payer_page.reload()
             await expect(wallet_message).to_contain_text(
-                "Your payment is on its way", timeout=STORED_SEND_CHECK_TIMEOUT_MILLISECONDS
+                "Your payment is on its way", timeout=self.stored_send_check_timeout_milliseconds
             )
             await expect(pay_button).to_be_disabled()
         finally:
@@ -591,7 +594,7 @@ class PayerPageScenarios:
         wallet_message = payer_page.get_by_test_id("invoice_wallet_message")
         await expect(wallet_message).to_have_text(
             f"Your last payment failed on {self.network.display_name}, so no money moved. You can send it again.",
-            timeout=STORED_SEND_CHECK_TIMEOUT_MILLISECONDS,
+            timeout=self.stored_send_check_timeout_milliseconds,
         )
         failed_message = await wallet_message.inner_text()
         pay_button = payer_page.locator("#pay_with_wallet_button")
@@ -629,7 +632,7 @@ class PayerPageScenarios:
         wallet_message = payer_page.get_by_test_id("invoice_wallet_message")
         await expect(wallet_message).to_have_text(
             "Your last send didn't go to this invoice's address, so it wasn't counted.",
-            timeout=STORED_SEND_CHECK_TIMEOUT_MILLISECONDS,
+            timeout=self.stored_send_check_timeout_milliseconds,
         )
         other_address_message = await wallet_message.inner_text()
         pay_button = payer_page.locator("#pay_with_wallet_button")

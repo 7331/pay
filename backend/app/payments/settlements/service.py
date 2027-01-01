@@ -16,7 +16,7 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 from eth_utils import to_checksum_address
 from fastapi import HTTPException
-import httpx
+import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
@@ -27,7 +27,6 @@ from app.infrastructure.evm_rpc_api.multicall3_codec import TRANSFER_TOPIC
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import AssetConfiguration, EVMChainConfiguration
 from app.payments.settlements.enums import (
-    OWNER_SETTLEABLE_REFUND_STATUSES,
     OperationFailureReason,
     OperationKind,
     OperationStatus,
@@ -121,8 +120,19 @@ def read_moved_by_other_transaction(
 
 
 class SettlementService:
-    def __init__(self, session: AsyncSession, *, operator_key_addresses: dict[str, dict[str, OperatorKeyRole]]) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        operator_key_addresses: dict[str, dict[str, OperatorKeyRole]],
+        # The refunds the owner may end by hand: an unproven end, and one waiting for float that may never be sendable
+        # (a blacklisted token recipient, a reverting account; no nonce is used yet, 2026-10-09).
+        owner_settleable_refund_statuses: frozenset[OperationStatus] = frozenset(
+            {OperationStatus.NEEDS_OWNER, OperationStatus.WAITING_FOR_FLOAT}
+        ),
+    ) -> None:
         self.repository = SettlementRepository(session=session)
+        self.owner_settleable_refund_statuses = owner_settleable_refund_statuses
         self.operator_key_service = OperatorKeyService(session)
         # Each chain's operator keys, address to role (the watcher alone signs).
         self.operator_key_addresses = operator_key_addresses
@@ -403,7 +413,7 @@ class SettlementService:
         refunds: list[RefundNeedingOwner] = []
         operations = [
             operation
-            for status in sorted(OWNER_SETTLEABLE_REFUND_STATUSES)
+            for status in sorted(self.owner_settleable_refund_statuses)
             for operation in await self.repository.list_operations_with_status(status, kind=OperationKind.REFUND)
         ]
         attempts = await self.repository.list_attempts_of_operations([operation.id for operation in operations])
@@ -439,7 +449,7 @@ class SettlementService:
         if (
             operation is None
             or operation.kind != OperationKind.REFUND
-            or operation.status not in OWNER_SETTLEABLE_REFUND_STATUSES
+            or operation.status not in self.owner_settleable_refund_statuses
         ):
             raise ValueError(f"operation {operation_id} is not a refund waiting for the owner or for float")
         return operation
@@ -606,7 +616,7 @@ class SettlementService:
         for endpoint in rpc_client.endpoints:
             try:
                 receipts = await endpoint.read_transaction_receipts(attempt_hashes)
-            except httpx.HTTPError:
+            except httpx2.HTTPError:
                 continue
             for attempt_receipt in receipts:
                 if attempt_receipt is not None:

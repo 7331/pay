@@ -21,10 +21,6 @@ import structlog
 from app.infrastructure.rate_limit.limiter import RateLimiter
 from app.payments.account_events.enums import AccountEventType
 from app.payments.account_events.models import ClaimedAccountEvent
-from app.payments.account_webhooks.configuration import (
-    DISCORD_TEST_MESSAGE_EVENT_TYPE,
-    INVOICE_CALLBACK_MESSAGE_ID_PREFIX,
-)
 from app.payments.account_webhooks.discord_messages import (
     build_discord_invoice_event_content,
     build_discord_message_body,
@@ -36,6 +32,7 @@ from app.payments.account_webhooks.enums import (
     AccountWebhookErrorCode,
     AccountWebhookFailureReason,
     AccountWebhookReceiverKind,
+    WebhookMessageIDPrefix,
     WebhookTestEventType,
 )
 from app.payments.account_webhooks.models import (
@@ -60,21 +57,6 @@ from app.shared.sealed_bytes_cipher import derive_sealing_key, open_sealed_bytes
 
 logger = structlog.get_logger(__name__)
 
-DISCORD_MESSAGE_ID_PREFIX = "discord_"
-# A test message's webhook-id starts with it (the docs promise that marker); the rest is random, as a public id.
-TEST_MESSAGE_ID_PREFIX = "test_"
-DISCORD_WEBHOOK_ID_UNIQUE_INDEX = "uq_account_discord_webhooks_discord_webhook_id"
-DISCORD_WEBHOOK_HOSTS = frozenset({"discord.com", "ptb.discord.com", "canary.discord.com", "discordapp.com"})
-# A snowflake is a 64-bit integer written in decimal (reference.mdx, "Snowflakes"); a webhook token is URL-safe text
-# (68 characters of [A-Za-z0-9_-] in the URLs Discord hands out today, 100 hex digits in older ones).
-DISCORD_WEBHOOK_PATH_PATTERN = re.compile(
-    r"/api(?:/v[0-9]{1,2})?/webhooks/(?P<webhook_id>[0-9]{15,20})/(?P<webhook_token>[A-Za-z0-9_-]{20,200})/?"
-)
-DISCORD_SNOWFLAKE_PATTERN = re.compile(r"[0-9]{15,20}")
-# Keeps the project's first name for good: another text here makes another key, and saved secrets no longer open.
-WEBHOOK_SECRET_ENCRYPTION_KEY_INFO = b"pay-7331 account webhook secret encryption v1"
-DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO = b"pay-7331 account discord webhook token encryption v1"
-
 
 def generate_webhook_secret() -> SecretStr:
     # Standard Webhooks: symmetric secrets of 24 to 64 bytes, base64 after `whsec_`
@@ -82,8 +64,14 @@ def generate_webhook_secret() -> SecretStr:
     return SecretStr("whsec_" + base64.b64encode(secrets.token_bytes(32)).decode())
 
 
-def derive_webhook_sealing_key(invoice_salt_seed: SecretStr, *, encryption_key_info: bytes) -> bytes:
-    return derive_sealing_key(invoice_salt_seed, info=encryption_key_info)
+def derive_webhook_secret_key(invoice_salt_seed: SecretStr) -> bytes:
+    # Keeps the project's first name for good: another text here makes another key, and saved secrets no longer open.
+    return derive_sealing_key(invoice_salt_seed, info=b"pay-7331 account webhook secret encryption v1")
+
+
+def derive_discord_webhook_token_key(invoice_salt_seed: SecretStr) -> bytes:
+    # Never changes either, for the same reason.
+    return derive_sealing_key(invoice_salt_seed, info=b"pay-7331 account discord webhook token encryption v1")
 
 
 def seal_webhook_secret(webhook_secret: SecretStr, *, account_id: int, encryption_key: bytes) -> bytes:
@@ -172,9 +160,7 @@ class AccountWebhookService:
         new_secret = None
         if await self.repository.find_endpoint(account_id) is None:
             new_secret = generate_webhook_secret()
-            encryption_key = derive_webhook_sealing_key(
-                self.invoice_salt_seed, encryption_key_info=WEBHOOK_SECRET_ENCRYPTION_KEY_INFO
-            )
+            encryption_key = derive_webhook_secret_key(self.invoice_salt_seed)
             await self.repository.insert_endpoint(
                 account_id,
                 url=url,
@@ -203,9 +189,7 @@ class AccountWebhookService:
         if await self.repository.find_endpoint(account_id) is None:
             raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.WEBHOOK_NOT_SET)
         new_secret = generate_webhook_secret()
-        encryption_key = derive_webhook_sealing_key(
-            self.invoice_salt_seed, encryption_key_info=WEBHOOK_SECRET_ENCRYPTION_KEY_INFO
-        )
+        encryption_key = derive_webhook_secret_key(self.invoice_salt_seed)
         await self.repository.update_endpoint(
             account_id,
             encrypted_secret=seal_webhook_secret(new_secret, account_id=account_id, encryption_key=encryption_key),
@@ -272,7 +256,7 @@ class AccountWebhookService:
         account_id: int,
         *,
         receiver_kind: AccountWebhookReceiverKind,
-        webhook_message_id_prefix: str,
+        webhook_message_id_prefix: WebhookMessageIDPrefix,
         event_type: str,
         body: str,
         due_at: datetime,
@@ -296,7 +280,7 @@ class AccountWebhookService:
         account_event: ClaimedAccountEvent,
         *,
         receiver_kind: AccountWebhookReceiverKind,
-        webhook_message_id_prefix: str,
+        webhook_message_id_prefix: WebhookMessageIDPrefix,
         body: str,
         due_at: datetime,
         cause: str,
@@ -339,7 +323,7 @@ class AccountWebhookService:
         return await self.queue_test_event(
             account_access.account_id,
             receiver_kind=AccountWebhookReceiverKind.STANDARD_WEBHOOK,
-            webhook_message_id_prefix=TEST_MESSAGE_ID_PREFIX,
+            webhook_message_id_prefix=WebhookMessageIDPrefix.TEST,
             event_type=event_type,
             body=self.build_webhook_body(event_type, occurred_at=now, data=data, is_test=True),
             due_at=now,
@@ -388,7 +372,7 @@ class AccountWebhookService:
             await self.queue_event(
                 webhook_event,
                 receiver_kind=AccountWebhookReceiverKind.STANDARD_WEBHOOK,
-                webhook_message_id_prefix="",
+                webhook_message_id_prefix=WebhookMessageIDPrefix.EVENT,
                 body=self.build_event_webhook_body(webhook_event),
                 due_at=now,
                 cause="event",
@@ -404,7 +388,7 @@ class AccountWebhookService:
                 await self.queue_event(
                     webhook_event,
                     receiver_kind=AccountWebhookReceiverKind.INVOICE_CALLBACK,
-                    webhook_message_id_prefix=INVOICE_CALLBACK_MESSAGE_ID_PREFIX,
+                    webhook_message_id_prefix=WebhookMessageIDPrefix.INVOICE_CALLBACK,
                     body=self.build_event_webhook_body(webhook_event),
                     due_at=now,
                     cause="invoice_callback",
@@ -521,9 +505,7 @@ class AccountWebhookService:
         account_id = account_access.account_id
         # Same-account changes are serialized by the account row the passkey check locked.
         replaced_discord_webhook_id = await self.repository.find_discord_webhook_id(account_id)
-        discord_encryption_key = derive_webhook_sealing_key(
-            self.invoice_salt_seed, encryption_key_info=DISCORD_WEBHOOK_TOKEN_ENCRYPTION_KEY_INFO
-        )
+        discord_encryption_key = derive_discord_webhook_token_key(self.invoice_salt_seed)
         try:
             await self.repository.upsert_discord_webhook(
                 account_id,
@@ -536,7 +518,7 @@ class AccountWebhookService:
                 discord_thread_id=discord_webhook_address.discord_thread_id,
             )
         except IntegrityError as conflict:
-            if DISCORD_WEBHOOK_ID_UNIQUE_INDEX not in str(conflict.orig):
+            if "uq_account_discord_webhooks_discord_webhook_id" not in str(conflict.orig):
                 raise
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.DISCORD_WEBHOOK_IN_USE
@@ -560,20 +542,31 @@ class AccountWebhookService:
         )
         logger.info("Account Discord webhook removed; its pending messages failed", account_id=account_id)
 
-    def read_discord_thread_id(self, query: str) -> str | None:
+    def read_discord_thread_id(
+        self, query: str, *, snowflake_pattern: re.Pattern[str] = re.compile(r"[0-9]{15,20}")
+    ) -> str | None:
         """The ``thread_id`` of a pasted URL's query, the only parameter accepted (once, a snowflake); None for no
         query."""
         if not query:
             return None
         match parse_qsl(query, keep_blank_values=True, strict_parsing=True):
-            case [("thread_id", discord_thread_id)] if DISCORD_SNOWFLAKE_PATTERN.fullmatch(discord_thread_id):
+            case [("thread_id", discord_thread_id)] if snowflake_pattern.fullmatch(discord_thread_id):
                 return discord_thread_id
             case _:
                 raise HTTPException(
                     status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.DISCORD_WEBHOOK_URL_INVALID
                 )
 
-    def parse_discord_webhook_url(self, discord_webhook_url: str) -> DiscordWebhookAddress:
+    def parse_discord_webhook_url(
+        self,
+        discord_webhook_url: str,
+        *,
+        # A snowflake is a 64-bit integer written in decimal (reference.mdx, "Snowflakes"); a webhook token is URL-safe
+        # text (68 characters of [A-Za-z0-9_-] in the URLs Discord hands out today, 100 hex digits in older ones).
+        webhook_path_pattern: re.Pattern[str] = re.compile(
+            r"/api(?:/v[0-9]{1,2})?/webhooks/(?P<webhook_id>[0-9]{15,20})/(?P<webhook_token>[A-Za-z0-9_-]{20,200})/?"
+        ),
+    ) -> DiscordWebhookAddress:
         """The webhook's id, token and thread id (if any), or 400 ``discord_webhook_url_invalid``."""
         try:
             url_parts = urlsplit(discord_webhook_url.strip())
@@ -586,12 +579,12 @@ class AccountWebhookService:
             ) from parse_error
         if (
             url_parts.scheme != "https"
-            or hostname not in DISCORD_WEBHOOK_HOSTS
+            or hostname not in {"discord.com", "ptb.discord.com", "canary.discord.com", "discordapp.com"}
             or port not in {None, 443}
             or url_parts.username is not None
             or url_parts.password is not None
             or url_parts.fragment
-            or (path_match := DISCORD_WEBHOOK_PATH_PATTERN.fullmatch(url_parts.path)) is None
+            or (path_match := webhook_path_pattern.fullmatch(url_parts.path)) is None
         ):
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail=AccountWebhookErrorCode.DISCORD_WEBHOOK_URL_INVALID
@@ -615,8 +608,8 @@ class AccountWebhookService:
         return await self.queue_test_event(
             account_id,
             receiver_kind=AccountWebhookReceiverKind.DISCORD,
-            webhook_message_id_prefix=f"{DISCORD_MESSAGE_ID_PREFIX}{TEST_MESSAGE_ID_PREFIX}",
-            event_type=DISCORD_TEST_MESSAGE_EVENT_TYPE,
+            webhook_message_id_prefix=WebhookMessageIDPrefix.DISCORD_TEST,
+            event_type="discord.test",
             body=build_discord_test_message_body(),
             due_at=datetime.now(UTC),
         )
@@ -656,7 +649,7 @@ class AccountWebhookService:
             await self.queue_event(
                 account_event,
                 receiver_kind=AccountWebhookReceiverKind.DISCORD,
-                webhook_message_id_prefix=DISCORD_MESSAGE_ID_PREFIX,
+                webhook_message_id_prefix=WebhookMessageIDPrefix.DISCORD_EVENT,
                 body=build_discord_message_body(content),
                 due_at=now,
                 cause="event",

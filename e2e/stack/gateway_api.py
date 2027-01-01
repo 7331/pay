@@ -4,8 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import time
 
-import httpx
-from stack.configuration import SCENARIO_TIMEOUT_SECONDS
+import httpx2
 from stack.flow_checks import require
 from stack.flow_command import FlowLog
 from stack.fork_chains import ForkChain
@@ -20,7 +19,7 @@ class GatewayAPI:
         url: str,
         *,
         network: ForkChain,
-        http_client: httpx.AsyncClient,
+        http_client: httpx2.AsyncClient,
         forget_rate_limit_budgets: Callable[[], Awaitable[None]],
         log: FlowLog,
     ) -> None:
@@ -107,7 +106,7 @@ class GatewayAPI:
         *,
         description: str,
         condition: Callable[[dict[str, object]], bool],
-        timeout_seconds: float = SCENARIO_TIMEOUT_SECONDS,
+        timeout_seconds: float = 180,
         signed_out: bool = False,
         headers: dict[str, str] | None = None,
     ) -> dict[str, object]:
@@ -142,7 +141,7 @@ class GatewayAPI:
 
     async def send_respecting_rate_limit(
         self, url: str, *, method: str, headers: dict[str, str] | None = None, json: object = None
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         """The answer to a request. Public writes are 10 a minute per network: a 429 is sent again on a full budget."""
         if (reply := await self.http_client.request(method, url, headers=headers, json=json)).status_code != 429:
             return reply
@@ -151,7 +150,7 @@ class GatewayAPI:
         await self.forget_rate_limit_budgets()
         return await self.http_client.request(method, url, headers=headers, json=json)
 
-    async def post_at_once(self, requests: list[tuple[str, dict[str, object]]]) -> list[httpx.Response]:
+    async def post_at_once(self, requests: list[tuple[str, dict[str, object]]]) -> list[httpx2.Response]:
         """Each request (its URL and JSON body) on its own connection, released together by a barrier; the replies in
         the order given."""
         start_barrier = asyncio.Barrier(len(requests))
@@ -164,7 +163,7 @@ class GatewayAPI:
 
     async def post_from_own_connection(
         self, url: str, *, body: dict[str, object], start_barrier: asyncio.Barrier
-    ) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=60) as payer_client:
+    ) -> httpx2.Response:
+        async with httpx2.AsyncClient(timeout=60) as payer_client:
             await start_barrier.wait()
             return await payer_client.post(url, json=body)

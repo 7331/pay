@@ -36,7 +36,6 @@ def get_payment_link_service(*, invoice_service: InvoiceServiceDependency) -> Pa
 PaymentLinkServiceDependency = Annotated[PaymentLinkService, Depends(get_payment_link_service)]
 
 PaymentLinkIDPath = Annotated[str, Path(pattern=rf"^lnk_{PUBLIC_ID_RANDOM_PART}$")]
-PAYMENT_LINK_READ_ERRORS = (RequestErrorCode.VALIDATION_ERROR, PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND)
 
 
 @payment_links_router.post(
@@ -95,7 +94,7 @@ async def list_payment_links(
 
 @payment_links_router.get(
     "/payment-links/{payment_link_id}",
-    responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
+    responses=describe_error_responses(RequestErrorCode.VALIDATION_ERROR, PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND),
 )
 async def read_payment_link(
     payment_link_id: PaymentLinkIDPath,
@@ -109,7 +108,9 @@ async def read_payment_link(
 
 @payment_links_router.get(
     "/payment-links/{payment_link_id}/invoices",
-    responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS, RequestErrorCode.CURSOR_INVALID),
+    responses=describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR, PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND, RequestErrorCode.CURSOR_INVALID
+    ),
 )
 async def list_payment_link_invoices(
     payment_link_id: PaymentLinkIDPath,
@@ -127,7 +128,9 @@ async def list_payment_link_invoices(
 
 @payment_links_router.post(
     "/payment-links/{payment_link_id}/close",
-    responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS, AccountErrorCode.ORIGIN_MISMATCH),
+    responses=describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR, PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND, AccountErrorCode.ORIGIN_MISMATCH
+    ),
 )
 async def close_payment_link(
     payment_link_id: PaymentLinkIDPath,
@@ -141,7 +144,7 @@ async def close_payment_link(
 
 @payment_links_router.get(
     "/public/payment-links/{payment_link_id}",
-    responses=describe_error_responses(*PAYMENT_LINK_READ_ERRORS),
+    responses=describe_error_responses(RequestErrorCode.VALIDATION_ERROR, PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND),
 )
 async def read_public_payment_link(
     payment_link_id: PaymentLinkIDPath, *, response: Response, payment_link_service: PaymentLinkServiceDependency
@@ -154,7 +157,8 @@ async def read_public_payment_link(
     "/public/payment-links/{payment_link_id}/invoices",
     status_code=201,
     responses=describe_error_responses(
-        *PAYMENT_LINK_READ_ERRORS,
+        RequestErrorCode.VALIDATION_ERROR,
+        PaymentLinkErrorCode.PAYMENT_LINK_NOT_FOUND,
         RequestErrorCode.TOO_MANY_OPEN_INVOICES,
         RequestErrorCode.PUBLIC_INVOICE_CAPACITY_REACHED,
         PaymentLinkErrorCode.SOLD_OUT,

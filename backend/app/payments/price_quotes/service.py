@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from http import HTTPStatus
 
 from fastapi import HTTPException
-import httpx
+import httpx2
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -159,7 +159,7 @@ class PriceQuoteService:
             readings = await self.chainlink_clients[chain.key].read_feeds(
                 feeds, sequencer_uptime_feed=chain.sequencer_uptime_feed
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             logger.warning("Chainlink feeds could not be read", chain_key=chain.key)
             return None
         now_timestamp = int(datetime.now(UTC).timestamp())

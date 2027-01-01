@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from eth_account.signers.local import LocalAccount
-import httpx
+import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
@@ -21,7 +21,7 @@ from app.payments.chains.chain_facts_service import get_maximum_fee_per_gas_wei
 from app.payments.chains.enums import OperatorKeyRole
 from app.payments.chains.models import EVMChainConfiguration
 from app.payments.chains.service import ChainsService
-from app.payments.settlements.configuration import NATIVE_TRANSFER_GAS, OperatorKeyRing, read_e2e_failing_resolutions
+from app.payments.settlements.configuration import OperatorKeyRing, read_e2e_failing_resolutions
 from app.payments.settlements.enums import (
     DEPOSIT_SWEEP_KINDS,
     SIGNING_STATUSES,
@@ -142,7 +142,7 @@ class SettlementRunner:
                         readings=readings,
                         attempts=attempts_by_operation_id.get(operation_id, []),
                     )
-                except httpx.HTTPError:
+                except httpx2.HTTPError:
                     node_served_every_step = False
                     logger.exception(
                         "One step of an outgoing operation failed; the others went on, it is retried next pass"
@@ -304,7 +304,7 @@ class SettlementRunner:
             endpoint=endpoint,
             operator_address=account.address,
             value=transaction_call.value,
-            gas_cost=NATIVE_TRANSFER_GAS * max_fee_per_gas,
+            gas_cost=self.operation_gas_service.native_transfer_gas * max_fee_per_gas,
         ):
             await self.mark_waiting_for_float(operation)
             return
@@ -510,7 +510,7 @@ class SettlementRunner:
                 return
         newest_attempt = attempts[-1]
         if (latest_nonce := readings.latest_nonce_by_address.get(operation.operator_address)) is None:
-            raise httpx.TransportError(f"the pass read no nonce of the key of broadcast operation {operation.id}")
+            raise httpx2.TransportError(f"the pass read no nonce of the key of broadcast operation {operation.id}")
         # No receipt for any attempt while the key's nonce at `latest` moved past ours: something else used the nonce.
         newest_attempt_aged = newest_attempt.created_at < datetime.now(UTC) - timedelta(minutes=5)
         key_frozen = get_key_status(readings, address=operation.operator_address) == OperatorKeyStatus.FROZEN
@@ -562,7 +562,7 @@ class SettlementRunner:
                 endpoint_receipts = await chain_endpoint.read_transaction_receipts(
                     [attempt.transaction_hash for attempt in attempts]
                 )
-            except httpx.HTTPError:
+            except httpx2.HTTPError:
                 logger.warning(
                     "An endpoint did not answer a receipt check before a nonce-taken decision; the others decide",
                     operation_id=operation.id,

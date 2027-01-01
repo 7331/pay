@@ -9,11 +9,9 @@ from fastapi import HTTPException
 from pydantic import JsonValue
 
 from app.payments.chains.chain_facts_service import find_asset
-from app.payments.chains.configuration import DEFAULT_ACCURACY_PERCENT, DEFAULT_INVOICE_LIFETIME_SECONDS
 from app.payments.chains.enums import ChainErrorCode
 from app.payments.chains.models import AssetConfiguration, ChainConfiguration
 from app.payments.chains.service import get_minimum_sweep_base_units
-from app.payments.invoices.configuration import MINIMUM_FIAT_INVOICE_AMOUNT
 from app.payments.invoices.enums import FiatCurrency, InvoiceErrorCode
 from app.payments.invoices.models import InvoiceOffer, InvoicePaymentTerms, NewInvoice
 from app.payments.invoices.tables import Invoice
@@ -223,7 +221,7 @@ class InvoiceOffers:
     def raise_if_amount_is_invalid(
         self, amount: Decimal, *, currency: str, offered: dict[str, list[AssetConfiguration]]
     ) -> None:
-        """A fiat amount has at most 2 decimals and is at least ``MINIMUM_FIAT_INVOICE_AMOUNT``. A coin amount names the
+        """A fiat amount has at most 2 decimals and is at least ``PAY_MINIMUM_FIAT_INVOICE_AMOUNT``. A coin amount names the
         one coin offered and is at least its minimum sweep."""
         if currency in FiatCurrency:
             if amount != amount.quantize(Decimal("0.01")):
@@ -231,7 +229,7 @@ class InvoiceOffers:
                 raise HTTPException(
                     status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.AMOUNT_HAS_TOO_MANY_DECIMALS
                 )
-            if amount < MINIMUM_FIAT_INVOICE_AMOUNT:
+            if amount < self.wiring.invoice_settings.minimum_fiat_invoice_amount:
                 raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=InvoiceErrorCode.AMOUNT_BELOW_MINIMUM)
             return
         if (asset := self.find_single_asset(offered)) is None or asset.symbol.casefold() != currency.casefold():
@@ -266,19 +264,19 @@ class InvoiceOffers:
     ) -> dict[str, InvoicePaymentTerms]:
         """Each offered chain's terms, in the offer's order. The saved defaults are the account's (empty signed out)."""
         return {
-            chain_key: InvoicePaymentTerms(
+            chain.key: InvoicePaymentTerms(
                 lifetime_seconds=(
                     new_invoice.lifetime_seconds
                     if new_invoice.lifetime_seconds is not None
-                    else saved_lifetime_seconds_by_chain.get(chain_key, DEFAULT_INVOICE_LIFETIME_SECONDS)
+                    else saved_lifetime_seconds_by_chain.get(chain.key, chain.default_invoice_lifetime_seconds)
                 ),
                 accuracy_percent=(
                     new_invoice.accuracy_percent
                     if new_invoice.accuracy_percent is not None
-                    else saved_accuracy_percent_by_chain.get(chain_key, DEFAULT_ACCURACY_PERCENT)
+                    else saved_accuracy_percent_by_chain.get(chain.key, chain.default_accuracy_percent)
                 ),
             )
-            for chain_key in chain_keys
+            for chain in map(self.chains_service.get_chain, chain_keys)
         }
 
     def find_payment_terms_while_choosing(

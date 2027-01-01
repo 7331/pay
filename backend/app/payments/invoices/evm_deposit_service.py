@@ -8,7 +8,7 @@ import re
 
 from eth_utils import is_address, to_checksum_address
 from fastapi import HTTPException
-import httpx
+import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
@@ -19,8 +19,6 @@ from app.payments.invoices.enums import InvoiceErrorCode
 from app.payments.invoices.models import DepositRecoveryRequest, InvoicePaymentTarget, RecoveredDeposit
 from app.payments.invoices.wiring_models import InvoiceWiring
 from app.shared.enums import RequestErrorCode
-
-INVOICE_ID_PATTERN = r"inv_[0-9A-Za-z]+"
 
 
 class EVMDepositService:
@@ -42,7 +40,7 @@ class EVMDepositService:
         """The read on the first of the chain's nodes that answers; 503 ``service_unavailable`` when none does."""
         try:
             return await self.wiring.rpc_clients[chain.key].call_with_failover(read)
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             raise HTTPException(
                 status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE
             ) from error
@@ -72,13 +70,13 @@ class EVMDepositService:
         if allow_contract_destination:
             return address, chains
         passed_chains: list[EVMChainConfiguration] = []
-        unreachable_error: httpx.HTTPError | None = None
+        unreachable_error: httpx2.HTTPError | None = None
         for chain in chains:
             try:
                 with_code = await self.wiring.rpc_clients[chain.key].call_with_failover(
                     lambda endpoint: endpoint.read_addresses_with_code([address])
                 )
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 if not defaulted_chains:
                     raise HTTPException(
                         status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE
@@ -132,7 +130,7 @@ class EVMDepositService:
     async def recover_deposit(self, recovery_request: DepositRecoveryRequest) -> RecoveredDeposit:
         """``recover-deposit``: a deposit found again when Postgres is lost, from the invoice id and the seed, with its
         balances. It sends nothing and needs no database."""
-        if not re.fullmatch(INVOICE_ID_PATTERN, recovery_request.invoice_id):
+        if not re.fullmatch(r"inv_[0-9A-Za-z]+", recovery_request.invoice_id):
             raise ValueError("invoice id: inv_ followed by letters and digits")
         if not is_address(recovery_request.destination_address):
             raise ValueError("destination: a 0x address is required")

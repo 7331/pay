@@ -17,16 +17,6 @@ import sys
 
 import uvloop
 
-CHUNK_BYTES = 65536
-INTERFACE_COMMANDS = (
-    ("ip", "link", "set", "lo", "up"),
-    ("ip", "link", "add", "quiet0", "type", "dummy"),
-    # An address of RFC 5737's documentation range.
-    ("ip", "address", "add", "192.0.2.1/24", "dev", "quiet0"),
-    ("ip", "link", "set", "quiet0", "up"),
-    ("ip", "route", "add", "default", "dev", "quiet0"),
-)
-
 
 class PortForwarder:
     """A port's socket is ``<port>.sock`` in ``socket_folder``. Both ends serve until they are cancelled."""
@@ -70,7 +60,7 @@ class PortForwarder:
     async def serve(
         self, listener: socket.socket, *, target_family: socket.AddressFamily, target_address: str | tuple[str, int]
     ) -> None:
-        listener.setblocking(False)
+        listener.setblocking(False)  # noqa: FBT003 (the standard library takes it by position only)
         with listener:
             async with asyncio.TaskGroup() as task_group:
                 while True:
@@ -85,8 +75,8 @@ class PortForwarder:
     ) -> None:
         """Both ways until both ends are done. Nobody listening yet (a stack still starting) closes the connection."""
         with near_socket, far_socket:
-            near_socket.setblocking(False)
-            far_socket.setblocking(False)
+            near_socket.setblocking(False)  # noqa: FBT003 (the standard library takes it by position only)
+            far_socket.setblocking(False)  # noqa: FBT003 (the standard library takes it by position only)
             try:
                 await asyncio.get_running_loop().sock_connect(far_socket, target_address)
             except OSError:
@@ -95,12 +85,12 @@ class PortForwarder:
                 task_group.create_task(self.copy_bytes(near_socket, target=far_socket))
                 task_group.create_task(self.copy_bytes(far_socket, target=near_socket))
 
-    async def copy_bytes(self, source: socket.socket, *, target: socket.socket) -> None:
+    async def copy_bytes(self, source: socket.socket, *, target: socket.socket, chunk_bytes: int = 65536) -> None:
         """Until the source's end, which is passed on. When either side is gone, both are ended, so the copy the other
         way ends too."""
         event_loop = asyncio.get_running_loop()
         try:
-            while chunk := await event_loop.sock_recv(source, CHUNK_BYTES):
+            while chunk := await event_loop.sock_recv(source, chunk_bytes):
                 await event_loop.sock_sendall(target, chunk)
             target.shutdown(socket.SHUT_WR)
         except OSError:
@@ -116,7 +106,14 @@ class PortForwarder:
 
     async def run_command(self, command: list[str]) -> int:
         """The command's exit code. A Ctrl-C is passed on to it once and waited for, so it can clean up."""
-        for interface_command in INTERFACE_COMMANDS:
+        for interface_command in (
+            ("ip", "link", "set", "lo", "up"),
+            ("ip", "link", "add", "quiet0", "type", "dummy"),
+            # An address of RFC 5737's documentation range.
+            ("ip", "address", "add", "192.0.2.1/24", "dev", "quiet0"),
+            ("ip", "link", "set", "quiet0", "up"),
+            ("ip", "route", "add", "default", "dev", "quiet0"),
+        ):
             if await (process := await asyncio.create_subprocess_exec(*interface_command)).wait() != 0:
                 raise SystemExit(f"{' '.join(interface_command)} failed")
         async with asyncio.TaskGroup() as task_group:

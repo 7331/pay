@@ -36,9 +36,10 @@ def get_invoice_schedule_service(
 
 
 InvoiceScheduleServiceDependency = Annotated[InvoiceScheduleService, Depends(get_invoice_schedule_service)]
-SCHEDULE_READ_ERRORS = (RequestErrorCode.VALIDATION_ERROR, InvoiceScheduleErrorCode.SCHEDULE_NOT_FOUND)
+# constant: the decorators of pause, resume and cancel document the same table while the file loads
 SCHEDULE_CHANGE_ERROR_RESPONSES = describe_error_responses(
-    *SCHEDULE_READ_ERRORS,
+    RequestErrorCode.VALIDATION_ERROR,
+    InvoiceScheduleErrorCode.SCHEDULE_NOT_FOUND,
     AccountErrorCode.ORIGIN_MISMATCH,
     InvoiceScheduleErrorCode.SCHEDULE_CANCELLED,
     InvoiceScheduleErrorCode.SCHEDULE_COMPLETED,
@@ -111,7 +112,7 @@ async def list_schedules(
 
 @invoice_schedules_router.get(
     "/schedules/{schedule_id}",
-    responses=describe_error_responses(*SCHEDULE_READ_ERRORS),
+    responses=describe_error_responses(RequestErrorCode.VALIDATION_ERROR, InvoiceScheduleErrorCode.SCHEDULE_NOT_FOUND),
 )
 async def read_schedule(
     schedule_id: ScheduleIDPath,
@@ -128,7 +129,9 @@ async def read_schedule(
 
 @invoice_schedules_router.get(
     "/schedules/{schedule_id}/invoices",
-    responses=describe_error_responses(*SCHEDULE_READ_ERRORS, RequestErrorCode.CURSOR_INVALID),
+    responses=describe_error_responses(
+        RequestErrorCode.VALIDATION_ERROR, InvoiceScheduleErrorCode.SCHEDULE_NOT_FOUND, RequestErrorCode.CURSOR_INVALID
+    ),
 )
 async def list_schedule_invoices(
     schedule_id: ScheduleIDPath,

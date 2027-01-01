@@ -6,7 +6,6 @@ import re
 from eth_utils import to_checksum_address
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
-from app.infrastructure.evm_rpc_api.configuration import ERC20_TRANSFER_TOPIC_COUNT
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import LogEntry, MinedTransaction
 from app.infrastructure.evm_rpc_api.multicall3_codec import TRANSFER_TOPIC
@@ -15,14 +14,13 @@ from app.payments.chains.models import EVMChainConfiguration
 from app.payments.invoices.enums import ChainTransactionState
 from app.payments.invoices.models import ChainTransactionReading, TransactionTransfer
 
-# An EVM transaction hash: 0x and 32 bytes in hex. A Tron txid is the same 64 hex digits without 0x; Solana's are
-# base58 and Bitcoin's 64 hex without 0x, so none of them pass.
-EVM_TRANSACTION_HASH_PATTERN = re.compile(r"0x[0-9a-fA-F]{64}")
 
-
-def normalize_transaction_hash(text: str) -> str | None:
-    """The hash in lowercase, or None when the text is not an EVM transaction hash."""
-    if EVM_TRANSACTION_HASH_PATTERN.fullmatch(candidate := text.strip()) is None:
+def normalize_transaction_hash(
+    text: str, *, evm_transaction_hash_pattern: re.Pattern[str] = re.compile(r"0x[0-9a-fA-F]{64}")
+) -> str | None:
+    """The hash in lowercase, or None when the text is not an EVM transaction hash: 0x and 32 bytes in hex. A Tron txid
+    is the same 64 hex digits without 0x; Solana's are base58 and Bitcoin's 64 hex without 0x, so none of them pass."""
+    if evm_transaction_hash_pattern.fullmatch(candidate := text.strip()) is None:
         return None
     return candidate.lower()
 
@@ -100,7 +98,8 @@ def list_transaction_transfers(
         asset.token_address.lower(): asset.symbol for asset in chain.assets if asset.token_address is not None
     }
     for entry in logs:
-        if len(entry.topics) != ERC20_TRANSFER_TOPIC_COUNT or entry.topics[0] != TRANSFER_TOPIC:
+        # An ERC-20 Transfer has three topics, ERC-721's four.
+        if len(entry.topics) != 3 or entry.topics[0] != TRANSFER_TOPIC:
             continue
         if (amount := int(entry.data, 16) if entry.data not in {"", "0x"} else 0) == 0:
             continue

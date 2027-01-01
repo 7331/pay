@@ -11,11 +11,6 @@ from stack.flow_checks import require
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
-PUBLIC_EVENT_ID_PATTERN = re.compile(r"evt_[1-9A-HJ-NP-Za-km-z]{22}")
-# The webhook's event rule, as backend/app/payments/account_events/enums.py writes it (this script talks to the API from
-# outside and cannot import it): keep the prefixes the same as there.
-WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE: tuple[str, ...] = ("deposit_address.",)
-
 
 class APITokenScenarios:
     """Invoices by bearer token, signed deliveries and the public event ids; a token's invoice actions, quantity links
@@ -209,7 +204,13 @@ class APITokenScenarios:
             ],
         }
 
-    async def check_public_event_ids(self, *, bearer_headers: dict[str, str], invoice_paid_webhook_id: str) -> None:
+    async def check_public_event_ids(
+        self,
+        *,
+        bearer_headers: dict[str, str],
+        invoice_paid_webhook_id: str,
+        public_event_id_pattern: re.Pattern[str] = re.compile(r"evt_[1-9A-HJ-NP-Za-km-z]{22}"),
+    ) -> None:
         """Events go out under random ``evt_`` ids: the token's ``GET /events`` names ``invoice.paid`` by the webhook-id
         it was sent with and pages by the last event's id (an unknown one is 400); the stream catches up at once on a
         ``Last-Event-ID`` that is not an ``evt_`` id, starts over on an unknown one and resumes after one it sent."""
@@ -217,7 +218,7 @@ class APITokenScenarios:
         require(events_reply.status_code == 200, message=f"GET /events by token: {events_reply.status_code}")
         event_ids = [str(event["id"]) for event in events_reply.json()["items"]]
         require(
-            all(PUBLIC_EVENT_ID_PATTERN.fullmatch(event_id) for event_id in event_ids),
+            all(public_event_id_pattern.fullmatch(event_id) for event_id in event_ids),
             message=f"event ids {event_ids[:5]}",
         )
         require(
@@ -229,7 +230,7 @@ class APITokenScenarios:
         next_cursor = str(first_page_reply.json()["next_cursor"])
         first_page_event_id = first_page_reply.json()["items"][0]["id"]
         require(
-            next_cursor == first_page_event_id and PUBLIC_EVENT_ID_PATTERN.fullmatch(next_cursor) is not None,
+            next_cursor == first_page_event_id and public_event_id_pattern.fullmatch(next_cursor) is not None,
             message=f"next_cursor {next_cursor}, page event {first_page_event_id}",
         )
         older_page_reply = await self.http_client.get(
@@ -260,13 +261,13 @@ class APITokenScenarios:
         caught_up = await self.read_stream_until_caught_up(last_event_id="evt_" + "1" * 22)
         sent_ids = [str(sent_id) for sent_id in self.documents.read_list(caught_up, "sent_ids")]
         require(
-            all(PUBLIC_EVENT_ID_PATTERN.fullmatch(sent_id) for sent_id in sent_ids),
+            all(public_event_id_pattern.fullmatch(sent_id) for sent_id in sent_ids),
             message=f"unknown id sent {sent_ids[:3]}",
         )
         if caught_up["latest_event_id"] is not None:
             resumed = await self.read_stream_until_caught_up(last_event_id=str(caught_up["latest_event_id"]))
             require(
-                PUBLIC_EVENT_ID_PATTERN.fullmatch(str(resumed["latest_event_id"])) is not None,
+                public_event_id_pattern.fullmatch(str(resumed["latest_event_id"])) is not None,
                 message=f"resumed after {caught_up['latest_event_id']}: {resumed}",
             )
 
@@ -500,9 +501,9 @@ class APITokenScenarios:
         return payment_link_id
 
     def is_event_the_webhook_sends(self, event: dict[str, object]) -> bool:
-        return event["invoice_id"] is not None or str(event["type"]).startswith(
-            WEBHOOK_EVENT_TYPE_PREFIXES_WITHOUT_INVOICE
-        )
+        # The webhook's event rule, as backend/app/payments/account_events/enums.py writes it (this script talks to the
+        # API from outside and cannot import it): keep the prefix the same as there.
+        return event["invoice_id"] is not None or str(event["type"]).startswith("deposit_address.")
 
     async def check_invoice_callback_delivered(
         self, *, webhook_secret: str, invoice_id: str, callback_path: str

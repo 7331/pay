@@ -29,22 +29,19 @@ import secrets
 import sys
 
 from eth_account import Account
-import httpx
+
+# library: the SDK under test raises HTTPX's own errors
+import httpx  # noqa: TID251
 from pay_7331.async_client import AsyncPayClient
 from pay_7331.client import PayClient
 from pay_7331.invoice_checker import is_paid
 from pay_7331.models import Invoice, WebhookEvent
 from pay_7331.webhook_verifier import WebhookVerifier
-from stack.configuration import SCENARIO_TIMEOUT_SECONDS
 from stack.flow_checks import require, wait_until
 from stack.flow_command import FlowCommand, Scenarios
 from stack.fork_stack import ForkStack, MerchantAccount
 from stack.json_documents import JSONDocuments
 import uvloop
-
-# A well-formed invoice id no account has (``inv_`` and 22 base58 characters).
-UNKNOWN_INVOICE_ID = "inv_" + "1" * 22
-SDK_TIMEOUT_SECONDS = 60
 
 
 class SyncSDKClientChecks:
@@ -228,7 +225,6 @@ class AsyncSDKClientChecks:
                 is_paid(invoice) and bool(invoice.sweeps) and invoice.sweeps[-1].status == "final"
             ),
             description=f"paid and swept {invoice_id}",
-            timeout_seconds=SCENARIO_TIMEOUT_SECONDS,
             poll_interval_seconds=1,
         )
 
@@ -345,8 +341,17 @@ class SDKWebhookChecks:
 class PythonSDKScenarios:
     """The one scenario of this flow."""
 
-    def __init__(self, stack: ForkStack) -> None:
+    def __init__(
+        self,
+        stack: ForkStack,
+        *,
+        # A well-formed invoice id no account has (``inv_`` and 22 base58 characters).
+        unknown_invoice_id: str = "inv_" + "1" * 22,
+        sdk_timeout_seconds: float = 60,
+    ) -> None:
         self.stack = stack
+        self.unknown_invoice_id = unknown_invoice_id
+        self.sdk_timeout_seconds = sdk_timeout_seconds
         self.payer = stack.accounts.create()
         self.api_origin = stack.addresses.api_url.removesuffix("/api/v1")
 
@@ -364,7 +369,7 @@ class PythonSDKScenarios:
             order_id_prefix = f"sdk-{secrets.token_hex(4)}:"
             order_id = f"{order_id_prefix}order-1"
             callback_path = f"/hooks/callback?order={order_id}"
-            with PayClient(merchant.api_token, base_url=self.api_origin, timeout=SDK_TIMEOUT_SECONDS) as client:
+            with PayClient(merchant.api_token, base_url=self.api_origin, timeout=self.sdk_timeout_seconds) as client:
                 client_checks = SyncSDKClientChecks(client, chain_key=self.stack.chain.network.chain_key)
                 client_checks.check_chains_and_rates()
                 invoice = client_checks.check_order_invoice(
@@ -387,7 +392,7 @@ class PythonSDKScenarios:
                 schedule_id = client_checks.check_schedule()
                 event_count = client_checks.check_first_event_page(invoice.id)
                 sample_invoice_id = await webhook_checks.check_test_delivery()
-                for unknown_invoice_id in (UNKNOWN_INVOICE_ID, sample_invoice_id):
+                for unknown_invoice_id in (self.unknown_invoice_id, sample_invoice_id):
                     client_checks.check_unknown_invoice(unknown_invoice_id)
             return {
                 "invoice_id": invoice.id,
@@ -417,13 +422,15 @@ class PythonSDKScenarios:
         self, api_token: str, *, invoice_id: str, order_id: str, order_id_prefix: str
     ) -> tuple[Invoice, bytes]:
         """Waits for the payment, then the async reads: order lookup, prefix iteration, CSV chunks, events, a 404."""
-        async with AsyncPayClient(api_token, base_url=self.api_origin, timeout=SDK_TIMEOUT_SECONDS) as async_client:
+        async with AsyncPayClient(
+            api_token, base_url=self.api_origin, timeout=self.sdk_timeout_seconds
+        ) as async_client:
             client_checks = AsyncSDKClientChecks(async_client)
             paid_invoice = await client_checks.wait_until_paid_and_swept(invoice_id)
             await client_checks.check_order_lookups(invoice_id, order_id=order_id, order_id_prefix=order_id_prefix)
             csv_bytes = await client_checks.export_csv()
             await client_checks.check_paid_event(invoice_id)
-            await client_checks.check_unknown_invoice(UNKNOWN_INVOICE_ID)
+            await client_checks.check_unknown_invoice(self.unknown_invoice_id)
         return paid_invoice, csv_bytes
 
     def check_unknown_token(self, invoice_id: str) -> str:

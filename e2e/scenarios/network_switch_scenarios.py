@@ -10,8 +10,6 @@ from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 from stack.network_choice import NetworkChoice, NetworkChoicePages
 
-NETWORK_OFF_TITLE = "This network is turned off"
-
 
 class NetworkSwitchScenarios:
     """Arbitrum goes and comes back while Polygon works on: nothing new is offered on a network that is off, what was
@@ -136,7 +134,9 @@ class NetworkSwitchScenarios:
                 page, run=run, paid_invoice=paid_invoice, open_invoice=open_invoice, choice_invoice=choice_invoice
             )
             await page.goto(f"{self.public_base_url}/l/{link_reply.json()['id']}")
-            await expect(page.get_by_test_id("payment_link_status")).to_have_text(NETWORK_OFF_TITLE, timeout=30_000)
+            await expect(page.get_by_test_id("payment_link_status")).to_have_text(
+                "This network is turned off", timeout=30_000
+            )
             await run.take_screenshot(page, moment="link_network_off")
             await page.context.close()
             await self.check_account_pages_with_arbitrum_off(run)
@@ -231,7 +231,7 @@ class NetworkSwitchScenarios:
             message=f"its QR: {qr_reply.status_code}",
         )
         await page.goto(str(open_invoice["url"]))
-        await wait_for_status(page, title=NETWORK_OFF_TITLE, timeout_milliseconds=30_000)
+        await wait_for_status(page, title="This network is turned off", timeout_milliseconds=30_000)
         require(
             await page.get_by_test_id("invoice_deposit_address").count() == 0
             and await page.get_by_test_id("invoice_qr").count() == 0,

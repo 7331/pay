@@ -170,7 +170,7 @@ class AccountRepository:
                 Account.id == account_id
             )
         )
-        return saved_rows.tuples().one()
+        return saved_rows.one()
 
     async def find_confirmations_final_by_chain(self, account_id: int) -> dict[str, int]:
         """The account's saved confirmations per Monero chain key, as saved (a chain of another kind's key cannot be
@@ -288,7 +288,7 @@ class AccountRepository:
             .join(AccountPasskey, AccountPasskey.id == AccountSession.account_passkey_id)
             .where(AccountSession.id.in_(account_session_ids), AccountSession.expires_at > now)
         )
-        return dict(rows.tuples().all())
+        return dict(rows.all())
 
     async def delete_session(self, account_session_id: int) -> bool:
         """False when it was gone already."""

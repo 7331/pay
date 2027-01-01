@@ -3,7 +3,7 @@ they are never logged and never put in an error: a failure comes back as a ``Mon
 
 from http import HTTPStatus
 
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, Secret, ValidationError
 from pydantic_core import to_json
 import structlog
@@ -17,8 +17,6 @@ from app.infrastructure.monero_sidecar_api.models import (
 )
 
 logger = structlog.get_logger(__name__)
-
-HEALTH_ROUTE = "/healthz"
 
 
 class MoneroSubaddressResponse(BaseModel):
@@ -42,7 +40,7 @@ class MoneroSidecarAPIClient:
     derivation, the scanner's chain health and transaction checks, done in Rust on monero-oxide, never in Python. With
     an empty ``base_url`` there is no sidecar, and every call answers ``not_configured``."""
 
-    def __init__(self, *, http_client: httpx.AsyncClient, base_url: str) -> None:
+    def __init__(self, *, http_client: httpx2.AsyncClient, base_url: str) -> None:
         self.http_client = http_client
         self.base_url = base_url.rstrip("/")
 
@@ -75,9 +73,9 @@ class MoneroSidecarAPIClient:
                 f"{self.base_url}{route}",
                 content=content,
                 headers=headers,
-                timeout=httpx.Timeout(timeout_seconds, connect=2.0),
+                timeout=httpx2.Timeout(timeout_seconds, connect=2.0),
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return self.report_sidecar_failure(MoneroSidecarFailureKind.UNREACHABLE, route=route)
         if response.status_code == HTTPStatus.BAD_REQUEST:
             return MoneroSidecarFailureKind.INPUT_INVALID
@@ -130,10 +128,12 @@ class MoneroSidecarAPIClient:
             case MoneroSubaddressResponse(subaddress=subaddress):
                 return subaddress
 
-    async def read_chain_health(self, chain_key: str) -> MoneroChainHealth | MoneroSidecarFailureKind:
+    async def read_chain_health(
+        self, chain_key: str, *, route: str = "/healthz"
+    ) -> MoneroChainHealth | MoneroSidecarFailureKind:
         """The chain's entry of ``/healthz``; ``chain_not_followed`` when the sidecar does not scan the chain or has not
         completed a tick of it yet. Whether the scan is stale is the caller's call (``monero_scanner_health.py``)."""
-        match await self.request_sidecar(HEALTH_ROUTE, method="GET", result_model=MoneroHealthResponse):
+        match await self.request_sidecar(route, method="GET", result_model=MoneroHealthResponse):
             case MoneroSidecarFailureKind() as failure_kind:
                 return failure_kind
             case MoneroHealthResponse(chains=chain_entries):
@@ -155,7 +155,7 @@ class MoneroSidecarAPIClient:
                     unusable_wallet_count=chain_entry.unusable_wallet_count,
                     confirmed_tip_lagging_since=chain_entry.confirmed_tip_lagging_since,
                 )
-        return self.report_sidecar_failure(MoneroSidecarFailureKind.CHAIN_NOT_FOLLOWED, route=HEALTH_ROUTE)
+        return self.report_sidecar_failure(MoneroSidecarFailureKind.CHAIN_NOT_FOLLOWED, route=route)
 
     async def check_transaction(
         self, chain_key: str, *, transaction_id: str, invoice_id: str

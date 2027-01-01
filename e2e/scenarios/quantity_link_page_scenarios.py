@@ -1,7 +1,7 @@
 """Browser scenario 5 (e2e/browser_flow.py): a quantity link from the form that makes it to the page that says it is
 sold out or closed."""
 
-import httpx
+import httpx2
 from playwright.async_api import Browser, expect
 from stack.browser_pages import (
     AccountFormEntry,
@@ -238,7 +238,7 @@ class QuantityLinkPageScenarios:
             message="the losing slot request did not answer sold_out",
         )
         race_invoice_count = await self.database.run_sql(
-            f"SELECT count(*) FROM invoices WHERE payment_link_id = '{race_link_id}'"  # noqa: S608
+            f"SELECT count(*) FROM invoices WHERE payment_link_id = '{race_link_id}'"
         )
         require(race_invoice_count == "1", message=f"the race link has {race_invoice_count} invoices, wanted 1")
         race_link_url = f"{self.public_base_url}/l/{race_link_id}"
@@ -273,7 +273,7 @@ class QuantityLinkPageScenarios:
         )
         return race_link_id, race_statuses
 
-    async def request_last_slot_twice_at_once(self, payment_link_id: str) -> list[httpx.Response]:
+    async def request_last_slot_twice_at_once(self, payment_link_id: str) -> list[httpx2.Response]:
         """Two payers' slot requests released together by a barrier, each on its own connection."""
         slot_url = f"{self.api.url}/public/payment-links/{payment_link_id}/invoices"
         return await self.api.post_at_once([(slot_url, {"asset_symbol": "USDC"}), (slot_url, {"asset_symbol": "USDC"})])

@@ -5,36 +5,12 @@ to ``to``."""
 from eth_abi import decode, encode
 from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector, keccak, to_checksum_address
-import httpx
+import httpx2
 
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
 from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
 from app.infrastructure.safe_api.configuration import DAILY_RESET_MINUTES
 from app.infrastructure.safe_api.models import SafeCall, TokenAllowance
-
-EXECUTE_ALLOWANCE_TRANSFER_SELECTOR = function_signature_to_4byte_selector(
-    "executeAllowanceTransfer(address,address,address,uint96,address,uint96,address,bytes)"
-)
-# The module's constants, each the keccak of the type string it documents (checked against the source 2026-10-13).
-DOMAIN_SEPARATOR_TYPEHASH = keccak(text="EIP712Domain(uint256 chainId,address verifyingContract)")
-ALLOWANCE_TRANSFER_TYPEHASH = keccak(
-    text="AllowanceTransfer(address safe,address token,address to,uint96 amount,address paymentToken,uint96 payment,"
-    "uint16 nonce)"
-)
-GET_TOKEN_ALLOWANCE_SELECTOR = function_signature_to_4byte_selector("getTokenAllowance(address,address,address)")
-SET_ALLOWANCE_SELECTOR = function_signature_to_4byte_selector("setAllowance(address,address,uint96,uint16,uint32)")
-ADD_DELEGATE_SELECTOR = function_signature_to_4byte_selector("addDelegate(address)")
-REMOVE_DELEGATE_SELECTOR = function_signature_to_4byte_selector("removeDelegate(address,bool)")
-DELEGATES_SELECTOR = function_signature_to_4byte_selector("delegates(address,uint48)")
-ENABLE_MODULE_SELECTOR = function_signature_to_4byte_selector("enableModule(address)")
-IS_MODULE_ENABLED_SELECTOR = function_signature_to_4byte_selector("isModuleEnabled(address)")
-SETUP_SELECTOR = function_signature_to_4byte_selector(
-    "setup(address[],uint256,address,bytes,address,address,uint256,address)"
-)
-GET_OWNERS_SELECTOR = function_signature_to_4byte_selector("getOwners()")
-GET_THRESHOLD_SELECTOR = function_signature_to_4byte_selector("getThreshold()")
-CREATE_PROXY_WITH_NONCE_SELECTOR = function_signature_to_4byte_selector("createProxyWithNonce(address,bytes,uint256)")
-PROXY_CREATION_CODE_SELECTOR = function_signature_to_4byte_selector("proxyCreationCode()")
 
 
 def token_or_zero(token_address: str | None) -> str:
@@ -59,7 +35,9 @@ def encode_execute_allowance_transfer_to_delegate(
     """``amount`` from the Safe to the delegate itself, with no relayer payment (``paymentToken`` zero, ``payment``
     0, so the sender is never paid from the allowance). An empty signature: the sender is the delegate. Else the
     delegate's 65-byte ``r || s || v`` signature over ``hash_allowance_transfer``, and anyone may send it."""
-    return EXECUTE_ALLOWANCE_TRANSFER_SELECTOR + encode(
+    return function_signature_to_4byte_selector(
+        "executeAllowanceTransfer(address,address,address,uint96,address,uint96,address,bytes)"
+    ) + encode(
         ["address", "address", "address", "uint96", "address", "uint96", "address", "bytes"],
         [
             safe_address,
@@ -89,14 +67,20 @@ def hash_allowance_transfer(
     domain ``EIP712Domain(uint256 chainId,address verifyingContract)``. ``allowance_nonce`` is the delegate's
     allowance nonce for that token (``getTokenAllowance``'s fifth value), so a signature fits one transfer only. A
     plain EOA signature of this hash (``v`` 27 or 28) passes ``recoverSignature``'s ``ecrecover`` branch."""
+    # The module's constants, each the keccak of the type string it documents (checked against the source 2026-10-13).
+    domain_type_hash = keccak(text="EIP712Domain(uint256 chainId,address verifyingContract)")
+    transfer_type_hash = keccak(
+        text="AllowanceTransfer(address safe,address token,address to,uint96 amount,address paymentToken,uint96 payment,"
+        "uint16 nonce)"
+    )
     domain_separator = keccak(
-        encode(["bytes32", "uint256", "address"], [DOMAIN_SEPARATOR_TYPEHASH, chain_id, allowance_module_address])
+        encode(["bytes32", "uint256", "address"], [domain_type_hash, chain_id, allowance_module_address])
     )
     transfer_hash = keccak(
         encode(
             ["bytes32", "address", "address", "address", "uint96", "address", "uint96", "uint16"],
             [
-                ALLOWANCE_TRANSFER_TYPEHASH,
+                transfer_type_hash,
                 safe_address,
                 token_or_zero(token_address),
                 to_address,
@@ -115,7 +99,7 @@ def encode_get_token_allowance_call(
 ) -> Multicall3Call:
     return Multicall3Call(
         target=allowance_module_address,
-        call_data=GET_TOKEN_ALLOWANCE_SELECTOR
+        call_data=function_signature_to_4byte_selector("getTokenAllowance(address,address,address)")
         + encode(["address", "address", "address"], [safe_address, delegate_address, token_or_zero(token_address)]),
     )
 
@@ -144,7 +128,8 @@ def encode_delegate_slot_call(
     delegate_index = int(delegate_address, 16) & (2**48 - 1)
     return Multicall3Call(
         target=allowance_module_address,
-        call_data=DELEGATES_SELECTOR + encode(["address", "uint48"], [safe_address, delegate_index]),
+        call_data=function_signature_to_4byte_selector("delegates(address,uint48)")
+        + encode(["address", "uint48"], [safe_address, delegate_index]),
     )
 
 
@@ -162,7 +147,7 @@ def decode_delegate_slot(result: Multicall3Result) -> str | None:
 def build_add_delegate_call(*, allowance_module_address: str, delegate_address: str) -> SafeCall:
     return SafeCall(
         to=allowance_module_address,
-        data=ADD_DELEGATE_SELECTOR + encode(["address"], [delegate_address]),
+        data=function_signature_to_4byte_selector("addDelegate(address)") + encode(["address"], [delegate_address]),
         description=f"addDelegate({delegate_address})",
     )
 
@@ -170,7 +155,8 @@ def build_add_delegate_call(*, allowance_module_address: str, delegate_address: 
 def build_remove_delegate_call(*, allowance_module_address: str, delegate_address: str) -> SafeCall:
     return SafeCall(
         to=allowance_module_address,
-        data=REMOVE_DELEGATE_SELECTOR + encode(["address", "bool"], [delegate_address, True]),
+        data=function_signature_to_4byte_selector("removeDelegate(address,bool)")
+        + encode(["address", "bool"], [delegate_address, True]),
         description=f"removeDelegate({delegate_address}, removeAllowances=true)",
     )
 
@@ -185,7 +171,7 @@ def build_set_allowance_call(
     """A daily allowance (``resetTimeMin`` 1440) from the first set's minute on (``resetBaseMin`` 0)."""
     return SafeCall(
         to=allowance_module_address,
-        data=SET_ALLOWANCE_SELECTOR
+        data=function_signature_to_4byte_selector("setAllowance(address,address,uint96,uint16,uint32)")
         + encode(
             ["address", "address", "uint96", "uint16", "uint32"],
             [
@@ -220,14 +206,16 @@ def build_enable_module_call(*, safe_address: str, module_address: str) -> SafeC
     """``enableModule`` is ``authorized``: the Safe calls itself."""
     return SafeCall(
         to=safe_address,
-        data=ENABLE_MODULE_SELECTOR + encode(["address"], [module_address]),
+        data=function_signature_to_4byte_selector("enableModule(address)") + encode(["address"], [module_address]),
         description=f"enableModule({module_address})",
     )
 
 
 def encode_is_module_enabled_call(*, safe_address: str, module_address: str) -> Multicall3Call:
     return Multicall3Call(
-        target=safe_address, call_data=IS_MODULE_ENABLED_SELECTOR + encode(["address"], [module_address])
+        target=safe_address,
+        call_data=function_signature_to_4byte_selector("isModuleEnabled(address)")
+        + encode(["address"], [module_address]),
     )
 
 
@@ -238,7 +226,7 @@ def decode_bool(result: Multicall3Result) -> bool | None:
 
 
 def encode_get_owners_call(safe_address: str) -> Multicall3Call:
-    return Multicall3Call(target=safe_address, call_data=GET_OWNERS_SELECTOR)
+    return Multicall3Call(target=safe_address, call_data=function_signature_to_4byte_selector("getOwners()"))
 
 
 def decode_owners(result: Multicall3Result) -> list[str] | None:
@@ -252,19 +240,21 @@ def decode_owners(result: Multicall3Result) -> list[str] | None:
 
 
 def encode_get_threshold_call(safe_address: str) -> Multicall3Call:
-    return Multicall3Call(target=safe_address, call_data=GET_THRESHOLD_SELECTOR)
+    return Multicall3Call(target=safe_address, call_data=function_signature_to_4byte_selector("getThreshold()"))
 
 
 def encode_safe_setup_initializer(*, owner_address: str, fallback_handler_address: str) -> bytes:
     """``setup``: one owner, threshold 1, the fallback handler, no module setup call and no payment."""
-    return SETUP_SELECTOR + encode(
+    return function_signature_to_4byte_selector(
+        "setup(address[],uint256,address,bytes,address,address,uint256,address)"
+    ) + encode(
         ["address[]", "uint256", "address", "bytes", "address", "address", "uint256", "address"],
         [[owner_address], 1, ZERO_ADDRESS, b"", fallback_handler_address, ZERO_ADDRESS, 0, ZERO_ADDRESS],
     )
 
 
 def encode_create_proxy_with_nonce(*, singleton_address: str, initializer: bytes, salt_nonce: int) -> bytes:
-    return CREATE_PROXY_WITH_NONCE_SELECTOR + encode(
+    return function_signature_to_4byte_selector("createProxyWithNonce(address,bytes,uint256)") + encode(
         ["address", "bytes", "uint256"], [singleton_address, initializer, salt_nonce]
     )
 
@@ -280,10 +270,13 @@ async def predict_safe_proxy_address(
     """The CREATE2 address ``createProxyWithNonce`` deploys to, with the factory's own ``proxyCreationCode`` (one
     eth_call) rather than a local copy of the proxy's bytecode."""
     (creation_code,) = decode(
-        ["bytes"], await endpoint.call_contract(proxy_factory_address, call_data=PROXY_CREATION_CODE_SELECTOR)
+        ["bytes"],
+        await endpoint.call_contract(
+            proxy_factory_address, call_data=function_signature_to_4byte_selector("proxyCreationCode()")
+        ),
     )
     if not creation_code:
-        raise httpx.RemoteProtocolError("the Safe proxy factory returned no proxy creation code")
+        raise httpx2.RemoteProtocolError("the Safe proxy factory returned no proxy creation code")
     init_code = creation_code + int(singleton_address, 16).to_bytes(32, "big")
     salt = keccak(keccak(initializer) + salt_nonce.to_bytes(32, "big"))
     address_hash = keccak(b"\xff" + bytes.fromhex(proxy_factory_address.removeprefix("0x")) + salt + keccak(init_code))

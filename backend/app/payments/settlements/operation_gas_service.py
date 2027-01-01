@@ -18,7 +18,6 @@ from app.payments.chains.chain_facts_service import (
     list_token_addresses,
 )
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.settlements.configuration import GAS_LIMIT_MARGIN_FLAT, NATIVE_TRANSFER_GAS
 from app.payments.settlements.enums import DEPOSIT_SWEEP_KINDS, OperationKind
 from app.payments.settlements.models import TransactionCall
 from app.payments.settlements.repository import SettlementRepository
@@ -26,8 +25,9 @@ from app.payments.settlements.tables import OutgoingAttempt, OutgoingOperation
 
 
 class OperationGasService:
-    def __init__(self, *, session_factory: SessionFactory) -> None:
+    def __init__(self, *, session_factory: SessionFactory, native_transfer_gas: int = 21_000) -> None:
         self.session_factory = session_factory
+        self.native_transfer_gas = native_transfer_gas
 
     # Fee caps
 
@@ -75,14 +75,14 @@ class OperationGasService:
 
     # Gas limits
 
-    def add_gas_margin(self, estimated_gas: int) -> int:
-        return estimated_gas * 5 // 4 + GAS_LIMIT_MARGIN_FLAT
+    def add_gas_margin(self, estimated_gas: int, *, gas_limit_margin_flat: int = 10_000) -> int:
+        return estimated_gas * 5 // 4 + gas_limit_margin_flat
 
     def compute_native_transfer_gas_limit(self, estimated_gas: int) -> int:
         """21,000 for a plain native transfer, else the node's estimate with a margin. On a rollup the estimate also
         covers posting to the parent chain, so 21,000 would not be enough there."""
-        if estimated_gas <= NATIVE_TRANSFER_GAS:
-            return NATIVE_TRANSFER_GAS
+        if estimated_gas <= self.native_transfer_gas:
+            return self.native_transfer_gas
         return self.add_gas_margin(estimated_gas)
 
     def compute_treasury_return_gas_reserve(self, chain: EVMChainConfiguration, *, estimated_gas: int | None) -> int:

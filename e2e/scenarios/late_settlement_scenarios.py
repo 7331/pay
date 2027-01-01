@@ -5,7 +5,6 @@ import asyncio
 from eth_account import Account
 from scenarios.refund_scenarios import InvoiceRefunds
 from stack.flow_checks import require, wait_until
-from stack.fork_chains import ALWAYS_REVERTING_CODE
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
@@ -62,7 +61,7 @@ class LateSettlementScenarios:
         # The fork's block times trail the wall clock, so the payment's block would predate its quote and no price at all
         # would credit it (a credit without a price waits too); start the quote earlier so the quote values it.
         await self.database.run_sql(
-            f"UPDATE price_quotes SET created_at = now() - interval '10 minutes' WHERE invoice_id = '{overpay_invoice_id}'",  # noqa: S608
+            f"UPDATE price_quotes SET created_at = now() - interval '10 minutes' WHERE invoice_id = '{overpay_invoice_id}'",
         )
         stray_wei = 20 * self.network.native_unit_wei
         overpay_wei = (
@@ -71,7 +70,7 @@ class LateSettlementScenarios:
         )
         # One feed reverting fails the whole price read.
         original_feed_code = str(await self.chain.call("eth_getCode", self.network.native_usd_feed_address, "latest"))
-        await self.chain.call("anvil_setCode", self.network.native_usd_feed_address, ALWAYS_REVERTING_CODE)
+        await self.chain.make_always_revert(self.network.native_usd_feed_address)
         try:
             # The price cache's 30 s lifetime (payments/price_quotes) plus a margin: after it no copy of a good price is left.
             await asyncio.sleep(35)
@@ -254,7 +253,7 @@ class LateSettlementScenarios:
         invoice_id = str(invoice["id"])
         # The fork's block times trail the wall clock: start the quote earlier so it values the payment.
         await self.database.run_sql(
-            f"UPDATE price_quotes SET created_at = now() - interval '10 minutes' WHERE invoice_id = '{invoice_id}'",  # noqa: S608
+            f"UPDATE price_quotes SET created_at = now() - interval '10 minutes' WHERE invoice_id = '{invoice_id}'",
         )
         paid_wei = self.chain.to_base_units(str(invoice["amount_due"]), decimals=18) + 20 * self.network.native_unit_wei
         await asyncio.sleep(3)  # the watcher reads the new deposit once before it stops
@@ -406,7 +405,7 @@ class LateSettlementScenarios:
         invoice is blocked and ``invoice.sweep_failed`` is recorded exactly once."""
         payer = self.sweep_payer.address
         reverting_destination = Account.create().address
-        await self.chain.call("anvil_setCode", reverting_destination, ALWAYS_REVERTING_CODE)
+        await self.chain.make_always_revert(reverting_destination)
         await self.watcher.restart_with_resolve_failures("sweep:failed")
         try:
             invoice = await self.api.create_native_invoice(

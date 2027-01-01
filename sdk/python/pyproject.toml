@@ -9,16 +9,20 @@ license-files = ["LICENSE"]
 # (https://devguide.python.org/versions/); Debian 12 ships 3.11. Current pydantic needs 3.10 too.
 requires-python = ">=3.10"
 dependencies = [
-    # The sync and async clients (https://www.python-httpx.org/).
+    # library: httpx2 would change the errors and transports that our customers' own code catches and passes in.
     "httpx>=0.27",
     # The typed responses (https://docs.pydantic.dev/): decimal strings become Decimal, never float.
     "pydantic>=2.7",
+    # Webhook bodies are read with the JSON reader pydantic itself depends on and pins.
+    "pydantic-core",
     # typing.Self before Python 3.11; pydantic already depends on it.
     "typing-extensions>=4.6; python_version < '3.11'",
 ]
 
 [dependency-groups]
 dev = [
+    "deptry>=0.25.1",
+    "import-linter>=2.15",
     "ruff>=0.16.10",
     # Pinned exactly as backend/: ty is pre-1.0 and any 0.0.x release may change what it accepts.
     "ty==0.0.85",
@@ -41,20 +45,44 @@ line-length = 120
 target-version = "py310"
 
 [tool.ruff.lint]
-select = [
-    "E", "F", "W", "I", "N", "UP", "YTT", "ASYNC", "S", "BLE", "FBT", "B", "A",
-    "COM", "C4", "DTZ", "T10", "EM", "EXE", "FA", "ISC", "ICN", "G", "INP", "PIE",
-    "T20", "PYI", "PT", "Q", "RSE", "RET", "SLF", "SLOT", "SIM", "TID", "INT",
-    "ARG", "PTH", "TD", "FIX", "ERA", "PGH", "PL", "TRY", "FLY", "PERF", "FURB",
-    "LOG", "RUF", "ANN",
-]
+select = ["ALL"]
+# `ALL` minus the rules that ask for something the house style forbids or leaves to you.
 ignore = [
-    "E501", "COM812",
-    "TRY003", "EM101", "EM102",
-    "FBT001", "FBT002", "FBT003",
-    "PLR0913", "PLR0912", "PLR0915", "PLR0911",
-    "PLR2004",
+    "D",  # asks for a docstring on everything: only classes and surprising methods get one
+    "CPY",  # asks for a copyright header in every file
+    "COM812",  # fights the formatter
+    "E501",  # the formatter wraps code at 120: what is left is text it can't split
+    "TRY003",  # asks for your own exception classes: there are none
+    "EM101",  # asks for a variable that only holds the message of a `raise`
+    "EM102",  # the same for an f-string
+    "PLR0913",  # counts keyword-only parameters too: PLR0917 holds the real limit
+    "PLR2004",  # asks for a constant: a value is written in the line that reads it
+    "C901",  # a complexity score per function: it decides nothing
+    "PLR0911",  # counts returns: checks come first and return early
+    "PLR0912",  # counts branches
+    "PLR0915",  # counts statements
+    "TC001",  # asks to hide or `lazy` every import only an annotation reads: Pydantic reads those at runtime
+    "TC002",  # the same for other packages
+    "TC003",  # the same for the standard library
 ]
+# ERA001 takes a short reason such as `# constant: tests and services` for code. The other three are Ruff's own.
+task-tags = ["constant", "TODO", "FIXME", "XXX"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.cast".msg = "Fix the type or parse at the boundary."
+"typing.Any".msg = "Use a precise type, JsonValue, or a Pydantic model."
+"os.environ".msg = "Read environment variables only through pydantic-settings."
+"os.getenv".msg = "Read environment variables only through pydantic-settings."
+"dataclasses".msg = "Use Pydantic models instead of dataclasses."
+"typing.NamedTuple".msg = "Use Pydantic models instead of NamedTuple."
+"collections.namedtuple".msg = "Use Pydantic models instead of namedtuple."
+"requests".msg = "Use httpx."
+"aiohttp".msg = "Use httpx."
+"orjson".msg = "Use Pydantic JSON or pydantic_core."
+"json".msg = "Use Pydantic JSON or pydantic_core."
+"asyncio.gather".msg = "Use asyncio.TaskGroup."
+"asyncio.wait_for".msg = "Use async with asyncio.timeout(seconds)."
+"asyncio.to_thread".msg = "Use anyio.to_thread.run_sync with a limiter of its own."
 
 [tool.ruff.lint.pylint]
 max-positional-args = 1
@@ -78,3 +106,24 @@ possibly-unresolved-reference = "error"
 possibly-missing-attribute = "error"
 possibly-missing-import = "error"
 unused-ignore-comment = "warn"
+
+[tool.importlinter]
+root_package = "pay_7331"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Both clients speak the API the same way, and neither imports the other"
+type = "layers"
+containers = ["pay_7331"]
+layers = [
+    "client | async_client",
+    "api_protocol | invoice_checker | webhook_verifier",
+    "models",
+    "configuration | enums",
+]
+
+[[tool.importlinter.contracts]]
+name = "Models and the webhook and invoice checks send nothing"
+type = "forbidden"
+source_modules = ["pay_7331.models", "pay_7331.enums", "pay_7331.invoice_checker", "pay_7331.webhook_verifier"]
+forbidden_modules = ["httpx"]

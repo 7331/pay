@@ -5,16 +5,10 @@ import secrets
 
 from eth_account import Account
 from playwright.async_api import Browser, CDPSession, Page, Route, expect
-from stack.account_passkey_session import PASSKEY_STEP_TIMEOUT_MILLISECONDS, AccountSettingsPage
-from stack.configuration import DISCORD_DELETED_WEBHOOK_ID, SCENARIO_TIMEOUT_SECONDS
+from stack.account_passkey_session import AccountSettingsPage
 from stack.flow_checks import require
 from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
-
-DISCORD_ACTIVE_WEBHOOK_ID = "123456789012345678"
-# A forum channel's post: the active webhook's URL names it, and every message must carry it.
-DISCORD_ACTIVE_THREAD_ID = "998877665544332211"
-DISCORD_OPERATOR_WEBHOOK_ID = "112233445566778899"
 
 
 class OperatorPasskeyPage:
@@ -44,7 +38,7 @@ class OperatorPasskeyPage:
             raise AssertionError("mint-passkey-enrollment-link printed no link")
         await self.page.goto(f"{self.public_base_url}/enroll-passkey#{link_match.group(1)}")
         await self.page.click("#enroll_passkey_button")
-        await self.page.wait_for_url(f"{self.public_base_url}/settings", timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
+        await self.page.wait_for_url(f"{self.public_base_url}/settings", timeout=30_000)
 
     async def add_and_delete_passkey(self) -> None:
         """Adds a passkey and deletes the enrolled one, each after a passkey check of the account; the deletion signs
@@ -64,14 +58,14 @@ class OperatorPasskeyPage:
         )
         await self.page.click("#settings_passkeys_row")
         passkey_rows = self.page.get_by_test_id("settings_passkey_row")
-        await expect(passkey_rows).to_have_count(2, timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
+        await expect(passkey_rows).to_have_count(2, timeout=30_000)
         await self.page.click("#settings_add_passkey_button")
-        await expect(passkey_rows).to_have_count(3, timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
+        await expect(passkey_rows).to_have_count(3, timeout=30_000)
         await self.check_changes_need_a_passkey_check(approval_credential=approval_credentials[0])
         enrolled_passkey_row = passkey_rows.filter(has=self.page.get_by_test_id("settings_current_passkey_badge"))
         await enrolled_passkey_row.get_by_test_id("settings_delete_passkey_button").click()
         await self.page.get_by_test_id("settings_confirm_delete_passkey_button").click()
-        await expect(self.page.locator("#gate_sign_in_button")).to_be_visible(timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS)
+        await expect(self.page.locator("#gate_sign_in_button")).to_be_visible(timeout=30_000)
         passkeys_reply = await self.http_client.get(
             f"{self.api.url}/account/passkeys", headers=self.api.account_headers
         )
@@ -145,7 +139,13 @@ class DiscordMessageScenarios:
         self.passkey_session = stack.passkey_session
         self.payer = stack.accounts.create()
 
-    async def scenario_discord_messages_for_invoice_events(self) -> dict[str, object]:
+    async def scenario_discord_messages_for_invoice_events(
+        self,
+        *,
+        active_webhook_id: str = "123456789012345678",
+        # A forum channel's post: the active webhook's URL names it, and every message must carry it.
+        active_thread_id: str = "998877665544332211",
+    ) -> dict[str, object]:
         """A fresh account sets a Discord webhook on /settings and sends a test message; its paid invoice's "Paid" line
         arrives (429 once, then sent after ``retry_after``) with no mentions parsed, into the thread its URL named; a
         webhook Discord answers a bare 404 for is marked deleted and /settings says so. Then an operator alert reaches
@@ -163,14 +163,14 @@ class DiscordMessageScenarios:
                 )
                 await page.goto(f"{self.stack.addresses.public_base_url}/settings")
                 await self.set_discord_webhook_in_settings(
-                    page, discord_webhook_id=DISCORD_ACTIVE_WEBHOOK_ID, discord_thread_id=DISCORD_ACTIVE_THREAD_ID
+                    page, discord_webhook_id=active_webhook_id, discord_thread_id=active_thread_id
                 )
                 await page.click("#settings_send_test_discord_message_button")
                 await self.webhook_receiver.wait_for_records(
                     description="the Discord test message",
                     condition=lambda records: any(
                         "Test message" in self.read_discord_content(record) and record["answered_status"] == 204
-                        for record in self.read_discord_records(records, discord_webhook_id=DISCORD_ACTIVE_WEBHOOK_ID)
+                        for record in self.read_discord_records(records, discord_webhook_id=active_webhook_id)
                     ),
                 )
                 note = "e2e @everyone *discord* <@123>"
@@ -198,15 +198,13 @@ class DiscordMessageScenarios:
                     condition=lambda records: (
                         [
                             record["answered_status"]
-                            for record in self.read_discord_records(
-                                records, discord_webhook_id=DISCORD_ACTIVE_WEBHOOK_ID
-                            )
+                            for record in self.read_discord_records(records, discord_webhook_id=active_webhook_id)
                             if "**Paid**" in self.read_discord_content(record)
                         ]
                         == [429, 204]
                     ),
                 )
-                active_records = self.read_discord_records(records, discord_webhook_id=DISCORD_ACTIVE_WEBHOOK_ID)
+                active_records = self.read_discord_records(records, discord_webhook_id=active_webhook_id)
                 paid_record = next(
                     record
                     for record in active_records
@@ -235,26 +233,28 @@ class DiscordMessageScenarios:
                     message="a message without a DiscordBot User-Agent",
                 )
                 require(
-                    all(f"thread_id={DISCORD_ACTIVE_THREAD_ID}" in str(record["path"]) for record in active_records),
+                    all(f"thread_id={active_thread_id}" in str(record["path"]) for record in active_records),
                     message="a message to the active webhook without its thread id",
                 )
-                await self.set_discord_webhook_in_settings(page, discord_webhook_id=DISCORD_DELETED_WEBHOOK_ID)
+                await self.set_discord_webhook_in_settings(
+                    page, discord_webhook_id=self.webhook_receiver.deleted_discord_webhook_id
+                )
                 await page.click("#settings_send_test_discord_message_button")
                 await self.webhook_receiver.wait_for_records(
                     description="the 404 from the deleted Discord webhook",
                     condition=lambda records: any(
                         record["answered_status"] == 404
-                        for record in self.read_discord_records(records, discord_webhook_id=DISCORD_DELETED_WEBHOOK_ID)
+                        for record in self.read_discord_records(
+                            records, discord_webhook_id=self.webhook_receiver.deleted_discord_webhook_id
+                        )
                     ),
                 )
                 await page.reload()
                 await expect(page.get_by_test_id("settings_discord_row_value")).to_have_text(
-                    "Gone in Discord", timeout=SCENARIO_TIMEOUT_SECONDS * 1000
+                    "Gone in Discord", timeout=180_000
                 )
                 await page.click("#settings_discord_row")
-                await expect(page.locator("#settings_discord_webhook_deleted")).to_be_visible(
-                    timeout=SCENARIO_TIMEOUT_SECONDS * 1000
-                )
+                await expect(page.locator("#settings_discord_webhook_deleted")).to_be_visible(timeout=180_000)
                 await expect(page.locator("#settings_send_test_discord_message_button")).to_have_count(0)
                 test_reply = await self.http_client.post(
                     f"{self.api.url}/account/discord-webhook/test-messages", headers=account_headers
@@ -264,7 +264,8 @@ class DiscordMessageScenarios:
                     message=f"test message to a deleted webhook: {test_reply.status_code}",
                 )
                 deleted_records = self.read_discord_records(
-                    await self.webhook_receiver.read_records(), discord_webhook_id=DISCORD_DELETED_WEBHOOK_ID
+                    await self.webhook_receiver.read_records(),
+                    discord_webhook_id=self.webhook_receiver.deleted_discord_webhook_id,
                 )
                 require(
                     len(deleted_records) == 1,
@@ -284,7 +285,9 @@ class DiscordMessageScenarios:
         finally:
             await self.webhook_receiver.stop()
 
-    async def check_operator_alert_reaches_discord(self, *, browser: Browser) -> str:
+    async def check_operator_alert_reaches_discord(
+        self, *, browser: Browser, operator_webhook_id: str = "112233445566778899"
+    ) -> str:
         """The operator's account (the stack's, its passkey gone with the browser that signed it up) gets a passkey
         through an enrollment link and sets a Discord webhook with it, then adds and deletes a passkey on /settings; a
         host alert recorded by the CLI arrives at the webhook. Answers its content."""
@@ -299,7 +302,7 @@ class DiscordMessageScenarios:
                 self.stack, page=page, cdp_session=cdp_session, authenticator_id=authenticator_id
             )
             await passkey_page.enroll_by_link()
-            await self.set_discord_webhook_in_settings(page, discord_webhook_id=DISCORD_OPERATOR_WEBHOOK_ID)
+            await self.set_discord_webhook_in_settings(page, discord_webhook_id=operator_webhook_id)
             await AccountSettingsPage(page).close_sheet()
             await self.compose.forget_rate_limit_budgets()
             await passkey_page.add_and_delete_passkey()
@@ -311,12 +314,12 @@ class DiscordMessageScenarios:
             description="the operator alert's Discord message",
             condition=lambda records: any(
                 "**Needs the operator**" in self.read_discord_content(record) and record["answered_status"] == 204
-                for record in self.read_discord_records(records, discord_webhook_id=DISCORD_OPERATOR_WEBHOOK_ID)
+                for record in self.read_discord_records(records, discord_webhook_id=operator_webhook_id)
             ),
         )
         alert_record = next(
             record
-            for record in self.read_discord_records(records, discord_webhook_id=DISCORD_OPERATOR_WEBHOOK_ID)
+            for record in self.read_discord_records(records, discord_webhook_id=operator_webhook_id)
             if "**Needs the operator**" in self.read_discord_content(record)
         )
         alert_body = self.webhook_receiver.read_body(alert_record)
@@ -358,7 +361,7 @@ class DiscordMessageScenarios:
         await page.click("#settings_confirm_discord_webhook_button")
         await expect(page.locator("#settings_discord_webhook_state")).to_contain_text(
             f"Webhook {discord_webhook_id}" + (f", thread {discord_thread_id}" if discord_thread_id else ""),
-            timeout=PASSKEY_STEP_TIMEOUT_MILLISECONDS,
+            timeout=30_000,
         )
 
     def read_discord_records(

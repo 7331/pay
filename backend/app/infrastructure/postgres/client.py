@@ -9,7 +9,7 @@ from pathlib import Path
 from alembic.config import Config as AlembicConfig
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 import structlog
 
@@ -17,11 +17,14 @@ from app.infrastructure.postgres.configuration import SIDE_TRANSACTION_ENGINE_SE
 
 logger = structlog.get_logger(__name__)
 
-# backend/alembic.ini, next to the app package in the repository and in the image alike.
-ALEMBIC_INI = Path(__file__).resolve().parents[3] / "alembic.ini"
-
-
 type SessionFactory = Callable[[], AsyncSession]
+
+
+def read_alembic_head() -> str | None:
+    """The newest migration this build has."""
+    # backend/alembic.ini, next to the app package in the repository and in the image alike.
+    configuration = AlembicConfig(str(Path(__file__).resolve().parents[3] / "alembic.ini"))
+    return ScriptDirectory.from_config(configuration).get_current_head()
 
 
 class Database:
@@ -81,8 +84,7 @@ class Database:
             revision = await connection.run_sync(
                 lambda sync_connection: MigrationContext.configure(sync_connection).get_current_revision()
             )
-        head = ScriptDirectory.from_config(AlembicConfig(str(ALEMBIC_INI))).get_current_head()
-        if revision != head:
+        if revision != (head := read_alembic_head()):
             raise RuntimeError(f"schema is at {revision}, this build needs {head}; run `alembic upgrade head`")
 
     @asynccontextmanager
@@ -90,15 +92,13 @@ class Database:
         """Try a session-level advisory lock on a connection held for the block; yields whether it was taken. The
         lock goes with the connection, so a process that dies releases it."""
         async with self.engine.connect() as connection:
-            taken = bool(
-                (await connection.scalars(text("SELECT pg_try_advisory_lock(:lock_key)"), {"lock_key": lock_key})).one()
-            )
+            taken = bool((await connection.scalars(select(func.pg_try_advisory_lock(lock_key)))).one())
             await connection.commit()
             try:
                 yield taken
             finally:
                 if taken:
-                    await connection.execute(text("SELECT pg_advisory_unlock(:lock_key)"), {"lock_key": lock_key})
+                    await connection.execute(select(func.pg_advisory_unlock(lock_key)))
                     await connection.commit()
 
     async def close(self) -> None:

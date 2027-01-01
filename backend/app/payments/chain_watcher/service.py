@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import functools
 from itertools import batched
 
-import httpx
+import httpx2
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
@@ -22,7 +22,6 @@ from app.infrastructure.evm_rpc_api.models import (
     TransactionReceipt,
 )
 from app.infrastructure.postgres.client import SessionFactory
-from app.payments.chain_watcher.configuration import ADDRESSES_PER_LOG_FILTER, MINIMUM_LOG_RANGE_BLOCKS
 from app.payments.chain_watcher.enums import CursorStream
 from app.payments.chain_watcher.native_attribution import attribute_native_payments
 from app.payments.chain_watcher.operator_alert_checks import OperatorAlertChecks
@@ -53,19 +52,6 @@ from app.payments.settlements.runner_service import SettlementRunner
 
 logger = structlog.get_logger(__name__)
 
-# The widest log read an endpoint starts with. The endpoints' own caps differ (chains.toml, measured 2026-10-12:
-# dRPC's free plan 101 blocks, Tenderly and QuickNode 10,000), so a range that is too large is halved while ticks stay
-# on that endpoint (`narrow_log_range`; it doubles back after 50 clean reads), down to
-# MINIMUM_LOG_RANGE_BLOCKS; one at or under it that is still too large fails the tick over to an endpoint that takes
-# wider ranges. At the tip a tick reads a few blocks, so it fails over at once there, as any failed read did before
-# 2026-10-12.
-LOG_RANGE_BLOCKS = 2_000
-LOG_RANGES_PER_TICK = 5
-# A node whose newest block is older than this stopped following the chain: 30 Polygon blocks, 240 Arbitrum blocks. When
-# every node is this old no tick completes, nothing expires, and the API alerts the operator that the watcher is silent.
-# A chain that makes no block for a while only waits: there is nothing new to credit.
-MAXIMUM_HEAD_AGE_SECONDS = 60
-
 
 class TransferLogReadBatch:
     """One range's concurrent Transfer log reads: stops starting new chunks once any chunk says the range is too
@@ -89,8 +75,23 @@ class ChainWatcherService:
         operator_alert_checks: OperatorAlertChecks,
         deposit_rescan_service: DepositRescanService,
         static_deposit_scan_service: StaticDepositScanService,
+        # The widest log read an endpoint starts with. The endpoints' own caps differ (chains.toml, measured 2026-10-12:
+        # dRPC's free plan 101 blocks, Tenderly and QuickNode 10,000), so a range that is too large is halved while
+        # ticks stay on that endpoint (`narrow_log_range`; it doubles back after 50 clean reads), down to the chain's
+        # `minimum_log_range_blocks`; one at or under it that is still too large fails the tick over to an endpoint that
+        # takes wider ranges. At the tip a tick reads a few blocks, so it fails over at once there, as any failed read
+        # did before 2026-10-12.
+        maximum_log_range_blocks: int = 2_000,
+        log_ranges_per_tick: int = 5,
+        # A node whose newest block is older than this stopped following the chain: 30 Polygon blocks, 240 Arbitrum
+        # blocks. When every node is this old no tick completes, nothing expires, and the API alerts the operator that
+        # the watcher is silent. A chain that makes no block for a while only waits: there is nothing new to credit.
+        maximum_head_age_seconds: int = 60,
     ) -> None:
         self.chain = chain
+        self.maximum_log_range_blocks = maximum_log_range_blocks
+        self.log_ranges_per_tick = log_ranges_per_tick
+        self.maximum_head_age_seconds = maximum_head_age_seconds
         self.static_deposit_scan_service = static_deposit_scan_service
         self.operator_alert_checks = operator_alert_checks
         self.deposit_rescan_service = deposit_rescan_service
@@ -103,7 +104,7 @@ class ChainWatcherService:
         # The log range narrowed on `log_range_rpc_url`, kept while ticks stay on that endpoint so a catch-up does not
         # rediscover its cap every tick (dRPC: 5 reads a tick that were too large, 2026-10-12); reset when the endpoint
         # changes.
-        self.log_range_blocks = LOG_RANGE_BLOCKS
+        self.log_range_blocks = maximum_log_range_blocks
         self.log_range_rpc_url: str | None = None
         self.clean_log_reads_since_narrowed = 0
         # Every "about N blocks" of the watcher is a time, turned into the chain's blocks with its `seconds_per_block`:
@@ -141,13 +142,13 @@ class ChainWatcherService:
     async def run_tick_on(self, endpoint: EVMRPCEndpoint) -> bool:
         if endpoint.rpc_url != self.log_range_rpc_url:
             self.log_range_rpc_url = endpoint.rpc_url
-            self.log_range_blocks = LOG_RANGE_BLOCKS
+            self.log_range_blocks = self.maximum_log_range_blocks
             self.clean_log_reads_since_narrowed = 0
         block_heads = await endpoint.read_block_heads()
         if self.is_head_too_old(block_heads.latest):
-            raise httpx.RemoteProtocolError(
+            raise httpx2.RemoteProtocolError(
                 f"RPC endpoint {self.rpc_client.current_endpoint_index}: its newest block, "
-                f"{block_heads.latest.number}, is over {MAXIMUM_HEAD_AGE_SECONDS} s old"
+                f"{block_heads.latest.number}, is over {self.maximum_head_age_seconds} s old"
             )
         cursors = await self.read_or_start_cursors(block_heads)
         last_finalized = cursors.get(CursorStream.FINALIZED_HEAD)
@@ -261,7 +262,7 @@ class ChainWatcherService:
         block it was forked at."""
         return (
             self.chain.key not in LOCAL_FORK_CHAIN_KEYS
-            and datetime.now(UTC).timestamp() - head.timestamp > MAXIMUM_HEAD_AGE_SECONDS
+            and datetime.now(UTC).timestamp() - head.timestamp > self.maximum_head_age_seconds
         )
 
     async def read_or_start_cursors(self, block_heads: BlockHeads) -> dict[CursorStream, int]:
@@ -290,7 +291,7 @@ class ChainWatcherService:
         # predecessor's last blocks again.
         from_block = max(min(last_block_number, target_block_number) - self.reread_blocks, -1) + 1
         ranges_read = 0
-        while ranges_read < LOG_RANGES_PER_TICK and from_block <= target_block_number:
+        while ranges_read < self.log_ranges_per_tick and from_block <= target_block_number:
             to_block = min(target_block_number, from_block + self.log_range_blocks - 1)
             if (
                 events := await self.factory_client.read_deposit_swept_events(
@@ -357,13 +358,13 @@ class ChainWatcherService:
         from_block = (
             max(
                 last_block_number - self.reread_blocks,
-                scan_cursor_block_number - (LOG_RANGES_PER_TICK - 1) * self.log_range_blocks,
+                scan_cursor_block_number - (self.log_ranges_per_tick - 1) * self.log_range_blocks,
                 -1,
             )
             + 1
         )
         ranges_read = 0
-        while ranges_read < LOG_RANGES_PER_TICK and from_block <= target_block_number:
+        while ranges_read < self.log_ranges_per_tick and from_block <= target_block_number:
             to_block = min(target_block_number, from_block + self.log_range_blocks - 1)
             # Every chunk's logs are read before anything is written, so a chunk that is too large rereads the whole
             # range.
@@ -375,7 +376,7 @@ class ChainWatcherService:
                     from_block=from_block,
                     to_block=to_block,
                 )
-            except httpx.RemoteProtocolError as error:
+            except httpx2.RemoteProtocolError as error:
                 # The node answered with an error, such as a block past its head. A timeout or an HTTP error status
                 # fails the tick over to the next node, and so does a first read with no finalized block left to read.
                 if to_block <= finalized_block_number or (ranges_read == 0 and from_block > finalized_block_number):
@@ -398,7 +399,7 @@ class ChainWatcherService:
                     from_block,
                     scan_cursor_block_number
                     + 1
-                    - max(LOG_RANGES_PER_TICK - ranges_read - 1, 0) * self.log_range_blocks,
+                    - max(self.log_ranges_per_tick - ranges_read - 1, 0) * self.log_range_blocks,
                 )
                 continue
             self.widen_log_range_after_clean_read()
@@ -455,12 +456,12 @@ class ChainWatcherService:
         from_block: int,
         to_block: int,
     ) -> list[LogEntry] | None:
-        """One range's Transfer logs, one filter per ``ADDRESSES_PER_LOG_FILTER`` deposits in chunk order, at most
+        """One range's Transfer logs, one filter per ``addresses_per_log_filter`` deposits in chunk order, at most
         4 in flight. None when the range is too large for any chunk, also when another
         chunk's read failed: a 429 must not fail the tick over instead of narrowing (2026-10-13)."""
         if not deposit_addresses:
             return []
-        chunks = list(batched(deposit_addresses, ADDRESSES_PER_LOG_FILTER, strict=False))
+        chunks = list(batched(deposit_addresses, self.chain.addresses_per_log_filter, strict=False))
         batch = TransferLogReadBatch(chunks)
 
         async def run_worker() -> None:
@@ -479,10 +480,10 @@ class ChainWatcherService:
                     return
                 batch.results[chunk_index] = log_entries
 
-        # Transfer log reads in flight at once for one range, one per chunk of ADDRESSES_PER_LOG_FILTER deposits: about
-        # 2,100 open invoices make 21 filters a range, read one after another before 2026-10-13. Kept small because the
-        # free public endpoints rate limit per IP (dRPC: 120,000 compute units a minute, chains.toml) and a rate limited
-        # read fails the tick over.
+        # Transfer log reads in flight at once for one range, one per chunk of `addresses_per_log_filter` deposits:
+        # about 2,100 open invoices make 21 filters a range, read one after another before 2026-10-13. Kept small
+        # because the free public endpoints rate limit per IP (dRPC: 120,000 compute units a minute, chains.toml) and a
+        # rate limited read fails the tick over.
         worker_count = min(4, len(chunks))
         try:
             async with asyncio.TaskGroup() as task_group:
@@ -496,12 +497,12 @@ class ChainWatcherService:
         return [entry for chunk_entries in batch.results for entry in chunk_entries]
 
     def narrow_log_range(self, *, stream_name: CursorStream, from_block: int, to_block: int) -> None:
-        """Halve the range, not below ``MINIMUM_LOG_RANGE_BLOCKS``, while ticks stay on this endpoint and
+        """Halve the range, not below ``minimum_log_range_blocks``, while ticks stay on this endpoint and
         until enough clean reads widen it again (``widen_log_range_after_clean_read``); a range at or under it
         raises, failing the tick so the next one fails over (2026-10-12)."""
-        if (range_blocks := to_block - from_block + 1) <= MINIMUM_LOG_RANGE_BLOCKS:
-            raise httpx.RemoteProtocolError(f"eth_getLogs: a range of {range_blocks} blocks is too large")
-        self.log_range_blocks = max(range_blocks // 2, MINIMUM_LOG_RANGE_BLOCKS)
+        if (range_blocks := to_block - from_block + 1) <= self.chain.minimum_log_range_blocks:
+            raise httpx2.RemoteProtocolError(f"eth_getLogs: a range of {range_blocks} blocks is too large")
+        self.log_range_blocks = max(range_blocks // 2, self.chain.minimum_log_range_blocks)
         self.clean_log_reads_since_narrowed = 0
         logger.info(
             "An eth_getLogs range is too large for the endpoint; reading half of it while ticks stay on this endpoint",
@@ -513,15 +514,15 @@ class ChainWatcherService:
 
     def widen_log_range_after_clean_read(self) -> None:
         """Count a passed log read; after 50 in a row a narrowed range doubles, up
-        to ``LOG_RANGE_BLOCKS`` (one that is too large halves it again)."""
-        if self.log_range_blocks >= LOG_RANGE_BLOCKS:
+        to ``maximum_log_range_blocks`` (one that is too large halves it again)."""
+        if self.log_range_blocks >= self.maximum_log_range_blocks:
             return
         self.clean_log_reads_since_narrowed += 1
-        # A narrowed log range doubles back towards LOG_RANGE_BLOCKS after this many reads in a row pass, so one timeout
+        # A narrowed log range doubles back towards the widest after this many reads in a row pass, so one timeout
         # (counted as a range problem) does not keep a catch-up at 100 blocks for as long as ticks stay on the endpoint
         # (2026-10-13).
         if self.clean_log_reads_since_narrowed >= 50:
-            self.log_range_blocks = min(self.log_range_blocks * 2, LOG_RANGE_BLOCKS)
+            self.log_range_blocks = min(self.log_range_blocks * 2, self.maximum_log_range_blocks)
             self.clean_log_reads_since_narrowed = 0
 
     async def read_balances(

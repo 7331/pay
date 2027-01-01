@@ -51,12 +51,6 @@ from app.payments.settlements.models import OperationValue
 
 logger = structlog.get_logger(__name__)
 
-STATUS_EVENTS = {
-    InvoiceStatus.UNDERPAID: InvoiceEventType.UNDERPAID,
-    InvoiceStatus.PAID: InvoiceEventType.PAID,
-    InvoiceStatus.OVERPAID: InvoiceEventType.OVERPAID,
-}
-
 
 class ChainReadingsService:
     def __init__(self, session: AsyncSession, *, redis: Redis, wiring: InvoiceWiring) -> None:
@@ -583,7 +577,12 @@ class ChainReadingsService:
         if invoice.status in SETTLED_BY_PAYMENT_STATUSES and invoice.paid_at is None:
             invoice.paid_at = datetime.now(UTC)
         if invoice.status != previous_status or invoice.status == InvoiceStatus.UNDERPAID:
-            await self.invoice_service.record_invoice_event(invoice, event_type=STATUS_EVENTS[invoice.status])
+            event_type = {
+                InvoiceStatus.UNDERPAID: InvoiceEventType.UNDERPAID,
+                InvoiceStatus.PAID: InvoiceEventType.PAID,
+                InvoiceStatus.OVERPAID: InvoiceEventType.OVERPAID,
+            }[invoice.status]
+            await self.invoice_service.record_invoice_event(invoice, event_type=event_type)
 
     # The clock
 

@@ -37,21 +37,19 @@ from app.shared.request import route_template
 
 logger = structlog.get_logger(__name__)
 
-# The request fields whose inner fields are named too, and how many names deep: `price.amount`,
-# `accepted_assets.polygon`, `chain_settings.polygon.required_confirmations`. Any other field is named alone: what lies
-# inside it is the caller's own (a metadata key) or a position in a list.
-NAMED_DEPTH_BY_FIELD = {"price": 2, "accepted_assets": 2, "chain_settings": 3}
-FIELD_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
-
 
 def name_invalid_field(location: Sequence[str | int]) -> str:
     """``price.amount`` for ``("body", "price", "amount")``; ``body`` for the body as a whole."""
     source, *path = map(str, location)
     if not path:
         return source
+    # The request fields whose inner fields are named too, and how many names deep: `price.amount`,
+    # `accepted_assets.polygon`, `chain_settings.polygon.required_confirmations`. Any other field is named alone: what
+    # lies inside it is the caller's own (a metadata key) or a position in a list.
+    named_depth = {"price": 2, "accepted_assets": 2, "chain_settings": 3}.get(path[0], 1)
     names = path[:1]
-    for name in path[1 : NAMED_DEPTH_BY_FIELD.get(path[0], 1)]:
-        if not FIELD_NAME_PATTERN.fullmatch(name):
+    for name in path[1:named_depth]:
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name):
             break
         names.append(name)
     return ".".join(names)

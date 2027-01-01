@@ -12,10 +12,6 @@ from app.payments.chains.models import (
     TopUpRule,
 )
 
-# The coins a new invoice accepts until its maker ticks others or an account saves its own, where the chain lists them
-# (the one copy of this list; the frontend keeps none).
-DEFAULT_ACCEPTED_ASSET_SYMBOLS = ("POL", "ETH", "USDC", "USDT")
-
 
 def takes_invoices(chain: ChainConfiguration) -> bool:
     """Whether a new invoice can be made on this chain right now."""
@@ -41,9 +37,15 @@ def get_native_asset(chain: ChainConfiguration) -> AssetConfiguration:
     return next(asset for asset in chain.assets if asset.token_address is None)
 
 
-def list_default_accepted_asset_symbols(chain: ChainConfiguration) -> list[str]:
-    """``DEFAULT_ACCEPTED_ASSET_SYMBOLS`` this chain lists, in its order; the first asset when it lists none."""
-    listed_defaults = [asset.symbol for asset in chain.assets if asset.symbol in DEFAULT_ACCEPTED_ASSET_SYMBOLS]
+def list_default_accepted_asset_symbols(
+    chain: ChainConfiguration,
+    *,
+    # The coins a new invoice accepts until its maker ticks others or an account saves its own, where the chain lists
+    # them (the one copy of this list; the frontend keeps none).
+    default_symbols: tuple[str, ...] = ("POL", "ETH", "USDC", "USDT"),
+) -> list[str]:
+    """The ``default_symbols`` this chain lists, in its order; the first asset when it lists none."""
+    listed_defaults = [asset.symbol for asset in chain.assets if asset.symbol in default_symbols]
     return listed_defaults or [chain.assets[0].symbol]
 
 

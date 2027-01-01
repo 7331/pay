@@ -24,6 +24,20 @@ class AccountWebhookReceiverKind(StrEnum):
     INVOICE_CALLBACK = "invoice_callback"
 
 
+class WebhookMessageIDPrefix(StrEnum):
+    """What a stored ``webhook_message_id`` starts with, before the account event's public id or a test's random part.
+    Saved in every row, so a value never changes."""
+
+    # The account webhook's own message: the event's public id as it is.
+    EVENT = ""
+    # Every test the webhook is sent starts with it (the docs promise that marker).
+    TEST = "test_"
+    DISCORD_EVENT = "discord_"
+    DISCORD_TEST = "discord_test_"
+    # Keeps an invoice callback's row unique beside the webhook's own; taken off again before it is sent.
+    INVOICE_CALLBACK = "callback_"
+
+
 class AccountWebhookDeliveryStatus(StrEnum):
     # Due at `next_attempt_at` (or out on an attempt until then).
     PENDING = "pending"

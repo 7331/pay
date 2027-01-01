@@ -20,9 +20,8 @@ import sys
 import time
 from unittest import SkipTest
 
-from live.live_configuration import API_URL, CHAIN_KEY, TOKEN_DECIMALS, WEI_PER_POL
 from live.live_flow import PolygonLiveSettings, has_secret_value
-from live.polygon_live_run import TOKEN_ADDRESSES, PolygonLiveRun, PolygonLiveScenario
+from live.polygon_live_run import PolygonLiveRun, PolygonLiveScenario
 from live.polygon_live_scenarios import (
     PolygonLiveInputScenarios,
     PolygonLivePaymentScenarios,
@@ -31,18 +30,6 @@ from live.polygon_live_scenarios import (
 )
 from stack.flow_checks import require
 import uvloop
-
-# Open to a payment that counts: a paid, expired or cancelled invoice would only take a late payment.
-PAYABLE_INVOICE_STATUSES = ("awaiting_asset", "awaiting_payment", "confirming", "underpaid")
-NATIVE_SYMBOL = "POL"
-# POL for the payer's gas beyond what it sends: a token transfer, the leftovers' return, and a margin (as the token
-# scenarios budget it).
-PAY_INVOICE_GAS_FUNDING_POL = Decimal("0.3")
-# What the operator keeps after funding the payer, as the scenario runs keep it.
-OPERATOR_POL_RESERVE = Decimal("0.5")
-OPERATOR_ACCOUNT_API_TOKEN_MISSING = (
-    "PAY_LIVE_OPERATOR_API_TOKEN is not set: only an operator account's invoices get float refunds"  # noqa: S105
-)
 
 
 class PolygonLiveInvoicePayment:
@@ -83,31 +70,41 @@ class PolygonLiveInvoicePayment:
         self.log.print_result(result, is_indented=False)
         return 0
 
-    async def pay_invoice(self, invoice_id: str, *, amount_text: str, symbol: str) -> dict[str, object]:
+    async def pay_invoice(
+        self,
+        invoice_id: str,
+        *,
+        amount_text: str,
+        symbol: str,
+        # POL for the payer's gas beyond what it sends: a token transfer, the leftovers' return, and a margin (as the token
+        # scenarios budget it).
+        pay_invoice_gas_funding_pol: Decimal = Decimal("0.3"),
+    ) -> dict[str, object]:
         """Pays ``amount_text`` of ``symbol`` to the invoice's deposit from the derived payer, funded from the float for
         this payment and its gas. Waits only until the payment is mined: the watcher credits it once final."""
         require(
-            symbol == NATIVE_SYMBOL or symbol in TOKEN_ADDRESSES,
-            message=f"{symbol}: pay_invoice pays {NATIVE_SYMBOL} or {', '.join(TOKEN_ADDRESSES)}",
+            symbol == "POL" or symbol in self.chain.token_addresses,
+            message=f"{symbol}: pay_invoice pays POL or {', '.join(self.chain.token_addresses)}",
         )
         invoice = await self.live.gateway.read_public_invoice(invoice_id)
+        # Open to a payment that counts: a paid, expired or cancelled invoice would only take a late payment.
         require(
-            invoice["status"] in PAYABLE_INVOICE_STATUSES,
+            invoice["status"] in {"awaiting_asset", "awaiting_payment", "confirming", "underpaid"},
             message=f"{invoice_id} is {invoice['status']}: not open to a payment",
         )
         invoice = await self.choose_coin(invoice, symbol=symbol)
         asset = invoice["asset"]
         match asset["token_address"]:
             case None:
-                is_sent_coin = symbol == NATIVE_SYMBOL
+                is_sent_coin = symbol == "POL"
             case token_address:
-                is_sent_coin = symbol != NATIVE_SYMBOL and token_address.lower() == TOKEN_ADDRESSES[symbol].lower()
+                is_sent_coin = symbol != "POL" and token_address.lower() == self.chain.token_addresses[symbol].lower()
         require(
             is_sent_coin,
             message=f"{symbol}'s token address on the invoice is {asset['token_address']}, not the one this script sends",
         )
         base_units = self.to_base_units_exactly(amount_text, decimals=int(asset["decimals"]))
-        payer_pol_funding = PAY_INVOICE_GAS_FUNDING_POL + (Decimal(amount_text) if symbol == NATIVE_SYMBOL else 0)
+        payer_pol_funding = pay_invoice_gas_funding_pol + (Decimal(amount_text) if symbol == "POL" else 0)
         await self.require_float_cover(payer_pol_funding, symbol=symbol, base_units=base_units, amount_text=amount_text)
         payment_hash = await self.fund_payer_and_pay(
             invoice["deposit_address"], symbol=symbol, base_units=base_units, amount_text=amount_text,
@@ -126,18 +123,18 @@ class PolygonLiveInvoicePayment:
                 (option["chain"]["id"], option["asset"]["symbol"]) for option in invoice["payment_options"]
             }
             require(
-                (CHAIN_KEY, symbol) in offered_pairs,
-                message=f"{invoice['id']} does not offer {symbol} on {CHAIN_KEY}: {sorted(offered_pairs)}",
+                (self.chain.chain_key, symbol) in offered_pairs,
+                message=f"{invoice['id']} does not offer {symbol} on {self.chain.chain_key}: {sorted(offered_pairs)}",
             )
             reply = await self.live.http_client.post(
-                f"{API_URL}/public/invoices/{invoice['id']}/payment-option",
-                json={"asset_symbol": symbol, "chain_id": CHAIN_KEY},
+                f"{self.live.gateway.api_url}/public/invoices/{invoice['id']}/payment-option",
+                json={"asset_symbol": symbol, "chain_id": self.chain.chain_key},
             )
             require(reply.status_code == 200, message=f"pick {symbol}: {reply.status_code} {reply.text}")
             invoice = reply.json()
         asked_pair = (invoice["chain"]["id"], invoice["asset"]["symbol"])
         require(
-            asked_pair == (CHAIN_KEY, symbol),
+            asked_pair == (self.chain.chain_key, symbol),
             message=f"{invoice['id']} asks {asked_pair[1]} on {asked_pair[0]}, not {symbol}",
         )
         require(bool(invoice["deposit_address"]), message=f"{invoice['id']} has no deposit address")
@@ -153,19 +150,26 @@ class PolygonLiveInvoicePayment:
         return int(base_units)
 
     async def require_float_cover(
-        self, payer_pol_funding: Decimal, *, symbol: str, base_units: int, amount_text: str
+        self,
+        payer_pol_funding: Decimal,
+        *,
+        symbol: str,
+        base_units: int,
+        amount_text: str,
+        # What the operator keeps after funding the payer, as the scenario runs keep it.
+        operator_pol_reserve: Decimal = Decimal("0.5"),
     ) -> None:
-        operator_pol = Decimal(await self.chain.read_native_balance(self.operator.address)) / WEI_PER_POL
+        operator_pol = Decimal(await self.chain.read_native_balance(self.operator.address)) / 10**18
         require(
-            operator_pol >= payer_pol_funding + OPERATOR_POL_RESERVE,
+            operator_pol >= payer_pol_funding + operator_pol_reserve,
             message=f"the float holds {operator_pol} POL; the payment needs {payer_pol_funding} plus a "
-            f"{OPERATOR_POL_RESERVE} reserve",
+            f"{operator_pol_reserve} reserve",
         )
-        if symbol != NATIVE_SYMBOL:
+        if symbol != "POL":
             operator_token_units = await self.chain.read_token_balance(self.operator.address, symbol=symbol)
             require(
                 operator_token_units >= base_units,
-                message=f"the float holds {Decimal(operator_token_units).scaleb(-TOKEN_DECIMALS)} {symbol}, "
+                message=f"the float holds {Decimal(operator_token_units).scaleb(-self.chain.token_decimals)} {symbol}, "
                 f"short of {amount_text}",
             )
 
@@ -176,7 +180,7 @@ class PolygonLiveInvoicePayment:
             to=self.payer.address, value_wei=self.chain.to_wei(str(payer_pol_funding))
         )
         self.log.write("payer_funded", payer=self.payer.address, pol=payer_pol_funding, transaction=funding_hash)
-        if symbol == NATIVE_SYMBOL:
+        if symbol == "POL":
             return await self.chain.send(self.payer, to=deposit_address, value_wei=base_units)
         token_hash = await self.live.funds.send_operator_token(symbol, base_units=base_units)
         self.log.write(
@@ -318,8 +322,8 @@ class PolygonLiveFlow:
                 return await self.run_named_scenarios(scenario_names)
 
     async def settle_abandoned_refund(self, invoice_id: str, *, operation_id: str, nonce_taking_hash: str) -> int:
-        if not self.has_operator_account():
-            self.log.print_error(f"{OPERATOR_ACCOUNT_API_TOKEN_MISSING}; not starting")
+        if (token_problem := self.find_operator_token_problem()) is not None:
+            self.log.print_error(f"{token_problem}; not starting")
             return 2
         # The abandoned refund's invoice was made with the operator account's token, so it is read with it.
         self.live.gateway.operator_account_invoice_ids.add(invoice_id)
@@ -332,8 +336,11 @@ class PolygonLiveFlow:
         self.log.print_result(result)
         return 0
 
-    def has_operator_account(self) -> bool:
-        return has_secret_value(self.live.settings.operator_api_token)
+    def find_operator_token_problem(self) -> str | None:
+        """Why the refund scenarios cannot run, or None."""
+        if has_secret_value(self.live.settings.operator_api_token):
+            return None
+        return "PAY_LIVE_OPERATOR_API_TOKEN is not set: only an operator account's invoices get float refunds"
 
     async def run_named_scenarios(self, scenario_names: list[str]) -> int:
         """A scenario named twice runs, and is funded, twice."""
@@ -344,9 +351,9 @@ class PolygonLiveFlow:
         scenarios = [known_scenarios[name] for name in scenario_names or known_scenarios]
         # Left out before the float checks and the payer's funding, so they neither stop the run nor cost it.
         skipped_results: dict[str, dict[str, object]] = {}
-        if not self.has_operator_account():
+        if (token_problem := self.find_operator_token_problem()) is not None:
             skipped_results = {
-                scenario.name: {"outcome": "skipped", "reason": OPERATOR_ACCOUNT_API_TOKEN_MISSING}
+                scenario.name: {"outcome": "skipped", "reason": token_problem}
                 for scenario in scenarios
                 if scenario.needs_operator_account
             }
@@ -365,9 +372,9 @@ class PolygonLiveFlow:
         self.log.print_result(
             {
                 "results": {name: result["outcome"] for name, result in results.items()},
-                "operator_pol_before": operator_balance_before / WEI_PER_POL,
-                "operator_pol_after": operator_balance_after / WEI_PER_POL,
-                "run_cost_pol": (operator_balance_before - operator_balance_after) / WEI_PER_POL,
+                "operator_pol_before": operator_balance_before / 10**18,
+                "operator_pol_after": operator_balance_after / 10**18,
+                "run_cost_pol": (operator_balance_before - operator_balance_after) / 10**18,
             }
         )
         return 0 if all(result["outcome"] != "failed" for result in results.values()) else 1
@@ -408,7 +415,9 @@ class PolygonLiveFlow:
     async def wait_until_nothing_is_in_flight(self) -> None:
         """A scenario can end before another invoice's sweep lands; the cost counts once nothing is in flight."""
         deadline = time.monotonic() + 600
-        while await self.live.operator.count_operations_in_flight() and time.monotonic() < deadline:
+        while await self.live.operator.count_operations_in_flight():
+            if time.monotonic() >= deadline:
+                break
             await asyncio.sleep(5)
 
 

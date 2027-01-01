@@ -31,42 +31,16 @@ import re
 import secrets
 
 from eth_account import Account
-import httpx
+import httpx2
 from scenarios.static_deposit_address_scenarios import StaticDepositAddresses
 from stack.docs_responses import DocsResponses
 from stack.flow_checks import require
 from stack.fork_stack import ForkStack, MerchantAccount
 from stack.json_documents import JSONDocuments
 
-INVOICE_EXPORT_COLUMNS = [
-    "row_kind", "occurred_at", "invoice_id", "invoice_created_at", "order_id", "invoice_status",
-    "is_partial_payment_accepted", "has_late_payment", "note", "price_currency", "price_amount", "chain_id",
-    "asset_symbol", "amount_due", "amount_received", "destination_address", "deposit_address", "paid_at",
-    "payment_link_id", "row_status", "row_asset_symbol", "row_amount", "asset_price_usd",
-    "transaction_hash", "block_number",
-    "from_address", "to_address",
-]  # fmt: skip
-# A spreadsheet would run it (a full-width = up front, a plain one after a ';' separator): the export writes a ' before
-# each (OWASP CSV injection).
-FORMULA_NOTE = "\uff1d1+1 e2e;=2+2"
-NEUTRALIZED_FORMULA_NOTE = "'\uff1d1+1 e2e;'=2+2"
-SAMPLE_EVENT_TYPES = [
-    "webhook.test", "invoice.payment_detected", "invoice.underpaid", "invoice.paid", "invoice.overpaid",
-    "invoice.expired", "invoice.cancelled", "invoice.swept", "invoice.sweep_failed", "invoice.late_payment",
-    "invoice.stray_payment", "schedule.invoice_created", "deposit_address.payment_received",
-    "deposit_address.stray_payment", "deposit_address.swept", "deposit_address.sweep_failed",
-]  # fmt: skip
-# The status each sample invoice is in after its event (backend/app/payments/account_webhooks/sample_webhook_events.py).
-SAMPLE_STATUS_BY_EVENT_TYPE = {
-    "invoice.payment_detected": "confirming", "invoice.underpaid": "underpaid", "invoice.paid": "paid",
-    "invoice.overpaid": "overpaid", "invoice.expired": "expired", "invoice.cancelled": "cancelled",
-    "invoice.swept": "paid", "invoice.sweep_failed": "paid", "invoice.late_payment": "expired",
-    "invoice.stray_payment": "awaiting_payment", "schedule.invoice_created": "awaiting_payment",
-}  # fmt: skip
-
 
 class InvoiceExportCheck:
-    """``GET /invoices/export.csv`` of an account with one paid USDC invoice and one whose note is ``FORMULA_NOTE``."""
+    """``GET /invoices/export.csv`` of an account with one paid USDC invoice and one whose note is a formula."""
 
     def __init__(self, stack: ForkStack, *, bearer_headers: dict[str, str]) -> None:
         self.stack = stack
@@ -80,7 +54,15 @@ class InvoiceExportCheck:
         """The CSV by token and by session, its header and the paid invoice's rows; returns the token's CSV."""
         csv_text = await self.read_csv_by_token_and_session(session_headers)
         header, rows = self.read_rows(csv_text)
-        require(header == INVOICE_EXPORT_COLUMNS, message=f"CSV header {header}")
+        expected_columns = [
+            "row_kind", "occurred_at", "invoice_id", "invoice_created_at", "order_id", "invoice_status",
+            "is_partial_payment_accepted", "has_late_payment", "note", "price_currency", "price_amount", "chain_id",
+            "asset_symbol", "amount_due", "amount_received", "destination_address", "deposit_address", "paid_at",
+            "payment_link_id", "row_status", "row_asset_symbol", "row_amount", "asset_price_usd",
+            "transaction_hash", "block_number",
+            "from_address", "to_address",
+        ]  # fmt: skip
+        require(header == expected_columns, message=f"CSV header {header}")
         self.check_paid_invoice_rows(rows, invoice=paid_invoice, payer_address=payer_address)
         self.check_formula_invoice_row(rows, paid_invoice_id=str(paid_invoice["id"]))
         await self.check_empty_window()
@@ -158,7 +140,8 @@ class InvoiceExportCheck:
             row for row in rows if row["row_kind"] == "invoice" and row["invoice_id"] != paid_invoice_id
         ]
         formula_notes = [row["note"] for row in other_invoice_rows]
-        require(formula_notes == [NEUTRALIZED_FORMULA_NOTE], message=f"formula note exported as {formula_notes}")
+        # The export writes a ' before each = (OWASP CSV injection).
+        require(formula_notes == ["'\uff1d1+1 e2e;'=2+2"], message=f"formula note exported as {formula_notes}")
         # Its payer has picked no coin yet: the price is known, the network and the coin are blank.
         require(
             other_invoice_rows[0]["price_amount"] == "1.00"
@@ -187,12 +170,18 @@ class SampleWebhookEvents:
         self.webhook_receiver = stack.webhook_receiver
         self.merchant = merchant
         self.documents = JSONDocuments()
+        self.event_types = [
+            "webhook.test", "invoice.payment_detected", "invoice.underpaid", "invoice.paid", "invoice.overpaid",
+            "invoice.expired", "invoice.cancelled", "invoice.swept", "invoice.sweep_failed", "invoice.late_payment",
+            "invoice.stray_payment", "schedule.invoice_created", "deposit_address.payment_received",
+            "deposit_address.stray_payment", "deposit_address.swept", "deposit_address.sweep_failed",
+        ]  # fmt: skip
 
     async def send(self) -> dict[str, object]:
         """Every sample event type, then an unknown one (400); returns the first delivery view."""
         url = f"{self.stack.api.url}/account/webhook/test-events"
         first_delivery: dict[str, object] = {}
-        for event_type in SAMPLE_EVENT_TYPES:
+        for event_type in self.event_types:
             reply = await self.stack.api.send_respecting_rate_limit(
                 url, method="POST", json={"event_type": event_type}, headers=self.merchant.session_headers
             )
@@ -212,14 +201,12 @@ class SampleWebhookEvents:
         records = await self.webhook_receiver.wait_for_records(
             description="every sample event and the real invoice.paid",
             condition=lambda records: (
-                self.count_test_records(records) >= len(SAMPLE_EVENT_TYPES)
+                self.count_test_records(records) >= len(self.event_types)
                 and any(self.read_record_invoice_id(record) == real_invoice_id for record in records)
             ),
         )
         sample_bodies = self.read_signed_sample_bodies(records, real_invoice_id=real_invoice_id)
-        require(
-            sorted(sample_bodies) == sorted(SAMPLE_EVENT_TYPES), message=f"samples received: {sorted(sample_bodies)}"
-        )
+        require(sorted(sample_bodies) == sorted(self.event_types), message=f"samples received: {sorted(sample_bodies)}")
         require(
             sample_bodies["webhook.test"]["data"] == {"message": "A test event from Pay."},
             message=f"webhook.test data {sample_bodies['webhook.test']['data']}",
@@ -261,7 +248,14 @@ class SampleWebhookEvents:
         return sample_bodies
 
     async def check_invoice_samples(self, sample_bodies: dict[str, dict[str, object]]) -> None:
-        for event_type, expected_status in SAMPLE_STATUS_BY_EVENT_TYPE.items():
+        # The status each sample invoice is in after its event (backend/app/payments/account_webhooks/sample_webhook_events.py).
+        expected_statuses = {
+            "invoice.payment_detected": "confirming", "invoice.underpaid": "underpaid", "invoice.paid": "paid",
+            "invoice.overpaid": "overpaid", "invoice.expired": "expired", "invoice.cancelled": "cancelled",
+            "invoice.swept": "paid", "invoice.sweep_failed": "paid", "invoice.late_payment": "expired",
+            "invoice.stray_payment": "awaiting_payment", "schedule.invoice_created": "awaiting_payment",
+        }  # fmt: skip
+        for event_type, expected_status in expected_statuses.items():
             data = self.documents.read_object(sample_bodies, event_type, "data")
             require(set(data) == {"invoice"}, message=f"sample {event_type} holds {sorted(data)}")
             sample_invoice = self.documents.read_object(data, "invoice")
@@ -385,7 +379,7 @@ class MerchantDocsRequests:
             **await self.create_and_close_payment_link(),
         }
 
-    async def post_five_dollar_invoice(self, **fields: object) -> httpx.Response:
+    async def post_five_dollar_invoice(self, **fields: object) -> httpx2.Response:
         """The answer to a new 5 USD invoice. ``fields`` are the request's other fields by their own names."""
         return await self.http_client.post(
             f"{self.url}/invoices",
@@ -495,9 +489,10 @@ class MerchantOperationsScenarios:
             paid_invoice = await self.create_paid_invoice(order_id, bearer_headers=bearer_headers)
             invoice_id = str(paid_invoice["id"])
             # Made after the paid one, so the docs' first CSV lines stay that invoice's; its note is a formula.
+            # A spreadsheet would run it: a full-width = up front, a plain one after a ';' separator.
             formula_reply = await self.stack.http_client.post(
                 f"{self.stack.api.url}/invoices",
-                json={"price": {"amount": "1", "currency": "USD"}, "note": FORMULA_NOTE},
+                json={"price": {"amount": "1", "currency": "USD"}, "note": "\uff1d1+1 e2e;=2+2"},
                 headers=bearer_headers,
             )
             require(formula_reply.status_code == 201, message=f"formula note invoice: {formula_reply.status_code}")
@@ -522,7 +517,7 @@ class MerchantOperationsScenarios:
                 "list_rates": rates,
                 "invoice_export_csv": "".join(csv_text.splitlines(keepends=True)[:4]),
                 "test_webhook_event": test_delivery,
-                "webhook_events": {event_type: sample_bodies[event_type] for event_type in SAMPLE_EVENT_TYPES},
+                "webhook_events": {event_type: sample_bodies[event_type] for event_type in sample_events.event_types},
             }
             docs_responses_path = DocsResponses(self.stack).write(
                 captured=captured,

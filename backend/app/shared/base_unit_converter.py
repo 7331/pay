@@ -9,6 +9,7 @@ from app.shared.enums import RequestErrorCode
 
 # Python rounds decimals to 28 digits unless told otherwise. Shifting the decimal point under this context keeps every
 # digit (https://docs.python.org/3/library/decimal.html#decimal-faq).
+# constant: four functions in two files have to shift the decimal point under this same context
 EXACT_DECIMALS = Context(prec=MAX_PREC, Emax=MAX_EMAX, Emin=MIN_EMIN)
 
 
