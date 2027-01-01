@@ -13,8 +13,6 @@ from pydantic_core import to_json
 
 from app.payments.chains.models import MoneroChainConfiguration
 from app.payments.invoices.configuration import (
-    MAXIMUM_METADATA_JSON_BYTES,
-    MAXIMUM_METADATA_STRING_LENGTH,
     MAXIMUM_REQUEST_TIME_DISTANCE,
 )
 from app.payments.invoices.enums import UNPAID_STATUSES, InvoiceErrorCode, InvoiceStatus, MoneroCrossCheckState
@@ -67,20 +65,20 @@ def read_time_near_now(value: datetime, *, field: str) -> datetime:
     return moment
 
 
-def check_metadata(metadata: dict[str, JsonValue]) -> None:
+def check_metadata(metadata: dict[str, JsonValue], *, maximum_metadata_json_bytes: int = 8 * 1024) -> None:
     """Bounded as a whole, since every key and value travels in each webhook of the invoice."""
     check_metadata_value(metadata)
-    if len(to_json(metadata)) > MAXIMUM_METADATA_JSON_BYTES:
-        raise invalid_request_field(f"at most {MAXIMUM_METADATA_JSON_BYTES} bytes as JSON", field="metadata")
+    if len(to_json(metadata)) > maximum_metadata_json_bytes:
+        raise invalid_request_field(f"at most {maximum_metadata_json_bytes} bytes as JSON", field="metadata")
 
 
-def check_metadata_value(value: JsonValue) -> None:
+def check_metadata_value(value: JsonValue, *, maximum_metadata_string_length: int = 500) -> None:
     """Bounds every string, nested ones and keys too. PostgreSQL's jsonb holds neither NUL nor an infinite number
     (https://www.postgresql.org/docs/current/datatype-json.html)."""
     match value:
-        case str() if len(value) > MAXIMUM_METADATA_STRING_LENGTH or "\x00" in value:
+        case str() if len(value) > maximum_metadata_string_length or "\x00" in value:
             raise invalid_request_field(
-                f"a string has at most {MAXIMUM_METADATA_STRING_LENGTH} characters and no NUL", field="metadata"
+                f"a string has at most {maximum_metadata_string_length} characters and no NUL", field="metadata"
             )
         case dict():
             for nested_key, nested_value in value.items():

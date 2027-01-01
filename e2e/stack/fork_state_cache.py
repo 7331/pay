@@ -17,7 +17,6 @@ import uvicorn
 
 LISTEN_PORT = 8545
 UPSTREAM_ROUNDS = 4
-UPSTREAM_REQUESTS_AT_ONCE = 16
 # JSON-RPC's "method not found": anvil asks for eth_getAccountInfo first and goes on without it.
 METHOD_NOT_FOUND_CODE = -32601
 
@@ -28,10 +27,10 @@ class ForkStateCacheSettings(BaseSettings):
 
 
 class ForkStateCache:
-    def __init__(self, upstream_urls: list[str]) -> None:
+    def __init__(self, upstream_urls: list[str], *, upstream_requests_at_once: int = 16) -> None:
         self.upstream_urls = upstream_urls
         self.upstream_client = httpx.AsyncClient(timeout=8)
-        self.upstream_slots = asyncio.Semaphore(UPSTREAM_REQUESTS_AT_ONCE)
+        self.upstream_slots = asyncio.Semaphore(upstream_requests_at_once)
         self.object_reader = TypeAdapter(dict[str, object])
         self.method_not_found_error = {"code": METHOD_NOT_FOUND_CODE, "message": "method is not available"}
         self.answers: dict[bytes, dict[str, object]] = {}

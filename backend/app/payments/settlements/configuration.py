@@ -11,7 +11,6 @@ from pydantic_settings import BaseSettings, EnvSettingsSource, SettingsConfigDic
 
 from app.payments.chains.enums import OperatorKeyRole
 
-GAS_LIMIT_MARGIN_FLAT = 10_000
 NATIVE_TRANSFER_GAS = 21_000
 TOP_UP_RETRY_AFTER_FAILURE = timedelta(minutes=30)
 

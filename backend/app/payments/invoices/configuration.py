@@ -19,8 +19,6 @@ MINIMUM_FIAT_INVOICE_AMOUNT = Decimal("1.00")
 
 
 INVOICE_SALT_SEED_BYTES = 32
-MAXIMUM_METADATA_STRING_LENGTH = 500
-MAXIMUM_METADATA_JSON_BYTES = 8 * 1024
 # A time a request sets lies within this of now, so a typo of a year never reaches the database or the period
 # arithmetic.
 MAXIMUM_REQUEST_TIME_DISTANCE = timedelta(days=5 * 366)

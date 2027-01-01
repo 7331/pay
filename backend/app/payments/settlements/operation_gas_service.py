@@ -18,7 +18,7 @@ from app.payments.chains.chain_facts_service import (
     list_token_addresses,
 )
 from app.payments.chains.models import EVMChainConfiguration
-from app.payments.settlements.configuration import GAS_LIMIT_MARGIN_FLAT, NATIVE_TRANSFER_GAS
+from app.payments.settlements.configuration import NATIVE_TRANSFER_GAS
 from app.payments.settlements.enums import DEPOSIT_SWEEP_KINDS, OperationKind
 from app.payments.settlements.models import TransactionCall
 from app.payments.settlements.repository import SettlementRepository
@@ -75,8 +75,8 @@ class OperationGasService:
 
     # Gas limits
 
-    def add_gas_margin(self, estimated_gas: int) -> int:
-        return estimated_gas * 5 // 4 + GAS_LIMIT_MARGIN_FLAT
+    def add_gas_margin(self, estimated_gas: int, *, gas_limit_margin_flat: int = 10_000) -> int:
+        return estimated_gas * 5 // 4 + gas_limit_margin_flat
 
     def compute_native_transfer_gas_limit(self, estimated_gas: int) -> int:
         """21,000 for a plain native transfer, else the node's estimate with a margin. On a rollup the estimate also

@@ -10,8 +10,6 @@ from pydantic_core import from_json
 
 from pay_7331.models import WebhookEvent
 
-WEBHOOK_SECRET_PATTERN = re.compile(r"whsec_(?P<key>[A-Za-z0-9+/]+={0,2})")
-
 
 class WebhookVerifier:
     """Checks that a webhook delivery really comes from Pay, and reads it. Deliveries follow Standard Webhooks
@@ -21,13 +19,19 @@ class WebhookVerifier:
     ``tolerance_seconds``: how far a delivery's timestamp may be from now, so that nobody can send you a captured one
     again later. Keep the server's clock in sync."""
 
-    def __init__(self, secret: str | SecretStr, *, tolerance_seconds: int = 300) -> None:
+    def __init__(
+        self,
+        secret: str | SecretStr,
+        *,
+        tolerance_seconds: int = 300,
+        webhook_secret_pattern: re.Pattern[str] = re.compile(r"whsec_(?P<key>[A-Za-z0-9+/]+={0,2})"),
+    ) -> None:
         match secret:
             case SecretStr():
                 secret_text = secret.get_secret_value()
             case _:
                 secret_text = secret
-        if (secret_match := WEBHOOK_SECRET_PATTERN.fullmatch(secret_text)) is None:
+        if (secret_match := webhook_secret_pattern.fullmatch(secret_text)) is None:
             raise ValueError("secret must be the whole whsec_... webhook secret from Settings, with nothing around it")
         # The padding is optional, as in the reference library.
         self.signing_key = base64.b64decode(secret_match["key"] + "=" * (-len(secret_match["key"]) % 4), validate=True)

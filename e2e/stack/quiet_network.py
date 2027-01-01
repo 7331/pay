@@ -17,7 +17,6 @@ import sys
 
 import uvloop
 
-CHUNK_BYTES = 65536
 INTERFACE_COMMANDS = (
     ("ip", "link", "set", "lo", "up"),
     ("ip", "link", "add", "quiet0", "type", "dummy"),
@@ -95,12 +94,12 @@ class PortForwarder:
                 task_group.create_task(self.copy_bytes(near_socket, target=far_socket))
                 task_group.create_task(self.copy_bytes(far_socket, target=near_socket))
 
-    async def copy_bytes(self, source: socket.socket, *, target: socket.socket) -> None:
+    async def copy_bytes(self, source: socket.socket, *, target: socket.socket, chunk_bytes: int = 65536) -> None:
         """Until the source's end, which is passed on. When either side is gone, both are ended, so the copy the other
         way ends too."""
         event_loop = asyncio.get_running_loop()
         try:
-            while chunk := await event_loop.sock_recv(source, CHUNK_BYTES):
+            while chunk := await event_loop.sock_recv(source, chunk_bytes):
                 await event_loop.sock_sendall(target, chunk)
             target.shutdown(socket.SHUT_WR)
         except OSError:

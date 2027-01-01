@@ -10,10 +10,6 @@ from fastapi import HTTPException
 
 from app.shared.enums import RequestErrorCode
 
-# Only the base64url alphabet and its padding: Python 3.15 drops (with a FutureWarning, an untyped stderr line) the
-# characters ``urlsafe_b64decode`` used to reject, so anything else is rejected here first.
-URL_SAFE_BASE64_TEXT_PATTERN = re.compile(r"[A-Za-z0-9_-]+=*")
-
 
 def encode_next_cursor(positions: list[tuple[datetime, str]], *, page_limit: int) -> str | None:
     """The cursor of the page's last row, from the (time, id) of every row read. One row is read past the page, so
@@ -32,9 +28,15 @@ def decode_cursor(cursor: str) -> tuple[datetime, str]:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=RequestErrorCode.CURSOR_INVALID) from error
 
 
-def decode_url_safe_base64_text(text: str) -> str:
+def decode_url_safe_base64_text(
+    text: str,
+    *,
+    # Only the base64url alphabet and its padding: Python 3.15 drops (with a FutureWarning, an untyped stderr line) the
+    # characters ``urlsafe_b64decode`` used to reject, so anything else is rejected here first.
+    url_safe_base64_text_pattern: re.Pattern[str] = re.compile(r"[A-Za-z0-9_-]+=*"),
+) -> str:
     """``ValueError`` (``binascii.Error`` is one) for anything ``encode_next_cursor`` did not write."""
-    if URL_SAFE_BASE64_TEXT_PATTERN.fullmatch(text) is None:
+    if url_safe_base64_text_pattern.fullmatch(text) is None:
         raise ValueError("not base64url")
     if "\x00" in (decoded_text := base64.urlsafe_b64decode(text.encode()).decode()):
         raise ValueError("a cursor holds no NUL character, which Postgres text cannot store")

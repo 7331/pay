@@ -18,8 +18,6 @@ from app.payments.settlements.models import ReconciliationFinding
 
 # About 20 minutes of mainnet blocks.
 MONERO_SCAN_LAG_WARNING_BLOCKS = 10
-# A credit needs a second operator to agree.
-MINIMUM_HEALTHY_MONERO_OPERATORS = 2
 
 
 class MoneroScannerHealthService:
@@ -111,7 +109,13 @@ class MoneroScannerHealthService:
             )
         return findings
 
-    async def check_monero_scanner(self, chain: MoneroChainConfiguration) -> ReconciliationCheckResult:
+    async def check_monero_scanner(
+        self,
+        chain: MoneroChainConfiguration,
+        *,
+        # A credit needs a second operator to agree.
+        minimum_healthy_monero_operators: int = 2,
+    ) -> ReconciliationCheckResult:
         if not self.wiring.monero_sidecar.base_url:
             return ReconciliationCheckResult(
                 check_name="monero_scanner",
@@ -140,13 +144,13 @@ class MoneroScannerHealthService:
                 findings.extend(self.find_scanner_loop_problems(chain, chain_health=chain_health))
                 if (
                     not chain_health.trusted_node_is_healthy
-                    and chain_health.healthy_operator_count < MINIMUM_HEALTHY_MONERO_OPERATORS
+                    and chain_health.healthy_operator_count < minimum_healthy_monero_operators
                 ):
                     findings.append(
                         ReconciliationFinding(
                             problem_key=f"monero_operators_too_few:{chain.key}",
                             message=f"The {chain.name} scanner has {chain_health.healthy_operator_count} healthy node "
-                            f"operators, under {MINIMUM_HEALTHY_MONERO_OPERATORS}: payments cannot be cross-checked, "
+                            f"operators, under {minimum_healthy_monero_operators}: payments cannot be cross-checked, "
                             "so credits wait. Fix or replace nodes in chains.toml or `PAY_MONERO_NODES_<CHAIN>`, or add "
                             "your own in `PAY_TRUSTED_MONERO_NODE_URLS_<CHAIN>`.",
                             columns={

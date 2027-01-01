@@ -30,8 +30,6 @@ from app.shared.decimal_amount_formatter import format_decimal_text
 
 logger = structlog.get_logger(__name__)
 
-# A Telegram username: 5 to 32 of a-z, 0-9 and _.
-TELEGRAM_HANDLE_PATTERN = re.compile(r"@([A-Za-z0-9_]{5,32})")
 # HTML's "valid email address" (https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address), with at least
 # one dot in the domain.
 EMAIL_ADDRESS_PATTERN = re.compile(
@@ -280,9 +278,15 @@ class AccountPreferencesService:
             href=support_contact,
         )
 
-    def parse_support_contact(self, support_contact: str) -> InvoiceSellerSupportContact | None:
+    def parse_support_contact(
+        self,
+        support_contact: str,
+        *,
+        # A Telegram username: 5 to 32 of a-z, 0-9 and _.
+        telegram_handle_pattern: re.Pattern[str] = re.compile(r"@([A-Za-z0-9_]{5,32})"),
+    ) -> InvoiceSellerSupportContact | None:
         """How payer pages show and link a saved support contact; None when it is none of the three kinds."""
-        if telegram_match := TELEGRAM_HANDLE_PATTERN.fullmatch(support_contact):
+        if telegram_match := telegram_handle_pattern.fullmatch(support_contact):
             telegram_username = telegram_match.group(1)
             return InvoiceSellerSupportContact(
                 kind=SupportContactKind.TELEGRAM,

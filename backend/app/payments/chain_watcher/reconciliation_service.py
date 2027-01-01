@@ -33,9 +33,6 @@ from app.payments.settlements.service import SettlementService
 from app.payments.static_deposit_addresses.readings_service import StaticDepositReadingsService
 from app.shared.decimal_amount_formatter import format_base_units
 
-DEFERRED_REFUND_MAXIMUM_AGE = timedelta(minutes=30)
-# Public endpoints trail the head by a few seconds and the feeds update on their heartbeat or a deviation.
-PRICE_FEED_STALE_GRACE_SECONDS = 60
 # The event each resolved operation records on its invoice (``ChainReadingsService.apply_settlement_outcome``).
 OUTCOME_EVENT_TYPES: dict[tuple[OperationKind, OperationStatus], InvoiceEventType] = {
     (OperationKind.SWEEP, OperationStatus.FAILED): InvoiceEventType.SWEEP_FAILED,
@@ -197,7 +194,13 @@ class ReconciliationService:
             columns={"chain": chain.key, "check": check_name, "state": "no endpoint answered"},
         )
 
-    async def check_price_feeds(self, chain: ChainConfiguration) -> ReconciliationCheckResult:
+    async def check_price_feeds(
+        self,
+        chain: ChainConfiguration,
+        *,
+        # Public endpoints trail the head by a few seconds and the feeds update on their heartbeat or a deviation.
+        price_feed_stale_grace_seconds: int = 60,
+    ) -> ReconciliationCheckResult:
         """Each Chainlink feed's age against its own heartbeat plus a grace minute; a feed that reverts or answers
         nonsense; a rollup's sequencer reported down or just back."""
         labels_by_feed: dict[str, list[str]] = {}
@@ -244,7 +247,7 @@ class ReconciliationService:
         ages = [max(0.0, now_timestamp - reading.updated_at_timestamp) for reading in readings]
         for reading, age_seconds in zip(readings, ages, strict=True):
             heartbeat_seconds = heartbeat_seconds_by_feed[reading.feed_address]
-            if age_seconds <= heartbeat_seconds + PRICE_FEED_STALE_GRACE_SECONDS:
+            if age_seconds <= heartbeat_seconds + price_feed_stale_grace_seconds:
                 continue
             pair_names = ", ".join(labels_by_feed[reading.feed_address])
             age_text = self.describe_seconds(age_seconds)
@@ -261,7 +264,7 @@ class ReconciliationService:
         return ReconciliationCheckResult(
             check_name="price_feeds",
             summary=f"{len(readings)} feeds, oldest answer {self.describe_seconds(max(ages))} old "
-            f"(each stale past its heartbeat plus {PRICE_FEED_STALE_GRACE_SECONDS} s)",
+            f"(each stale past its heartbeat plus {price_feed_stale_grace_seconds} s)",
             findings=findings,
         )
 
@@ -764,10 +767,12 @@ class ReconciliationService:
             check_name="stray_without_sender", summary=f"{len(rows)} stray rows with no sender", findings=findings
         )
 
-    async def check_deferred_automatic_refunds(self, chain: EVMChainConfiguration) -> ReconciliationCheckResult:
+    async def check_deferred_automatic_refunds(
+        self, chain: EVMChainConfiguration, *, deferred_refund_maximum_age: timedelta = timedelta(minutes=30)
+    ) -> ReconciliationCheckResult:
         now = datetime.now(UTC)
         deferred = await self.invoice_reconciliation_service.list_automatic_refunds_deferred_before(
-            chain.key, deferred_before=now - DEFERRED_REFUND_MAXIMUM_AGE
+            chain.key, deferred_before=now - deferred_refund_maximum_age
         )
         findings = [
             ReconciliationFinding(
@@ -785,7 +790,7 @@ class ReconciliationService:
         ]
         return ReconciliationCheckResult(
             check_name="deferred_automatic_refunds",
-            summary=f"{len(deferred)} deferred longer than {int(DEFERRED_REFUND_MAXIMUM_AGE.total_seconds() // 60)} "
+            summary=f"{len(deferred)} deferred longer than {int(deferred_refund_maximum_age.total_seconds() // 60)} "
             "min",
             findings=findings,
         )

@@ -34,7 +34,6 @@ from stack.fork_stack import ForkStack
 from stack.json_documents import JSONDocuments
 
 DOCS_ORDER_ID_PREFIX = "customer-77-premium"
-INVOICE_SCHEDULE_ID_PATTERN = re.compile(r"sch_[1-9A-HJ-NP-Za-km-z]{22}")
 
 
 class InvoiceSchedules:
@@ -102,12 +101,19 @@ class InvoiceSchedules:
         await asyncio.sleep(2 * SCHEDULED_INVOICE_PASS_INTERVAL_SECONDS + 5)
         await self.wait_for_invoices(invoice_schedule_id, count=count)
 
-    async def move_back(self, invoice_schedule_id: str, *, order_id_prefix: str, days: int) -> None:
+    async def move_back(
+        self,
+        invoice_schedule_id: str,
+        *,
+        order_id_prefix: str,
+        days: int,
+        invoice_schedule_id_pattern: re.Pattern[str] = re.compile(r"sch_[1-9A-HJ-NP-Za-km-z]{22}"),
+    ) -> None:
         """Time travel: everything about the schedule happened ``days`` earlier, so its next period is due now: its
         start and next attempt, and its invoices' periods and the order ids named after them
         (``<prefix>-<YYYYMMDD>``)."""
         require(
-            INVOICE_SCHEDULE_ID_PATTERN.fullmatch(invoice_schedule_id) is not None,
+            invoice_schedule_id_pattern.fullmatch(invoice_schedule_id) is not None,
             message=f"not a schedule id: {invoice_schedule_id}",
         )
         require(

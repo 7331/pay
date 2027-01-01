@@ -35,9 +35,6 @@ import uvloop
 # Open to a payment that counts: a paid, expired or cancelled invoice would only take a late payment.
 PAYABLE_INVOICE_STATUSES = ("awaiting_asset", "awaiting_payment", "confirming", "underpaid")
 NATIVE_SYMBOL = "POL"
-# POL for the payer's gas beyond what it sends: a token transfer, the leftovers' return, and a margin (as the token
-# scenarios budget it).
-PAY_INVOICE_GAS_FUNDING_POL = Decimal("0.3")
 # What the operator keeps after funding the payer, as the scenario runs keep it.
 OPERATOR_POL_RESERVE = Decimal("0.5")
 OPERATOR_ACCOUNT_API_TOKEN_MISSING = (
@@ -83,7 +80,16 @@ class PolygonLiveInvoicePayment:
         self.log.print_result(result, is_indented=False)
         return 0
 
-    async def pay_invoice(self, invoice_id: str, *, amount_text: str, symbol: str) -> dict[str, object]:
+    async def pay_invoice(
+        self,
+        invoice_id: str,
+        *,
+        amount_text: str,
+        symbol: str,
+        # POL for the payer's gas beyond what it sends: a token transfer, the leftovers' return, and a margin (as the token
+        # scenarios budget it).
+        pay_invoice_gas_funding_pol: Decimal = Decimal("0.3"),
+    ) -> dict[str, object]:
         """Pays ``amount_text`` of ``symbol`` to the invoice's deposit from the derived payer, funded from the float for
         this payment and its gas. Waits only until the payment is mined: the watcher credits it once final."""
         require(
@@ -107,7 +113,7 @@ class PolygonLiveInvoicePayment:
             message=f"{symbol}'s token address on the invoice is {asset['token_address']}, not the one this script sends",
         )
         base_units = self.to_base_units_exactly(amount_text, decimals=int(asset["decimals"]))
-        payer_pol_funding = PAY_INVOICE_GAS_FUNDING_POL + (Decimal(amount_text) if symbol == NATIVE_SYMBOL else 0)
+        payer_pol_funding = pay_invoice_gas_funding_pol + (Decimal(amount_text) if symbol == NATIVE_SYMBOL else 0)
         await self.require_float_cover(payer_pol_funding, symbol=symbol, base_units=base_units, amount_text=amount_text)
         payment_hash = await self.fund_payer_and_pay(
             invoice["deposit_address"], symbol=symbol, base_units=base_units, amount_text=amount_text,

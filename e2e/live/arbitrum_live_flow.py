@@ -28,8 +28,6 @@ TOKEN_ADDRESSES = {
 }
 TRANSFER_SELECTOR = bytes.fromhex("a9059cbb")
 BALANCE_SELECTOR = bytes.fromhex("70a08231")
-RECEIPT_TIMEOUT_SECONDS = 120
-MAXIMUM_TRANSACTION_FEE_WEI = 10**15
 # chains.toml key: the operator_nonces and outgoing_operations rows and the invoices' network.
 CHAIN_KEY = "arbitrum"
 API_URL = "http://api:8000/api/v1"
@@ -73,8 +71,8 @@ class ArbitrumLiveChain:
     def build_token_transfer(self, recipient: str, *, base_units: int) -> bytes:
         return TRANSFER_SELECTOR + encode(["address", "uint256"], [recipient, base_units])
 
-    async def wait_for_mined_receipt(self, transaction_hash: str) -> None:
-        deadline = time.monotonic() + RECEIPT_TIMEOUT_SECONDS
+    async def wait_for_mined_receipt(self, transaction_hash: str, *, receipt_timeout_seconds: int = 120) -> None:
+        deadline = time.monotonic() + receipt_timeout_seconds
         while time.monotonic() < deadline:
             match await self.call_rpc("eth_getTransactionReceipt", transaction_hash):
                 case None:
@@ -84,10 +82,16 @@ class ArbitrumLiveChain:
                     return
                 case answer:
                     raise TypeError(f"{transaction_hash}: the endpoint answered {answer!r}, not a receipt")
-        raise RuntimeError(f"transaction was not mined within {RECEIPT_TIMEOUT_SECONDS}s: {transaction_hash}")
+        raise RuntimeError(f"transaction was not mined within {receipt_timeout_seconds}s: {transaction_hash}")
 
     async def prepare_transaction(
-        self, account: LocalAccount, *, destination: str, amount_wei: int, call_data: bytes = b""
+        self,
+        account: LocalAccount,
+        *,
+        destination: str,
+        amount_wei: int,
+        call_data: bytes = b"",
+        maximum_transaction_fee_wei: int = 10**15,
     ) -> dict:
         """Everything but the nonce."""
         latest_block = await self.call_rpc("eth_getBlockByNumber", "latest", False)
@@ -106,7 +110,7 @@ class ArbitrumLiveChain:
         # Nitro's estimate includes the L1 posting component. A fixed 21,000 gas limit is not a native-transfer estimate.
         gas_limit = await self.read_quantity("eth_estimateGas", estimate_fields) * 5 // 4 + 10_000
         require(
-            gas_limit * maximum_fee <= MAXIMUM_TRANSACTION_FEE_WEI, message="live run fee estimate exceeds its limit"
+            gas_limit * maximum_fee <= maximum_transaction_fee_wei, message="live run fee estimate exceeds its limit"
         )
         return {
             "type": 2,

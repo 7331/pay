@@ -47,7 +47,6 @@ TRANSACTION_STATE_OUTCOMES = {
     ChainTransactionState.NOT_MINED: PaymentCheckOutcome.TRANSACTION_NOT_MINED,
     ChainTransactionState.FAILED: PaymentCheckOutcome.TRANSACTION_FAILED,
 }
-MONERO_TXID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 SIDECAR_OUTCOMES = {
     MoneroTransactionCheckOutcome.NOT_FOUND: PaymentCheckOutcome.TRANSACTION_UNKNOWN,
     MoneroTransactionCheckOutcome.FAILED: PaymentCheckOutcome.TRANSACTION_FAILED,
@@ -249,6 +248,7 @@ class PaymentChecksService:
         *,
         chain: MoneroChainConfiguration,
         transaction_hash_text: str | None,
+        monero_txid_pattern: re.Pattern[str] = re.compile(r"^[0-9a-f]{64}$"),
     ) -> PaymentCheckResult:
         """Without a transaction id we look at the rows the scanner already found, and with one the scanner checks that
         transaction. This never credits the invoice: the scanner writes the row and the watcher credits it."""
@@ -256,7 +256,7 @@ class PaymentChecksService:
         if transaction_hash_text is None:
             invoice_rows = await self.repository.list_monero_payments([invoice.id])
             return self.check_invoice_rows_without_txid(invoice, invoice_rows=invoice_rows, asset_symbol=asset_symbol)
-        if MONERO_TXID_PATTERN.fullmatch(txid := transaction_hash_text.strip().lower()) is None:
+        if monero_txid_pattern.fullmatch(txid := transaction_hash_text.strip().lower()) is None:
             return PaymentCheckResult(outcome=PaymentCheckOutcome.HASH_MALFORMED)
         transaction_check = await self.fetch_transaction_check(invoice, chain=chain, txid=txid)
         if transaction_check.outcome in SIDECAR_OUTCOMES:

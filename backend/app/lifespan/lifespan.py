@@ -17,7 +17,6 @@ from app.lifespan.invoice_wiring_opener import InvoiceWiringOpener
 from app.lifespan.models import APILifespanState, APIResources
 from app.lifespan.process_loop_runner import run_process_loops
 from app.lifespan.store_opener import open_stores
-from app.payments.account_events.configuration import ACCOUNT_EVENT_POLL_INTERVAL_SECONDS
 from app.payments.account_events.stream_service import AccountEventStreamService
 from app.payments.account_webhooks.configuration import (
     WEBHOOK_DELIVERY_INTERVAL_SECONDS,
@@ -140,7 +139,12 @@ async def open_api_resources() -> AsyncGenerator[APIResources]:
         )
 
 
-async def run_api_loops(resources: APIResources) -> None:
+async def run_api_loops(
+    resources: APIResources,
+    *,
+    # About one watcher tick (chains.toml `poll_interval_seconds`).
+    account_event_poll_interval_seconds: float = 2.0,
+) -> None:
     """The API process's background work, until cancelled. The streams' poller works only while a stream is open."""
     webhook_delivery_service = resources.account_webhook_delivery_service
     await run_process_loops(
@@ -148,7 +152,7 @@ async def run_api_loops(resources: APIResources) -> None:
             (
                 resources.account_event_stream_service.poll_subscribed_account_events,
                 "account_event_stream_poller",
-                ACCOUNT_EVENT_POLL_INTERVAL_SECONDS,
+                account_event_poll_interval_seconds,
             ),
             (
                 resources.api_alert_checks.check_watcher_heartbeats,

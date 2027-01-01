@@ -41,7 +41,6 @@ lazy from app.cli_commands.treasury_commands import (
 lazy from app.lifespan.cli_resources_opener import open_cli_database
 lazy from app.payments.accounts.account_passkey_service import AccountPasskeyService
 lazy from app.payments.accounts.service import AccountService
-lazy from app.payments.chain_watcher.configuration import HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER
 lazy from app.payments.chain_watcher.enums import HostOperatorAlertKind, OperatorAlertOutcome
 lazy from app.payments.chain_watcher.operator_alert_recorder import OperatorAlertRecorder
 lazy from app.payments.invoices.configuration import read_invoice_settings
@@ -274,7 +273,13 @@ def reconcile_command(
         raise typer.Exit(1)
 
 
-async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str | None) -> bool:
+async def record_host_operator_alert(
+    kind: HostOperatorAlertKind,
+    *,
+    detail: str | None,
+    # The host's backup timer fires hourly (RandomizedDelaySec=5m), and a hung run (TimeoutStartSec=1h) holds the next.
+    host_operator_alert_problem_cleared_after: timedelta = timedelta(hours=3),
+) -> bool:
     """Record the alert, with Postgres only; False when no operator account exists to record it on."""
     message = HOST_OPERATOR_ALERT_MESSAGES[kind]
     finding = ReconciliationFinding(
@@ -291,7 +296,7 @@ async def record_host_operator_alert(kind: HostOperatorAlertKind, *, detail: str
             public_base_url=resources.public_base_url,
             chains_service=resources.chains_service,
         ).record_new_findings(
-            [finding], chain_key=None, problem_cleared_after=HOST_OPERATOR_ALERT_PROBLEM_CLEARED_AFTER
+            [finding], chain_key=None, problem_cleared_after=host_operator_alert_problem_cleared_after
         )
     if outcome == OperatorAlertOutcome.NOTHING_DUE:
         typer.echo(f"{kind.value}: already alerted and still open, no reminder due")

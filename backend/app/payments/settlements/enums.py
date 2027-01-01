@@ -17,10 +17,6 @@ class OperationKind(StrEnum):
     STATIC_DEPOSIT_SWEEP = "static_deposit_sweep"
 
 
-# The operator keys' own operations: no invoice, no static deposit address, no effect elsewhere.
-KEY_OPERATION_KINDS = frozenset(
-    {OperationKind.TOP_UP, OperationKind.TREASURY_RETURN, OperationKind.TREASURY_SAFE_CREATION}
-)
 # The factory's ``sweepToDestination``, for an invoice's deposit or a static deposit address.
 DEPOSIT_SWEEP_KINDS = frozenset({OperationKind.SWEEP, OperationKind.STATIC_DEPOSIT_SWEEP})
 
@@ -43,8 +39,6 @@ ACTIVE_STATUSES = frozenset(
 )
 # Not signed yet: its first attempt may still be signed.
 SIGNING_STATUSES = frozenset({OperationStatus.PENDING, OperationStatus.WAITING_FOR_FLOAT})
-# Signed: its nonce is taken, and it may still mine or be reorged out.
-SIGNED_STATUSES = frozenset({OperationStatus.BROADCAST, OperationStatus.MINED})
 # Active, without a refund that waits for float on purpose.
 UNRESOLVED_SENDING_STATUSES = frozenset({OperationStatus.PENDING, OperationStatus.BROADCAST, OperationStatus.MINED})
 # The refunds the owner may end by hand: an unproven end, and one waiting for float that may never be sendable (a

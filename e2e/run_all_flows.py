@@ -32,7 +32,6 @@ import uvloop
 
 IMAGE = "pay-7331-backend:e2e-lanes"
 CACHE_NAME = "pay-7331-e2e-fork-state-cache"
-LANE_START_INTERVAL_SECONDS = 1
 # How long the longer scenarios take; any other is short. Only the dealing depends on it.
 LONG_SCENARIO_SECONDS = {
     "scenario_watcher_silence_alerts_the_operator": 130,
@@ -282,7 +281,12 @@ class AllFlowsRun:
         return sum(LONG_SCENARIO_SECONDS.get(name, SHORT_SCENARIO_SECONDS) for name in scenario_names)
 
     async def run_lanes(
-        self, flows: list[LaneFlow], *, shared_environment: dict[str, str], in_quiet_network: bool
+        self,
+        flows: list[LaneFlow],
+        *,
+        shared_environment: dict[str, str],
+        in_quiet_network: bool,
+        lane_start_interval_seconds: int = 1,
     ) -> dict[str, dict[str, object]]:
         """The longest first, and a little apart, so the first anvil has filled the cache before the last one asks."""
         flows = sorted(flows, key=lambda flow: self.estimate_seconds(flow.scenario_names), reverse=True)
@@ -290,7 +294,7 @@ class AllFlowsRun:
             tasks = {}
             for number, flow in enumerate(flows, start=1):
                 if number > 1:
-                    await asyncio.sleep(LANE_START_INTERVAL_SECONDS)
+                    await asyncio.sleep(lane_start_interval_seconds)
                 lane = ParallelFlowLane(
                     number, flow=flow, scratch_folder=self.scratch_folder, shared_environment=shared_environment,
                     in_quiet_network=in_quiet_network,

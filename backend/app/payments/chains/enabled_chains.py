@@ -26,9 +26,6 @@ from app.payments.chains.models import (
 CHAINS_FILE = Path(__file__).resolve().parents[3] / "chains.toml"
 SUPPORTED_FINALITY_TAG = "finalized"
 MONERO_ASSET_SYMBOL = "XMR"
-MONERO_ASSET_DECIMALS = 12
-MINIMUM_MONERO_NODE_OPERATORS = 2
-MINIMUM_RPC_PROVIDERS = 2
 
 
 def is_private_or_encrypted(node_url: str) -> bool:
@@ -121,22 +118,27 @@ def read_evm_chain(
     return chain
 
 
-def raise_if_nodes_cannot_confirm_money(chain: EVMChainConfiguration) -> None:
+def raise_if_nodes_cannot_confirm_money(chain: EVMChainConfiguration, *, minimum_rpc_providers: int = 2) -> None:
     variable_name = f"PAY_TRUSTED_RPC_URLS_{chain.key.upper()}"
     # Named by position, never by text: a URL may carry a key.
     for position, trusted_rpc_url in enumerate(chain.trusted_rpc_urls, start=1):
         if not is_private_or_encrypted(trusted_rpc_url):
             raise ValueError(f"{variable_name}: entry {position} needs https, or a host on a private network")
     providers = {find_rpc_provider(rpc_url) for rpc_url in chain.rpc_urls}
-    if not chain.trusted_rpc_urls and len(providers) < MINIMUM_RPC_PROVIDERS:
+    if not chain.trusted_rpc_urls and len(providers) < minimum_rpc_providers:
         raise ValueError(
-            f"chains.{chain.key}: RPC URLs must come from at least {MINIMUM_RPC_PROVIDERS} providers, or name your "
+            f"chains.{chain.key}: RPC URLs must come from at least {minimum_rpc_providers} providers, or name your "
             f"own node in {variable_name}"
         )
 
 
 def read_monero_chain(
-    chain_key: str, *, table: dict[str, object], overrides: ChainEnvironmentOverrides
+    chain_key: str,
+    *,
+    table: dict[str, object],
+    overrides: ChainEnvironmentOverrides,
+    monero_asset_decimals: int = 12,
+    minimum_monero_node_operators: int = 2,
 ) -> MoneroChainConfiguration:
     nodes_override = read_monero_nodes_override(
         chain_key, joined_nodes=overrides.monero_nodes, network=table.get("network")
@@ -155,12 +157,12 @@ def read_monero_chain(
             "sequencer_uptime_feed": checksum_or_none(table.get("sequencer_uptime_feed")),
         }
     )
-    if not trusted_nodes and len({node.operator for node in chain.nodes}) < MINIMUM_MONERO_NODE_OPERATORS:
-        raise ValueError(f"chains.{chain_key}: nodes must come from at least {MINIMUM_MONERO_NODE_OPERATORS} operators")
+    if not trusted_nodes and len({node.operator for node in chain.nodes}) < minimum_monero_node_operators:
+        raise ValueError(f"chains.{chain_key}: nodes must come from at least {minimum_monero_node_operators} operators")
     if len(chain.assets) != 1 or chain.assets[0].symbol != MONERO_ASSET_SYMBOL:
         raise ValueError(f"chains.{chain_key}: the one asset of a Monero chain is {MONERO_ASSET_SYMBOL}")
-    if chain.assets[0].decimals != MONERO_ASSET_DECIMALS or chain.assets[0].token_address is not None:
-        raise ValueError(f"chains.{chain_key}: {MONERO_ASSET_SYMBOL} has {MONERO_ASSET_DECIMALS} decimals, no token")
+    if chain.assets[0].decimals != monero_asset_decimals or chain.assets[0].token_address is not None:
+        raise ValueError(f"chains.{chain_key}: {MONERO_ASSET_SYMBOL} has {monero_asset_decimals} decimals, no token")
     if not chain.price_rpc_urls:
         raise ValueError(f"chains.{chain_key}: a Monero chain is priced over price_rpc_urls")
     if chain.confirmations_final < 1:

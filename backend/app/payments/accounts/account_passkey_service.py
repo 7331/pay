@@ -20,8 +20,6 @@ from app.payments.accounts.tables import AccountPasskey, AccountPasskeyEnrollmen
 
 logger = structlog.get_logger(__name__)
 
-PASSKEY_ENROLLMENT_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
-
 
 class AccountPasskeyService:
     def __init__(self, account_service: AccountService) -> None:
@@ -179,13 +177,19 @@ class AccountPasskeyService:
         # The token is in the URL's fragment, which browsers never send, so no access log has it.
         return SecretStr(f"{self.account_service.expected_origin}/enroll-passkey#{token}")
 
-    async def find_usable_link(self, token: SecretStr, *, lock: bool) -> AccountPasskeyEnrollmentLink:
+    async def find_usable_link(
+        self,
+        token: SecretStr,
+        *,
+        lock: bool,
+        passkey_enrollment_token_pattern: re.Pattern[str] = re.compile(r"[A-Za-z0-9_-]{43}"),
+    ) -> AccountPasskeyEnrollmentLink:
         token_text = token.get_secret_value()
         enrollment_link = (
             await self.repository.find_passkey_enrollment_link(
                 self.account_service.hash_secret_token(token_text), lock=lock
             )
-            if PASSKEY_ENROLLMENT_TOKEN_PATTERN.fullmatch(token_text)
+            if passkey_enrollment_token_pattern.fullmatch(token_text)
             else None
         )
         if enrollment_link is None:

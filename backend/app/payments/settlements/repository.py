@@ -10,8 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.payments.settlements.enums import (
     ACTIVE_STATUSES,
-    KEY_OPERATION_KINDS,
-    SIGNED_STATUSES,
     UNRESOLVED_SENDING_STATUSES,
     OperationFailureReason,
     OperationKind,
@@ -378,12 +376,18 @@ class SettlementRepository:
         )
         return dict(rows.tuples().all())
 
-    async def list_addresses_with_signed_operations(self, chain_key: str) -> set[str]:
+    async def list_addresses_with_signed_operations(
+        self,
+        chain_key: str,
+        *,
+        # Signed: its nonce is taken, and it may still mine or be reorged out.
+        signed_statuses: frozenset[OperationStatus] = frozenset({OperationStatus.BROADCAST, OperationStatus.MINED}),
+    ) -> set[str]:
         """The keys with a transaction that is not final yet."""
         return set(
             await self.session.scalars(
                 select(OutgoingOperation.operator_address).where(
-                    OutgoingOperation.chain_key == chain_key, OutgoingOperation.status.in_(SIGNED_STATUSES)
+                    OutgoingOperation.chain_key == chain_key, OutgoingOperation.status.in_(signed_statuses)
                 )
             )
         )
@@ -394,13 +398,17 @@ class SettlementRepository:
         *,
         statuses: Collection[OperationStatus],
         updated_since: datetime | None = None,
+        # The operator keys' own operations: no invoice, no static deposit address, no effect elsewhere.
+        key_operation_kinds: frozenset[OperationKind] = frozenset(
+            {OperationKind.TOP_UP, OperationKind.TREASURY_RETURN, OperationKind.TREASURY_SAFE_CREATION}
+        ),
     ) -> list[OutgoingOperation]:
         """Top-ups, treasury returns and Safe creations (no invoice) in ``statuses``."""
         statement = (
             select(OutgoingOperation)
             .where(
                 OutgoingOperation.chain_key == chain_key,
-                OutgoingOperation.kind.in_(KEY_OPERATION_KINDS),
+                OutgoingOperation.kind.in_(key_operation_kinds),
                 OutgoingOperation.status.in_(statuses),
             )
             .order_by(OutgoingOperation.id)

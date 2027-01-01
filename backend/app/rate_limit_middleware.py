@@ -71,13 +71,6 @@ PUBLIC_WRITE_PATHS = frozenset(
     }
 )
 
-# The id-bearing paths below are matched by the route's shape, any one path segment where the id goes, never by the id's
-# format: the route takes what its parameter coerces (pydantic's lax int takes `+5`, `5.0`, `5_0` and, URL-decoded,
-# `%205`), so a format check here would let such a spelling reach the route uncounted.
-# POST /api/v1/account/passkeys/{id}/deletion-options and /deletion: a fresh passkey check's two steps.
-ACCOUNT_PASSKEY_DELETION_PATH_PATTERN = re.compile(r"/api/v1/account/passkeys/[^/]+/(deletion-options|deletion)")
-# POST /api/v1/account/webhook/deliveries/{id}/resend posts to someone else's server, like a test event.
-ACCOUNT_WEBHOOK_RESEND_PATH_PATTERN = re.compile(r"/api/v1/account/webhook/deliveries/[^/]+/resend")
 
 # The creations an API token's per-account create budget counts.
 API_TOKEN_CREATION_PATHS = frozenset(
@@ -154,12 +147,27 @@ class RateLimitRequestsMiddleware:
             budgets.append((f"invoice_export:{client_hash}", INVOICE_EXPORTS_PER_WINDOW))
         return budgets
 
-    def is_public_write_path(self, path: str) -> bool:
+    def is_public_write_path(
+        self,
+        path: str,
+        *,
+        # The id-bearing paths below are matched by the route's shape, any one path segment where the id goes, never by the id's
+        # format: the route takes what its parameter coerces (pydantic's lax int takes `+5`, `5.0`, `5_0` and, URL-decoded,
+        # `%205`), so a format check here would let such a spelling reach the route uncounted.
+        # POST /api/v1/account/passkeys/{id}/deletion-options and /deletion: a fresh passkey check's two steps.
+        account_passkey_deletion_path_pattern: re.Pattern[str] = re.compile(
+            r"/api/v1/account/passkeys/[^/]+/(deletion-options|deletion)"
+        ),
+        # POST /api/v1/account/webhook/deliveries/{id}/resend posts to someone else's server, like a test event.
+        account_webhook_resend_path_pattern: re.Pattern[str] = re.compile(
+            r"/api/v1/account/webhook/deliveries/[^/]+/resend"
+        ),
+    ) -> bool:
         return (
             path.startswith("/api/v1/public/")
             or path in PUBLIC_WRITE_PATHS
-            or ACCOUNT_PASSKEY_DELETION_PATH_PATTERN.fullmatch(path) is not None
-            or ACCOUNT_WEBHOOK_RESEND_PATH_PATTERN.fullmatch(path) is not None
+            or account_passkey_deletion_path_pattern.fullmatch(path) is not None
+            or account_webhook_resend_path_pattern.fullmatch(path) is not None
         )
 
     async def find_api_token_account_id(self, request: Request, *, resources: APIResources) -> int | None:

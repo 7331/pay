@@ -26,8 +26,6 @@ from app.payments.account_webhooks.webhook_url_checker import WebhookURLChecker
 # Unknown Webhook, Invalid Webhook Token (opcodes-and-status-codes.mdx, "JSON Error Codes"). A tuple, not a set: the
 # code is whatever JSON value Discord sent, and a list or an object cannot be looked up in a set.
 DISCORD_WEBHOOK_GONE_CODES = (10015, 50027)
-# The answers Discord counts toward its invalid request limit (rate-limits.mdx), but a 429 scoped `shared`.
-INVALID_REQUEST_STATUSES = frozenset({401, 403, 429})
 # Bounds on a wait Discord names: at least a second, at most an hour (a longer one is retried after an hour and is
 # told again); a 429 that names none waits the shortest.
 MINIMUM_RATE_LIMIT_WAIT_SECONDS = 1.0
@@ -179,7 +177,14 @@ class AccountDiscordMessageSender:
         wait_seconds = self.read_wait_seconds(response.headers.get("X-RateLimit-Reset-After"))
         return wait_seconds if wait_seconds is not None else MINIMUM_RATE_LIMIT_WAIT_SECONDS
 
-    def read_discord_answer(self, response: httpx.Response, *, receiver_host: str) -> DiscordMessageAnswer:
+    def read_discord_answer(
+        self,
+        response: httpx.Response,
+        *,
+        receiver_host: str,
+        # The answers Discord counts toward its invalid request limit (rate-limits.mdx), but a 429 scoped `shared`.
+        invalid_request_statuses: frozenset[int] = frozenset({401, 403, 429}),
+    ) -> DiscordMessageAnswer:
         """One answer's outcome, when the account's next message may go, and whether it counts as an invalid request or
         pauses every send (a global or unexplained 429); the caller tells Redis."""
         answered_at = datetime.now(UTC)
@@ -193,7 +198,7 @@ class AccountDiscordMessageSender:
                 ),
             )
         counts_as_invalid_request = (
-            status_code in INVALID_REQUEST_STATUSES and response.headers.get("X-RateLimit-Scope") != "shared"
+            status_code in invalid_request_statuses and response.headers.get("X-RateLimit-Scope") != "shared"
         )
         body = self.read_error_body(response)
         if status_code == HTTPStatus.TOO_MANY_REQUESTS:

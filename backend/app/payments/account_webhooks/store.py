@@ -14,7 +14,6 @@ from app.infrastructure.redis.client import build_redis_key
 
 logger = structlog.get_logger(__name__)
 
-INVALID_DISCORD_REQUEST_WINDOW_SECONDS = 600
 DISCORD_SENDS_PAUSED_KEY = build_redis_key("account_webhooks", "v1", "discord_sends_paused")
 
 
@@ -44,19 +43,19 @@ class DiscordSendPauseStore:
             return
         logger.warning("Every account's Discord sends paused", reason=reason, pause_seconds=round(pause_seconds))
 
-    async def count_invalid_discord_request(self) -> None:
+    async def count_invalid_discord_request(self, *, invalid_discord_request_window_seconds: int = 600) -> None:
         """Counts one 401, 403 or unshared 429; the count reaching the budget pauses sends until the window ends."""
         now = datetime.now(UTC).timestamp()
-        window_index = int(now // INVALID_DISCORD_REQUEST_WINDOW_SECONDS)
+        window_index = int(now // invalid_discord_request_window_seconds)
         key = self.build_invalid_discord_requests_key(window_index)
         try:
             async with self.client.pipeline(transaction=True) as pipeline:
                 pipeline.incr(key)
-                pipeline.expire(key, INVALID_DISCORD_REQUEST_WINDOW_SECONDS)
+                pipeline.expire(key, invalid_discord_request_window_seconds)
                 invalid_request_count, _expire_set = await pipeline.execute()
         except RedisError, TimeoutError:
             logger.warning("Discord send pauses could not reach Redis; sends go on unpaused", step="count")
             return
         if int(invalid_request_count) >= 2000:
-            window_end = (window_index + 1) * INVALID_DISCORD_REQUEST_WINDOW_SECONDS
+            window_end = (window_index + 1) * invalid_discord_request_window_seconds
             await self.pause_discord_sending(pause_seconds=window_end - now, reason="invalid_request_budget")

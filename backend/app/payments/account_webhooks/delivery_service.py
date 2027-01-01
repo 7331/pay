@@ -52,7 +52,6 @@ from app.payments.invoices.wiring_models import InvoiceWiring
 
 logger = structlog.get_logger(__name__)
 
-EVENTS_PER_CLAIM = 200
 DISCORD_MESSAGES_PER_PASS = 20
 # Twice the longest a pass keeps a delivery out (60 s), so a lease never ends while its attempt is still out or before
 # its outcome is recorded.
@@ -168,7 +167,7 @@ class AccountWebhookDeliveryService:
                     if not attempt_task.done()
                 }
 
-    async def queue_account_event_deliveries(self) -> bool:
+    async def queue_account_event_deliveries(self, *, events_per_claim: int = 200) -> bool:
         """Queues the webhook and Discord messages of new account events. True when it took a full batch, so more may be
         waiting."""
         async with self.session_factory() as session, session.begin():
@@ -176,14 +175,14 @@ class AccountWebhookDeliveryService:
                 session, public_base_url=self.wiring.public_base_url, chains_service=self.wiring.chains_service
             )
             claimed_event_count, account_events = await account_event_service.claim_account_events_for_webhooks(
-                limit=EVENTS_PER_CLAIM
+                limit=events_per_claim
             )
             if account_events:
                 account_webhook_service = self.build_account_webhook_service(session)
                 # Endpoint rows are locked first, then Discord rows.
                 await account_webhook_service.queue_webhook_deliveries(account_events)
                 await account_webhook_service.queue_discord_messages(account_events)
-        return claimed_event_count == EVENTS_PER_CLAIM
+        return claimed_event_count == events_per_claim
 
     async def deliver_account_discord_messages(self) -> bool:
         """One Discord pass. False when it took a full batch, so the loop runs the next at once."""
