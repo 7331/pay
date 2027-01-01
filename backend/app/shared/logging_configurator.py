@@ -86,8 +86,6 @@ def configure_logging(log_level: str) -> None:
     for name in (
         "sqlalchemy.engine",
         "watchfiles",
-        "httpx",
-        "httpcore",
         "httpx2",
         "httpcore2",
         "asyncio",

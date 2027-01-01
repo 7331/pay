@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from coingecko_mobile_api.client import CoinGeckoClient
 from fastapi import HTTPException
-import httpx
+import httpx2
 
 from app.payments.chains.coin_logo_service import CoinLogoService, find_image_media_type
 from app.payments.chains.enabled_chains import read_switched_off_chains
@@ -17,10 +17,10 @@ class CoinLogoTests(IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.png_image = b"\x89PNG\r\n\x1a\nlogo"
         self.logo_url = "https://coin-images.coingecko.com/coins/images/1/large/coin.png"
-        self.image_response = httpx.Response(200, content=self.png_image)
+        self.image_response = httpx2.Response(200, content=self.png_image)
         self.requested_urls: list[str] = []
-        self.http_client = httpx.AsyncClient(
-            transport=httpx.MockTransport(self.answer),
+        self.http_client = httpx2.AsyncClient(
+            transport=httpx2.MockTransport(self.answer),
             base_url="https://mobile-api.coingecko.com",
             follow_redirects=True,
         )
@@ -46,7 +46,7 @@ class CoinLogoTests(IsolatedAsyncioTestCase):
         self.redis_values[key] = value
         return True
 
-    def answer(self, request: httpx.Request) -> httpx.Response:
+    def answer(self, request: httpx2.Request) -> httpx2.Response:
         self.requested_urls.append(str(request.url))
         return self.image_response
 
@@ -65,7 +65,7 @@ class CoinLogoTests(IsolatedAsyncioTestCase):
         self.fetch_coin.assert_not_awaited()
 
     async def test_a_failed_fetch_is_not_repeated_at_once(self) -> None:
-        self.fetch_coin.side_effect = httpx.ConnectError("down")
+        self.fetch_coin.side_effect = httpx2.ConnectError("down")
         await self.check_status("usd-coin", expected_status=503)
         await self.check_status("usd-coin", expected_status=503)
         self.fetch_coin.assert_awaited_once()
@@ -85,9 +85,9 @@ class CoinLogoTests(IsolatedAsyncioTestCase):
 
     async def test_a_redirect_a_page_and_a_huge_file_are_no_logo(self) -> None:
         for image_response in (
-            httpx.Response(302, headers={"Location": "https://example.com/coin.png"}),
-            httpx.Response(200, content=b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
-            httpx.Response(200, content=self.png_image + bytes(600 * 1024)),
+            httpx2.Response(302, headers={"Location": "https://example.com/coin.png"}),
+            httpx2.Response(200, content=b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+            httpx2.Response(200, content=self.png_image + bytes(600 * 1024)),
         ):
             with self.subTest(status=image_response.status_code):
                 self.image_response = image_response

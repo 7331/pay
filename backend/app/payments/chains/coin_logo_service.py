@@ -3,7 +3,7 @@ from http import HTTPStatus
 
 from coingecko_mobile_api.client import CoinGeckoClient
 from fastapi import HTTPException
-import httpx
+import httpx2
 from pydantic import ValidationError
 from redis.asyncio import Redis
 import structlog
@@ -65,7 +65,7 @@ class CoinLogoService:
                 developer_data=False,
             )
             logo = await self.download_image(coin.image.large)
-        except (httpx.HTTPError, httpx.InvalidURL, ValidationError) as error:
+        except (httpx2.HTTPError, httpx2.InvalidURL, ValidationError) as error:
             logger.warning("CoinGecko did not give a coin's logo", coingecko_id=coingecko_id, error=repr(error)[:300])
             return None
         if logo is None or find_image_media_type(logo) is None:
@@ -76,7 +76,7 @@ class CoinLogoService:
     async def download_image(self, image_url: str) -> bytes | None:
         """None for an address outside CoinGecko or a file above 512 KB. The address comes from their reply, so it is not
         followed anywhere else, by a redirect either."""
-        url = httpx.URL(image_url)
+        url = httpx2.URL(image_url)
         if url.scheme != "https" or not url.host.endswith(".coingecko.com"):
             return None
         content = b""
