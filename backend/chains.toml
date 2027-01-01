@@ -49,7 +49,7 @@
 # `PAY_TREASURY_SAFE_ADDRESS_<CHAIN>` overrides it), `allowance_module_address` (Safe's Allowance Module v0.1.1; empty
 # where it is not deployed, and then no treasury can be set), the Safe v1.4.1 deployment the treasury CLI builds on
 # (`safe_singleton_address` SafeL2, `safe_proxy_factory_address`, `safe_fallback_handler_address`
-# CompatibilityFallbackHandler, `safe_multi_send_call_only_address`), and `top_ups`: per key role (`refund`: the
+# CompatibilityFallbackHandler), and `top_ups`: per key role (`refund`: the
 # refund key, float and refund gas; `sweeper`: each sweeper key, gas only) and `asset_symbol`, `low_amount` (below it
 # the watcher pulls a top-up), `target_amount` (what a top-up fills up to) and `daily_allowance_amount` (the
 # allowance `treasury setup-transactions` sets per key, reset every 1440 minutes), all decimal strings in token units.
@@ -165,7 +165,6 @@ allowance_module_address = "0xAA46724893dedD72658219405185Fb0Fc91e091C"
 safe_singleton_address = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762"
 safe_proxy_factory_address = "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67"
 safe_fallback_handler_address = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99"
-safe_multi_send_call_only_address = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"
 # A sweep costs about 0.03 to 0.06 POL at 2026-10-09 fees, a POL refund 0.005: 1 POL is tens of sweeps. The refund
 # key's float must hold at least one minimum refund (`PAY_MINIMUM_REFUND_USD`, 1 USD) in each coin, or such a refund
 # waits for float for ever: 2 POL (about 0.20 USD) never could (2026-10-14). Sized for a small treasury:
@@ -235,8 +234,7 @@ allowance_module_address = "0xAA46724893dedD72658219405185Fb0Fc91e091C"
 safe_singleton_address = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762"
 safe_proxy_factory_address = "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67"
 safe_fallback_handler_address = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99"
-safe_multi_send_call_only_address = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"
-# Larger than `polygon`'s, as e2e/operator_key_scenarios.py expects; the e2e run sets PAY_TREASURY_SAFE_ADDRESS_LOCAL_FORK
+# Larger than `polygon`'s, as e2e/scenarios/operator_key_scenarios.py expects; the e2e run sets PAY_TREASURY_SAFE_ADDRESS_LOCAL_FORK
 # to the Safe it makes.
 top_ups = [
     { role = "sweeper", asset_symbol = "POL", low_amount = "1", target_amount = "3", daily_allowance_amount = "10" },
@@ -334,14 +332,13 @@ assets = [
 treasury_safe_address = ""
 # Safe's Allowance Module v0.1.1 lists 42161 at this address
 # (https://github.com/safe-global/safe-modules-deployments, src/assets/allowance-module/v0.1.1/allowance-module.json),
-# and Safe v1.4.1 lists 42161 as "canonical" for SafeL2, the proxy factory, the fallback handler and MultiSendCallOnly
+# and Safe v1.4.1 lists 42161 as "canonical" for SafeL2, the proxy factory and the fallback handler
 # (https://github.com/safe-global/safe-deployments, src/assets/v1.4.1): the same addresses as on Polygon, each with code
 # on Arbitrum One (eth_getCode, 2026-10-14).
 allowance_module_address = "0xAA46724893dedD72658219405185Fb0Fc91e091C"
 safe_singleton_address = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762"
 safe_proxy_factory_address = "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67"
 safe_fallback_handler_address = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99"
-safe_multi_send_call_only_address = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"
 # The refund key keeps 0.003 ETH (about 7 USD, a few hundred refunds' gas) and 10 of each stablecoin;
 # its low marks cover a minimum refund (1 USD) in each coin with room for ETH to halve. A sweeper's gas is a fraction of
 # a cent.
@@ -394,8 +391,7 @@ allowance_module_address = "0xAA46724893dedD72658219405185Fb0Fc91e091C"
 safe_singleton_address = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762"
 safe_proxy_factory_address = "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67"
 safe_fallback_handler_address = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99"
-safe_multi_send_call_only_address = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"
-# The Polygon fork's top-ups, the same numbers in ETH, as e2e/operator_key_scenarios.py expects; the e2e run sets
+# The Polygon fork's top-ups, the same numbers in ETH, as e2e/scenarios/operator_key_scenarios.py expects; the e2e run sets
 # PAY_TREASURY_SAFE_ADDRESS_LOCAL_ARBITRUM_FORK to the Safe it makes.
 top_ups = [
     { role = "sweeper", asset_symbol = "ETH", low_amount = "1", target_amount = "3", daily_allowance_amount = "10" },

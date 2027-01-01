@@ -115,7 +115,7 @@ def register_exception_handlers(application: FastAPI) -> None:
 
 def build_application() -> FastAPI:
     configure_logging(LoggingSettings().log_level)
-    # The OpenAPI document is not served; tools/dump_openapi.py writes it out.
+    # The OpenAPI document is not served; app/openapi_contract.py writes it out.
     application = FastAPI(
         title="pay-7331",
         lifespan=run_lifespan,

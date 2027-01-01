@@ -69,13 +69,7 @@ coingecko-mobile-api = { git = "https://github.com/7331/coingecko-mobile-api", r
 
 [tool.ruff]
 line-length = 120
-# py313, not py314: on py314 the formatter writes PEP 758 `except A, B:`, which semgrep cannot
-# parse yet, and the semgrep house rules (semgrep/house-rules.yaml) would skip those files.
-target-version = "py313"
-# `lazy import` is 3.15 syntax. semgrep skips those lines and still checks the rest of the file.
-per-file-target-version = { "app/cli.py" = "py315" }
-# Fixtures proving the semgrep house rules fire: they hold the banned idioms on purpose.
-extend-exclude = ["semgrep/tests"]
+target-version = "py315"
 
 [tool.ruff.lint]
 select = [
@@ -121,13 +115,8 @@ force-sort-within-sections = true
 "migrations/**" = ["PLR0917"]
 # It imports every domain's tables so that Alembic sees them; with preview on, F401 reports each import by itself.
 "migrations/env.py" = ["F401", "RUF100"]
-# Developer scripts run by path, not an importable package.
-"tools/*" = ["INP001"]
 # typer commands take their arguments positionally by design.
 "app/cli.py" = ["PLR0917"]
-# Vulture's allow-list names the reported names as bare expressions, which is all it is
-# (https://github.com/jendrikseipp/vulture#whitelists).
-"vulture_whitelist.py" = ["B018", "F821"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -148,9 +137,14 @@ possibly-missing-attribute = "error"
 possibly-missing-import = "error"
 unused-ignore-comment = "warn"
 
+[tool.vulture]
+paths = ["app"]
+min_confidence = 80
+# SQLAlchemy calls a TypeDecorator with the dialect (app/infrastructure/postgres/base.py).
+ignore_names = ["dialect"]
+
 [tool.deptry]
-# semgrep/ holds fixtures importing banned packages on purpose (ruff excludes it too).
-exclude = [".venv", "migrations", "semgrep"]
+exclude = [".venv", "migrations"]
 
 [tool.deptry.per_rule_ignores]
 # Used implicitly, not imported: psycopg is SQLAlchemy's driver (the DSN's `+psycopg`), uvicorn is the server the

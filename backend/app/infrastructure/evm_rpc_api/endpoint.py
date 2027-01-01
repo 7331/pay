@@ -179,7 +179,7 @@ class EVMRPCEndpoint:
         else:
             try:
                 seconds = int((parsedate_to_datetime(text) - datetime.now(UTC)).total_seconds())
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return default_pause_seconds
         # A Retry-After further out than this is capped: the endpoint is tried again then and can set itself aside anew.
         return max(1, min(seconds, 600))
@@ -434,7 +434,7 @@ class EVMRPCEndpoint:
         reply: dict[str, object] | None = None
         try:
             reply = reply_parser.read_object(from_json(body))
-        except (ValueError, httpx.RemoteProtocolError):
+        except ValueError, httpx.RemoteProtocolError:
             reply = None
         if reply is None:
             if status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:

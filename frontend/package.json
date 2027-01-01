@@ -9,7 +9,7 @@
     "lint": "oxlint && eslint src vite.config.ts && depcruise --config .dependency-cruiser.mjs src",
     "typecheck": "tsc -b",
     "check:unused": "knip",
-    "generate:api-types": "mkdir -p node_modules/.tmp && uv run --locked --project ../backend python ../backend/tools/dump_openapi.py node_modules/.tmp/openapi.json && openapi-typescript node_modules/.tmp/openapi.json --output src/lib/generated/api_schema.ts"
+    "generate:api-types": "mkdir -p node_modules/.tmp && uv run --locked --directory ../backend python -m app.openapi_contract ../frontend/node_modules/.tmp/openapi.json && openapi-typescript node_modules/.tmp/openapi.json --output src/lib/generated/api_schema.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

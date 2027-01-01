@@ -65,7 +65,6 @@ class TreasuryConfiguration(BaseModel):
     safe_singleton_address: str
     safe_proxy_factory_address: str
     safe_fallback_handler_address: str
-    safe_multi_send_call_only_address: str
     top_up_rules: list[TopUpRule]
 
 

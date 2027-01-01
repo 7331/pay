@@ -11,8 +11,8 @@
 # The `local-arbitrum-chain` profile adds a second anvil, `anvil-arbitrum`, an Arbitrum One fork of its own VM beside the
 # Polygon one (the two-chain stack of e2e/fork_stack.py, `PAY_E2E_FORK_CHAIN=mixed`), on 127.0.0.1:${PAY_ANVIL_ARBITRUM_PORT}.
 #
-# The `monero` profile adds the Monero scanner sidecar (xmr-scanner/), which needs PAY_INVOICE_SALT_SEED in .env.
-# The `monero-node` profile adds a Monero mainnet node of your own (monero-node/). Optional: public nodes do without it.
+# The `monero` profile adds the Monero scanner sidecar (monero/scanner/), which needs PAY_INVOICE_SALT_SEED in .env.
+# The `monero-node` profile adds a Monero mainnet node of your own (monero/node/). Optional: public nodes do without it.
 name: pay-7331
 
 x-application: &application
@@ -140,7 +140,7 @@ services:
   # The Python API reaches it at http://xmr-scanner:8750 on `internal`; no host port.
   xmr-scanner:
     profiles: [monero]
-    build: { context: xmr-scanner }
+    build: { context: monero/scanner }
     image: ${PAY_XMR_SCANNER_IMAGE:-pay-7331-xmr-scanner:local}
     environment:
       DATABASE_URL: postgresql://pay:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/pay
@@ -175,7 +175,7 @@ services:
   # (https://docs.getmonero.org/running-node/monerod-systemd/). No host port, so it has outgoing peers only.
   monerod:
     profiles: [monero-node]
-    build: { context: monero-node }
+    build: { context: monero/node }
     image: ${PAY_MONERO_NODE_IMAGE:-pay-7331-monero-node:local}
     # The unrestricted RPC stays on the container's loopback, for the healthcheck; the scanner gets the restricted one.
     command:

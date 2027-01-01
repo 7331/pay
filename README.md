@@ -54,9 +54,9 @@ uvx pre-commit run --hook-stage pre-push --all-files   # every check
 | `backend/` | API, chain watcher and command line |
 | `frontend/` | Website |
 | `contracts/` | Deposit contracts |
-| `xmr-scanner/` | Monero scanner |
+| `monero/` | Monero scanner, and a Monero node of your own |
 | `sdk/python/` | Python SDK |
 | `e2e/` | End-to-end tests |
-| `deploy/` | Production |
+| `deploy/` | Production server and its backups |
 
 To report a security problem, see [SECURITY.md](SECURITY.md). The code is under the [MIT license](LICENSE).

@@ -56,8 +56,8 @@ back_up_postgres() {
   systemctl start pay-7331-backup.service || { echo "refusing: the $1 backup failed (journalctl -u pay-7331-backup)" >&2; exit 1; }
 }
 
-# The postgres service archives its WAL to R2 with these settings (deploy/write_postgres_wal_archive_settings.sh).
-"${repository_root}/deploy/write_postgres_wal_archive_settings.sh"
+# The postgres service archives its WAL to R2 with these settings (deploy/backup/write_postgres_wal_archive_settings.sh).
+"${repository_root}/deploy/backup/write_postgres_wal_archive_settings.sh"
 # --pull: a floating base tag (distroless, python) is refetched, so a cached base never keeps a since-distrusted root.
 "${compose[@]}" build --pull
 back_up_postgres pre-deploy

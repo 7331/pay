@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict
 
 
 class SafeCall(BaseModel):
-    """One call a Safe makes, with no value (a Transaction Builder entry, one leg of a MultiSendCallOnly batch)."""
+    """One call a Safe makes, with no value (a Transaction Builder entry)."""
 
     model_config = ConfigDict(frozen=True)
 

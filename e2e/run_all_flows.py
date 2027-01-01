@@ -18,16 +18,16 @@ import sys
 import tempfile
 
 from browser_flow import BrowserScenarios
-from command_runner import REPOSITORY_ROOT, CommandRunner
-from fork_stack import ForkStack
-from json_documents import JSONDocuments
-from payer_page_scenarios import PayerPageScenarios
 from polygon_fork_flow import PolygonForkScenarios
 from pydantic import BaseModel
-from quantity_link_page_scenarios import QuantityLinkPageScenarios
-from quiet_network import PortForwarder
-from refund_page_scenarios import RefundPageScenarios
-from settings_page_scenarios import SettingsPageScenarios
+from scenarios.payer_page_scenarios import PayerPageScenarios
+from scenarios.quantity_link_page_scenarios import QuantityLinkPageScenarios
+from scenarios.refund_page_scenarios import RefundPageScenarios
+from scenarios.settings_page_scenarios import SettingsPageScenarios
+from stack.command_runner import REPOSITORY_ROOT, CommandRunner
+from stack.fork_stack import ForkStack
+from stack.json_documents import JSONDocuments
+from stack.quiet_network import PortForwarder
 import uvloop
 
 IMAGE = "pay-7331-backend:e2e-lanes"
@@ -122,7 +122,7 @@ class ParallelFlowLane:
             # Root needs no user namespace, and in one it could not signal a container's process, as a scenario does.
             user_namespace = [] if os.geteuid() == 0 else ["--map-root-user"]
             command_prefix = [
-                "unshare", *user_namespace, "--net", sys.executable, "e2e/quiet_network.py", socket_folder,
+                "unshare", *user_namespace, "--net", sys.executable, "e2e/stack/quiet_network.py", socket_folder,
                 ",".join(map(str, self.ports)),
             ]  # fmt: skip
             forwarder = PortForwarder(Path(socket_folder), ports=self.ports)
@@ -178,7 +178,7 @@ class ForkStateCacheContainer:
         await self.runner.run([
             "docker", "run", "-d", "--rm", "--name", self.container_name, "--network", self.network_name,
             "--env", f"FORK_STATE_CACHE_UPSTREAM_URLS={','.join(self.upstream_urls)}",
-            "--entrypoint", "python", self.image, "-c", (Path(__file__).parent / "fork_state_cache.py").read_text(),
+            "--entrypoint", "python", self.image, "-c", (Path(__file__).parent / "stack" / "fork_state_cache.py").read_text(),
         ])  # fmt: skip
         async with asyncio.timeout(READY_TIMEOUT_SECONDS):
             while not await self.read_counts():

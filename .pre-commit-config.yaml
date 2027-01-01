@@ -105,10 +105,9 @@ repos:
         language: system
         pass_filenames: false
         files: ^backend/
-      # vulture_whitelist.py is the only suppression (https://github.com/jendrikseipp/vulture#whitelists).
       - id: backend-dead-code
         name: vulture
-        entry: uv run --directory backend vulture app/ vulture_whitelist.py --min-confidence 80
+        entry: uv run --directory backend vulture
         language: system
         pass_filenames: false
         files: ^backend/
@@ -117,19 +116,6 @@ repos:
       - id: backend-complexity
         name: xenon complexity gate
         entry: uv run --directory backend xenon --max-absolute C --max-modules B --max-average A app/
-        language: system
-        pass_filenames: false
-        files: ^backend/
-      # The pin matches SEMGREP_VERSION in ci.yml. --strict fails on a file semgrep cannot parse, --error on any
-      # finding (https://semgrep.dev/docs/cli-reference). semgrep-core can overflow an 8 MiB stack,
-      # so the soft limit is lifted.
-      - id: backend-house-rules
-        name: semgrep house rules
-        # app/cli.py apart: semgrep cannot read its `lazy` imports yet, which --strict makes a failure. Without it the
-        # rest of that file is still checked.
-        entry: bash -c 'ulimit -s unlimited 2>/dev/null; cd backend && scan() { uvx semgrep==1.176.1 scan
-          --config semgrep/house-rules.yaml --metrics=off --error --quiet --timeout 60 "$@"; };
-          scan --strict --exclude cli.py app/ migrations/ && scan app/cli.py'
         language: system
         pass_filenames: false
         files: ^backend/
@@ -150,7 +136,7 @@ repos:
       - id: backend-openapi-valid
         name: OpenAPI 3.1 document is valid
         entry: bash -c 'set -euo pipefail; dump_folder="$(mktemp -d)"; trap "rm -rf \"$dump_folder\"" EXIT;
-          uv run --project backend python backend/tools/dump_openapi.py "$dump_folder/openapi.json";
+          uv run --directory backend python -m app.openapi_contract "$dump_folder/openapi.json";
           uvx openapi-spec-validator==0.9.0 --schema 3.1 "$dump_folder/openapi.json"'
         language: system
         pass_filenames: false

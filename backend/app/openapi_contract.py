@@ -1,11 +1,14 @@
 """Makes the OpenAPI document say what the server really sends. FastAPI documents a 422 we never send (we answer 400
 ``validation_error``) and knows nothing of the sign-in and rate limit errors. The document is not served:
-``tools/dump_openapi.py`` writes it to a file."""
+``python -m app.openapi_contract <path>`` writes it to a file."""
 
+from pathlib import Path
+import sys
 from typing import TypedDict
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
+from pydantic_core import to_json
 
 from app.payments.accounts.dependencies import find_optional_account_access
 from app.payments.accounts.service import SAFE_HTTP_METHODS
@@ -215,3 +218,21 @@ def install_openapi_contract(application: FastAPI) -> None:
         return openapi_schema
 
     application.openapi = generate_contract_openapi  # ty: ignore[invalid-assignment]  # FastAPI's override point
+
+
+def sort_keys_below(node: object) -> object:
+    match node:
+        case dict():
+            return {key: sort_keys_below(node[key]) for key in sorted(node)}
+        case list():
+            return [sort_keys_below(item) for item in node]
+        case _:
+            return node
+
+
+if __name__ == "__main__":
+    # Importing the app reads only the log level, so this needs no settings, database or network.
+    from app.main import app
+
+    # Sorted and indented, so two documents compare line by line.
+    Path(sys.argv[1]).write_bytes(to_json(sort_keys_below(app.openapi()), indent=2, ensure_ascii=True) + b"\n")

@@ -31,7 +31,7 @@ class MoneroScannerHealthService:
         return max((datetime.now(UTC) - moment).total_seconds(), 0.0)
 
     def get_maximum_tick_age_seconds(self, chain: MoneroChainConfiguration) -> float:
-        # The sidecar's own `ok` uses the same 3 poll intervals (xmr-scanner/src/chain_health.rs).
+        # The sidecar's own `ok` uses the same 3 poll intervals (monero/scanner/src/chain_health.rs).
         return 3 * chain.poll_interval_seconds
 
     def find_stale_tick_age_seconds(

@@ -31,14 +31,10 @@ IS_MODULE_ENABLED_SELECTOR = function_signature_to_4byte_selector("isModuleEnabl
 SETUP_SELECTOR = function_signature_to_4byte_selector(
     "setup(address[],uint256,address,bytes,address,address,uint256,address)"
 )
-EXEC_TRANSACTION_SELECTOR = function_signature_to_4byte_selector(
-    "execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)"
-)
 GET_OWNERS_SELECTOR = function_signature_to_4byte_selector("getOwners()")
 GET_THRESHOLD_SELECTOR = function_signature_to_4byte_selector("getThreshold()")
 CREATE_PROXY_WITH_NONCE_SELECTOR = function_signature_to_4byte_selector("createProxyWithNonce(address,bytes,uint256)")
 PROXY_CREATION_CODE_SELECTOR = function_signature_to_4byte_selector("proxyCreationCode()")
-MULTI_SEND_SELECTOR = function_signature_to_4byte_selector("multiSend(bytes)")
 
 
 def token_or_zero(token_address: str | None) -> str:
@@ -292,29 +288,3 @@ async def predict_safe_proxy_address(
     salt = keccak(keccak(initializer) + salt_nonce.to_bytes(32, "big"))
     address_hash = keccak(b"\xff" + bytes.fromhex(proxy_factory_address.removeprefix("0x")) + salt + keccak(init_code))
     return to_checksum_address(address_hash[-20:])
-
-
-def encode_multi_send(calls: list[SafeCall]) -> bytes:
-    """``multiSend`` of plain calls, packed as MultiSendCallOnly reads them."""
-    packed = b"".join(
-        # Enum.Operation (safe-smart-account v1.4.1, libraries/Enum.sol): Call 0, DelegateCall 1.
-        (0).to_bytes(1, "big")
-        + bytes.fromhex(call.to.removeprefix("0x"))
-        + (0).to_bytes(32, "big")
-        + len(call.data).to_bytes(32, "big")
-        + call.data
-        for call in calls
-    )
-    return MULTI_SEND_SELECTOR + encode(["bytes"], [packed])
-
-
-def encode_exec_transaction_by_sole_owner(*, to: str, data: bytes, owner_address: str) -> bytes:
-    """``execTransaction``, a delegate call with no value, sent by an owner of a threshold-1 Safe with its
-    pre-validated signature (``v`` 1, ``r`` the owner, ``s`` 0); no gas refund (safeTxGas, baseGas and gasPrice 0,
-    so a failing inner call reverts all)."""
-    signature = int(owner_address, 16).to_bytes(32, "big") + (0).to_bytes(32, "big") + b"\x01"
-    return EXEC_TRANSACTION_SELECTOR + encode(
-        ["address", "uint256", "bytes", "uint8", "uint256", "uint256", "uint256", "address", "address", "bytes"],
-        # Operation 1 is a DelegateCall.
-        [to, 0, data, 1, 0, 0, 0, ZERO_ADDRESS, ZERO_ADDRESS, signature],
-    )
