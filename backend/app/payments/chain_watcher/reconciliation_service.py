@@ -5,7 +5,7 @@ ones."""
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-import httpx
+import httpx2
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -121,7 +121,7 @@ class ReconciliationService:
             block_heads = await self.wiring.rpc_clients[chain.key].call_with_failover(
                 lambda endpoint: endpoint.read_block_heads()
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             findings.append(self.chain_unreadable_finding(chain, check_name="watcher_progress"))
         else:
             progress_text, behind_findings = await self.compare_applied_with_finalized(
@@ -227,7 +227,7 @@ class ReconciliationService:
                 [(feed_address, None) for feed_address in feed_addresses],
                 sequencer_uptime_feed=chain.sequencer_uptime_feed,
             )
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             error_type = type(error).__name__
             return ReconciliationCheckResult(
                 check_name="price_feeds",
@@ -494,7 +494,7 @@ class ReconciliationService:
                     endpoint, holder_addresses=[operator_address], assets=read_assets, block_hash=None
                 )
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return ReconciliationCheckResult(
                 check_name="operator_float",
                 summary=f"operator {operator_address}: balances not readable",

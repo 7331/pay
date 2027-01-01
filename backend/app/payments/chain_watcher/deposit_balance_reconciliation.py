@@ -4,7 +4,7 @@ for it."""
 
 from collections.abc import Sequence
 
-import httpx
+import httpx2
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -75,7 +75,7 @@ class DepositBalanceReconciliationService:
             finalized_block_number, balances_per_deposit = await self.read_finalized_balances(
                 chain, holder_addresses=[deposit.deposit_address for deposit in deposits]
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return ReconciliationCheckResult(
                 check_name="deposit_balances",
                 summary=f"{len(deposits)} deposits, balances not readable",
@@ -145,7 +145,7 @@ class DepositBalanceReconciliationService:
             finalized_block_number, balances_per_address = await self.read_finalized_balances(
                 chain, holder_addresses=[static_deposit.deposit_address for static_deposit in static_deposits]
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return ReconciliationCheckResult(
                 check_name="static_deposit_balances",
                 summary=f"{len(static_deposits)} static deposit addresses, balances not readable",

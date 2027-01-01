@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 
 from eth_utils import to_checksum_address
-import httpx
+import httpx2
 import structlog
 
 from app.infrastructure.evm_rpc_api.configuration import ERC20_TRANSFER_TOPIC_COUNT
@@ -98,17 +98,17 @@ class EVMRPCClient:
         """For request-side reads (not watcher ticks): try each endpoint once, the current one first. Requests run side
         by side, so each keeps its own place in the list."""
         first_index = self.current_endpoint_index
-        last_error: httpx.HTTPError | None = None
+        last_error: httpx2.HTTPError | None = None
         for step in range(len(self.endpoints)):
             endpoint_index = (first_index + step) % len(self.endpoints)
             try:
                 answer = await call(self.endpoints[endpoint_index])
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 last_error = error
                 continue
             self.move_on_to(endpoint_index, from_index=first_index)
             return answer
-        raise httpx.TransportError("no RPC endpoint of the chain answered") from last_error
+        raise httpx2.TransportError("no RPC endpoint of the chain answered") from last_error
 
     async def call_on_each_endpoint_until_found[T](
         self, call: Callable[[EVMRPCEndpoint], Awaitable[T | None]]
@@ -117,18 +117,18 @@ class EVMRPCClient:
         turn and return the first answer that is not None. None when every endpoint that answered knew nothing; an
         unavailable endpoint is skipped, and only when none answered at all is that an error."""
         any_endpoint_answered = False
-        last_error: httpx.HTTPError | None = None
+        last_error: httpx2.HTTPError | None = None
         for endpoint in self.endpoints:
             try:
                 found = await call(endpoint)
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 last_error = error
                 continue
             any_endpoint_answered = True
             if found is not None:
                 return found
         if not any_endpoint_answered:
-            raise httpx.TransportError("no RPC endpoint of the chain answered") from last_error
+            raise httpx2.TransportError("no RPC endpoint of the chain answered") from last_error
         return None
 
     async def read_highest_transaction_counts(self, addresses: Sequence[str], *, block_tag: str) -> list[int]:
@@ -136,11 +136,11 @@ class EVMRPCClient:
         batch each), in request order: a lagging node's lower count would look like nonces never used. An
         unavailable endpoint is skipped; only when none answered is that an error."""
         highest_counts: list[int] | None = None
-        last_error: httpx.HTTPError | None = None
+        last_error: httpx2.HTTPError | None = None
         for endpoint in self.endpoints:
             try:
                 counts = await endpoint.read_transaction_counts(addresses, block_tag=block_tag)
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 last_error = error
                 continue
             highest_counts = (
@@ -149,7 +149,7 @@ class EVMRPCClient:
                 else [max(highest, count) for highest, count in zip(highest_counts, counts, strict=True)]
             )
         if highest_counts is None:
-            raise httpx.TransportError("no RPC endpoint of the chain answered eth_getTransactionCount") from last_error
+            raise httpx2.TransportError("no RPC endpoint of the chain answered eth_getTransactionCount") from last_error
         return highest_counts
 
     # The second opinion: what ``source`` answered, asked again of nodes of other providers
@@ -164,7 +164,7 @@ class EVMRPCClient:
         have that same block. A provider still below ``lowest_block_number`` is passed over."""
         if source.is_trusted or block_heads.finalized == self.agreed_finalized_block:
             return block_heads
-        last_error: httpx.HTTPError | None = None
+        last_error: httpx2.HTTPError | None = None
         for endpoint in self.list_endpoints_of_other_providers(source):
             try:
                 other_finalized = (await endpoint.read_block_heads()).finalized
@@ -175,7 +175,7 @@ class EVMRPCClient:
                 else:
                     agreed_block, higher_endpoint = block_heads.finalized, endpoint
                 (same_block,) = await higher_endpoint.read_block_heads_by_number([agreed_block.number])
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 last_error = error
                 continue
             if same_block.hash == agreed_block.hash:
@@ -184,7 +184,7 @@ class EVMRPCClient:
             self.log_disagreement(source, other_endpoint=endpoint, subject="finalized block")
             if endpoint.is_trusted:
                 break
-        raise httpx.TransportError("no second RPC provider has the same finalized block") from last_error
+        raise httpx2.TransportError("no second RPC provider has the same finalized block") from last_error
 
     async def confirm_answer[T](
         self, source: EVMRPCEndpoint, *, answer: T, read: Callable[[EVMRPCEndpoint], Awaitable[T]], subject: str
@@ -192,11 +192,11 @@ class EVMRPCClient:
         """Raises unless another provider reads the same; a trusted node's answer settles it either way."""
         if source.is_trusted:
             return
-        last_error: httpx.HTTPError | None = None
+        last_error: httpx2.HTTPError | None = None
         for endpoint in self.list_endpoints_of_other_providers(source):
             try:
                 other_answer = await read(endpoint)
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 last_error = error
                 continue
             if other_answer == answer:
@@ -204,7 +204,7 @@ class EVMRPCClient:
             self.log_disagreement(source, other_endpoint=endpoint, subject=subject)
             if endpoint.is_trusted:
                 break
-        raise httpx.TransportError(f"no second RPC provider shows the same {subject}") from last_error
+        raise httpx2.TransportError(f"no second RPC provider shows the same {subject}") from last_error
 
     async def confirm_balances(
         self,
@@ -234,11 +234,11 @@ class EVMRPCClient:
             return transfers
         confirmed: set[ChainTransfer] = set()
         any_provider_answered = False
-        last_error: httpx.HTTPError | None = None
+        last_error: httpx2.HTTPError | None = None
         for endpoint in self.list_endpoints_of_other_providers(source):
             try:
                 confirmed |= transfers & await self.read_transfers_again(endpoint, transfers=transfers - confirmed)
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 last_error = error
                 continue
             any_provider_answered = True
@@ -248,12 +248,12 @@ class EVMRPCClient:
             if endpoint.is_trusted:
                 return confirmed
         if not any_provider_answered:
-            raise httpx.TransportError("no second RPC provider answered about the transfers") from last_error
+            raise httpx2.TransportError("no second RPC provider answered about the transfers") from last_error
         return confirmed
 
     async def confirm_transfers(self, source: EVMRPCEndpoint, *, transfers: set[ChainTransfer]) -> None:
         if await self.find_confirmed_transfers(source, transfers=transfers) != transfers:
-            raise httpx.TransportError("no second RPC provider shows the same transfers")
+            raise httpx2.TransportError("no second RPC provider shows the same transfers")
 
     async def read_transfers_again(
         self, endpoint: EVMRPCEndpoint, *, transfers: set[ChainTransfer]
@@ -310,7 +310,7 @@ class EVMRPCClient:
         """Whether the endpoint serves this chain; None when it did not answer."""
         try:
             return await endpoint.serves_configured_chain()
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return None
 
     async def check_endpoints(self) -> list[str]:

@@ -5,7 +5,7 @@ purpose, and only packages the backend image has: run_all_flows.py passes its te
 import asyncio
 from collections import defaultdict
 
-import httpx
+import httpx2
 from pydantic import TypeAdapter
 from pydantic_core import from_json, to_json
 from pydantic_settings import BaseSettings
@@ -29,7 +29,7 @@ class ForkStateCacheSettings(BaseSettings):
 class ForkStateCache:
     def __init__(self, upstream_urls: list[str], *, upstream_requests_at_once: int = 16) -> None:
         self.upstream_urls = upstream_urls
-        self.upstream_client = httpx.AsyncClient(timeout=8)
+        self.upstream_client = httpx2.AsyncClient(timeout=8)
         self.upstream_slots = asyncio.Semaphore(upstream_requests_at_once)
         self.object_reader = TypeAdapter(dict[str, object])
         self.method_not_found_error = {"code": METHOD_NOT_FOUND_CODE, "message": "method is not available"}
@@ -97,7 +97,7 @@ class ForkStateCache:
                 async with self.upstream_slots:
                     response = await self.upstream_client.post(upstream_url, json={**request, "id": 1})
                 reply = self.object_reader.validate_json(response.content)
-            except (httpx.HTTPError, ValueError) as error:
+            except (httpx2.HTTPError, ValueError) as error:
                 failure = str(error)
                 continue
             match reply:

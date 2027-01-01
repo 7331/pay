@@ -3,7 +3,7 @@ have it."""
 
 from decimal import Decimal
 
-import httpx
+import httpx2
 from playwright.async_api import Page, expect
 from stack.browser_pages import (
     PAYER_PHONE_VIEWPORT,
@@ -89,7 +89,7 @@ class NetworkChoice:
         chain_key, asset_symbol, deposit_address = row.split("|")
         return {"chain_key": chain_key, "asset_symbol": asset_symbol, "deposit_address": deposit_address}
 
-    async def pick_pair(self, invoice_id: str, *, chain: ForkChain, asset_symbol: str = "USDC") -> httpx.Response:
+    async def pick_pair(self, invoice_id: str, *, chain: ForkChain, asset_symbol: str = "USDC") -> httpx2.Response:
         return await self.stack.http_client.post(
             f"{self.api.url}/public/invoices/{invoice_id}/payment-option",
             json={"asset_symbol": asset_symbol, "chain_id": chain.chain_key},

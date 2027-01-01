@@ -5,7 +5,7 @@ import sys
 import time
 from typing import LiteralString
 
-import httpx
+import httpx2
 import psycopg
 from pydantic import Field, SecretStr
 from pydantic_core import PydanticSerializationError
@@ -17,8 +17,8 @@ def has_secret_value(secret: SecretStr | None) -> bool:
     return secret is not None and bool(secret.get_secret_value())
 
 
-def scrub_request_headers(http_request: httpx.Request) -> None:
-    """Removes bearer tokens and session cookies from a sent request so an httpx error cannot carry them."""
+def scrub_request_headers(http_request: httpx2.Request) -> None:
+    """Removes bearer tokens and session cookies from a sent request so an httpx2 error cannot carry them."""
     http_request.headers.pop("Authorization", None)
     http_request.headers.pop("Cookie", None)
 

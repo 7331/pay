@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import functools
 from itertools import batched
 
-import httpx
+import httpx2
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
@@ -145,7 +145,7 @@ class ChainWatcherService:
             self.clean_log_reads_since_narrowed = 0
         block_heads = await endpoint.read_block_heads()
         if self.is_head_too_old(block_heads.latest):
-            raise httpx.RemoteProtocolError(
+            raise httpx2.RemoteProtocolError(
                 f"RPC endpoint {self.rpc_client.current_endpoint_index}: its newest block, "
                 f"{block_heads.latest.number}, is over {MAXIMUM_HEAD_AGE_SECONDS} s old"
             )
@@ -375,7 +375,7 @@ class ChainWatcherService:
                     from_block=from_block,
                     to_block=to_block,
                 )
-            except httpx.RemoteProtocolError as error:
+            except httpx2.RemoteProtocolError as error:
                 # The node answered with an error, such as a block past its head. A timeout or an HTTP error status
                 # fails the tick over to the next node, and so does a first read with no finalized block left to read.
                 if to_block <= finalized_block_number or (ranges_read == 0 and from_block > finalized_block_number):
@@ -500,7 +500,7 @@ class ChainWatcherService:
         until enough clean reads widen it again (``widen_log_range_after_clean_read``); a range at or under it
         raises, failing the tick so the next one fails over (2026-10-12)."""
         if (range_blocks := to_block - from_block + 1) <= MINIMUM_LOG_RANGE_BLOCKS:
-            raise httpx.RemoteProtocolError(f"eth_getLogs: a range of {range_blocks} blocks is too large")
+            raise httpx2.RemoteProtocolError(f"eth_getLogs: a range of {range_blocks} blocks is too large")
         self.log_range_blocks = max(range_blocks // 2, MINIMUM_LOG_RANGE_BLOCKS)
         self.clean_log_reads_since_narrowed = 0
         logger.info(

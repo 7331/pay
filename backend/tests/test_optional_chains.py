@@ -5,7 +5,7 @@ import os
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, patch
 
-import httpx
+import httpx2
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
@@ -29,13 +29,13 @@ class FakeNode:
         self.is_down = is_down
         self.request_bodies: list[str] = []
 
-    def answer(self, request: httpx.Request) -> httpx.Response:
+    def answer(self, request: httpx2.Request) -> httpx2.Response:
         self.request_bodies.append(request.content.decode())
         if self.is_down:
-            raise httpx.ConnectError("down", request=request)
+            raise httpx2.ConnectError("down", request=request)
         if (chain_id_reply := answer_chain_id(request, chain_id=self.chain_id)) is not None:
             return chain_id_reply
-        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x10"})
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x10"})
 
     def count_requests(self, method: str) -> int:
         return sum(method in body for body in self.request_bodies)
@@ -69,7 +69,7 @@ class ChainIDCheckTests(IsolatedAsyncioTestCase):
             EVMRPCEndpoint(
                 f"https://node-{index}.example",
                 chain_id=POLYGON_CHAIN_ID,
-                http_client=httpx.AsyncClient(transport=httpx.MockTransport(node.answer)),
+                http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(node.answer)),
             )
             for index, node in enumerate(nodes)
         ]
@@ -80,7 +80,7 @@ class ChainIDCheckTests(IsolatedAsyncioTestCase):
         node = FakeNode(is_down=True)
         client = await self.open_client(node)
         self.assertEqual(await client.check_endpoints(), [])
-        with self.assertRaises(httpx.HTTPError):
+        with self.assertRaises(httpx2.HTTPError):
             await client.endpoint_for_tick().call_method("eth_blockNumber", parameters=[])
         node.is_down = False
         for _ in range(2):
@@ -104,11 +104,11 @@ class ChainIDCheckTests(IsolatedAsyncioTestCase):
         wrong_node.is_down = False
         client.current_endpoint_index = 0
         wrong_endpoint = client.endpoint_for_tick()
-        with self.assertRaises(httpx.TransportError) as raised:
+        with self.assertRaises(httpx2.TransportError) as raised:
             await wrong_endpoint.read_logs(addresses=[], topics=[], from_block=1, to_block=2)
         # The watcher takes a RemoteProtocolError for the node's word on the range, and would only shorten its scan.
-        self.assertNotIsInstance(raised.exception, httpx.RemoteProtocolError)
-        with self.assertRaises(httpx.TransportError):
+        self.assertNotIsInstance(raised.exception, httpx2.RemoteProtocolError)
+        with self.assertRaises(httpx2.TransportError):
             await wrong_endpoint.call_method_batch("eth_getBalance", parameter_lists=[["0x0", "latest"]])
         answer = await client.call_with_failover(
             lambda endpoint: endpoint.call_method("eth_blockNumber", parameters=[])

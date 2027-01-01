@@ -3,7 +3,7 @@ they are never logged and never put in an error: a failure comes back as a ``Mon
 
 from http import HTTPStatus
 
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, Secret, ValidationError
 from pydantic_core import to_json
 import structlog
@@ -42,7 +42,7 @@ class MoneroSidecarAPIClient:
     derivation, the scanner's chain health and transaction checks, done in Rust on monero-oxide, never in Python. With
     an empty ``base_url`` there is no sidecar, and every call answers ``not_configured``."""
 
-    def __init__(self, *, http_client: httpx.AsyncClient, base_url: str) -> None:
+    def __init__(self, *, http_client: httpx2.AsyncClient, base_url: str) -> None:
         self.http_client = http_client
         self.base_url = base_url.rstrip("/")
 
@@ -75,9 +75,9 @@ class MoneroSidecarAPIClient:
                 f"{self.base_url}{route}",
                 content=content,
                 headers=headers,
-                timeout=httpx.Timeout(timeout_seconds, connect=2.0),
+                timeout=httpx2.Timeout(timeout_seconds, connect=2.0),
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return self.report_sidecar_failure(MoneroSidecarFailureKind.UNREACHABLE, route=route)
         if response.status_code == HTTPStatus.BAD_REQUEST:
             return MoneroSidecarFailureKind.INPUT_INVALID

@@ -15,7 +15,7 @@ from typing import Literal
 from eth_abi import decode, encode
 from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector
-import httpx
+import httpx2
 from pydantic import JsonValue
 from pydantic_core import from_json, to_json
 import structlog
@@ -54,7 +54,7 @@ AGGREGATE3_SELECTOR = function_signature_to_4byte_selector("aggregate3((address,
 # Node answers to a send that mean "this exact transaction, or one at its nonce, is already in": not a failure, the
 # receipt reconciliation decides what mined.
 ALREADY_SUBMITTED_MARKERS = ("already known", "known transaction", "nonce too low", "already imported")
-# The whole exchange, connecting and the reply's body included; httpx bounds each step of it by the same.
+# The whole exchange, connecting and the reply's body included; httpx2 bounds each step of it by the same.
 REQUEST_TIMEOUT_SECONDS = 30.0
 REQUEST_HEADERS = {
     "Connection": "close",
@@ -119,7 +119,7 @@ class EVMRPCEndpoint:
     """One JSON-RPC endpoint. Every method is one request or one batch request."""
 
     def __init__(
-        self, rpc_url: str, *, chain_id: int, is_trusted: bool = False, http_client: httpx.AsyncClient | None = None
+        self, rpc_url: str, *, chain_id: int, is_trusted: bool = False, http_client: httpx2.AsyncClient | None = None
     ) -> None:
         self.rpc_url = rpc_url
         # A trusted node's word is enough; any other one's needs a second provider (``EVMRPCClient``).
@@ -127,7 +127,7 @@ class EVMRPCEndpoint:
         self.provider = find_rpc_provider(rpc_url)
         self.chain_id = chain_id
         self.chain_id_is_verified = False
-        self.host = httpx.URL(rpc_url).host
+        self.host = httpx2.URL(rpc_url).host
         self.json_rpc_batch_size = self.find_json_rpc_batch_size()
         self.request_ids = count()
         # The operating system's certificate authorities, and no proxy or .netrc taken from the environment. No
@@ -135,13 +135,13 @@ class EVMRPCEndpoint:
         self.http_client = (
             http_client
             if http_client is not None
-            else httpx.AsyncClient(
+            else httpx2.AsyncClient(
                 timeout=REQUEST_TIMEOUT_SECONDS,
                 # One connection per request: a public endpoint closes idle ones at times of its own, and a request sent
                 # on a connection being closed fails.
-                limits=httpx.Limits(max_connections=100, max_keepalive_connections=0),
+                limits=httpx2.Limits(max_connections=100, max_keepalive_connections=0),
                 follow_redirects=True,
-                # httpx raises once it has followed more than this, so the tenth redirect fails.
+                # httpx2 raises once it has followed more than this, so the tenth redirect fails.
                 max_redirects=9,
                 trust_env=False,
                 verify=ssl.create_default_context(),
@@ -165,7 +165,7 @@ class EVMRPCEndpoint:
 
     def raise_if_rate_limited(self, method: str) -> None:
         if self.is_rate_limited():
-            raise httpx.TransportError(f"{method}: endpoint set aside after a rate limit")
+            raise httpx2.TransportError(f"{method}: endpoint set aside after a rate limit")
 
     def compute_rate_limit_pause_seconds(self, retry_after: str | None, *, default_pause_seconds: int) -> int:
         """How long to set an endpoint aside: its ``Retry-After`` (delay seconds or an HTTP-date) within
@@ -242,7 +242,7 @@ class EVMRPCEndpoint:
     def read_result(self, method: str, *, reply: object) -> object:
         reply_object = reply_parser.read_object(reply)
         if (error := self.find_error(reply_object)) is not None:
-            raise httpx.RemoteProtocolError(self.describe_error(method, error=error))
+            raise httpx2.RemoteProtocolError(self.describe_error(method, error=error))
         return reply_object.get("result")
 
     def build_request(self, method: str, *, parameters: list[JsonValue]) -> dict[str, JsonValue]:
@@ -251,10 +251,10 @@ class EVMRPCEndpoint:
     async def post_http(
         self, description: str, *, payload: JsonValue, read_error_body: bool
     ) -> tuple[int, str | None, bytes]:
-        """POST ``payload`` over ``self.http_client``, scrubbing ``httpx`` errors so ``self.rpc_url`` (which may carry
+        """POST ``payload`` over ``self.http_client``, scrubbing ``httpx2`` errors so ``self.rpc_url`` (which may carry
         an API key) never escapes on an exception's message, request, response, cause, or context."""
         self.raise_if_rate_limited(description)
-        scrubbed_error: httpx.HTTPError | None = None
+        scrubbed_error: httpx2.HTTPError | None = None
         try:
             async with (
                 asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
@@ -265,15 +265,17 @@ class EVMRPCEndpoint:
                 status_code = response.status_code
                 # The first header when a proxy added a second one.
                 retry_after = next(iter(response.headers.get_list("retry-after")), None)
-                body = b"" if not read_error_body and status_code >= httpx.codes.BAD_REQUEST else await response.aread()
+                body = (
+                    b"" if not read_error_body and status_code >= httpx2.codes.BAD_REQUEST else await response.aread()
+                )
         except TimeoutError:
-            scrubbed_error = httpx.ReadTimeout(
+            scrubbed_error = httpx2.ReadTimeout(
                 f"{description}: {self.host}: no complete reply within {REQUEST_TIMEOUT_SECONDS} s"
             )
-        except httpx.TimeoutException as error:
-            scrubbed_error = httpx.ReadTimeout(f"{description}: {self.host}: {type(error).__name__}")
-        except httpx.HTTPError as error:
-            scrubbed_error = httpx.TransportError(f"{description}: {self.host}: {type(error).__name__}")
+        except httpx2.TimeoutException as error:
+            scrubbed_error = httpx2.ReadTimeout(f"{description}: {self.host}: {type(error).__name__}")
+        except httpx2.HTTPError as error:
+            scrubbed_error = httpx2.TransportError(f"{description}: {self.host}: {type(error).__name__}")
         else:
             return status_code, retry_after, body
         # Raised outside the except block so Python never attaches the original URL-bearing error as __context__.
@@ -298,7 +300,7 @@ class EVMRPCEndpoint:
         """Before every request, so a node that was down at the start is checked once it is back. Not a
         ``RemoteProtocolError``, which the log reads take for an answer about the chain."""
         if not await self.serves_configured_chain():
-            raise httpx.TransportError(f"{self.host} does not serve chain {self.chain_id}")
+            raise httpx2.TransportError(f"{self.host} does not serve chain {self.chain_id}")
 
     async def send(self, description: str, *, payload: JsonValue) -> object:
         await self.raise_if_on_another_chain()
@@ -307,9 +309,9 @@ class EVMRPCEndpoint:
     async def send_to_any_chain(self, description: str, *, payload: JsonValue) -> object:
         """Without the chain check, which itself has to ask the node."""
         status_code, retry_after, body = await self.post_http(description, payload=payload, read_error_body=False)
-        if status_code >= httpx.codes.BAD_REQUEST:
+        if status_code >= httpx2.codes.BAD_REQUEST:
             self.set_aside_if_rate_limited(status_code, retry_after=retry_after)
-            raise httpx.RemoteProtocolError(f"{description}: HTTP {status_code}")
+            raise httpx2.RemoteProtocolError(f"{description}: HTTP {status_code}")
         decoded: object = None
         decoded_json = False
         try:
@@ -318,7 +320,7 @@ class EVMRPCEndpoint:
         except ValueError:
             decoded_json = False
         if not decoded_json:
-            raise httpx.DecodingError(f"{description}: {self.host}: the reply is not JSON")
+            raise httpx2.DecodingError(f"{description}: {self.host}: the reply is not JSON")
         return decoded
 
     async def request(self, method: str, *, parameters: list[JsonValue]) -> dict[str, object]:
@@ -345,9 +347,9 @@ class EVMRPCEndpoint:
             reply = await self.send(f"{method} batch", payload=list(requests))
             if (replies := reply_parser.read_batch_replies(reply)) is None:
                 self.read_result(method, reply=reply)
-                raise httpx.RemoteProtocolError(f"{method} batch: reply is not a list")
+                raise httpx2.RemoteProtocolError(f"{method} batch: reply is not a list")
             if len(replies) != len(chunk):
-                raise httpx.RemoteProtocolError(f"{method} batch: {len(replies)} replies for {len(chunk)} requests")
+                raise httpx2.RemoteProtocolError(f"{method} batch: {len(replies)} replies for {len(chunk)} requests")
             matched_replies = reply_parser.match_batch_replies(
                 replies, request_ids=[request["id"] for request in requests]
             )
@@ -355,7 +357,7 @@ class EVMRPCEndpoint:
             ordered_replies = matched_replies if matched_replies is not None else replies
             chunk_results = [self.read_result(method, reply=entry) for entry in ordered_replies]
             if matched_replies is None:
-                raise httpx.RemoteProtocolError(f"{method} batch: the replies do not match the requests' ids")
+                raise httpx2.RemoteProtocolError(f"{method} batch: the replies do not match the requests' ids")
             results.extend(chunk_results)
         return results
 
@@ -408,16 +410,16 @@ class EVMRPCEndpoint:
             try:
                 (decoded,) = decode(["(bool,bytes)[]"], return_data)
             except (DecodingError, ValueError, OverflowError) as error:
-                raise httpx.RemoteProtocolError("aggregate3: undecodable return") from error
+                raise httpx2.RemoteProtocolError("aggregate3: undecodable return") from error
             if len(decoded) != len(chunk):
-                raise httpx.RemoteProtocolError("aggregate3: result count differs from call count")
+                raise httpx2.RemoteProtocolError("aggregate3: result count differs from call count")
             results.extend(Multicall3Result(succeeded=succeeded, return_data=data) for succeeded, data in decoded)
         return results
 
     async def read_logs(
         self, *, addresses: Sequence[str], topics: list[JsonValue], from_block: int, to_block: int
     ) -> list[LogEntry] | None:
-        """None when the range is too large for this endpoint: a narrower one may pass. ``httpx.RemoteProtocolError`` only
+        """None when the range is too large for this endpoint: a narrower one may pass. ``httpx2.RemoteProtocolError`` only
         when the node itself answered with an error."""
         log_filter: JsonValue = {
             "address": list(addresses),
@@ -430,24 +432,24 @@ class EVMRPCEndpoint:
         # dRPC (400), publicnode (403), Tenderly and QuickNode (413) put their log errors in an error status's body.
         status_code, retry_after, body = await self.post_http("eth_getLogs", payload=payload, read_error_body=True)
         if self.set_aside_if_rate_limited(status_code, retry_after=retry_after):
-            raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}")
+            raise httpx2.TransportError(f"eth_getLogs: HTTP {status_code}")
         reply: dict[str, object] | None = None
         try:
             reply = reply_parser.read_object(from_json(body))
-        except ValueError, httpx.RemoteProtocolError:
+        except ValueError, httpx2.RemoteProtocolError:
             reply = None
         if reply is None:
             if status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:
                 return None
-            raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}, no JSON-RPC reply")
+            raise httpx2.TransportError(f"eth_getLogs: HTTP {status_code}, no JSON-RPC reply")
         if (error := self.find_error(reply, retry_after=retry_after)) is not None:
             if self.is_log_range_too_large(error, http_status_code=status_code):
                 return None
-            raise httpx.RemoteProtocolError(self.describe_error("eth_getLogs", error=error))
+            raise httpx2.RemoteProtocolError(self.describe_error("eth_getLogs", error=error))
         if status_code == HTTP_STATUS_PAYLOAD_TOO_LARGE:
             return None
-        if not httpx.codes.is_success(status_code):
-            raise httpx.TransportError(f"eth_getLogs: HTTP {status_code}")
+        if not httpx2.codes.is_success(status_code):
+            raise httpx2.TransportError(f"eth_getLogs: HTTP {status_code}")
         return [reply_parser.parse_log_entry(entry) for entry in reply_parser.read_list(reply.get("result"))]
 
     async def read_transaction_receipts(self, transaction_hashes: Sequence[str]) -> list[TransactionReceipt | None]:
@@ -521,7 +523,7 @@ class EVMRPCEndpoint:
         if (error := self.find_error(reply)) is not None:
             if (problem := self.find_gas_estimate_problem(error)) is not None:
                 return problem
-            raise httpx.RemoteProtocolError(self.describe_error("eth_estimateGas", error=error))
+            raise httpx2.RemoteProtocolError(self.describe_error("eth_estimateGas", error=error))
         return reply_parser.hex_to_int(reply.get("result"))
 
     async def send_raw_transaction(self, raw_transaction: bytes) -> bool:
@@ -534,7 +536,7 @@ class EVMRPCEndpoint:
             return True
         if self.is_insufficient_funds(error):
             return False
-        raise httpx.RemoteProtocolError(self.describe_error("eth_sendRawTransaction", error=error))
+        raise httpx2.RemoteProtocolError(self.describe_error("eth_sendRawTransaction", error=error))
 
     async def close(self) -> None:
         await self.http_client.aclose()

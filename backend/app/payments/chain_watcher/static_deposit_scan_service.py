@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import batched
 import math
 
-import httpx
+import httpx2
 from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -336,7 +336,7 @@ class StaticDepositScanService:
                     )
                 case str():
                     pass
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             read_result = type(error).__name__
         match read_result:
             case str() as skip_reason:

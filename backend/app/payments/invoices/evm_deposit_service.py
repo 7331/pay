@@ -8,7 +8,7 @@ import re
 
 from eth_utils import is_address, to_checksum_address
 from fastapi import HTTPException
-import httpx
+import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.evm_rpc_api.endpoint import ZERO_ADDRESS, EVMRPCEndpoint
@@ -42,7 +42,7 @@ class EVMDepositService:
         """The read on the first of the chain's nodes that answers; 503 ``service_unavailable`` when none does."""
         try:
             return await self.wiring.rpc_clients[chain.key].call_with_failover(read)
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             raise HTTPException(
                 status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE
             ) from error
@@ -72,13 +72,13 @@ class EVMDepositService:
         if allow_contract_destination:
             return address, chains
         passed_chains: list[EVMChainConfiguration] = []
-        unreachable_error: httpx.HTTPError | None = None
+        unreachable_error: httpx2.HTTPError | None = None
         for chain in chains:
             try:
                 with_code = await self.wiring.rpc_clients[chain.key].call_with_failover(
                     lambda endpoint: endpoint.read_addresses_with_code([address])
                 )
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 if not defaulted_chains:
                     raise HTTPException(
                         status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE

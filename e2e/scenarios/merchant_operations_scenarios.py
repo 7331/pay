@@ -31,7 +31,7 @@ import re
 import secrets
 
 from eth_account import Account
-import httpx
+import httpx2
 from scenarios.static_deposit_address_scenarios import StaticDepositAddresses
 from stack.docs_responses import DocsResponses
 from stack.flow_checks import require
@@ -385,7 +385,7 @@ class MerchantDocsRequests:
             **await self.create_and_close_payment_link(),
         }
 
-    async def post_five_dollar_invoice(self, **fields: object) -> httpx.Response:
+    async def post_five_dollar_invoice(self, **fields: object) -> httpx2.Response:
         """The answer to a new 5 USD invoice. ``fields`` are the request's other fields by their own names."""
         return await self.http_client.post(
             f"{self.url}/invoices",

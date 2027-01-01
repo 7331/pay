@@ -13,7 +13,7 @@ from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from eth_typing import HexStr
 from eth_utils import keccak
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from stack.command_runner import REPOSITORY_ROOT
@@ -178,7 +178,7 @@ class StackAccounts:
 class ForkChainClient:
     """Reads and sends on one fork of the stack. ``network`` holds the fork's facts (its keys, addresses and units)."""
 
-    def __init__(self, network: ForkChain, *, http_client: httpx.AsyncClient, accounts: StackAccounts) -> None:
+    def __init__(self, network: ForkChain, *, http_client: httpx2.AsyncClient, accounts: StackAccounts) -> None:
         self.network = network
         self.anvil_url = f"http://127.0.0.1:{network.anvil_port}"
         self.http_client = http_client

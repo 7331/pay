@@ -22,7 +22,7 @@ import re
 import secrets
 
 from eth_account import Account
-import httpx
+import httpx2
 from stack.configuration import (
     SCENARIO_TIMEOUT_SECONDS,
     SCHEDULED_INVOICE_CREATED,
@@ -47,7 +47,7 @@ class InvoiceSchedules:
         self.usdc_on_fork = {stack.chain.network.chain_key: ["USDC"]}
         self.documents = JSONDocuments()
 
-    async def post(self, *, amount: str, **fields: object) -> httpx.Response:
+    async def post(self, *, amount: str, **fields: object) -> httpx2.Response:
         """The answer to a new schedule in USD. ``fields`` are the request's other fields by their own names."""
         return await self.http_client.post(
             self.url,

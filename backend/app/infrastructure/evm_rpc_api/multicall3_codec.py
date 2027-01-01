@@ -2,7 +2,7 @@
 
 from eth_abi import encode
 from eth_utils import function_signature_to_4byte_selector, keccak, to_checksum_address
-import httpx
+import httpx2
 
 from app.infrastructure.evm_rpc_api.models import Multicall3Call, Multicall3Result
 
@@ -44,5 +44,5 @@ def decode_uint256_result(result: Multicall3Result) -> int | None:
 
 def decode_uint256(return_data: bytes) -> int:
     if len(return_data) < 32:
-        raise httpx.RemoteProtocolError("a uint256 return is shorter than 32 bytes")
+        raise httpx2.RemoteProtocolError("a uint256 return is shorter than 32 bytes")
     return int.from_bytes(return_data[:32], "big")

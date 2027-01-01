@@ -12,7 +12,16 @@ UVICORN_LOGGERS: tuple[str, ...] = ("uvicorn", "uvicorn.error", "uvicorn.access"
 
 # Library loggers pinned to WARNING. ``uvicorn.access`` logs the request target verbatim;
 # ``app.request_middleware`` writes the one line per request instead.
-NOISY_LOGGERS: tuple[str, ...] = ("sqlalchemy.engine", "watchfiles", "httpx", "httpcore", "asyncio", "uvicorn.access")
+NOISY_LOGGERS: tuple[str, ...] = (
+    "sqlalchemy.engine",
+    "watchfiles",
+    "httpx",
+    "httpcore",
+    "httpx2",
+    "httpcore2",
+    "asyncio",
+    "uvicorn.access",
+)
 
 DATABASE_DETAIL = re.compile(r"^DETAIL: .*$", re.MULTILINE)
 # A quoted literal anywhere on a line: an exception message quoting its input.

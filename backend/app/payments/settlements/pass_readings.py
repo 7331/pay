@@ -4,7 +4,7 @@ others."""
 
 from collections.abc import Awaitable, Callable
 
-import httpx
+import httpx2
 import structlog
 
 from app.infrastructure.evm_rpc_api.endpoint import EVMRPCEndpoint
@@ -74,7 +74,7 @@ async def read_settlement_pass(
     if addresses_without_receipt or any(operation.status in SIGNING_STATUSES for operation in operations):
         try:
             suggested_max_priority_fee_per_gas = await endpoint.read_max_priority_fee_per_gas()
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             logger.warning(
                 "The node's priority fee suggestion could not be read; the chain's minimum tip is used",
                 chain_key=chain.key,
@@ -98,7 +98,7 @@ async def read_batch_or_each[Value](
     """``read_batch`` of every key; when the batch fails, each key alone, leaving out those that fail."""
     try:
         return dict(zip(keys, await read_batch(keys), strict=True))
-    except httpx.HTTPError:
+    except httpx2.HTTPError:
         logger.warning(
             "A settlement pass's batched read failed; it reads one request at a time instead", read_name=read_name
         )
@@ -106,7 +106,7 @@ async def read_batch_or_each[Value](
     for key in keys:
         try:
             (values[key],) = await read_batch([key])
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             logger.warning(
                 "One read of a settlement pass failed; only the operations that need it wait for the next pass",
                 read_name=read_name,
@@ -127,7 +127,7 @@ def is_recorded_active_key(readings: SettlementPassReadings, *, address: str) ->
 def get_receipt(readings: SettlementPassReadings, *, transaction_hash: str) -> TransactionReceipt | None:
     """Raises when the node could not read it: the step that needs it fails alone and runs next pass, on another node."""
     if transaction_hash not in readings.receipts_by_transaction_hash:
-        raise httpx.TransportError(f"the pass could not read the receipt of {transaction_hash}")
+        raise httpx2.TransportError(f"the pass could not read the receipt of {transaction_hash}")
     return readings.receipts_by_transaction_hash[transaction_hash]
 
 

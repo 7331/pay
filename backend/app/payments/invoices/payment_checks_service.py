@@ -7,7 +7,7 @@ from http import HTTPStatus
 import re
 
 from fastapi import HTTPException
-import httpx
+import httpx2
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
@@ -101,7 +101,7 @@ class PaymentChecksService:
             if transaction_hash_text is None:
                 return await self.reread_deposit(invoice, chain=chain)
             return await self.check_transaction(invoice, chain=chain, transaction_hash_text=transaction_hash_text)
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             raise HTTPException(
                 status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=RequestErrorCode.SERVICE_UNAVAILABLE
             ) from error

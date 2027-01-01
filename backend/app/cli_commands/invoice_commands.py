@@ -5,7 +5,7 @@ from collections.abc import AsyncGenerator, Iterable
 from contextlib import asynccontextmanager
 
 from fastapi import HTTPException
-import httpx
+import httpx2
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 import typer
@@ -137,7 +137,7 @@ async def recover_deposits(recovery_requests: list[DepositRecoveryRequest]) -> b
             except (HTTPException, ValueError) as error:
                 typer.echo(f"{recovery_request.invoice_id}\t{error}", err=True)
                 all_recovered = False
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 typer.echo(f"{recovery_request.invoice_id}\tthe chain did not answer ({error!r})", err=True)
                 all_recovered = False
             else:

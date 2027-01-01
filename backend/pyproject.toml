@@ -20,7 +20,9 @@ dependencies = [
     "fastapi>=0.143.0",
     # eth-account's TypedTransaction takes HexBytes: a relayed top-up's replacement resends its stored call.
     "hexbytes>=2.0.0",
+    # library: coingecko-mobile-api takes and raises httpx's own classes, so the coins' logos still speak it.
     "httpx>=0.28.1",
+    "httpx2>=2.18.2",
     "psycopg[binary]>=3.3.6",
     "pydantic>=2.14.0",
     # Read and write JSON with the version pinned by Pydantic.

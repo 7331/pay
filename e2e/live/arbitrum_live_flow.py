@@ -15,7 +15,7 @@ from eth_abi import encode
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from eth_utils import keccak
-import httpx
+import httpx2
 from live.live_flow import ArbitrumLiveSettings, LiveDatabase, LiveFlowLog, has_secret_value, scrub_request_headers
 from stack.flow_checks import require
 import uvloop
@@ -38,7 +38,7 @@ class ArbitrumLiveChain:
     """Reads, and sends a signed transaction until it is mined. The caller picks the nonce: the payer's from the chain
     (``send_from_payer``), the operator's from the gateway's allocator (``ArbitrumLiveOperator``)."""
 
-    def __init__(self, http_client: httpx.AsyncClient) -> None:
+    def __init__(self, http_client: httpx2.AsyncClient) -> None:
         self.http_client = http_client
 
     async def call_rpc(self, method: str, *params: object) -> object:
@@ -51,7 +51,7 @@ class ArbitrumLiveChain:
                 result = response.json()
                 if "result" in result:
                     return result["result"]
-            except httpx.HTTPError, ValueError:
+            except httpx2.HTTPError, ValueError:
                 continue
         raise RuntimeError(f"Arbitrum RPC did not answer {method}")
 
@@ -137,7 +137,7 @@ class ArbitrumLiveChain:
                 if response.json().get("result") == expected_hash:
                     await self.wait_for_mined_receipt(expected_hash)
                     return expected_hash
-            except httpx.HTTPError, ValueError:
+            except httpx2.HTTPError, ValueError:
                 continue
         await self.wait_for_mined_receipt(expected_hash)
         return expected_hash
@@ -228,7 +228,7 @@ class ArbitrumLiveOperator:
 class ArbitrumLiveGateway:
     """Requests as the throwaway account unless told otherwise. An answer is the plain object the API sent."""
 
-    def __init__(self, settings: ArbitrumLiveSettings, *, http_client: httpx.AsyncClient) -> None:
+    def __init__(self, settings: ArbitrumLiveSettings, *, http_client: httpx2.AsyncClient) -> None:
         self.http_client = http_client
         self.account_headers = {
             "Cookie": f"__Host-pay_account_session={settings.account_session_token.get_secret_value()}",
@@ -242,7 +242,7 @@ class ArbitrumLiveGateway:
 
     async def send(
         self, method: str, *, url: str, headers: dict[str, str] | None = None, json: object = None
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         http_request = self.http_client.build_request(method, url, headers=headers, json=json)
         try:
             return await self.http_client.send(http_request)
@@ -266,7 +266,7 @@ class ArbitrumLiveGateway:
                 response = await self.send(
                     method, url=API_URL + path, headers=self.account_headers if headers is None else headers, json=body
                 )
-            except httpx.TransportError:
+            except httpx2.TransportError:
                 if attempts_left == 0:
                     raise
             else:
@@ -329,7 +329,7 @@ class ArbitrumLiveFlow:
             keccak(bytes(operator_account.key) + b"pay-7331 arbitrum live e2e payer")
         )
         self.database = LiveDatabase(settings.database_url.get_secret_value())
-        self.http_client = httpx.AsyncClient(timeout=20, trust_env=False)
+        self.http_client = httpx2.AsyncClient(timeout=20, trust_env=False)
         self.chain = ArbitrumLiveChain(self.http_client)
         self.operator = ArbitrumLiveOperator(operator_account, chain=self.chain, database=self.database, log=self.log)
         self.gateway = ArbitrumLiveGateway(settings, http_client=self.http_client)

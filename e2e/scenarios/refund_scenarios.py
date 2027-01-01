@@ -6,7 +6,7 @@ import time
 from eth_account import Account
 from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
-import httpx
+import httpx2
 from pydantic import BaseModel
 from stack.flow_checks import require
 from stack.fork_chains import DEV_ADDRESSES, DEV_PRIVATE_KEYS
@@ -35,7 +35,7 @@ class InvoiceRefunds:
         self.database = stack.database
         self.documents = JSONDocuments()
 
-    async def request_signed(self, invoice_id: str, *, payer: LocalAccount) -> httpx.Response:
+    async def request_signed(self, invoice_id: str, *, payer: LocalAccount) -> httpx2.Response:
         """Ask for an offer, sign the payer's with ``personal_sign`` and send the request. Another caller asking for an
         offer meanwhile gets the same nonce back: it cannot void the one the payer is signing."""
         offer_reply = await self.http_client.post(f"{self.api.url}/public/invoices/{invoice_id}/refund-offers")

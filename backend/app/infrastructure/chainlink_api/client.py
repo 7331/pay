@@ -10,7 +10,7 @@ from decimal import Decimal
 from eth_abi import decode
 from eth_abi.exceptions import DecodingError
 from eth_utils import function_signature_to_4byte_selector
-import httpx
+import httpx2
 import structlog
 
 from app.infrastructure.chainlink_api.models import FeedReading
@@ -50,7 +50,7 @@ class ChainlinkAPIClient:
             calls.append(Multicall3Call(target=sequencer_uptime_feed, call_data=LATEST_ROUND_DATA_SELECTOR))
         least_overdue_readings: list[FeedReading] | None = None
         least_overdue_seconds = 0
-        last_error: httpx.HTTPError | None = None
+        last_error: httpx2.HTTPError | None = None
         endpoints = self.rpc_client.endpoints
         start_index = self.rpc_client.current_endpoint_index
         # One clock for the whole read, so the least-overdue pick compares endpoints alike.
@@ -66,7 +66,7 @@ class ChainlinkAPIClient:
                 )
                 # A sequencer that is down stops the read below, whatever this node's prices look like.
                 readings = self.parse_feed_readings(feeds, results=results) if sequencer_problem is None else []
-            except httpx.HTTPError as error:
+            except httpx2.HTTPError as error:
                 last_error = error
                 logger.warning(
                     "A price endpoint gave no usable answer; trying the next endpoint",
@@ -80,7 +80,7 @@ class ChainlinkAPIClient:
                     endpoint_index=endpoint_index,
                     reason=sequencer_problem,
                 )
-                raise httpx.RemoteProtocolError(sequencer_problem)
+                raise httpx2.RemoteProtocolError(sequencer_problem)
             overdue_seconds, age_seconds = self.measure_most_overdue_seconds(
                 feeds, readings=readings, now_timestamp=read_started_at
             )
@@ -97,20 +97,20 @@ class ChainlinkAPIClient:
                 least_overdue_seconds = overdue_seconds
         if least_overdue_readings is not None:
             return least_overdue_readings
-        raise httpx.TransportError("no price endpoint gave a usable answer") from last_error
+        raise httpx2.TransportError("no price endpoint gave a usable answer") from last_error
 
     def find_sequencer_problem(self, sequencer_result: Multicall3Result, *, now_timestamp: int) -> str | None:
         """Why the sequencer feed's ``latestRoundData`` lets no price be used; None when the sequencer has been up for
         more than the grace period. A feed that reverts or answers nonsense says nothing about the sequencer, so this
         raises and no price of that node is used."""
         if not sequencer_result.succeeded:
-            raise httpx.RemoteProtocolError("the sequencer uptime feed reverted")
+            raise httpx2.RemoteProtocolError("the sequencer uptime feed reverted")
         try:
             _, answer, started_at, _, _ = decode(
                 ["uint80", "int256", "uint256", "uint256", "uint80"], sequencer_result.return_data
             )
         except DecodingError as error:
-            raise httpx.RemoteProtocolError("the sequencer uptime feed returned undecodable data") from error
+            raise httpx2.RemoteProtocolError("the sequencer uptime feed returned undecodable data") from error
         if answer != 0:
             return "the sequencer is reported down"
         if started_at == 0:
@@ -135,16 +135,16 @@ class ChainlinkAPIClient:
         self, feed_address: str, *, round_result: Multicall3Result, decimals_result: Multicall3Result
     ) -> FeedReading:
         if not (round_result.succeeded and decimals_result.succeeded):
-            raise httpx.RemoteProtocolError(f"feed {feed_address} reverted")
+            raise httpx2.RemoteProtocolError(f"feed {feed_address} reverted")
         try:
             _, answer, _, updated_at, _ = decode(
                 ["uint80", "int256", "uint256", "uint256", "uint80"], round_result.return_data
             )
             (decimals,) = decode(["uint8"], decimals_result.return_data)
         except (DecodingError, ValueError, OverflowError) as error:
-            raise httpx.RemoteProtocolError(f"feed {feed_address} returned undecodable data") from error
+            raise httpx2.RemoteProtocolError(f"feed {feed_address} returned undecodable data") from error
         if answer <= 0:
-            raise httpx.RemoteProtocolError(f"feed {feed_address} answered {answer}")
+            raise httpx2.RemoteProtocolError(f"feed {feed_address} answered {answer}")
         return FeedReading(
             feed_address=feed_address, price=Decimal(answer).scaleb(-decimals), updated_at_timestamp=updated_at
         )

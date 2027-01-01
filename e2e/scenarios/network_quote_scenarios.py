@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from eth_abi import decode
 from eth_account import Account
-import httpx
+import httpx2
 from stack.flow_checks import require
 from stack.fork_chains import ForkChain
 from stack.fork_stack import ForkStack
@@ -199,7 +199,7 @@ class NetworkQuoteScenarios:
         failures: list[str] = []
         for rpc_url in chain.live_price_rpc_urls:
             try:
-                async with httpx.AsyncClient(timeout=20) as public_client:
+                async with httpx2.AsyncClient(timeout=20) as public_client:
                     replies = [
                         (
                             await public_client.post(
@@ -214,7 +214,7 @@ class NetworkQuoteScenarios:
                         ).json()["result"]
                         for selector in (LATEST_ROUND_DATA_SELECTOR, DECIMALS_SELECTOR)
                     ]
-            except (httpx.HTTPError, KeyError, ValueError) as error:
+            except (httpx2.HTTPError, KeyError, ValueError) as error:
                 failures.append(f"{rpc_url}: {type(error).__name__} {error}")
                 continue
             answer = decode(["uint80", "int256", "uint256", "uint256", "uint80"], bytes.fromhex(replies[0][2:]))[1]

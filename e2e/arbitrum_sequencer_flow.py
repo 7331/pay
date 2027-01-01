@@ -11,7 +11,7 @@ from pathlib import Path
 import time
 
 from eth_abi import encode
-import httpx
+import httpx2
 from stack.flow_checks import require
 from stack.flow_command import Scenarios
 from stack.fork_stack import ForkStack
@@ -78,7 +78,7 @@ class ArbitrumSequencerScenarios:
             try:
                 if (await self.stack.http_client.get(f"{self.stack.api.url}/health")).status_code == 200:
                     return
-            except httpx.TransportError:
+            except httpx2.TransportError:
                 self.stack.log.write("waiting_for_api_restart")
             require(time.monotonic() < deadline, message="API did not restart")
             await asyncio.sleep(1)

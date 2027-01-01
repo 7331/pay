@@ -16,7 +16,7 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 from eth_utils import to_checksum_address
 from fastapi import HTTPException
-import httpx
+import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
@@ -606,7 +606,7 @@ class SettlementService:
         for endpoint in rpc_client.endpoints:
             try:
                 receipts = await endpoint.read_transaction_receipts(attempt_hashes)
-            except httpx.HTTPError:
+            except httpx2.HTTPError:
                 continue
             for attempt_receipt in receipts:
                 if attempt_receipt is not None:

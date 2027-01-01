@@ -14,7 +14,7 @@ from eth_account.messages import encode_defunct
 from eth_account.signers.local import LocalAccount
 from eth_typing import HexStr
 from eth_utils import function_signature_to_4byte_selector, keccak
-import httpx
+import httpx2
 from live.live_configuration import API_URL, CHAIN_KEY, GWEI, NATIVE_TRANSFER_GAS, TOKEN_DECIMALS, WEI_PER_POL
 from live.live_flow import LiveDatabase, LiveFlowLog, PolygonLiveSettings, scrub_request_headers
 from pydantic import BaseModel
@@ -42,7 +42,7 @@ class PolygonLiveChain:
     """Reads and sends. The operator key's own sends go through ``PolygonLiveOperator``, never through the nonces read
     here."""
 
-    def __init__(self, http_client: httpx.AsyncClient) -> None:
+    def __init__(self, http_client: httpx2.AsyncClient) -> None:
         self.http_client = http_client
         # The newest nonce each account had mined here: a load-balanced endpoint's lagging node hands back a used nonce.
         self.mined_nonces: dict[str, int] = {}
@@ -58,7 +58,7 @@ class PolygonLiveChain:
             request_body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": list(params)}
             try:
                 reply = (await self.http_client.post(rpc_url, json=request_body)).json()
-            except (httpx.HTTPError, ValueError) as error:
+            except (httpx2.HTTPError, ValueError) as error:
                 failures.append(f"{rpc_url}: {type(error).__name__}")
                 continue
             if "error" in reply:
@@ -88,7 +88,7 @@ class PolygonLiveChain:
         request_body = {"jsonrpc": "2.0", "id": 1, "method": "eth_sendRawTransaction", "params": [raw_transaction]}
         try:
             reply = (await self.http_client.post(rpc_url, json=request_body)).json()
-        except (httpx.HTTPError, ValueError) as error:
+        except (httpx2.HTTPError, ValueError) as error:
             return f"error {type(error).__name__}"
         if "error" not in reply:
             return "accepted"
@@ -239,7 +239,7 @@ class PolygonLiveOperator:
             try:
                 reply = (await self.chain.http_client.post(rpc_url, json=request_body)).json()
                 counts.append(int(str(reply["result"]), 16))
-            except httpx.HTTPError, ValueError, KeyError:
+            except httpx2.HTTPError, ValueError, KeyError:
                 continue
         require(bool(counts), message="no RPC answered the operator's nonce")
         return max(counts)
@@ -346,7 +346,7 @@ class PolygonLiveGateway:
     plain object the API sent."""
 
     def __init__(
-        self, settings: PolygonLiveSettings, *, accounts: PolygonLiveAccounts, http_client: httpx.AsyncClient
+        self, settings: PolygonLiveSettings, *, accounts: PolygonLiveAccounts, http_client: httpx2.AsyncClient
     ) -> None:
         self.settings = settings
         self.accounts = accounts
@@ -364,7 +364,7 @@ class PolygonLiveGateway:
 
     async def send(
         self, method: str, *, url: str, headers: dict[str, str] | None = None, json: object = None
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         http_request = self.http_client.build_request(method, url, headers=headers, json=json)
         try:
             return await self.http_client.send(http_request)
@@ -373,7 +373,7 @@ class PolygonLiveGateway:
 
     async def post_invoice_waiting_out_rate_limit(
         self, request_body: dict, *, headers: dict[str, str]
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         """``POST /invoices``, waiting out a 429's ``Retry-After``: account invoice creation shares the per-network
         budget of 10 writes a minute (app/rate_limit_middleware.py), which bad_input_never_errors_500 spends on its
         own."""
@@ -438,7 +438,7 @@ class PolygonLiveGateway:
     def is_paid_and_swept(self, invoice: dict) -> bool:
         return invoice["status"] == "paid" and self.is_swept_final(invoice)
 
-    async def request_signed_refund(self, invoice_id: str, *, signer: LocalAccount) -> httpx.Response:
+    async def request_signed_refund(self, invoice_id: str, *, signer: LocalAccount) -> httpx2.Response:
         """Ask for the payer's offer and sign it with ``signer`` (the payer, or someone pretending to be)."""
         invoice_url = f"{API_URL}/public/invoices/{invoice_id}"
         offers = (await self.http_client.post(f"{invoice_url}/refund-offers")).json()["items"]
@@ -605,7 +605,7 @@ class PolygonLiveRun:
         self.log = LiveFlowLog(shows_time=True)
         self.accounts = PolygonLiveAccounts(settings.operator_private_key.get_secret_value())
         self.database = LiveDatabase(settings.database_url.get_secret_value())
-        self.http_client = httpx.AsyncClient(timeout=30, headers={"user-agent": "pay-7331-live-e2e"})
+        self.http_client = httpx2.AsyncClient(timeout=30, headers={"user-agent": "pay-7331-live-e2e"})
         self.chain = PolygonLiveChain(self.http_client)
         self.gateway = PolygonLiveGateway(settings, accounts=self.accounts, http_client=self.http_client)
         self.operator = PolygonLiveOperator(

@@ -3,7 +3,7 @@ It never holds up the money: a tick reads a few blocks, and later ticks read the
 
 import asyncio
 
-import httpx
+import httpx2
 import structlog
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient, build_native_transfer
@@ -155,7 +155,7 @@ async def read_next_blocks(
                 if transfers
                 else set()
             )
-    except (httpx.HTTPError, TimeoutError) as error:
+    except (httpx2.HTTPError, TimeoutError) as error:
         logger.warning(
             "The blocks that may name a native payment's sender could not be read; a later tick reads them",
             block_count=len(block_numbers),
@@ -289,7 +289,7 @@ async def keep_succeeded_native_transfers(
     # (it would claim another sender's refundable share, 2026-10-09).
     receipts = await endpoint.read_transaction_receipts([transfer.transaction_hash for transfer in transfers])
     if any(receipt is None for receipt in receipts):
-        raise httpx.RemoteProtocolError("a fetched block's transaction has no receipt at this endpoint")
+        raise httpx2.RemoteProtocolError("a fetched block's transaction has no receipt at this endpoint")
     return [
         transfer
         for transfer, receipt in zip(transfers, receipts, strict=True)

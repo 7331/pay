@@ -8,7 +8,7 @@ from http import HTTPStatus
 import math
 from urllib.parse import urlencode
 
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.payments.account_webhooks.configuration import ATTEMPT_TIMEOUT_SECONDS, UNEXPLAINED_RATE_LIMIT_PAUSE_SECONDS
@@ -50,7 +50,7 @@ class AccountDiscordMessageSender:
     def __init__(
         self,
         *,
-        http_client: httpx.AsyncClient,
+        http_client: httpx2.AsyncClient,
         e2e_discord_api_base_url: str,
         discord_send_pause_store: DiscordSendPauseStore,
     ) -> None:
@@ -81,9 +81,9 @@ class AccountDiscordMessageSender:
                 extensions={"sni_hostname": checked_address.hostname},
                 timeout=ATTEMPT_TIMEOUT_SECONDS,
             )
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             failure_reason = AccountWebhookFailureReason.TIMEOUT
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             failure_reason = AccountWebhookFailureReason.CONNECTION_FAILED
         else:
             return self.read_discord_answer(response, receiver_host=receiver_host)
@@ -151,14 +151,14 @@ class AccountDiscordMessageSender:
             return None
         return min(max(wait_seconds, MINIMUM_RATE_LIMIT_WAIT_SECONDS), 3600.0)
 
-    def read_error_body(self, response: httpx.Response) -> DiscordErrorBody | None:
+    def read_error_body(self, response: httpx2.Response) -> DiscordErrorBody | None:
         """Discord's JSON answer (an error's ``code`` and ``message``, a 429's ``retry_after`` and ``global``), else None."""
         try:
             return DiscordErrorBody.model_validate_json(response.content)
         except ValidationError:
             return None
 
-    def read_retry_after_seconds(self, response: httpx.Response, *, body: DiscordErrorBody | None) -> float:
+    def read_retry_after_seconds(self, response: httpx2.Response, *, body: DiscordErrorBody | None) -> float:
         """A 429's wait: the JSON ``retry_after`` (fractional seconds), else ``Retry-After``, else the minimum."""
         wait_seconds: float | None = None
         if body is not None and body.retry_after is not None:
@@ -170,7 +170,7 @@ class AccountDiscordMessageSender:
             wait_seconds = self.read_wait_seconds(response.headers.get("Retry-After"))
         return wait_seconds if wait_seconds is not None else MINIMUM_RATE_LIMIT_WAIT_SECONDS
 
-    def read_spent_bucket_reset_seconds(self, response: httpx.Response) -> float | None:
+    def read_spent_bucket_reset_seconds(self, response: httpx2.Response) -> float | None:
         """Seconds until the bucket refills when this answer spent its last request, else None."""
         if response.headers.get("X-RateLimit-Remaining") != "0":
             return None
@@ -179,7 +179,7 @@ class AccountDiscordMessageSender:
 
     def read_discord_answer(
         self,
-        response: httpx.Response,
+        response: httpx2.Response,
         *,
         receiver_host: str,
         # The answers Discord counts toward its invalid request limit (rate-limits.mdx), but a 429 scoped `shared`.

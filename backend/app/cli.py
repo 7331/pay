@@ -8,7 +8,7 @@ from typing import Annotated
 
 import typer
 lazy from fastapi import HTTPException
-lazy import httpx
+lazy import httpx2
 lazy from pydantic import SecretStr
 lazy import uvloop
 
@@ -85,7 +85,7 @@ def printed_errors(*, tells_chain_errors: bool = False) -> Generator[None]:
     except (HTTPException, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
-    except httpx.HTTPError as error:
+    except httpx2.HTTPError as error:
         if not tells_chain_errors:
             raise
         typer.echo(f"the chain did not answer ({error!r}); nothing changed, try again in a minute", err=True)

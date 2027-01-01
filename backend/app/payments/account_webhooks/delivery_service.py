@@ -11,7 +11,7 @@ import functools
 from http import HTTPStatus
 import random
 
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, SecretStr
 from redis.asyncio import Redis
 from standardwebhooks.webhooks import Webhook
@@ -100,8 +100,8 @@ class AccountWebhookDeliveryService:
         self,
         *,
         session_factory: SessionFactory,
-        webhook_http_client: httpx.AsyncClient,
-        discord_http_client: httpx.AsyncClient,
+        webhook_http_client: httpx2.AsyncClient,
+        discord_http_client: httpx2.AsyncClient,
         redis: Redis,
         wiring: InvoiceWiring,
         webhook_settings: AccountWebhookSettings,
@@ -351,7 +351,7 @@ class AccountWebhookDeliveryService:
         if target is None:
             return NO_TARGET_OUTCOME
         try:
-            # A whole webhook attempt (DNS 5 s, then 15 s per httpx phase, which a receiver trickling bytes could renew)
+            # A whole webhook attempt (DNS 5 s, then 15 s per httpx2 phase, which a receiver trickling bytes could renew)
             # stops here, as an account's Discord sends stop at 60 s (discord_delivery.py).
             async with asyncio.timeout(60.0):
                 return await self.post_webhook_delivery(delivery, target=target)
@@ -408,9 +408,9 @@ class AccountWebhookDeliveryService:
             ) as response:
                 response_status = response.status_code
                 retry_after_text = response.headers.get("Retry-After")
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             return AttemptOutcome(failure_reason=AccountWebhookFailureReason.TIMEOUT, receiver_host=receiver_host)
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return AttemptOutcome(
                 failure_reason=AccountWebhookFailureReason.CONNECTION_FAILED, receiver_host=receiver_host
             )

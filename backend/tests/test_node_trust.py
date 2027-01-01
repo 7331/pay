@@ -5,7 +5,7 @@ import os
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, patch
 
-import httpx
+import httpx2
 from pydantic_core import from_json
 
 from app.infrastructure.evm_rpc_api.client import EVMRPCClient
@@ -75,7 +75,7 @@ class FakeEndpoint(EVMRPCEndpoint):
     def answer_or_raise(self) -> None:
         self.read_count += 1
         if self.is_down:
-            raise httpx.ConnectError("down")
+            raise httpx2.ConnectError("down")
 
     async def read_block_heads(self) -> BlockHeads:
         self.answer_or_raise()
@@ -88,7 +88,7 @@ class FakeEndpoint(EVMRPCEndpoint):
     async def aggregate3(self, calls: Sequence[Multicall3Call], *, block_hash: str | None) -> list[Multicall3Result]:
         self.answer_or_raise()
         if block_hash != BLOCK_HASH:
-            raise httpx.RemoteProtocolError("no such block")
+            raise httpx2.RemoteProtocolError("no such block")
         return [build_balance(self.balance if call.call_data == b"held" else 0) for call in calls]
 
     async def read_transaction_receipts(self, transaction_hashes: Sequence[str]) -> list[TransactionReceipt | None]:
@@ -173,7 +173,7 @@ class SecondOpinionTests(IsolatedAsyncioTestCase):
 
     async def test_nothing_is_final_without_a_second_provider(self) -> None:
         sibling = FakeEndpoint("sibling.a.one")
-        with self.assertRaises(httpx.TransportError):
+        with self.assertRaises(httpx2.TransportError):
             await self.agree_on_finalized_number(FakeEndpoint("a.one"), sibling, FakeEndpoint("b.two", is_down=True))
         self.assertEqual(sibling.read_count, 0)
 
@@ -201,7 +201,7 @@ class SecondOpinionTests(IsolatedAsyncioTestCase):
         self.assertEqual(other.read_count, 0)
 
     async def test_an_invented_balance_does_not_count(self) -> None:
-        with self.assertRaises(httpx.TransportError):
+        with self.assertRaises(httpx2.TransportError):
             await self.confirm_balances(FakeEndpoint("a.one", balance=9), FakeEndpoint("b.two"))
         await self.confirm_balances(FakeEndpoint("a.one"), FakeEndpoint("b.two", balance=9), FakeEndpoint("c.three"))
 
@@ -212,7 +212,7 @@ class SecondOpinionTests(IsolatedAsyncioTestCase):
 
     async def test_a_trusted_node_settles_a_disagreement(self) -> None:
         public_node = FakeEndpoint("c.three", balance=9)
-        with self.assertRaises(httpx.TransportError):
+        with self.assertRaises(httpx2.TransportError):
             await self.confirm_balances(
                 FakeEndpoint("a.one", balance=9), FakeEndpoint("node.own", is_trusted=True), public_node
             )
@@ -233,7 +233,7 @@ class SecondOpinionTests(IsolatedAsyncioTestCase):
             with self.subTest(transferred_amount=other.transferred_amount):
                 client = self.open_client(source, other)
                 self.assertEqual(await client.find_confirmed_transfers(source, transfers={TRANSFER}), confirmed)
-        with self.assertRaises(httpx.TransportError):
+        with self.assertRaises(httpx2.TransportError):
             await self.open_client(source, FakeEndpoint("b.two", is_down=True)).find_confirmed_transfers(
                 source, transfers={TRANSFER}
             )
@@ -243,14 +243,14 @@ class SingleRequestBatchTests(IsolatedAsyncioTestCase):
     async def test_a_batch_of_one_goes_out_as_a_plain_request(self) -> None:
         payloads: list[object] = []
 
-        def answer(request: httpx.Request) -> httpx.Response:
+        def answer(request: httpx2.Request) -> httpx2.Response:
             if (chain_id_reply := answer_chain_id(request, chain_id=CHAIN_ID)) is not None:
                 return chain_id_reply
             payload = from_json(request.content)
             payloads.append(payload)
-            return httpx.Response(200, json={"jsonrpc": "2.0", "id": payload["id"], "result": "0x7"})
+            return httpx2.Response(200, json={"jsonrpc": "2.0", "id": payload["id"], "result": "0x7"})
 
-        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http_client:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as http_client:
             endpoint = EVMRPCEndpoint("https://node.example", chain_id=CHAIN_ID, http_client=http_client)
             self.assertEqual(await endpoint.read_transaction_counts([PAYER], block_tag="latest"), [7])
         self.assertEqual(len(payloads), 1)

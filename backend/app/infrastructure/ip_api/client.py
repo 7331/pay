@@ -4,7 +4,7 @@ expired key is a 403 whose body says why, and the prepaid key expires without no
 
 import re
 
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 from pydantic_core import from_json
 
@@ -37,7 +37,7 @@ class IPAPIRecord(BaseModel):
 class IPAPIClient:
     """ip-api.com pro: whether one IP is a proxy, VPN or hosting address, and its country."""
 
-    def __init__(self, *, http_client: httpx.AsyncClient, api_key: SecretStr) -> None:
+    def __init__(self, *, http_client: httpx2.AsyncClient, api_key: SecretStr) -> None:
         self.http_client = http_client
         self.api_key = api_key
 
@@ -66,9 +66,9 @@ class IPAPIClient:
                 f"https://pro.ip-api.com/json/{ip_address}",
                 # ``message`` is "included only when status is fail" (https://ip-api.com/docs/api:json).
                 params={"key": self.api_key.get_secret_value(), "fields": "status,message,countryCode,proxy,hosting"},
-                timeout=httpx.Timeout(5.0, connect=3.0),
+                timeout=httpx2.Timeout(5.0, connect=3.0),
             )
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return IPAPIFailure(kind=IPAPIFailureKind.UNREACHABLE)
         try:
             body: object = from_json(response.content)

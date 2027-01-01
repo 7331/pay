@@ -12,7 +12,7 @@ import time
 
 from eth_abi import encode
 from eth_account import Account
-import httpx
+import httpx2
 from playwright.async_api import Browser, async_playwright
 from playwright.async_api import Error as PlaywrightError
 from pydantic import BaseModel
@@ -72,7 +72,7 @@ class StackEnvironmentFile:
         addresses: StackAddresses,
         chains: ForkChains,
         accounts: StackAccounts,
-        http_client: httpx.AsyncClient,
+        http_client: httpx2.AsyncClient,
     ) -> None:
         self.path = path
         self.addresses = addresses
@@ -527,7 +527,7 @@ class ForkStack:
         self.chains = ForkChains(self.settings)
         self.accounts = StackAccounts(self.settings.account_seed)
         self.log = FlowLog(scratch_folder)
-        self.http_client = httpx.AsyncClient(timeout=120)
+        self.http_client = httpx2.AsyncClient(timeout=120)
         self.runner = CommandRunner(scratch_folder / "commands.log")
         self.environment = StackEnvironmentFile(
             scratch_folder / "e2e.env",

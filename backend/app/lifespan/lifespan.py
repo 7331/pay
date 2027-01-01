@@ -8,7 +8,7 @@ import ipaddress
 
 from coingecko_mobile_api.client import CoinGeckoClient, open_http_client
 from fastapi import FastAPI
-import httpx
+import httpx2
 import structlog
 
 from app.infrastructure.ip_api.client import IPAPIClient
@@ -86,20 +86,22 @@ async def open_api_resources() -> AsyncGenerator[APIResources]:
             webhook_allow_private_hosts=webhook_settings.webhook_allow_private_hosts,
         )
         # Webhooks: no redirects (Standard Webhooks treats a 3xx as a failure) and no proxy from the environment. Each
-        # request goes to the receiver's checked IP with its hostname as TLS SNI, and httpcore 1.0 reuses a pooled
+        # request goes to the receiver's checked IP with its hostname as TLS SNI, and httpcore2 reuses a pooled
         # connection by scheme, IP and port alone (``Connection.can_handle_request``), so a kept-alive connection to one
         # receiver could carry another's request on the same IP (two sites behind one CDN) without that hostname's
         # certificate check: webhooks keep no connection alive (one TLS handshake per attempt, at most 20 per 2 s pass).
         # Discord messages only ever go to one host, so its own client keeps them alive.
         webhook_http_client = await exit_stack.enter_async_context(
-            httpx.AsyncClient(follow_redirects=False, trust_env=False, limits=httpx.Limits(max_keepalive_connections=0))
+            httpx2.AsyncClient(
+                follow_redirects=False, trust_env=False, limits=httpx2.Limits(max_keepalive_connections=0)
+            )
         )
         discord_http_client = await exit_stack.enter_async_context(
-            httpx.AsyncClient(follow_redirects=False, trust_env=False)
+            httpx2.AsyncClient(follow_redirects=False, trust_env=False)
         )
         ip_api_client: IPAPIClient | None = None
         if ip_api_key.get_secret_value():
-            ip_api_http_client = await exit_stack.enter_async_context(httpx.AsyncClient(trust_env=False))
+            ip_api_http_client = await exit_stack.enter_async_context(httpx2.AsyncClient(trust_env=False))
             ip_api_client = IPAPIClient(http_client=ip_api_http_client, api_key=ip_api_key)
         coingecko_http_client = await exit_stack.enter_async_context(open_http_client(timeout_seconds=5))
         yield APIResources(
