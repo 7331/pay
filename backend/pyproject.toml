@@ -44,6 +44,8 @@ dependencies = [
 [dependency-groups]
 dev = [
     "deptry>=0.25.1",
+    # library: the customers' SDK speaks it, and the types of its end-to-end flow are checked here.
+    "httpx>=0.28.1",
     "import-linter>=2.15",
     # e2e/browser_flow.py: decodes the invoice page's QR from a screenshot.
     "opencv-python-headless>=5.0.0.93",
